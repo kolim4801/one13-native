@@ -1,0 +1,81 @@
+# Changelog
+
+## 1.4.0 (2026-12-07)
+
+- **Controller overlays.** Controller-type glyphs for Xbox, PlayStation, and Nintendo pads in the Cheat Sheet and Virtual Keyboard; hide fully unbound rows and show brief HUD toasts for runtime actions.
+- **Runtime display modes.** `Shift+F11` cycles Linear, Sharp Pixel, Integer Sharp, and CRT Scanlines; `Ctrl+F11` toggles aspect fit/stretch fill. Launcher display presets and `[Native] integer_scale` / `crt` select startup behavior.
+- **PNG screenshots.** `F12` captures to timestamped `Screenshots/*.png` files and confirms the capture with a HUD toast.
+- **Optional haptics.** Enable controller feedback with `[Native] rumble=1` or the launcher Rumble toggle; disabled by default.
+- **Campaign launcher.** Full gamepad navigation plus display, sector autosave, rumble, and Remap Controls buttons. `LB` selects Artillery, `RB` Display, `Back` Mute, and `Start` Mods; keyboard shortcuts include `V`, `S`, `U`, and `C`.
+- **Error reporting.** Concise missing-XML VFS diagnostics and native GUI fatal-error dialogs make startup failures readable outside a terminal.
+- **Round 1–6 stability and bug fixes (consolidated).** Hardened PlusAI flag allocation, turn/interrupt state, attack tracking, and weapon/artillery bounds; map/save validation and rollback, six-merc NG+ extraction, sprite/ETRLE/PNG bounds, radar redraw, and helicopter state. Fixed SMK clipping and bounded PCM streaming, audio buffering/resampling and device-switch recovery, cursor lifetime/UV/palette errors, POSIX thread/timer lifetime and atomic wait-all, UTF-16 handling, and atomic control/settings writes. Hardened controller hotplug, held-button/layer release, co-op input ownership, overlay navigation, screenshot handling, and display scaling. Sector-entry autosaves now share all five timed slots, defer during unsafe transitions, respect save restrictions, and reset duplicate-entry state on load/new game.
+- **Installer and tooling stability.** Fixed GUI worker/process lifecycle and pipe handling, Unicode Windows paths and launches, rollback and launch locking, Classic/PlusAI fallback and journaling, INI/portrait preservation, safe archive extraction, and NSIS shortcut/uninstall handling. Hardened AIMNAS map/radar rollback, atomic Unified Item Pool swaps, Metavira bounds, SLF parsing, and portable build/release scripts. Public source exports omit internal planning and VM harnesses and use a clean initial commit.
+- **Live verification summary.** All 27/27 campaigns were live-verified on Classic and Tactical AI Plus, including Arulco Revisited tactical combat turns; NG+ export/new-game/hire and repeated carry-over were verified. MSI Claw and Apple Silicon live playtests and Windows Wine/binary verification underpin this release; multiple physical controllers in local co-op remain experimental. Native installer and packaging version fallbacks are now `1.4.0` across Linux, Windows, and macOS.
+
+## 1.3.0 (2026-12-07)
+
+- **Plug-and-Play Controller & Overlay UX.** Bundled the Zlib-licensed `SDL_GameControllerDB` (`installer/gamecontrollerdb.txt`) across all platforms. The game checks for a `gamecontrollerdb.txt` override first, then checks the binary and installer paths. Hold `Back` for at least 300 ms to show the translucent two-column Controller Cheat Sheet, rendered natively on GLES2 and SDL2. A quick tap still sends `M`. Press `L3 + R3` to open the built-in D-pad Virtual Keyboard with QWERTY, digits, and `BS`/`SHF`/`SPC`/`OK`/`ESC` for keyboard-free I.M.P. naming and save labels.
+- **Campaign Launcher & Tactical AI Plus Usability.** Added one-click Resume Last Campaign backed by `.ja2n-launcher.ini`, a per-campaign status line with save count and NG+ carry-over status, and a `Scan & Install Mods/` button that scans the drop-in directory in the background without a shell. Added a PlusAI Artillery preset toggle (`Balanced` or `Full`) and a `Mute Unfocused` launcher pill. Builds with `JA2_PLUS_AI` display a `Tactical AI Plus (+AI)` Main Menu badge and append `+AI` to `zVersionLabel`.
+- **Audio & Save Quality-of-Life.** Added debounced SDL playback device switching on `SDL_AUDIODEVICEADDED` and `SDL_AUDIODEVICEREMOVED`, preserving active voices, streams, and SMK push buffers while updating resampling steps. Added mute on unfocus (`[Native] mute_unfocused=0|1` or `JA2N_MUTE_UNFOCUSED`). Sector entry rotates through `AutoSave 1`–`AutoSave 3` by default (`[Native] sector_autosave=1` or `JA2N_SECTOR_AUTOSAVE`), respecting Iron Man rules and skipping duplicate entries into the same sector within the same minute.
+- **Version & Packaging.** Bumped builds and native installers to `v1.3.0` across Linux (`x86_64`, `aarch64`), Windows (`x64`), and macOS (`arm64`).
+
+## 1.2.1 (2026-12-04)
+
+- **Tactical AI Plus.** Moved all 19 PlusAI soldier flags off colliding bits `0..7` and into `usSoldierFlagMask2` bits `8..26`. Preserved interrupt hit-reaction state until the AI acts, tracked successful player and AI attacks in `Weapons.cpp`, fixed turn-state resets, and hardened bounds checks for weapons, grenades, mortars, focus, smoke, and artillery.
+- **Engine, maps, and extraction.** Limited NG+ extraction to up to six boarded mercs. Added map and save validation for EOF, grids, object stacks, and LBE data, with rollback on failure. Guarded against missing sprites and invalid ETRLE and PNG data, forced fallback radar to redraw when dirty, reset helicopter hover time, and fixed an `int64_t` overflow in libpng's `cHRM` handling.
+- **Native platform.** Added bounded, continuous SMK PCM audio streaming, fixed SMK clipping, and enabled `-fsigned-char` on ARM64. Fixed SDL audio ring buffering, resampling, NaN handling, and PCM8/PCM32 handling. Fixed DDraw cursor use-after-free and palette wraparound, clamped GLES cursor UVs, fixed POSIX thread and timer use-after-free, and made `WaitForMultipleObjects` wait-all atomic. Made `Controls.ini` and `input_settings` saves atomic and fixed UTF-16 surrogate and `wstr16` handling.
+- **Installers and GUIs.** Fixed worker lifecycle races and hardened Windows wide-path handling, `CreateProcessW` launches, RAII rollback, launch locking, SCI allowlisting, and preservation of INI files and portraits. Unified C++ and Python PlusAI journaling, added Classic fallback in `auto` mode, hardened tar extraction, and fixed NSIS shortcut working directories with `SetOutPath` and exact tools uninstall.
+- **Tools and scripts.** Fixed AIMNAS v7.30 and legacy offsets and added paired map and radar rollback. Made Unified Item Pool swaps atomic with `renameat2` and added a guarded backup-and-replace fallback. Capped Metavira garrisons at 255, added SLF v1/v2 support to `wildfire-check`, and made build and release scripts portable and ShellCheck-clean.
+
+## 1.2.0 (2026-12-03)
+
+- Shipped native Tactical AI Plus engines `ja2-ai` and `ja2-ub-ai` alongside Classic. All 27/27 campaigns (18 on `ja2-ai`, 9 on `ja2-ub-ai`) were live-verified (`rc=0, fatal=False`) with Old-Traits radio and SAM artillery tuning from `Data-PlusAI`, including tactical drop and enemy combat turns in *Arulco Revisited*. All 27 passed on Classic v1.1.0.
+- PlusAI seeds dedicated `_AI` profiles with campaign `Skills_Settings.INI` plus Old-Traits radio/SAM artillery defaults while preserving user edits.
+- Fixed LP64 stack safety in `TacticalAI_PlusAI/AIMain.cpp`, `OBJECTTYPE` initialization in `Medical.cpp`, and null item-graphic handling in `AimMembers.cpp`.
+- Verified live NG+ export → new game → hire with `tests/ngplus-imp.sh` and repeated carry-over with `tests/ngplus-chain.sh`. Passed all six CTest `ngplus_import` cases, including stats and equipment carry-over through the join hook, retention of `MERC_IS_DEAD` for a dead hireable merc, and an item-table mismatch warning without a crash.
+- Added [outreach status](docs/outreach/STATUS.md) to track contacts and written permissions.
+
+## 1.1.0 (2026-12-02)
+
+- **27 Campaigns & Native Unfinished Business (`ja2-ub`) Engine**: Added a full 64-bit native Unfinished Business engine alongside JA2 1.13 Classic. The campaign selector supports: JA2 1.13 Classic, Arulco Revisited, Tracona Classic, Tracona Expanded, Urban Chaos, Wildfire 6.07, Deidranna Lives!, Arulco Folding Stock, AIMNAS Bigmaps, Vengeance: Reloaded, Arulco Vacations, Night Ops, Renegade Republic, Biohazard, Bloody Grounds, Fight for Freedom, Sweet Revenge, Return to San Amaro, Metavira (JA1), Legion 2, Back to Business, Shady Job, Sierra Gorda, Vietnam SOG '69, Critical Edge, Hard to Die, and Rubicon.
+- **6-Merc Reverse Chopper Extraction & Campaign Carry-Over (`NG+`)**: Added the full extraction sequence, with helicopter arrival, hoisting for up to six mercs, and departure. Extraction feeds directly into cross-campaign squad and gear carry-over through the Superset Unified Item Pool.
+- **Tactical AI Plus & Live Fallback Tactical Radar**: Integrated the optional Tactical AI Plus engine and added runtime tactical radar rendering for sectors without pre-baked `.sti` radar art.
+- **Campaign Compatibility Fixes**: Hardened 64-bit map, item, and inventory bounds. Added missing extended `MDP4..8` interface sheet guards & placeholder rendering, plus isolated `Data-Graphics-{UC,DL,AFS}` layers supplying native MDP/SMP sheets for Urban Chaos, Deidranna Lives!, and AFS. Relaxed legacy Sir-Tech/UB empty edgepoint validation for maps such as Shady Job `H7.DAT` and fixed the center-entry height fallback for Sierra Gorda.
+- **Cross-Platform Installer Fixes (`v1.1.0`)**: Updated Linux (`x86_64` / `aarch64`), Windows (`win64` NSIS / portable `.zip`), and macOS Apple Silicon (`arm64` `.dmg` / `.tar.gz`) packages to ship `unified-item-pool.py`, `ub-sector-audit.py`, `metavira-to-113.py`, and `aimnas-bigmap-complete.py`. The Windows Setup Wizard installs `ja2-ub` and `ja2-campaign-gui` and can create Campaign Selector shortcuts with the user-selected language. macOS packages preserve `lib/` symlinks, and Linux builds emit versioned standalone setup wizards.
+
+## 1.0.4 (2026-11-24)
+
+- **Subtle Tactical Co-op Player Indicators (`src/platform/coop.{h,cpp}`, `src/platform/coop_game.cpp`, `src/platform/sdl_win.cpp`, `src/platform/gles_present.cpp`)**: Replaced the oversized bright RGB565 boxes, head bars, banner toast, and 28×28 corner badge with muted JA2-palette tactical accents (`0x5C99`/`0xCACA`/`0x6D8D`/`0xD56A`/`0x5D55`/`0xAB95`), recessed `8×2` boot ground pips (`10×4` bevel), `2 px` bottom portrait trims on `TEAM_PANEL`, a compact `36×3` beveled hand-over pill (`y=15`, `900 ms`), and a `10×10` top-right lockout LED.
+- **Cross-Platform Rebuild & Playtest (`v1.0.4`)**: Rebuilt and verified Linux `x86_64` / `aarch64`, Windows `x86_64`, and macOS Apple Silicon (`arm64`) packages plus MSI Claw deployment and 4-player Omerta co-op screenshot verification.
+
+## 1.0.3 (2026-11-24)
+
+- **Default `coop:handover` Controller Bindings (`src/platform/pad.cpp`, `docs/input.md`)**: Bound controller `Guide` and `RB + Start` to `coop:handover` by default so every player can trigger a manual hand-over without custom `controls.ini` entries.
+- **Main-Thread Tactical Merc Selection & Camera Sync (`src/platform/pad.cpp`, `src/platform/coop_game.cpp`, `src/gameloop.cpp`)**: Queued pending tactical merc selection from controller hand-overs and hotplug unplugs (`ja2n_coop_take_pending_select()`) and applied it safely on the main game thread (`ja2n_coop_tick()`) to select the new holder's merc and center the tactical camera cleanly.
+- **Hand-Over HUD Toast on Merc Portrait Selection (`src/platform/pad.cpp`)**: Triggered the `P# — Handed over` HUD toast whenever switching control via merc portrait selection (`ja2n_coop_merc_selected()`).
+- **Co-op Non-Holder Lockout Audio Blip (`src/platform/ja2_sdl_audio.{h,cpp}`, `src/platform/sdl_win.cpp`)**: Mixed a clean synthesized 220 Hz / 55 ms lockout tone directly inside the active 44.1 kHz SDL2 audio callback (`ja2n_audio_play_blip()`) instead of opening a competing SDL audio device.
+- **I.M.P. Activation Code Box Clear on Refusal (`src/Laptop/IMP HomePage.cpp`)**: Cleared the `XEP624` activation code field (`ResetActivationStringTextBox()`) across all three refusal paths when a co-op player attempts to create a 2nd I.M.P. or the roster is full.
+- **4-Player Co-op Verification**: Full 4-player co-op playtest (`P1`–`P4` custom I.M.P.s `ALFA`, `BRAV`, `CHAR`, `DELT`) clearing `A9: Omerta` with `.coopmeta` `QuickSave`/`QuickLoad` round-trip verification.
+
+## 1.0.2 (2026-11-23)
+
+- **macOS Apple Silicon (`arm64`) & Windows (`x86_64`) native ports & graphical installers**: Added native macOS `.dmg`/`.tar.gz` and Windows `-setup.exe`/`.zip` builds compiled with GNU GCC (`-fno-delete-null-pointer-checks` preserved) over SDL2 Metal / Direct3D.
+- **I.M.P. Body Type & Rifle Stance UI**: Redesigned I.M.P. color/body selection with palette-matched `2-Hand Rifle` vs `1-Hand Rifle` live sprite preview cards alongside restored **Classic 16-Question Personality Questionnaire** and fixed `"New method"` starter gear crash.
+- **Wayland Pointer-Lock Fix (`sdl_win.cpp`)**: Disabled `SDL_VIDEO_WAYLAND_EMULATE_MOUSE_WARP` and synthesized logical `SDL_MOUSEMOTION` in `SetCursorPos()` on Wayland so stance changes (`ADJUST_STANCE_MODE`) never permanently freeze cursor motion on handhelds/desktops.
+- **Setup Wizard & Installers (`1.0.2`)**: Cross-platform graphical Setup Wizard support across Linux `x86_64`, Linux `ARM64` (`aarch64`), macOS Apple Silicon (`arm64`), and native Windows `x86_64`.
+
+## 1.0.1 (2026-11-11)
+
+- Installer: copies the loose base files of your GOG copy (`Data/Tilecache`, `ShadeTables`, `BinaryData`, `Mercedt`,
+  `NpcData`, `Npc_Speech`, `Intro`, ...) next to the `.slf` archives. 1.0.0 copied only the archives, so tactical
+  aborted with "cannot load TILECACHE/HELI_SH.STI". Mod files of the same path (any case) still win; other
+  languages' loose files stay out.
+- Release binaries link Lua 5.1, expat, libstdc++ and libgcc statically: a fresh system needs only glibc and SDL2
+  (1.0.0 failed on systems without `liblua5.1.so.0`).
+- Installer checks python3 (3.8+), 7-Zip and innoextract before it starts and names the package to install; the
+  self-test lists missing shared libraries.
+- `.run` installer: generated by `scripts/make-run.sh`; removes its temporary folder after a command-line install,
+  detects a missing display and points to `--cli`.
+- Setup wizard: downloads and shows the matching package version (1.0.0 was hard-coded).
+- VIM1S: `--vim1s` writes the console launcher `launch.sh`; the Games tile cover `cover.png` is installed next to it.
+- Installer tests updated for the 40 shipped I.M.P. portraits (incl. 220) and new loose-file and dependency tests.

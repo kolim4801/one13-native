@@ -1,0 +1,880 @@
+{
+ "format": "ja2n-campaigns-1",
+ "note": "Campaign metadata and source references for user-supplied content. Layer names, VFS configs, and NG+ flags describe the intended installer layout and compatibility targets. See LEGAL.md §5.1.",
+ "unified_gameplay_preset": {
+  "Ja2.ini": {
+   "Ja2 Settings": {
+    "SCREEN_RESOLUTION": "0",
+    "SCREEN_MODE_WINDOWED": "0",
+    "PLAY_INTRO": "0",
+    "MERGE_INI_FILES": "Ja2_Options.ini"
+   },
+   "Native": {
+    "scale": "fit",
+    "filter": "linear"
+   }
+  },
+  "Ja2_sp.ini": {
+   "JA2 Singleplayer Initial Settings": {
+    "DIFFICULTY_LEVEL": "1",
+    "BOBBY_RAY_QUALITY": "1",
+    "BOBBY_RAY_QUANTITY": "2",
+    "SKILL_TRAITS": "0",
+    "INVENTORY_ATTACHMENTS": "0",
+    "GAME_STYLE": "1",
+    "AVAILABLE_ARSENAL": "1",
+    "SQUAD_SIZE": "6",
+    "INVENTORY_USE_AP": "0",
+    "USE_NCTH": "0",
+    "IMPROVED_INTERRUPT_SYSTEM": "0",
+    "BACKGROUNDS": "0"
+   }
+  },
+  "Ja2_Options.INI": {
+   "Strategic Progress Settings": {
+    "ALTERNATE_PROGRESS_CALCULATION": "FALSE"
+   },
+   "Tactical Suppression Fire Settings": {
+    "SUPPRESSION_EFFECTIVENESS": "0"
+   }
+  },
+  "Ja2_Settings.INI": {
+   "JA2 Game Settings": {
+    "ubMusicVolumeSetting": "65",
+    "ubSoundEffectsVolume": "65",
+    "ubSpeechVolume": "65",
+    "TOPTION_SHOW_MISSES": "TRUE",
+    "TOPTION_SPACE_SELECTS_NEXT_SQUAD": "FALSE",
+    "TOPTION_USE_AUTO_SAVE": "TRUE"
+   }
+  }
+ },
+ "unified_pool_policy": {
+  "pin_weapons": true,
+  "pin_mercs": true,
+  "source": "JA2 v1.13 r7609",
+  "pinned_paths": [
+   "TableData/Items/Items.xml",
+   "TableData/Items/Weapons.xml",
+   "TableData/Items/Magazines.xml",
+   "TableData/Items/Attachments.xml",
+   "TableData/Items/AmmoTypes.xml",
+   "TableData/Items/Armours.xml",
+   "TableData/Items/Explosives.xml",
+   "TableData/MercProfiles.xml",
+   "TableData/AIMAvailability.xml",
+   "TableData/MercAvailability.xml",
+   "TableData/MercOpinions.xml",
+   "TableData/Inventory/MercStartingGear.xml",
+   "TableData/Inventory/MercStartingGear25.xml",
+   "Interface/MDGUNS.sti",
+   "Interface/MDP1ITEMS.sti",
+   "Interface/MDP2ITEMS.STI",
+   "Interface/MDP3ITEMS.STI",
+   "tilesets/0/smguns.sti",
+   "tilesets/0/SMP1ITEMS.STI",
+   "tilesets/0/SMP2ITEMS.STI",
+   "tilesets/0/SMP3ITEMS.STI"
+  ],
+  "note": "Campaign-specific terrain tilesets, maps, quests, and binary profile files (BinaryData/Prof*.dat) stay isolated per campaign; pinned paths lock the shared 1.13 item/merc XML tables, MercStartingGear*.xml, and weapon/item icon sheets (Interface/MD*, tilesets/0/sm*) for cross-campaign NG+ consistency."
+ },
+ "ub_option_sections": {
+  "USE_ENEMY_ARMY_XMLS": "Campaign Settings",
+  "MAKE_STRATEGIC_MOVEMENT_COSTS": "Campaign Settings",
+  "LINK_BOBBY": "Laptop Settings",
+  "LINK_INSURANCE": "Laptop Settings",
+  "LINK_FUNERAL": "Laptop Settings"
+ },
+ "campaigns": [
+  {
+   "id": "arulco-revisited",
+   "name": "Arulco Revisited 1.4",
+   "authors": ["JA2 v1.13 team", "JAsmine & Beka (Arulco Revisited)", "Strohmann (AR 1.4 for 7609)", "CVB (bug-fix patch)", "GreenEyes (strategic map)", "Kitty (SCI assembly)"],
+   "version": "1.4",
+   "component_id": "sci-7609-ar",
+   "act": "1",
+   "kind": "main",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-AR"
+   ],
+   "profile_dir": "Profiles/UserProfile_JA2AR",
+   "vfs_config": "vfs_config.AR.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "default_next": "tracona-expanded",
+   "sectors_note": "256 surface sectors + 40 underground sectors.",
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=25108",
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=22153",
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=19441"
+   ],
+   "optional": false
+  },
+  {
+   "id": "ja2-113",
+   "name": "JA2 v1.13 Vanilla",
+   "authors": ["Sir-Tech Canada (original game)", "JA2 v1.13 team"],
+   "version": "r7609",
+   "act": "1 alt",
+   "kind": "main",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13"
+   ],
+   "profile_dir": "Profiles/UserProfile_113",
+   "vfs_config": "vfs_config.113.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "default_next": "tracona-expanded",
+   "sectors_note": "256 sectors.",
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=24648"
+   ],
+   "optional": false
+  },
+  {
+   "id": "tracona-expanded",
+   "name": "Tracona Expanded (UB 1.13)",
+   "authors": ["Sir-Tech Canada (UB)", "JA2 v1.13 team (UB adaptation)", "Will Gates (MFM: Tracona)", "Bear's Pit UB Campaign One contributors", "JA2 Native Port contributors (assembly)"],
+   "version": "r7609 / UB 1.01",
+   "act": "2",
+   "kind": "expansion",
+   "engine": "ja2-ub",
+   "requires_base": [
+    "ja2-classic",
+    "ja2-ub"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UB",
+    "Data-Tracona-Expanded"
+   ],
+   "profile_dir": "Profiles/UserProfile_TraconaExpanded",
+   "vfs_config": "vfs_config.TraconaExpanded.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "ub_options_overrides": {
+    "USE_ENEMY_ARMY_XMLS": "TRUE",
+    "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
+    "LINK_BOBBY": "TRUE",
+    "LINK_INSURANCE": "TRUE",
+    "LINK_FUNERAL": "TRUE"
+   },
+   "sectors_note": "Up to 256 sectors. Include sectors from MFM: Tracona and Bear's Pit UB Campaign One only where they introduce zero sector conflicts.",
+   "source_urls": [
+    "https://www.gog.com/en/game/jagged_alliance_2_unfinished_business",
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "optional": false
+  },
+  {
+   "id": "tracona-ub",
+   "name": "Tracona Classic (UB 1.13)",
+   "authors": ["Sir-Tech Canada (UB)", "JA2 v1.13 team (UB adaptation)"],
+   "version": "r7609 / UB 1.01",
+   "act": "2 classic",
+   "kind": "expansion",
+   "engine": "ja2-ub",
+   "requires_base": [
+    "ja2-classic",
+    "ja2-ub"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UB"
+   ],
+   "profile_dir": "Profiles/UserProfile_UB",
+   "vfs_config": "vfs_config.UB.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "ub_options_overrides": {
+    "USE_ENEMY_ARMY_XMLS": "TRUE",
+    "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
+    "LINK_BOBBY": "TRUE",
+    "LINK_INSURANCE": "TRUE",
+    "LINK_FUNERAL": "TRUE"
+   },
+   "sectors_note": "15 core sectors + 8 additional sectors.",
+   "source_urls": [
+    "https://www.gog.com/en/game/jagged_alliance_2_unfinished_business",
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=24648"
+   ],
+   "optional": false
+  },
+  {
+   "id": "ub-b2b",
+   "name": "Back to Business",
+   "authors": ["Vereinigung der Mapdesigner"],
+   "version": "ENG",
+   "component_id": "mod-b2b",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2-ub",
+   "requires_base": [
+    "ja2-classic",
+    "ja2-ub"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UB",
+    "Data-B2B"
+   ],
+   "profile_dir": "Profiles/UserProfile_B2B",
+   "vfs_config": "vfs_config.B2B.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "ub_options_overrides": {
+    "USE_ENEMY_ARMY_XMLS": "TRUE",
+    "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
+    "LINK_BOBBY": "TRUE",
+    "LINK_INSURANCE": "TRUE",
+    "LINK_FUNERAL": "TRUE"
+   },
+   "sectors_note": "Approximately 145 sectors.",
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "optional": false
+  },
+  {
+   "id": "ub-shady-job",
+   "name": "Shady Job",
+   "authors": ["Neyros", "Inshy (English translation)"],
+   "version": "v1.02 ENG",
+   "component_id": "mod-shady-job",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2-ub",
+   "requires_base": [
+    "ja2-classic",
+    "ja2-ub"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UB",
+    "Data-ShadyJob"
+   ],
+   "profile_dir": "Profiles/UserProfile_ShadyJob",
+   "vfs_config": "vfs_config.ShadyJob.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "ub_options_overrides": {
+    "USE_ENEMY_ARMY_XMLS": "TRUE",
+    "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
+    "LINK_BOBBY": "TRUE",
+    "LINK_INSURANCE": "TRUE",
+    "LINK_FUNERAL": "TRUE"
+   },
+   "sectors_note": "Approximately 70 to 100+ sectors.",
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "optional": false
+  },
+  {
+   "id": "ub-sierra-gorda",
+   "name": "Sierra Gorda",
+   "authors": ["Becoming X"],
+   "version": "ENG",
+   "component_id": "mod-sierra-gorda",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2-ub",
+   "requires_base": [
+    "ja2-classic",
+    "ja2-ub"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UB",
+    "Data-SierraGorda"
+   ],
+   "profile_dir": "Profiles/UserProfile_SierraGorda",
+   "vfs_config": "vfs_config.SierraGorda.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "ub_options_overrides": {
+    "USE_ENEMY_ARMY_XMLS": "TRUE",
+    "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
+    "LINK_BOBBY": "TRUE",
+    "LINK_INSURANCE": "TRUE",
+    "LINK_FUNERAL": "TRUE"
+   },
+   "sectors_note": "Approximately 70+ sectors.",
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "optional": false
+  },
+  {
+   "id": "ub-sog69",
+   "name": "Vietnam SOG '69",
+   "authors": ["Becoming X"],
+   "version": "ENG",
+   "component_id": "mod-sog69",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2-ub",
+   "requires_base": [
+    "ja2-classic",
+    "ja2-ub"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UB",
+    "Data-SOG69"
+   ],
+   "profile_dir": "Profiles/UserProfile_SOG69",
+   "vfs_config": "vfs_config.SOG69.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "ub_options_overrides": {
+    "USE_ENEMY_ARMY_XMLS": "TRUE",
+    "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
+    "LINK_BOBBY": "TRUE",
+    "LINK_INSURANCE": "TRUE",
+    "LINK_FUNERAL": "TRUE"
+   },
+   "sectors_note": "Multiple areas of operations.",
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "optional": false
+  },
+  {
+   "id": "tc-urban-chaos",
+    "optional_layers": ["Data-UC113", "Data-Graphics-UC"],
+   "name": "Urban Chaos 1.13",
+   "authors": ["The Mod Squad", "Wil473 (1.13 adaptation)"],
+   "version": "1.13",
+   "component_id": "mod-urban-chaos",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UC"
+   ],
+   "profile_dir": "Profiles/UserProfile_UC",
+   "vfs_config": "vfs_config.UC.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "256 sectors.",
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=24648",
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "optional": false
+  },
+  {
+   "id": "tc-vengeance",
+   "name": "Vengeance: Reloaded 1.13",
+   "authors": ["Hawkeye", "Scheinworld", "Vengeance: Reloaded team", "The Scorpion (original Vengeance)"],
+   "version": "v01.01.2021 ENG",
+   "component_id": "mod-vengeance",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-Vengeance"
+   ],
+   "alt_required_layers": {"Data-Vengeance": ["Data-VR"]},
+   "optional_layers": ["Data-Maps-Tiles", "Data-AIMv53", "Data-PCM", "Data-UI", "Data-Weapon-Sounds", "Data-Voice-Taunts", "Data-Music"],
+   "profile_dir": "Profiles/UserProfile_VR",
+   "vfs_config": "vfs_config.VR.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "256 sectors. Upstream uses a custom r7609-based executable.",
+   "source_urls": [
+    "https://andrzejfalkowski.pl/javr.html"
+   ],
+   "optional": false
+  },
+  {
+   "id": "tc-wildfire",
+   "name": "Wildfire 6.07 on 1.13",
+   "authors": ["Jax (Jelinobas)", "smeagol", "silversurfer (1.13 updates)"],
+   "version": "6.07",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-WF607"
+   ],
+   "optional_layers": ["Data-WF"],
+   "profile_dir": "Profiles/UserProfile_WF607",
+   "vfs_config": "vfs_config.WF607.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "256 sectors.",
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=24648"
+   ],
+   "optional": false
+  },
+  {
+   "id": "tc-deidranna-lives",
+   "name": "Deidranna Lives! 1.13",
+   "authors": ["The Mod Squad (original)", "Wil473 (1.13 adaptation)"],
+   "version": "v4.50.1 ENG",
+   "component_id": "mod-deidranna-lives",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-DL"
+   ],
+   "optional_layers": ["Data-DL113", "Data-Graphics-DL"],
+   "profile_dir": "Profiles/UserProfile_DL",
+   "vfs_config": "vfs_config.DL.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "256 sectors.",
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=24648",
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "optional": false
+  },
+  {
+   "id": "tc-arulco-vacations",
+   "name": "Arulco Vacations 1.13",
+   "authors": ["edmortimer"],
+   "version": "v1.11 ENG",
+   "component_id": "mod-arulco-vacations",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-AV"
+   ],
+   "optional_layers": ["Data-CamoInterface"],
+   "profile_dir": "Profiles/UserProfile_AV",
+   "vfs_config": "vfs_config.AV.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "256 sectors.",
+   "source_urls": [
+    "https://arulco.blogspot.com/p/downloads.html"
+   ],
+   "optional": false
+  },
+  {
+   "id": "tc-night-ops",
+   "name": "Night Ops 1.13",
+   "authors": ["The Agony Authorities"],
+   "version": "v1.11 rc2 ENG",
+   "component_id": "mod-night-ops",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-NightOps"
+   ],
+   "profile_dir": "Profiles/UserProfile_NightOps",
+   "vfs_config": "vfs_config.NightOps.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "256 sectors. This descriptor requires a 1.13 adaptation.",
+   "source_urls": [
+    "https://vk.com/ja2nonews"
+   ],
+   "optional": false
+  },
+  {
+   "id": "tc-aimnas",
+   "name": "AIMNAS Bigmaps",
+   "authors": ["smeagol (creator)", "tais (repo maintainer)", "AIMNAS contributors"],
+   "component_id": "mod-aimnas",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-AIM"
+   ],
+   "optional_layers": ["Data-Bigmaps-Complete"],
+   "profile_dir": "Profiles/UserProfile_AIM",
+   "vfs_config": "vfs_config.AIM.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "Bigmaps on the 16×16 strategic grid. Upstream requires a newer 1.13 revision.",
+   "source_urls": [
+    "https://github.com/aimnas/core"
+   ],
+   "optional": true
+  },
+  {
+   "id": "tc-afs",
+   "name": "Arulco Folding Stock (AFS) 1.13",
+   "authors": ["Wil473"],
+   "version": "v4.50.1 ENG",
+   "component_id": "mod-afs",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-AFS"
+   ],
+   "profile_dir": "Profiles/UserProfile_AFS",
+   "optional_layers": ["Data-Graphics-AFS", "Data-AFS/Vendor"],
+   "vfs_config": "vfs_config.AFS.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "256 sectors. Full Arulco overhaul with Urban Chaos-style gear balance and weapon progression.",
+   "optional": false
+  },
+  {
+   "id": "tc-renegade-republic",
+   "name": "Renegade Republic 1.13",
+   "authors": ["The Scorpion"],
+   "version": "r2085 ENG",
+   "component_id": "mod-renegade-republic",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-renegade"
+   ],
+   "alt_required_layers": {"Data-renegade": ["Data-RR"]},
+   "profile_dir": "Profiles/UserProfile_RR",
+   "vfs_config": "vfs_config.RR.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "Full total conversion campaign on a new island theatre (1.13 adaptation).",
+   "optional": false
+  },
+  {
+   "id": "tc-biohazard",
+   "name": "Biohazard 1.13",
+   "authors": ["Zephalo", "Badbiker", "Khelbun", "Patrizier", "Nitrat", "Azrael"],
+   "version": "ENG",
+   "component_id": "mod-biohazard",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-Biohazard"
+   ],
+   "profile_dir": "Profiles/UserProfile_Biohazard",
+   "vfs_config": "vfs_config.Biohazard.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "Classic JA2 total conversion with reworked maps, mercs, and arsenal (1.13 adaptation).",
+   "optional": false
+  },
+  {
+   "id": "tc-bloody-grounds",
+   "name": "Bloody Grounds 1.13",
+   "authors": ["Cobain"],
+   "version": "v1.01b GER",
+   "component_id": "mod-bloody-grounds",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-BG"
+   ],
+   "profile_dir": "Profiles/UserProfile_BG",
+   "vfs_config": "vfs_config.BG.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "sectors_note": "High-difficulty Arulco overhaul with expanded heavy arsenal and tactical encounters (1.13 adaptation).",
+   "optional": false
+  },
+  {
+   "id": "tc-fight-for-freedom",
+   "name": "Fight for Freedom 1.13",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-FFF"
+   ],
+   "profile_dir": "Profiles/UserProfile_FFF",
+   "vfs_config": "vfs_config.FFF.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "optional": false,
+   "exclude_files": [
+    "scripts/initunderground.lua"
+   ],
+   "sectors_note": "212 custom sectors. Classic 1.13 total conversion with redesigned fortifications and encounters.",
+   "version": "v0.99",
+   "component_id": "mod-fight-for-freedom",
+   "authors": [
+    "Fight for Freedom team"
+   ],
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ]
+  },
+  {
+   "id": "tc-sweet-revenge",
+   "name": "Sweet Revenge v1.00",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-SweetRevenge"
+   ],
+   "profile_dir": "Profiles/UserProfile_SweetRevenge",
+   "vfs_config": "vfs_config.SweetRevenge.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "optional": false,
+   "sectors_note": "194 custom sectors (2024 release). Handcrafted campaign overhaul on the classic 16x16 grid.",
+   "version": "v1.00",
+   "component_id": "mod-sweet-revenge",
+   "authors": [
+    "Sweet Revenge team"
+   ],
+   "source_urls": [
+    "https://www.moddb.com/mods/jagged-alliance-2-sweet-revenge"
+   ]
+  },
+  {
+   "id": "tc-san-amaro",
+   "name": "Return to San Amaro",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-SanAmaro"
+   ],
+   "profile_dir": "Profiles/UserProfile_SanAmaro",
+   "vfs_config": "vfs_config.SanAmaro.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "optional": false,
+   "sectors_note": "123 custom sectors (2023 release). Story-driven campaign in the mountain & desert theatre of San Amaro.",
+   "version": "2023",
+   "component_id": "mod-san-amaro",
+   "authors": [
+    "Return to San Amaro team"
+   ],
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ]
+  },
+  {
+   "id": "tc-metavira",
+   "name": "JA2/1 Metavira (Native 1.13)",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-Metavira"
+   ],
+   "profile_dir": "Profiles/UserProfile_Metavira",
+   "vfs_config": "vfs_config.Metavira.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "optional": false,
+   "sectors_note": "66 custom Metavira island maps adapted to native 1.13 via tools/metavira-to-113.py (+AI Tactical compatible).",
+   "version": "1.07b (1.13 adapted)",
+   "component_id": "mod-metavira",
+   "authors": "JA2/1 Metavira Team (JA2.su / JACenter.pl)"
+  },
+  {
+   "id": "tc-legion2",
+   "name": "Legion 2 (v38 Native 1.13)",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2",
+   "requires_base": [
+    "ja2-classic"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-Legion2"
+   ],
+   "profile_dir": "Profiles/UserProfile_Legion2",
+   "vfs_config": "vfs_config.Legion2.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "optional": false,
+   "sectors_note": "331 custom maps powered by built-in Legion 2 Lua compatibility shim (+AI Tactical compatible).",
+   "version": "v38 (1.13 adapted)",
+   "component_id": "mod-legion2",
+   "authors": "Legion 2 Team (JACenter.pl)"
+  },
+  {
+   "id": "ub-critical-edge",
+   "name": "Critical Edge (UB)",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2-ub",
+   "requires_base": [
+    "ja2-classic",
+    "ja2-ub"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UB",
+    "Data-CriticalEdge"
+   ],
+   "profile_dir": "Profiles/UserProfile_CriticalEdge",
+   "vfs_config": "vfs_config.CriticalEdge.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "optional": false,
+   "ub_options_overrides": {
+    "USE_ENEMY_ARMY_XMLS": "TRUE",
+    "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
+    "LINK_BOBBY": "TRUE",
+    "LINK_INSURANCE": "TRUE",
+    "LINK_FUNERAL": "TRUE"
+   },
+   "sectors_note": "85 custom UB sectors. Finished Unfinished Business total conversion campaign.",
+   "version": "ENG",
+   "component_id": "mod-critical-edge",
+   "authors": [
+    "Critical Edge team"
+   ],
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ]
+  },
+  {
+   "id": "ub-hard-to-die",
+   "name": "Hard to Die (UB)",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2-ub",
+   "requires_base": [
+    "ja2-classic",
+    "ja2-ub"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UB",
+    "Data-HardToDie"
+   ],
+   "profile_dir": "Profiles/UserProfile_HardToDie",
+   "vfs_config": "vfs_config.HardToDie.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "optional": false,
+   "ub_options_overrides": {
+    "USE_ENEMY_ARMY_XMLS": "TRUE",
+    "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
+    "LINK_BOBBY": "TRUE",
+    "LINK_INSURANCE": "TRUE",
+    "LINK_FUNERAL": "TRUE"
+   },
+   "sectors_note": "67 custom UB sectors. Finished Unfinished Business coastal island campaign.",
+   "version": "ENG",
+   "component_id": "mod-hard-to-die",
+   "authors": [
+    "Hard to Die team"
+   ],
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ]
+  },
+  {
+   "id": "ub-rubicon",
+   "name": "Rubicon Campaign (UB)",
+   "act": "3+",
+   "kind": "total_conversion",
+   "engine": "ja2-ub",
+   "requires_base": [
+    "ja2-classic",
+    "ja2-ub"
+   ],
+   "mod_layers": [
+    "Data-1.13",
+    "Data-UB",
+    "Data-Rubicon"
+   ],
+   "profile_dir": "Profiles/UserProfile_Rubicon",
+   "vfs_config": "vfs_config.Rubicon.ini",
+   "pin_unified_pool": true,
+   "ngplus_compatible": true,
+   "optional": false,
+   "ub_options_overrides": {
+    "USE_ENEMY_ARMY_XMLS": "TRUE",
+    "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
+    "LINK_BOBBY": "TRUE",
+    "LINK_INSURANCE": "TRUE",
+    "LINK_FUNERAL": "TRUE"
+   },
+   "sectors_note": "44 custom UB sectors. Classic finished Unfinished Business story conversion.",
+   "version": "ENG",
+   "component_id": "mod-rubicon",
+   "authors": [
+    "Rubicon Campaign team"
+   ],
+   "source_urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ]
+  }
+ ]
+}

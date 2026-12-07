@@ -1,0 +1,30 @@
+# ja2n language manifest v1 (hashes and names only, never data; BACKLOG H-10)
+# GOG Classic 6.08dlc build 67213 (the Classic DLC of the Wildfire purchase, D-042), hashed 2026-11-01.
+# Lists the game files that differ from English GOG Classic or exist only in this set. Manuals, readmes,
+# MSS32.DLL and Ja2.set (rewritten by the game) are left out. Names match case-insensitively (D-022).
+# French text and menus, English voices. No FRENCH.SLF and no other file unique to the set, so the set is
+# identified by its ja2.exe (marker_sha256). Brothel: sex.wav and curtain sounds present.
+lang=fr
+name=Francais (GOG Classic)
+marker=ja2.exe
+marker_sha256=8d81987fe1a62c85b38ce4f7e8e65c7a9bdffb6ffdfcb06798340dce9ed16eca
+02dfd6265da71e77591d48a5e896963fa52312a44b0d500a0a878e49f00ea925 Data/Anims.slf
+d249fd6b951be26b348f6d9e1ada20d922aeed68e91d608ba8c6853ed9db2f3e Data/BattleSNDS.slf
+1348314239741e1d7f457358cca8d38a6ff0b6b1a65301eacca0751359888f4f Data/BIGITEMS.SLF
+b891c3dcf37f877b636f269b00d45f3f9bfe6295bc452f98ca60ca653cc8ca1a Data/BINARYDATA.SLF
+f68626cd75cb4898720bb565dceea0c66401b3b56f906747735a48cfc8f7e03e Data/Data.slf
+fa1687d85943a9c9778791b299736fb3fad3fa0814481ddbc6165d215655becd Data/Faces.slf
+f06d39f5d509243537f4449c3c96876a8b34b34ff9e4d683c4d4204fa416208c Data/FONTS.SLF
+9241d16e513dc29a24cf14efcfb697cd2f8fcd96312dad2f45a009c4415768d7 Data/INTERFACE.SLF
+af24b20c899c69f3f1f28449f70f6619c2ca5a1a96c0e02a9af45976b9fab05a Data/Intro.slf
+83f8455c6c47fc93e9ba14092e59447bb5f93b4666fa350e67c76834d4648ebb Data/LOADSCREENS.SLF
+65c89ce9635a298aef358b6e2e103cd9c06f1ab223a87c51de3f8e26bfe83aa4 Data/Maps.slf
+d8be0156c038fd656f69ca51c6d28b7aab85a733bfebfdba5c6a760632f4d121 Data/MERCEDT.SLF
+2638d721a0ca4ae66083607b3588def0cb2eab106d20aeaedca5401c7ac702f5 Data/NPC_SPEECH.SLF
+42dabf740b0a1792cb78610b4a37abd9f616396aab055bf0212c14aa5b0b9ce6 Data/NPCDATA.SLF
+e960e4672d6ad5f3fbfb532e42b99f5322049bd904d73b96594f7225bd17a59f Data/RADARMAPS.SLF
+814b8b098247666d4f5e4e5023ad4b06e474a231d454287a5dad2086bfa8b3ab Data/SOUNDS.SLF
+6577574583c0237fea928f96e870f71ff69f23af786225cd065e99f1dfb8588e Data/SPEECH.SLF
+ba354d1fb41941b02dfff49d38d0a8f0b02b93f8a107f26f48d9f7828efd2a4d Data/Tilecache/P_DECOMP2.jsd
+e1d6c550df89f9987d2704d13498f3c5bd92d8c7971a7bed175bcfdcdf0f9ebd Data/TILESETS.SLF
+8d81987fe1a62c85b38ce4f7e8e65c7a9bdffb6ffdfcb06798340dce9ed16eca ja2.exe

@@ -1,0 +1,31 @@
+# ja2n language manifest v1 (hashes and names only, never data; BACKLOG H-10)
+# GOG Classic 6.08dlc build 67213 (the Classic DLC of the Wildfire purchase, D-042), hashed 2026-11-01.
+# Lists the game files that differ from English GOG Classic or exist only in this set. Manuals, readmes,
+# MSS32.DLL and Ja2.set (rewritten by the game) are left out. Names match case-insensitively (D-022).
+# German text and German voices. Brothel: sex.wav present but the curtain sounds are removed, San Mona C5 map
+# differs (needs a runtime test, BACKLOG H-13d, H-17).
+lang=de
+name=German (GOG Classic)
+marker=Data/GERMAN.SLF
+6a7c56140bd1bb5d4b83955fa056123a9dd2d8575135a19d362ec73c480459a5 Data/Anims.slf
+688542b2205a25ed95346645462cadb4f1e680c550053b647d9ad3813936d32c Data/BattleSNDS.slf
+bc44963773405420507ff8b92327ccb6d3919b041037ff7e9845e8eb8a728f73 Data/BIGITEMS.SLF
+796280cedd5467d239694a4ecd3e1df4c2b721b8a342c87f68dc2fa73b9d9f86 Data/BINARYDATA.SLF
+4b4a479d775b1e8f333126526ca65efd146211494c3a8982ce43560d4ba9d5d8 Data/Cursors.slf
+363743cef35dd61ebb3b2e39e0239343a1dc6739ccaca7e814d786bfcdf0b085 Data/Data.slf
+c161ea7a954e7043cabc0bcdcf7058e264d0c3e34b24a3f334c82394cec1f47f Data/Faces.slf
+389534b4db2e9965baf529efdadec9a33a1df6ee5185f8e9516b36e1650a0999 Data/FONTS.SLF
+c58b0f18c3323abefbe95688fea9d9493cb8af7c8d87a16c95325ff7aa2353a6 Data/GERMAN.SLF
+a082ed16f040b46fdec081e8c1741e163fc914d5a39cab55566ff78267d31c15 Data/INTERFACE.SLF
+51e3b1ab11345638f3770f3fc7778ac61c00cd9e22c36472202dfd9f9457c91c Data/Intro.slf
+9bcc12fa7a92ab91ce9e4915651434a7dbf4e7e11cbe28e7d47a75fb665dc11e Data/Laptop.slf
+98d26e9dcc6ad9c2aa4cf5e65fba6a3034c1d04fddc000ba3959202bb9bcf947 Data/LOADSCREENS.SLF
+b4a53b07949bf0b163b98637fdcda687726e6efa2113d678c9c508b3537ebbea Data/Maps.slf
+ed9d09656deb917cc73073b10c3e2184cc238b4e2f79b467c12486f196482dba Data/MERCEDT.SLF
+7da43f452c986b53b73ca55dc72e55f4c1196d4f5146458f790b3cef8a51652a Data/Npc_speech.slf
+b0cb1b2cc688f169515f9beaec6ca256501e99738a48069195967ecd3f50b607 Data/NPCDATA.SLF
+59b9b3215e976ea547140d38e1ce6e7c51f5d5945731b7cc640e61866835e213 Data/RADARMAPS.SLF
+5d1428d142d9533924bb7d4de42dab69f96a426cb2038f1670ff4d837cfce849 Data/SOUNDS.SLF
+1d79e28f3e5e581e54ccdb48a531dcac6358796ed1d05344b7a9e0cada730d82 Data/Speech.slf
+f4e6cbe2a26bbf46d14b56739763ed27c863f213808425d972a4ef0cbfd2a8f6 Data/TILESETS.SLF
+3c1a8494ec80195fe600ffb83f81fbd2917ae5051bb10834554380f70b8e0fdc ja2.exe

@@ -1,0 +1,924 @@
+// JA2 Native Port: New Game Plus game side (BACKLOG NG-1, NG-2, NG-2a/b/c). Own code; format in ngplus.h.
+// Export: JA2N_NGPLUS_EXPORT=<file> writes the carry-over file after every successful LoadSavedGame
+//   (`--ngplus-export <slot> <file>` in ja2_main_posix.cpp = JA2N_AUTOLOAD + this + exit).
+//   Exported: every profile on the team, that has served (usTotalDaysServed), was recruited (RPC) or is dead,
+//   plus every still-pending NG+ record of the current run (never hired again, or dead: the dead list is cumulative).
+// Import: JA2N_NGPLUS_IMPORT=<file>, [Native] ngplus_import=<file> or the default ngplus.txt (game dir) applies at
+//   New Game (InitNewGame) when chosen: the new-game options screen shows "New Game Plus (run N)" On/Off whenever the
+//   file parses (On preselected for an explicit env/ini file, Off for the default file); without that screen
+//   (scripted starts) only an explicit file imports. Dead RPCs/EPCs/NPCs start alive (quest facts test bMercStatus,
+//   see docs/ngplus-quest-audit.md); only hireable (A.I.M./M.E.R.C./I.M.P.) mercs stay dead.
+//   An A.I.M. gear purchase whose kit the carried gear replaces is not charged (M.E.R.C.: gear never billed).
+// Import rules:
+//   alive I.M.P.s get their profile identity back and are hired into the first drop (rule 1), with their carried
+//   co-op owner restored when co-op is on (CO-13: up to 6 I.M.P., one per player; no owner = unowned as before);
+//   dead mercs are marked MERC_IS_DEAD (rule 3), every other record stays pending and is applied when the merc joins
+//   (HireMerc / RecruitRPC / RecruitEPC -> ja2n_ngplus_on_join, rule 2). The NG+ state (pending + dead + run)
+//   is saved next to each save as <save>.ngplus and restored on load; while active, new I.M.P.s are blocked (NG-2b).
+#include "Types.h"
+#include "Soldier Profile.h"
+#include "Soldier Control.h"
+#include "Item Types.h"
+#include "Overhead.h"
+#include "Items.h"
+#include "Merc Hiring.h"
+#include "merc entering.h"
+#include "strategic.h"
+#include "LaptopSave.h"
+#include "finances.h"
+#include "Game Clock.h"
+#include "FileMan.h"
+#include "GameVersion.h"
+#include "SaveLoadGame.h"
+#include "ngplus.h"
+#include "coop.h"
+#include "ja2n_lang.h"
+#ifdef USE_VFS
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/vfs_profile.h>
+#endif
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <map>
+#include <sstream>
+#include <type_traits>
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#include <process.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <unordered_map>
+#include <set>
+
+using namespace ja2n::ngplus;
+ja2n::coop::Arbiter *ja2n_coop_arbiter();  // pad.cpp: the co-op arbiter, nullptr while co-op is off (CO-13)
+#ifdef _WIN32
+extern "C" __declspec(dllimport) int __stdcall MoveFileExA(const char *, const char *, unsigned long);
+#endif
+
+namespace {
+bool ensure_parent_dirs(const std::string &path) {
+  for (size_t pos = path.find_first_of("/\\"); pos != std::string::npos;
+       pos = path.find_first_of("/\\", pos + 1)) {
+    if (pos == 0 || path[pos - 1] == '/' || path[pos - 1] == '\\') continue;
+#ifdef _WIN32
+    if (pos == 2 && path[1] == ':') continue;
+    const int result = _mkdir(path.substr(0, pos).c_str());
+#else
+    const int result = mkdir(path.substr(0, pos).c_str(), 0755);
+#endif
+    if (result != 0 && errno != EEXIST) return false;
+  }
+  return true;
+}
+
+std::string normalized_output_path(const std::string &path) {
+#ifdef _WIN32
+  char *resolved = _fullpath(nullptr, path.c_str(), 0);
+  if (!resolved) return {};
+  std::string normalized(resolved);
+  std::free(resolved);
+  std::replace(normalized.begin(), normalized.end(), '/', '\\');
+  if (!normalized.empty()) _strlwr(&normalized[0]);
+  return normalized;
+#else
+  const size_t slash = path.find_last_of('/');
+  const std::string parent = slash == std::string::npos ? "." : path.substr(0, slash + 1);
+  char *resolved = realpath(parent.c_str(), nullptr);
+  if (!resolved) return {};
+  std::string normalized(resolved);
+  std::free(resolved);
+  if (normalized.back() != '/') normalized += '/';
+  return normalized + path.substr(slash + 1);
+#endif
+}
+
+bool distinct_output_paths(const std::string &export_path, const std::string &handoff_path) {
+  const std::string normalized_export = normalized_output_path(export_path);
+  const std::string normalized_handoff = normalized_output_path(handoff_path);
+  return !normalized_export.empty() && !normalized_handoff.empty() && normalized_export != normalized_handoff;
+}
+
+bool replace_file(const char *tmp, const char *dst) {
+#ifdef _WIN32
+  return MoveFileExA(tmp, dst, 0x1ul) != 0;  // MOVEFILE_REPLACE_EXISTING
+#else
+  return std::rename(tmp, dst) == 0;
+#endif
+}
+
+bool stage_file(const char *path, const std::string &data, std::string &staged, bool versioned = false) {
+  static std::atomic<unsigned> counter{0};
+#ifdef _WIN32
+  const auto pid = _getpid();
+#else
+  const auto pid = getpid();
+#endif
+  const std::string prefix = std::string(path) + (versioned ? ".ja2n-victory-" : ".ja2n-tmp-")
+    + std::to_string(pid) + "-";
+  std::string tmp;
+  int fd = -1;
+  for (int attempt = 0; attempt < 32; ++attempt) {
+    tmp = prefix + std::to_string(counter.fetch_add(1, std::memory_order_relaxed))
+      + (versioned ? ".ngp" : "");
+#ifdef _WIN32
+    fd = _open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0600);
+#else
+    fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+#endif
+    if (fd >= 0) break;
+    if (errno != EEXIST && errno != EINTR) return false;
+  }
+  if (fd < 0) return false;
+
+  size_t offset = 0;
+  while (offset < data.size()) {
+    const size_t count = std::min<size_t>(data.size() - offset, 64 * 1024);
+#ifdef _WIN32
+    const auto written = _write(fd, data.data() + offset, static_cast<unsigned>(count));
+#else
+    const auto written = ::write(fd, data.data() + offset, count);
+#endif
+    if (written < 0 && errno == EINTR) continue;
+    if (written <= 0) break;
+    offset += static_cast<size_t>(written);
+  }
+#ifdef _WIN32
+  const int closed = _close(fd);
+#else
+  const int closed = close(fd);
+#endif
+  const bool ok = closed == 0 && offset == data.size();
+  if (ok) staged.swap(tmp);
+  else std::remove(tmp.c_str());
+  return ok;
+}
+
+bool write_atomic(const char *path, const std::string &data) {
+  std::string staged;
+  if (!stage_file(path, data, staged)) return false;
+  const bool ok = replace_file(staged.c_str(), path);
+  if (!ok) std::remove(staged.c_str());
+  return ok;
+}
+
+std::string utf8(const CHAR16 *s, size_t max) {
+  std::string o;
+  for (size_t i = 0; i < max && s[i]; ++i) {
+    unsigned c = static_cast<uint16_t>(s[i]);
+    if (c >= 0xD800 && c <= 0xDFFF) {
+      const unsigned next = i + 1 < max ? static_cast<uint16_t>(s[i + 1]) : 0;
+      if (c <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF) {
+        c = 0x10000 + ((c - 0xD800) << 10) + (next - 0xDC00);
+        ++i;
+      } else {
+        c = 0xFFFD;
+      }
+    }
+    if (c < 0x80) o += (char)c;
+    else if (c < 0x800) { o += (char)(0xC0 | c >> 6); o += (char)(0x80 | (c & 0x3F)); }
+    else if (c < 0x10000) { o += (char)(0xE0 | c >> 12); o += (char)(0x80 | ((c >> 6) & 0x3F)); o += (char)(0x80 | (c & 0x3F)); }
+    else {
+      o += (char)(0xF0 | c >> 18);
+      o += (char)(0x80 | ((c >> 12) & 0x3F));
+      o += (char)(0x80 | ((c >> 6) & 0x3F));
+      o += (char)(0x80 | (c & 0x3F));
+    }
+  }
+  for (char &ch : o) if (ch == '\n' || ch == '\r') ch = ' ';
+  return o;
+}
+std::string item_table_hash() {
+  Fnv h;
+  for (UINT32 i = 0; i < gMAXITEMS_READ && i < MAXITEMS; ++i) {
+    UINT32 cls = Item[i].usItemClass; h.add(&cls, sizeof cls);
+    for (int k = 0; k < 80 && Item[i].szItemName[k]; ++k) { UINT16 u = (UINT16)Item[i].szItemName[k]; h.add(&u, 2); }
+  }
+  return h.hex();
+}
+void add_objects(OBJECTTYPE &obj, int slot, std::vector<Obj> *out) {
+  if (!obj.exists() || !obj.usItem || obj.usItem >= MAXITEMS) return;  // corrupt saves: no Item[] overrun
+  for (int s = 0; s < obj.ubNumberOfObjects; ++s) {
+    StackedObjectData *d = obj[s]; if (!d) continue;
+    Obj o; o.slot = slot; o.item = obj.usItem; o.status = d->data.objectStatus;
+    if (Item[obj.usItem].usItemClass & IC_GUN) {
+      o.shots = d->data.gun.ubGunShotsLeft ? d->data.gun.ubGunShotsLeft : -1;
+      o.ammo = d->data.gun.usGunAmmoItem;
+    } else if (Item[obj.usItem].usItemClass == IC_AMMO) {
+      o.shots = d->data.ubShotsLeft ? d->data.ubShotsLeft : -1;
+    }
+    for (OBJECTTYPE &a : d->attachments) if (a.exists() && a.usItem && a.usItem < MAXITEMS) o.attach.push_back({a.usItem, a[0] ? a[0]->data.objectStatus : 0});
+    out->push_back(o);
+  }
+}
+}  // namespace
+
+namespace {
+bool g_active = false;   // an NG+ run is in progress (saved with the game as <save>.ngplus)
+int g_choice = -1;       // new-game options screen: -1 not shown, 0 Off, 1 On
+int g_kit_replaced = -1; // profile whose bought/default kit the carried gear just replaced (gear refund)
+const char kDefaultImport[] = "ngplus.txt";
+CarryOver g_state;       // run counter + pending records (not yet joined) + dead records
+std::unordered_map<int, int> g_item_remap;
+bool g_have_item_names = false;
+
+std::string ascii_lower(const std::string &s) {
+  std::string lower = s;
+  for (char &ch : lower) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+  return lower;
+}
+int remap_item(int id) {
+  if (!g_have_item_names) return id;
+  auto it = g_item_remap.find(id);
+  return it == g_item_remap.end() ? 0 : it->second;
+}
+std::string default_campaign_id() {
+  const char *id = getenv("JA2N_CAMPAIGN_ID");
+  if (id && *id) return id;
+#ifdef JA2UB
+  return "tracona";
+#else
+  return "arulco";
+#endif
+}
+void add_unique(std::vector<std::string> *v, const std::string &id) {
+  if (!id.empty() && std::find(v->begin(), v->end(), id) == v->end()) v->push_back(id);
+}
+
+const Merc *pending(int id) { for (const Merc &m : g_state.mercs) if (m.id == id) return &m; return nullptr; }
+void drop_pending(int id) {
+  for (size_t i = 0; i < g_state.mercs.size(); ++i) if (g_state.mercs[i].id == id && !g_state.mercs[i].dead) { g_state.mercs.erase(g_state.mercs.begin() + i); return; }
+}
+static_assert(std::is_trivially_copyable<STRUCT_Records>::value, "records are exported as raw bytes");
+
+// Profile record as the game writes it (MERCPROFILESTRUCT::Save, the I.M.P. .dat body), via a temp file in the VFS.
+const char kTmp[] = "ngplus_profile.tmp";
+// FileOpen opens an existing file OPEN_ALWAYS even with FILE_CREATE_ALWAYS (no truncation): remove it first, or a shorter
+// text keeps the old tail (seen as an unreadable QuickSave companion in the 20-run chain test).
+HWFILE open_new(const char *path) {
+  if (FileExistsNoDB((STR)path) && (!FileDelete((STR)path) || FileExistsNoDB((STR)path))) {
+    fprintf(stderr, "[ja2n] ngplus: cannot replace %s\n", path); return 0;  // writing over it would keep the old tail
+  }
+  return FileOpen((STR)path, FILE_ACCESS_WRITE | FILE_CREATE_ALWAYS, FALSE);
+}
+std::string profile_blob(MERCPROFILESTRUCT &p) {
+  std::string out; HWFILE f = open_new(kTmp);
+  if (!f) return out;
+  bool ok = p.Save(f) != FALSE; FileClose(f);
+  if (ok && (f = FileOpen((STR)kTmp, FILE_ACCESS_READ, FALSE))) {
+    UINT32 n = FileGetSize(f), got = 0; std::string b(n, 0);
+    if (n && FileRead(f, &b[0], n, &got) && got == n) out = to_hex(b.data(), n);
+    FileClose(f);
+  }
+  FileDelete((STR)kTmp);
+  return out;
+}
+bool load_blob(const Merc &m, MERCPROFILESTRUCT *dst) {
+  std::string b; if (m.blob.empty() || !from_hex(m.blob, &b)) return false;
+  HWFILE f = open_new(kTmp); if (!f) return false;
+  UINT32 w = 0; bool ok = FileWrite(f, &b[0], (UINT32)b.size(), &w) && w == b.size(); FileClose(f);
+  if (ok && (f = FileOpen((STR)kTmp, FILE_ACCESS_READ, FALSE))) {
+    UINT32 saved = guiCurrentSaveGameVersion; guiCurrentSaveGameVersion = (UINT32)m.blob_ver;  // as LoadImpCharacter
+    ok = dst->Load(f, false, false, false) != FALSE;
+    guiCurrentSaveGameVersion = saved; FileClose(f);
+  } else ok = false;
+  FileDelete((STR)kTmp);
+  return ok;
+}
+
+Merc export_profile(int id, SOLDIERTYPE *s) {
+  MERCPROFILESTRUCT &p = gMercProfiles[id];
+  Merc m; m.id = id; m.dead = p.bMercStatus == MERC_IS_DEAD || (s && s->stats.bLife <= 0); m.imp = gProfilesIMP[id].ProfilId == id;
+  m.rpc = (p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED) != 0;
+  if (ja2n::coop::Arbiter *a = ja2n_coop_arbiter()) m.owner = a->owner(id);  // CO-13: co-op player 1..6, 0 = none
+  m.level = p.bExpLevel < 1 ? 1 : p.bExpLevel > 10 ? 10 : p.bExpLevel;
+  const INT8 st[kStats] = {p.bLife, p.bLifeMax, p.bAgility, p.bDexterity, p.bStrength, p.bLeadership, p.bWisdom,
+                           p.bMarksmanship, p.bMechanical, p.bExplosive, p.bMedical};
+  for (int i = 0; i < kStats; ++i) m.stats[i] = st[i] < 0 ? 0 : st[i] > 100 ? 100 : st[i];
+  const INT16 gn[kStats] = {p.sExpLevelGain, p.sLifeGain, p.sAgilityGain, p.sDexterityGain, p.sStrengthGain, p.sLeadershipGain,
+                            p.sWisdomGain, p.sMarksmanshipGain, p.sMechanicGain, p.sExplosivesGain, p.sMedicalGain};
+  m.gain.assign(gn, gn + kStats);
+  m.days = p.usTotalDaysServed; m.rec = to_hex(&p.records, sizeof p.records);
+  int last = 29; while (last >= 0 && !p.bSkillTraits[last]) --last;
+  for (int i = 0; i <= last; ++i) m.traits.push_back(p.bSkillTraits[i]);
+  m.character = p.bCharacterTrait; m.name = utf8(p.zNickname, NICKNAME_LENGTH);
+  if (m.imp) { m.blob = profile_blob(p); m.blob_ver = SAVE_GAME_VERSION; }
+  if (s) { for (unsigned i = 0; i < s->inv.size(); ++i) add_objects(s->inv[i], (int)i, &m.inv); }
+  else for (size_t i = 0; i < p.inv.size(); ++i) if (p.inv[i] > 0 && (size_t)p.inv[i] < MAXITEMS) {
+    Obj o; o.slot = (int)i; o.item = p.inv[i]; o.n = i < p.bInvNumber.size() && p.bInvNumber[i] > 0 ? p.bInvNumber[i] : 1;
+    o.status = i < p.bInvStatus.size() ? p.bInvStatus[i] : 100; m.inv.push_back(o);
+  }
+  return m;
+}
+
+bool valid_item(int id) {
+  if (id <= 0 || (UINT32)id >= gMAXITEMS_READ || id >= MAXITEMS) return false;
+  const UINT32 item_class = Item[id].usItemClass;
+  return item_class != 0 && item_class != IC_NONE;  // Items.xml leaves unpopulated slots zeroed
+}
+CarryOver build_export_carryover(const char *campaign_id_override = nullptr, bool mark_completed = false,
+                                 const UINT8 *boarded_profiles = nullptr, size_t boarded_count = 0) {
+  CarryOver c; c.items = item_table_hash(); c.run = g_active ? g_state.run : 1;
+  c.campaign = (campaign_id_override && *campaign_id_override) ? campaign_id_override : default_campaign_id();
+  if (g_active) c.completed = g_state.completed;
+  if (mark_completed) add_unique(&c.completed, c.campaign);
+  c.money = LaptopSaveInfo.iCurrentBalance > 0 ? std::min<int>(LaptopSaveInfo.iCurrentBalance, kMaxMoney) : 0;  // parse limit
+  std::vector<bool> force(NUM_PROFILES, false);  // test only: JA2N_NGPLUS_EXPORT_IDS=51,52 adds those profiles as they are
+  if (const char *ids = getenv("JA2N_NGPLUS_EXPORT_IDS")) { std::stringstream in(ids); std::string t;
+    while (std::getline(in, t, ',')) { int v = atoi(t.c_str()); if (v >= 0 && v < NUM_PROFILES) force[v] = true; } }
+  for (int id = 0; id < NUM_PROFILES; ++id) {
+    if (boarded_profiles && std::find(boarded_profiles, boarded_profiles + boarded_count, id) == boarded_profiles + boarded_count)
+      continue;
+    MERCPROFILESTRUCT &p = gMercProfiles[id];
+    SOLDIERTYPE *s = FindSoldierByProfileID((UINT8)id, TRUE);
+    const Merc *pend = g_active ? pending(id) : nullptr;
+    bool rpc = (p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED) != 0, dead = p.bMercStatus == MERC_IS_DEAD;
+    Merc m;
+    if (boarded_profiles) {
+      if (!s) continue;
+      m = export_profile(id, s);
+    } else if (pend && (pend->dead || !s)) {
+      m = *pend;
+      if (g_have_item_names) {
+        m.inv.clear();
+        for (auto o : pend->inv) {
+          o.item = remap_item(o.item);
+          if (!valid_item(o.item)) continue;
+          if (o.ammo > 0) {
+            const int a2 = remap_item(o.ammo);
+            if (valid_item(a2)) o.ammo = a2;
+            else { o.ammo = 0; o.shots = -1; }
+          }
+          decltype(o.attach) attachments;
+          for (auto a : o.attach) {
+            a.item = remap_item(a.item);
+            if (valid_item(a.item)) attachments.push_back(a);
+          }
+          o.attach.swap(attachments);
+          m.inv.push_back(o);
+        }
+      }
+    } else if (force[id] || s || rpc || p.usTotalDaysServed || (dead && (gProfilesAIM[id].ProfilId == id || gProfilesIMP[id].ProfilId == id)))
+      m = export_profile(id, s);
+    else continue;  // unused I.M.P. template slots and never-hired mercs stay out
+    c.mercs.push_back(m);
+  }
+  std::set<int> item_ids;
+  for (const Merc &m : c.mercs) {
+    for (const Obj &o : m.inv) {
+      item_ids.insert(o.item);
+      item_ids.insert(o.ammo);
+      for (const Attach &a : o.attach) item_ids.insert(a.item);
+    }
+  }
+  for (int id : item_ids) {
+    if (!valid_item(id)) continue;
+    std::string nm = utf8(Item[id].szItemName, 80);
+    if (!nm.empty()) c.item_names.push_back(ItemName{id, (uint32_t)Item[id].usItemClass, nm});
+  }
+  return c;
+}
+
+bool do_export(const char *path, bool allow_exit = true, const char *campaign_id_override = nullptr,
+               std::string *staged = nullptr, bool mark_completed = false, bool require_mercs = false,
+               const std::vector<std::string> *extra_completed = nullptr,
+               const std::string &handoff = {}, const UINT8 *boarded_profiles = nullptr,
+               size_t boarded_count = 0) {
+  CarryOver c = build_export_carryover(campaign_id_override, mark_completed, boarded_profiles, boarded_count);
+  if (extra_completed)
+    for (const std::string &id : *extra_completed) add_unique(&c.completed, id);
+  if (mark_completed) {
+    if (c.mercs.empty()) return true;  // Victory can record completion without a new export.
+    if (!ensure_parent_dirs(path)) return false;
+  }
+  if (require_mercs && std::none_of(c.mercs.begin(), c.mercs.end(), [](const Merc &m) {
+    const SOLDIERTYPE *s = FindSoldierByProfileID(static_cast<UINT8>(m.id), TRUE);
+    return !m.dead && s && s->bActive && s->stats.bLife > 0;
+  })) return false;
+  if (!handoff.empty() && !distinct_output_paths(path, handoff)) return false;
+  size_t items = 0;
+  for (const Merc &m : c.mercs) items += m.inv.size();
+  const bool ok = staged ? stage_file(path, write(c), *staged, true) : write_atomic(path, write(c));
+  fprintf(stderr, "[ja2n] ngplus: %s %zu mercs, %zu item lines (run %d, items %s) to %s%s\n",
+          staged ? "staged" : "exported", c.mercs.size(), items, c.run,
+          c.items.c_str(), path, ok ? "" : " - WRITE FAILED");
+  if (allow_exit && getenv("JA2N_NGPLUS_EXIT")) { fflush(stderr); _exit(ok ? 0 : 1); }  // --ngplus-export: headless, done
+  return ok;
+}
+
+bool make(const Obj &o, OBJECTTYPE *obj) {
+  const int item_id = remap_item(o.item);
+  if (!valid_item(item_id)) return false;
+  INT16 st = (INT16)(o.status < 1 ? 1 : o.status > 100 ? 100 : o.status);
+  if (!(o.n > 1 ? CreateItems((UINT16)item_id, st, (UINT8)o.n, obj) : CreateItem((UINT16)item_id, st, obj))) return false;
+  for (unsigned i = 0; i < obj->ubNumberOfObjects; ++i) {
+    for (const Attach &a : o.attach) {
+      const int att_id = remap_item(a.item);
+      if (!valid_item(att_id)) continue;
+      const INT16 as = (INT16)std::max(1, std::min(a.status, 100));
+      bool have = false;
+      for (OBJECTTYPE &x : (*obj)[i]->attachments) {
+        if (!x.exists() || x.usItem != att_id || !x[0]) continue;
+        x[0]->data.objectStatus = as;
+        have = true;
+        break;
+      }
+      if (have) continue;
+      OBJECTTYPE at;
+      if (CreateItem((UINT16)att_id, as, &at)) obj->AttachObject(NULL, &at, FALSE, i);
+    }
+    if (Item[item_id].usItemClass == IC_AMMO && o.shots != 0) {
+      auto &rounds = (*obj)[i]->data.ubShotsLeft;
+      rounds = (UINT16)std::max(0, std::min<int>(o.shots, rounds));
+    }
+    if (Item[item_id].usItemClass == IC_GUN && (o.ammo != 0 || o.shots != 0)) {
+      auto &gun = (*obj)[i]->data.gun;
+      const unsigned weapon_index = Item[item_id].ubClassIndex;
+      const int ammo_id = o.ammo > 0 ? remap_item(o.ammo) : NOTHING;
+      const unsigned ammo_index = valid_item(ammo_id) && Item[ammo_id].usItemClass == IC_AMMO
+        ? Item[ammo_id].ubClassIndex : MAXITEMS;
+      if (o.shots > 0 && o.ammo == 0) {
+        // The rounds loaded by CreateItem give the default magazine capacity.
+        const int default_capacity = gun.ubGunShotsLeft;
+        const int gun_capacity = GetMagSize(obj, i);
+        const int max_shots = gun_capacity > 0 ? std::min(gun_capacity, default_capacity) : default_capacity;
+        gun.ubGunShotsLeft = (UINT16)std::min(o.shots, max_shots);
+      } else if (o.shots >= 0 && weapon_index < MAXITEMS && ammo_index < MAXITEMS &&
+          Magazine[ammo_index].ubCalibre != NOAMMO && Magazine[ammo_index].ubMagSize > 0 && Magazine[ammo_index].ubAmmoType < MAXITEMS &&
+          Magazine[ammo_index].ubCalibre == Weapon[weapon_index].ubCalibre) {
+        const auto &magazine = Magazine[ammo_index];
+        const int gun_capacity = GetMagSize(obj, i);
+        const int max_shots = std::min<int>(gun_capacity, magazine.ubMagSize);
+        gun.ubGunShotsLeft = (UINT16)std::max(0, std::min(o.shots, max_shots));
+        gun.usGunAmmoItem = (UINT16)ammo_id;
+        gun.ubGunAmmoType = magazine.ubAmmoType;
+      } else {
+        gun.ubGunShotsLeft = 0;
+        gun.usGunAmmoItem = NOTHING;
+        gun.ubGunAmmoType = 0;
+        gun.ubGunState &= ~GS_CARTRIDGE_IN_CHAMBER;
+      }
+      if (!gun.ubGunShotsLeft) gun.ubGunState &= ~GS_CARTRIDGE_IN_CHAMBER;
+    }
+  }
+  return true;
+}
+
+// Rule 2: the carried record overwrites the profile (and the new soldier) the moment the merc joins.
+void apply(const Merc &m, SOLDIERTYPE *s) {
+  MERCPROFILESTRUCT &p = gMercProfiles[m.id];
+  INT8 *ps[kStats] = {&p.bLife, &p.bLifeMax, &p.bAgility, &p.bDexterity, &p.bStrength, &p.bLeadership, &p.bWisdom,
+                      &p.bMarksmanship, &p.bMechanical, &p.bExplosive, &p.bMedical};
+  for (int i = 0; i < kStats; ++i) *ps[i] = (INT8)m.stats[i];
+  p.bLife = p.bLifeMax = std::max<INT8>(p.bLifeMax, 1);  // a new campaign starts healed
+  p.bExpLevel = (INT8)m.level;
+  if (m.gain.size() == (size_t)kStats) {
+    INT16 *pg[kStats] = {&p.sExpLevelGain, &p.sLifeGain, &p.sAgilityGain, &p.sDexterityGain, &p.sStrengthGain, &p.sLeadershipGain,
+                         &p.sWisdomGain, &p.sMarksmanshipGain, &p.sMechanicGain, &p.sExplosivesGain, &p.sMedicalGain};
+    for (int i = 0; i < kStats; ++i) *pg[i] = (INT16)m.gain[i];
+  }
+  for (int i = 0; i < 30; ++i) p.bSkillTraits[i] = i < (int)m.traits.size() ? (INT8)m.traits[i] : 0;
+  p.bCharacterTrait = (INT8)m.character;
+  if (m.days) p.usTotalDaysServed = (UINT16)m.days;
+  // records carry no version tag: same size is taken as same layout (STRUCT_Records is POD, fixed since 1.13)
+  std::string rec; if (from_hex(m.rec, &rec) && rec.size() == sizeof p.records) memcpy(&p.records, rec.data(), rec.size());
+  else if (!m.rec.empty()) fprintf(stderr, "[ja2n] ngplus: records of %d skipped (%zu bytes, expected %zu)\n", m.id, rec.size(), sizeof p.records);
+  if (!s) return;
+  s->stats.bLife = p.bLife; s->stats.bLifeMax = p.bLifeMax; s->stats.bAgility = p.bAgility; s->stats.bDexterity = p.bDexterity;
+  s->stats.bStrength = p.bStrength; s->stats.bLeadership = p.bLeadership; s->stats.bWisdom = p.bWisdom;
+  s->stats.bMarksmanship = p.bMarksmanship; s->stats.bMechanical = p.bMechanical; s->stats.bExplosive = p.bExplosive;
+  s->stats.bMedical = p.bMedical; s->stats.bExpLevel = p.bExpLevel;
+  for (int i = 0; i < 30; ++i) s->stats.ubSkillTraits[i] = (UINT8)p.bSkillTraits[i];
+  if (m.inv.empty()) return;  // nothing carried: keep the default kit
+  bool replaced = false;
+  int placed = 0, dropped = 0, prev = -1;
+  for (const Obj &o : m.inv) {
+    OBJECTTYPE obj; if (!make(o, &obj)) { ++dropped; continue; }
+    if (!replaced) {
+      for (size_t k = 0; k < s->inv.size(); ++k) DeleteObj(&s->inv[k]);
+      g_kit_replaced = m.id;
+      replaced = true;
+    }
+    if (o.slot >= 0 && (unsigned)o.slot < s->inv.size()) {
+      if (o.slot == prev && s->inv[o.slot].exists() && s->inv[o.slot].usItem == obj.usItem &&
+          s->inv[o.slot].ubNumberOfObjects + obj.ubNumberOfObjects <= 255) s->inv[o.slot].ForceAddObjectsToStack(obj);
+      else if (!s->inv[o.slot].exists()) s->inv[o.slot] = obj;
+      else if (!AutoPlaceObject(s, &obj, FALSE)) { ++dropped; continue; }
+    } else if (!AutoPlaceObject(s, &obj, FALSE)) { ++dropped; continue; }
+    prev = o.slot; ++placed;
+  }
+  fprintf(stderr, "[ja2n] ngplus: %d gets %d carried items (%d dropped)\n", m.id, placed, dropped);
+}
+
+// I.M.P. identity (face, palettes, sex, body, background, attitudes) from the carried profile record.
+bool restore_imp_identity(const Merc &m) {
+  MERCPROFILESTRUCT *t = new MERCPROFILESTRUCT(); bool ok = load_blob(m, t);
+  if (ok) {
+    MERCPROFILESTRUCT &p = gMercProfiles[m.id];
+    memcpy(p.zName, t->zName, sizeof p.zName); memcpy(p.zNickname, t->zNickname, sizeof p.zNickname);
+    p.ubFaceIndex = t->ubFaceIndex; p.usEyesX = t->usEyesX; p.usEyesY = t->usEyesY; p.usMouthX = t->usMouthX; p.usMouthY = t->usMouthY;
+    memcpy(p.PANTS, t->PANTS, sizeof p.PANTS); memcpy(p.VEST, t->VEST, sizeof p.VEST);
+    memcpy(p.SKIN, t->SKIN, sizeof p.SKIN); memcpy(p.HAIR, t->HAIR, sizeof p.HAIR);
+    p.bSex = t->bSex; p.ubBodyType = t->ubBodyType; p.uiBodyTypeSubFlags = t->uiBodyTypeSubFlags; p.usBackground = t->usBackground;
+    p.bSexist = t->bSexist; p.bRacist = t->bRacist; p.bRace = t->bRace; p.bNationality = t->bNationality;
+    p.bHatedNationality = t->bHatedNationality; p.bHatedNationalityCareLevel = t->bHatedNationalityCareLevel;
+    p.bAttitude = t->bAttitude; p.bAppearance = t->bAppearance; p.bAppearanceCareLevel = t->bAppearanceCareLevel;
+    p.bRefinement = t->bRefinement; p.bRefinementCareLevel = t->bRefinementCareLevel; p.bDisability = t->bDisability;
+  }
+  delete t; return ok;
+}
+
+std::string companion(const char *save) { return std::string(save) + ".ngplus"; }
+}  // namespace
+
+bool ja2n_ngplus_active() { return g_active; }
+
+namespace {
+// Explicit (env / ini) file, else the default ngplus.txt.
+std::string import_path(bool *explicit_file) {
+  const char *e = getenv("JA2N_NGPLUS_IMPORT");
+  std::string p = e ? e : ja2n_native_ini("ngplus_import");
+  *explicit_file = !p.empty();
+  return p.empty() ? kDefaultImport : p;
+}
+bool read_carry(const std::string &path, CarryOver *c, std::string *err) {
+  std::ifstream f(path, std::ios::binary); if (!f) { *err = "cannot read"; return false; }
+  std::stringstream ss; ss << f.rdbuf(); return parse(ss.str(), c, err);
+}
+bool hireable(int id) {
+  return gProfilesAIM[id].ProfilId == id || gProfilesMERC[id].ProfilId == id || gProfilesIMP[id].ProfilId == id;
+}
+}  // namespace
+
+// New-game options screen: run number the file would start (0 = no usable file); *preselect = explicit file.
+int ja2n_ngplus_offer(bool *preselect) {
+  g_choice = 0; // the screen decides: Cancel or a later game without Done never imports (review P2/P3)
+  bool ex = false; std::string path = import_path(&ex), err; CarryOver c;
+  *preselect = ex;
+  if (!read_carry(path, &c, &err)) { if (ex) fprintf(stderr, "[ja2n] ngplus: %s not offered: %s\n", path.c_str(), err.c_str()); return 0; }
+  fprintf(stderr, "[ja2n] ngplus: offered %s (run %d, %s)\n", path.c_str(), std::min(c.run + 1, 1000000), ex ? "on" : "off");
+  return std::min(c.run + 1, 1000000);
+}
+void ja2n_ngplus_choose(bool on) { g_choice = on ? 1 : 0; fprintf(stderr, "[ja2n] ngplus: chosen %s\n", on ? "on" : "off"); }
+
+// Merc hire (A.I.M. / M.E.R.C.), right after HireMerc: the gear cost to waive when the carried gear replaced the
+// bought kit of this merc (0 otherwise). One-shot.
+// A.I.M. funds check, before HireMerc: the kit cost that will be waived because this merc brings carried gear.
+int ja2n_ngplus_gear_waiver(int id, int cost) {
+  if (!g_active || cost <= 0 || id < 0 || id >= NUM_PROFILES) return 0;
+  const Merc *m = pending(id); return m && !m->dead && !m->inv.empty() ? cost : 0;
+}
+int ja2n_ngplus_gear_refund(int id, int cost) {
+  bool r = g_active && g_kit_replaced == id && cost > 0; g_kit_replaced = -1;
+  if (r) fprintf(stderr, "[ja2n] ngplus: %d: carried gear replaced the bought kit, %d not charged\n", id, cost);
+  return r ? cost : 0;
+}
+
+namespace {
+void rebuild_item_remap(const CarryOver &c) {
+  g_item_remap.clear(); g_have_item_names = false;
+  if (c.items != item_table_hash()) {
+    g_have_item_names = true;
+    if (c.item_names.empty()) {
+      fprintf(stderr, "[ja2n] ngplus: item table differs without itemname map: dropping carried items\n");
+      return;
+    }
+    struct Match {
+      unsigned count = 0;
+      int target_id = 0;
+    };
+    std::map<std::pair<uint32_t, std::string>, Match> targets;
+    for (UINT32 id = 1; id < gMAXITEMS_READ && id < MAXITEMS; ++id) {
+      if (!valid_item(static_cast<int>(id))) continue;
+      auto &match = targets[{Item[id].usItemClass, ascii_lower(utf8(Item[id].szItemName, 80))}];
+      ++match.count;
+      match.target_id = static_cast<int>(id);
+    }
+    for (const ItemName &in : c.item_names) {
+      const std::string want = ascii_lower(in.name);
+      if (valid_item(in.id) && (uint32_t)Item[in.id].usItemClass == in.cls &&
+          ascii_lower(utf8(Item[in.id].szItemName, 80)) == want) {
+        g_item_remap[in.id] = in.id;
+        continue;
+      }
+      const auto match = targets.find({in.cls, want});
+      if (match == targets.end()) continue;
+      if (match->second.count == 1) {
+        g_item_remap[in.id] = match->second.target_id;
+      } else {
+        fprintf(stderr, "[ja2n] ngplus: WARNING ambiguous item %d (%s, class %u): skipping remap\n",
+                in.id, in.name.c_str(), static_cast<unsigned>(in.cls));
+      }
+    }
+    fprintf(stderr, "[ja2n] ngplus: cross-campaign item remap: %zu/%zu matched by name\n",
+            g_item_remap.size(), c.item_names.size());
+  }
+}
+}  // namespace
+
+// InitNewGame (first screen): start an NG+ run if an import file is set; otherwise make sure no old state leaks in.
+void ja2n_ngplus_new_game() {
+  CancelChopperExtractRequest(TRUE);
+  g_item_remap.clear(); g_have_item_names = false;
+  g_active = false; g_state = CarryOver(); g_kit_replaced = -1;
+  int choice = g_choice; g_choice = -1;
+  bool ex = false; std::string path = import_path(&ex);
+  if (choice == 0 || (choice < 0 && !ex)) return;  // declined on the options screen / nothing explicit
+  CarryOver c; std::string err;
+  if (!read_carry(path, &c, &err)) { fprintf(stderr, "[ja2n] ngplus: import %s failed: %s\n", path.c_str(), err.c_str()); return; }
+  std::string hash = item_table_hash();
+  if (c.items != hash) fprintf(stderr, "[ja2n] ngplus: WARNING item table differs (file %s, game %s): unknown items are dropped\n", c.items.c_str(), hash.c_str());
+  c.mercs.erase(std::remove_if(c.mercs.begin(), c.mercs.end(), [&](const Merc &m) {
+    if (m.id < 0 || m.id >= NUM_PROFILES) return true;
+    const bool imp_slot = gProfilesIMP[m.id].ProfilId == m.id;
+    if (m.imp != imp_slot) return true;
+    if (m.imp || c.campaign == default_campaign_id()) return false;
+    return m.name.empty() || ascii_lower(m.name) !=
+      ascii_lower(utf8(gMercProfiles[m.id].zNickname, NICKNAME_LENGTH));
+  }), c.mercs.end());
+  rebuild_item_remap(c);
+  Choices ch; std::string cerr;
+  const char *em = getenv("JA2N_NGPLUS_MONEY"), *ed = getenv("JA2N_NGPLUS_DEAD");
+  std::string im = em ? em : ja2n_native_ini("ngplus_money"), id = ed ? ed : ja2n_native_ini("ngplus_dead");
+  if (!parse_choices(im.c_str(), id.c_str(), &ch, &cerr)) fprintf(stderr, "[ja2n] ngplus: %s (default used)\n", cerr.c_str());
+  g_active = true; g_state = c; g_state.run = std::min(c.run + 1, 1000000);
+  int dead = 0, imps = 0, pend = 0, revived = 0, risen = 0;
+  std::vector<int> back;
+  for (Merc &m : g_state.mercs) {  // revived hireable mercs: record turns alive here, applied when hired
+    if (m.dead && ch.revive_dead && m.id >= 0 && m.id < NUM_PROFILES && hireable(m.id)) { m.dead = false; ++risen; }
+  }
+  const std::vector<Merc> list = g_state.mercs;  // HireMerc -> ja2n_ngplus_on_join -> drop_pending erases from g_state.mercs
+  for (const Merc &m : list) {
+    if (m.id < 0 || m.id >= NUM_PROFILES) continue;  // parser allows 0..254; guard against a smaller NUM_PROFILES
+    if (m.dead && !hireable(m.id)) { back.push_back(m.id); ++revived; continue; }  // story characters return (quest facts)
+    if (m.dead) { gMercProfiles[m.id].bMercStatus = MERC_IS_DEAD; ++dead; continue; }
+    if (!m.imp) { ++pend; continue; }
+    if (FindSoldierByProfileID(static_cast<UINT8>(m.id), TRUE) || !restore_imp_identity(m)) {
+      fprintf(stderr, "[ja2n] ngplus: I.M.P. %d not restored (no I.M.P. slot or bad profile record)\n", m.id); ++pend; continue;
+    }
+    MERCPROFILESTRUCT &p = gMercProfiles[m.id];
+    const INT8 previous_status = p.bMercStatus;
+    p.bMercStatus = 0;
+    MERC_HIRE_STRUCT h; memset(&h, 0, sizeof h);
+    h.ubProfileID = (UINT8)m.id; h.sSectorX = gsMercArriveSectorX; h.sSectorY = gsMercArriveSectorY;
+    h.fUseLandingZoneForArrival = TRUE; h.fCopyProfileItemsOver = FALSE; h.iTotalContractLength = -1;
+    h.ubInsertionCode = INSERTION_CODE_ARRIVING_GAME; h.uiTimeTillMercArrives = GetMercArrivalTimeOfDay();
+    INT8 r = HireMerc(&h);  // -> ja2n_ngplus_on_join applies stats/level/gear
+    if (r == MERC_HIRE_OK) {
+      LaptopSaveInfo.iIMPIndex = m.id;
+      LaptopSaveInfo.fIMPCompletedFlag = TRUE;
+      ++imps;
+      if (ja2n::coop::Arbiter *a = ja2n_coop_arbiter()) {  // CO-13: carried owner back; logged for the CO-15 round trip
+        a->set_owner(m.id, m.owner);
+        if (m.owner) fprintf(stderr, "[ja2n] ngplus: I.M.P. %d owner P%d restored\n", m.id, m.owner);
+      }
+    } else {
+      p.bMercStatus = previous_status;
+      fprintf(stderr, "[ja2n] ngplus: hiring I.M.P. %d failed (%d)\n", m.id, r);
+    }
+  }
+  g_kit_replaced = -1;  // the I.M.P. hires above are free
+  for (int id : back)  // a returned story character starts fresh and is exported anew once recruited
+    for (size_t i = 0; i < g_state.mercs.size(); ++i) if (g_state.mercs[i].id == id) { g_state.mercs.erase(g_state.mercs.begin() + i); break; }
+  int cash = carried_money(c, ch);
+  int room = kMaxMoney - std::max<int>(LaptopSaveInfo.iCurrentBalance, 0);  // starting cash is booked already
+  cash = std::min(cash, std::max(room, 0));
+  if (cash > 0) AddTransactionToPlayersBook(ANONYMOUS_DEPOSIT, 0, GetWorldTotalMin(), cash);
+  fprintf(stderr, "[ja2n] ngplus: import %s: run %d, %d I.M.P. on the team, %d dead, %d revived, %d pending, %d story characters back, $%d carried (%d%%)\n",
+          path.c_str(), g_state.run, imps, dead, risen, pend, revived, cash, ch.money_pct);
+}
+
+// HireMerc / RecruitRPC / RecruitEPC, after the soldier exists on the player team.
+void ja2n_ngplus_on_join(SOLDIERTYPE *s) {
+  if (!g_active || !s || s->ubProfile >= NUM_PROFILES) return;
+  const Merc *m = pending(s->ubProfile); if (!m || m->dead) return;
+  Merc copy = *m; apply(copy, s); drop_pending(copy.id);
+  fprintf(stderr, "[ja2n] ngplus: carried record applied to %d (level %d)\n", copy.id, copy.level);
+}
+
+// SaveGame success: the NG+ state travels with the save; a non-NG+ save removes a stale companion.
+bool write_text(const std::string &path, const std::string &t) {
+  HWFILE f = open_new(path.c_str()); UINT32 w = 0;
+  bool ok = f && FileWrite(f, (PTR)t.data(), (UINT32)t.size(), &w) && w == t.size(); if (f) FileClose(f);
+  return ok;
+}
+// Each companion starts with "# save=<FNV-1a 64 of the save file>" (a comment line for the parser), so only a
+// companion written for exactly this save is loaded: a stale stage or an old companion left by a failed write or
+// delete never applies to another save.
+std::string save_stamp(const char *save) {
+  HWFILE f = FileOpen((STR)save, FILE_ACCESS_READ, FALSE); if (!f) return std::string();
+  Fnv h; std::vector<char> b(1 << 16); UINT32 n = FileGetSize(f), left = n, got = 0; bool ok = n > 0;
+  while (ok && left) { UINT32 k = left < b.size() ? left : (UINT32)b.size(); ok = FileRead(f, b.data(), k, &got) && got == k; h.add(b.data(), k); left -= k; }
+  FileClose(f);
+  return ok ? "# save=" + h.hex() + "\n" : std::string();
+}
+// Staged: <companion>.tmp first, then the companion, then the stage is removed (FileMove bypasses the VFS profile
+// mapping, so no rename). A failure at any point keeps a readable stamped copy (the stage, which after_load falls
+// back to) and makes SaveGame report the failure.
+bool ja2n_ngplus_after_save(const char *save) {
+  std::string c = companion(save), tmp = c + ".tmp";
+  const std::string st = save_stamp(save);
+  bool ok = true;
+  if (!g_active) {  // a leftover that cannot be removed is harmless: its stamp does not match this save
+    for (const std::string &x : {c, tmp})
+      if (FileExistsNoDB((STR)x.c_str()) && !FileDelete((STR)x.c_str())) fprintf(stderr, "[ja2n] ngplus: cannot remove stale %s\n", x.c_str());
+  } else {
+    std::string t = st + write(g_state);
+    ok = !st.empty() && write_text(tmp, t) && write_text(c, t);
+    if (ok) { FileDelete((STR)tmp.c_str()); fprintf(stderr, "[ja2n] ngplus: run %d saved with %s\n", g_state.run, save); }
+    else fprintf(stderr, "[ja2n] ngplus: writing %s FAILED\n", c.c_str());
+  }
+
+  if (!ok) return false;
+  const CarryOver snap = build_export_carryover();
+  std::string ngp_path = std::string(save) + ".ngp";
+  std::replace(ngp_path.begin(), ngp_path.end(), '\\', '/');
+  std::string disk_path = ngp_path;
+#ifdef USE_VFS
+  const auto *profile = getVFS()->getProfileStack()->getWriteProfile();
+  const std::string root = profile ? profile->cRoot.to_string() : std::string();
+  disk_path = root.empty() ? std::string() : root + "/" + ngp_path;
+#endif
+  if (st.empty() || disk_path.empty()) {
+    fprintf(stderr, "[ja2n] ngplus: warning: writing %s FAILED\n", ngp_path.c_str());
+  } else if (snap.mercs.empty()) {
+    for (const std::string &x : {disk_path, disk_path + ".tmp"})
+      if (std::remove(x.c_str()) != 0 && errno != ENOENT) fprintf(stderr, "[ja2n] ngplus: cannot remove stale %s\n", x.c_str());
+  } else {
+    std::string name(save);
+    name.erase(0, name.find_last_of("/\\") + 1);
+    const size_t ext = name.find_last_of('.');
+    if (ext != std::string::npos && ext != 0) name.erase(ext);
+    for (char &ch : name)
+      if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) ch = ' ';
+    const std::string payload = st + "# campaign=" + snap.campaign + "\n# save_name=" + name
+      + "\n# day=" + std::to_string(GetWorldDay()) + "\n" + write(snap);
+    if (!ensure_parent_dirs(disk_path) || !write_atomic(disk_path.c_str(), payload)) {
+      fprintf(stderr, "[ja2n] ngplus: warning: writing %s FAILED\n", ngp_path.c_str());
+    }
+  }
+  return ok;
+}
+
+// LoadSavedGame success: restore (or clear) the NG+ state, then the optional export.
+void ja2n_ngplus_after_load(const char *save) {
+  CancelChopperExtractRequest(TRUE);
+  g_kit_replaced = -1;
+  g_item_remap.clear(); g_have_item_names = false;
+  g_active = false; g_state = CarryOver();
+  std::string c = save ? companion(save) : std::string(), st = save ? save_stamp(save) : std::string();
+  for (const std::string &p : {c, c + ".tmp"}) {  // the stage only exists if the last save failed half-way
+    HWFILE f = c.empty() || !FileExistsNoDB((STR)p.c_str()) ? 0 : FileOpen((STR)p.c_str(), FILE_ACCESS_READ, FALSE);
+    if (!f) continue;
+    UINT32 n = FileGetSize(f), got = 0; std::string t(n, 0), err;
+    bool ok = n && FileRead(f, &t[0], n, &got) && got == n; FileClose(f);
+    if (ok && (st.empty() || t.compare(0, st.size(), st))) { fprintf(stderr, "[ja2n] ngplus: %s belongs to another save, ignored\n", p.c_str()); continue; }
+    if (ok && parse(t, &g_state, &err)) {
+      g_active = true;
+      rebuild_item_remap(g_state);
+      fprintf(stderr, "[ja2n] ngplus: NG+ run %d restored from %s (%zu records)\n", g_state.run, p.c_str(), g_state.mercs.size());
+      break;
+    }
+    g_state = CarryOver(); fprintf(stderr, "[ja2n] ngplus: %s unreadable (%s), NG+ state dropped\n", p.c_str(), err.c_str());
+  }
+  const char *path = getenv("JA2N_NGPLUS_EXPORT"); if (path && *path) do_export(path);
+}
+
+namespace {
+std::string handoff_campaign_id(const char *campaign_id) {
+  const char *env_id = getenv("JA2N_CAMPAIGN_ID");
+  return (env_id && *env_id) ? std::string(env_id)
+    : (campaign_id && *campaign_id) ? std::string(campaign_id) : default_campaign_id();
+}
+
+std::string handoff_path() {
+  const char *env_hpath = getenv("JA2N_HANDOFF_PATH");
+  if (!env_hpath || !*env_hpath) env_hpath = getenv("JA2N_CAMPAIGN_HANDOFF");
+  std::string hpath = (env_hpath && *env_hpath) ? env_hpath : ja2n_native_ini("campaign_handoff");
+  return hpath.empty() ? "Profiles/Shared/ngplus_handoff.json" : hpath;
+}
+
+std::vector<std::string> handoff_completed(const std::string &hpath,
+                                           std::string *export_path = nullptr,
+                                           std::string *ngplus_file = nullptr,
+                                           std::string *source = nullptr,
+                                           std::string *from = nullptr) {
+  std::vector<std::string> completed = g_active ? g_state.completed : std::vector<std::string>{};
+  std::ifstream handoff(hpath);
+  std::string line;
+  while (std::getline(handoff, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.compare(0, 10, "completed=") == 0) {
+      std::istringstream ids(line.substr(10));
+      std::string id;
+      while (std::getline(ids, id, ',')) add_unique(&completed, id);
+    } else if (export_path && line.compare(0, 12, "export_path=") == 0) {
+      *export_path = line.substr(12);
+    } else if (ngplus_file && line.compare(0, 12, "ngplus_file=") == 0) {
+      *ngplus_file = line.substr(12);
+    } else if (source && line.compare(0, 7, "source=") == 0) {
+      *source = line.substr(7);
+    } else if (from && line.compare(0, 5, "from=") == 0) {
+      *from = line.substr(5);
+    }
+  }
+  return completed;
+}
+
+std::string join_completed(const std::vector<std::string> &completed) {
+  std::string joined;
+  for (const std::string &id : completed) {
+    if (!joined.empty()) joined += ',';
+    joined += id;
+  }
+  return joined;
+}
+}  // namespace
+
+extern "C" void ja2n_ngplus_on_victory(const char *campaign_id) {
+  const std::string cid = handoff_campaign_id(campaign_id);
+  const std::string hpath = handoff_path();
+
+  const char *env_vpath = getenv("JA2N_EXPORT_PATH");
+  if (!env_vpath || !*env_vpath) env_vpath = getenv("JA2N_NGPLUS_VICTORY_FILE");
+  std::string vpath = (env_vpath && *env_vpath) ? env_vpath : ja2n_native_ini("ngplus_victory_file");
+  if (vpath.empty()) vpath = hpath.substr(0, hpath.find_last_of("/\\") + 1) + "ngplus_victory.txt";
+
+  std::string previous_export, previous_ngplus, previous_source, previous_from;
+  std::vector<std::string> completed =
+    handoff_completed(hpath, &previous_export, &previous_ngplus, &previous_source, &previous_from);
+  add_unique(&completed, cid);
+  const std::string joined = join_completed(completed);
+  const bool is_arulco = (cid == "arulco" || cid == "arulco-revisited" || cid == "ja2-113");
+  const bool has_tracona = std::any_of(completed.begin(), completed.end(), [](const std::string &id) {
+    return id == "tracona" || id == "tracona-expanded" || id == "tracona-ub";
+  });
+  std::string next = (is_arulco && !has_tracona) ? "tracona" : "choose";
+
+  std::string export_path;
+  bool ok = false;
+  // When there are mercs to carry over, publish the handoff after the export is complete.
+  if (ensure_parent_dirs(hpath)
+      && do_export(vpath.c_str(), false, cid.c_str(), &export_path, true, false, &completed, hpath)
+      && (export_path.empty() || distinct_output_paths(export_path, hpath))) {
+    if (export_path.empty()) {
+      CarryOver carry;
+      std::string error;
+      for (std::string *path : {&previous_export, &previous_ngplus})
+        if (!path->empty() && (!read_carry(*path, &carry, &error) || carry.mercs.empty())) path->clear();
+    }
+    const bool preserves_export = export_path.empty() && (!previous_export.empty() || !previous_ngplus.empty());
+    std::ostringstream f;
+    f << "[Handoff]\n";
+    if (preserves_export && !previous_source.empty()) f << "source=" << previous_source << '\n';
+    f << "from=" << (preserves_export ? previous_from : cid)
+      << "\ncompleted=" << joined << "\nrecommended_next=" << next
+      << "\nexport_path=" << (export_path.empty() ? previous_export : export_path)
+      << "\nngplus_file=" << (export_path.empty() ? previous_ngplus : export_path)
+      << "\nrun=" << (g_active ? g_state.run : 1) << '\n';
+    ok = !f.fail() && write_atomic(hpath.c_str(), f.str());
+  }
+  // An open campaign selector may still reference an earlier export.
+  if (!ok && !export_path.empty()) std::remove(export_path.c_str());
+  fprintf(stderr, "[ja2n] ngplus: victory handoff %s -> %s to %s%s\n",
+          cid.c_str(), next.c_str(), hpath.c_str(), ok ? "" : " - WRITE FAILED");
+}
+
+bool ja2n_ngplus_on_chopper_extract(const char *campaign_id, const UINT8 *boarded_profiles, size_t boarded_count) {
+  const std::string cid = handoff_campaign_id(campaign_id);
+  const std::string hpath = handoff_path();
+  const char *env_epath = getenv("JA2N_EXPORT_PATH");
+  const std::string epath = (env_epath && *env_epath) ? env_epath
+    : hpath.substr(0, hpath.find_last_of("/\\") + 1) + "ngplus_extract.txt";
+  const std::vector<std::string> completed = handoff_completed(hpath);
+  const std::string joined = join_completed(completed);
+
+  std::string export_path;
+  bool ok = false;
+  if (ensure_parent_dirs(epath) && ensure_parent_dirs(hpath)
+      && do_export(epath.c_str(), false, cid.c_str(), &export_path, false, true, &completed, hpath, boarded_profiles, boarded_count)
+      && distinct_output_paths(export_path, hpath)) {
+    std::ostringstream f;
+    f << "[Handoff]\nsource=chopper_extract\nfrom=" << cid << "\ncompleted=" << joined
+      << "\nrecommended_next=choose\nexport_path=" << export_path << "\nngplus_file=" << export_path
+      << "\nrun=" << (g_active ? g_state.run : 1) << '\n';
+    ok = !f.fail() && write_atomic(hpath.c_str(), f.str());
+  }
+  if (!ok && !export_path.empty()) std::remove(export_path.c_str());
+  fprintf(stderr, "[ja2n] ngplus: chopper extract %s -> %s (%s)\n",
+          cid.c_str(), hpath.c_str(), ok ? "ok" : "failed");
+  return ok;
+}
+
+extern "C" bool ja2n_ngplus_on_chopper_extract(const char *campaign_id) {
+  return ja2n_ngplus_on_chopper_extract(campaign_id, nullptr, 0);
+}

@@ -1,0 +1,72 @@
+#!/bin/sh
+# ja2n-install: generated (VIM1S launcher; re-run the installer with --vim1s to change it)
+# Khadas VIM1S launcher: Jagged Alliance 2 - JA2 Native Port (aarch64), v1.13 r7609 + Arulco Revisited 1.4.
+# Started by the console's game-session (Games section). No game data ships with the port: game/ was built by
+# the port's own installer from the user's own GOG copy + the user-supplied SCI-7609-AR.7z.
+# The SD card stays read-only while playing, so the game runs on an overlay: lower = game/ on the SD,
+# upper = $VIM1S_SAVE_DIR/ja2-overlay in RAM (saves, profile INIs, logs). game-session copies
+# $VIM1S_SAVE_DIR back to /mnt/games/saves/JaggedAlliance2/ on exit and restores it on the next start.
+set -eu
+GAME_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+if ! grep -q " /mnt/programs " /proc/mounts 2>/dev/null; then
+    /usr/sbin/storage-mount program_open >/dev/null 2>&1 || mount -o ro /dev/mmcblk0p3 /mnt/programs 2>/dev/null || true
+fi
+[ -e /usr/share/alsa ] || ln -sfn /mnt/programs/usr/share/alsa /usr/share/alsa 2>/dev/null || true
+if [ ! -f /etc/asound.conf ]; then
+    cat > /etc/asound.conf 2>/dev/null << 'ASOUND' || true
+pcm.!default {
+    type plug
+    slave.pcm "hw:0,0"
+}
+ctl.!default {
+    type hw
+    card 0
+}
+ASOUND
+fi
+
+SAVE_DIR="${VIM1S_SAVE_DIR:-/run/saves/JaggedAlliance2}"
+UPPER="$SAVE_DIR/ja2-overlay"
+WORK=/run/ja2-overlay-work
+RUN_DIR=/run/ja2-game
+mkdir -p "$UPPER" "$WORK" "$RUN_DIR"
+if ! awk -v m="$RUN_DIR" '$2 == m { f=1 } END { exit !f }' /proc/mounts; then
+    rm -rf "$WORK" && mkdir -p "$WORK"
+    mount -t overlay ja2-game -o "lowerdir=$GAME_DIR/game,upperdir=$UPPER,workdir=$WORK" "$RUN_DIR"
+fi
+
+PL=/mnt/programs/usr/lib/aarch64-linux-gnu:/mnt/programs/lib/aarch64-linux-gnu
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run}"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
+export SDL_RENDER_DRIVER=opengles2
+export SDL_AUDIODRIVER=alsa
+export AUDIODEV=plughw:0,0
+export LD_LIBRARY_PATH="$GAME_DIR/lib:$PL:/usr/lib"
+export LIBGL_DRIVERS_PATH=/mnt/programs/usr/lib/aarch64-linux-gnu/dri
+export GBM_DRIVERS_PATH=/mnt/programs/usr/lib/aarch64-linux-gnu/dri
+export __EGL_VENDOR_LIBRARY_DIRS=/mnt/programs/usr/share/glvnd/egl_vendor.d
+export ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf
+if [ -f "$GAME_DIR/installer/gamecontrollerdb.txt" ]; then
+    export SDL_GAMECONTROLLERCONFIG_FILE="$GAME_DIR/installer/gamecontrollerdb.txt"
+elif [ -f "$GAME_DIR/gamecontrollerdb.txt" ]; then
+    export SDL_GAMECONTROLLERCONFIG_FILE="$GAME_DIR/gamecontrollerdb.txt"
+else
+    unset SDL_GAMECONTROLLERCONFIG_FILE
+fi
+
+cd "$RUN_DIR"
+rc=0
+/mnt/programs/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 --library-path "$LD_LIBRARY_PATH" \
+    "$GAME_DIR/bin/ja2-@LANG@" "$@" > "$UPPER/ja2-vim1s.log" 2>&1 &
+pid=$!
+trap 'kill -TERM "$pid" 2>/dev/null || true' INT TERM HUP
+while :; do
+    wait "$pid" && rc=0 || rc=$?
+    kill -0 "$pid" 2>/dev/null || break
+done
+trap - INT TERM HUP
+cd /
+sync
+umount "$RUN_DIR" 2>/dev/null || umount -l "$RUN_DIR" 2>/dev/null || true
+exit "$rc"

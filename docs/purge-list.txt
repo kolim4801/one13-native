@@ -1,0 +1,101 @@
+# purge-list.txt: paths in src/ that MUST NOT be in the public repository
+# Audit date: 2026-10-30, base: upstream 1dot13/source af1f5c5e1 (original import commit 2ae263f, filtered to 5a3452d, see DECISIONS D-008)
+# Removing a file from the working tree is NOT enough: every path here is also in the
+# history of the original import 2ae263f. Done: history filtered (D-008), verified clean (D-039).
+# For any new import: publish a fresh history or filter the history
+# (git filter-repo --invert-paths --paths-from-file <list>). See docs/compliance-checklist.md.
+# Format: one path per line, relative to repo root. Lines starting with # are comments.
+# Section A must go. Section B must go, or be replaced, before a public release.
+
+# === A1. Proprietary prebuilt binaries (third-party SDK import libs, debug databases) ===
+src/SMACKW32.LIB
+src/binkw32.lib
+src/mss32.lib
+src/fmodvc.lib
+src/VtuneApi.lib
+src/Standard Gaming Platform/ddraw.lib
+src/Multiplayer/raknet/RakNetLibStatic.lib
+src/Multiplayer/raknet/RakNetLibStaticDebug.lib
+src/Multiplayer/raknet/raknetlibstatic.pdb
+src/Multiplayer/raknet/raknetlibstaticdebug.pdb
+src/Multiplayer/raknet/raknetlibstatic.idb
+src/Multiplayer/raknet/RakNetLibStaticDebug.idb
+
+# === A2. Prebuilt binaries of open-source libraries (licence allows it, but no binaries in a source repo; build from source or use system packages) ===
+src/libexpatMT.lib
+src/lua51.lib
+src/lua51.vc9.lib
+
+# === A3. Visual Studio binary caches (build artefacts) ===
+src/Res/ja2.aps
+src/ext/libpng/scripts/pngw32.aps
+
+# === A4. Headers and code copied from proprietary SDKs ===
+# Microsoft DirectX SDK (Copyright Microsoft Corporation, All Rights Reserved)
+src/Standard Gaming Platform/ddraw.h
+src/Standard Gaming Platform/dsound.h
+# Microsoft DirectSound sample code (Copyright (C) 1995 Microsoft Corporation)
+src/Utils/dsutil.h
+src/Utils/dsutil.cpp
+# RAD Game Tools: Smacker 3.2f, Bink 1.5J, Miles Sound System, RAD base headers
+src/Standard Gaming Platform/SMACK.H
+src/Standard Gaming Platform/RAD.H
+src/Standard Gaming Platform/radbase.h
+src/Standard Gaming Platform/Mss.h
+src/Standard Gaming Platform/Mss-old.h
+src/Utils/bink.h
+src/Utils/RADMAL.I
+src/Utils/RADMALW.I
+# Firelight FMOD 3.75 (Copyright Firelight Technologies)
+src/Standard Gaming Platform/fmod.h
+src/Standard Gaming Platform/fmod_errors.h
+# Intel VTune API
+src/VtuneApi.h
+
+# === A5. Branding / artwork ===
+# Original JA2 application icon (game artwork)
+src/Res/jagged3.ico
+
+# === B1. Licence-incompatible with the SFI-SCLA (GPL-2.0+ code linked into the game exe as Console.lib) ===
+# Windows-only Console 1.5 by Marko Bozikovic, GPL-2.0-or-later; GPL forbids the extra
+# non-commercial restriction the SFI-SCLA requires. Remove and replace with own code.
+src/Console/ComBSTROut.h
+src/Console/ComVariantOut.h
+src/Console/Console.cpp
+src/Console/Console.h
+src/Console/Console.rc
+src/Console/Console_VS2005.vcproj
+src/Console/Console_VS2008.vcproj
+src/Console/Console_VS2010.vcxproj
+src/Console/Console_VS2010.vcxproj.filters
+src/Console/Console_VS2013.vcxproj
+src/Console/Console_VS2013.vcxproj.filters
+src/Console/Cursors.cpp
+src/Console/Cursors.h
+src/Console/Dialogs.cpp
+src/Console/Dialogs.h
+src/Console/FileStream.cpp
+src/Console/FileStream.h
+src/Console/ReadMe.txt
+src/Console/console.ico
+
+# === B2. RakNet 3.401 headers (multiplayer) ===
+# Header says: CC BY-NC 2.5 OR GPL-2.0+ OR commercial licence. Only headers + Windows .libs are
+# vendored (no sources). Recommendation: drop multiplayer from the first public release, or port
+# to RakNet 4.x (BSD-style, facebookarchive/RakNet) / SLikeNet. Remove the whole directory:
+src/Multiplayer/raknet/
+
+# === B3. Code of unclear licence, Windows-only: replace before release ===
+# Contains code from John Robbins "Debugging Applications" (Microsoft Press),
+# "Copyright (c) 1997-2000 John Robbins -- All rights reserved." Book code licence unknown.
+# NOTE: the rest of the file is SFI-SCLA code; replace the Robbins parts (or the whole
+# Windows crash handler) with own code. Do not ship the Robbins portions.
+src/Standard Gaming Platform/ExceptionHandling.cpp
+
+# === Not purged (kept; noted for reviewers) ===
+# src/Res/ja2.rc: Windows resource with "Jagged Alliance 2 Gold" / "Sir-Tech Canada Ltd." version strings.
+#   SFI-SCLA code; Windows-only. Not built on Linux. If removed, keep the copyright notice in NOTICE.
+# src/Utils/_*Text.cpp: original game strings, "Copyright (C) 1999 Sir-tech Canada Ltd." - part of the
+#   SFI source release; notices must stay (SFI-SCLA clause 1).
+# src/Standard Gaming Platform/debug_util.*, debug_win_util.cpp: Chromium, BSD-3-Clause: keep notice or drop.
+# src/Standard Gaming Platform/expat.h (MIT), ZLIB.H (zlib 1.0.4): free, but obsolete duplicates.

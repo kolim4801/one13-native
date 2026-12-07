@@ -1,0 +1,29 @@
+build/
+build-*/
+out/
+*.o
+*.a
+.DS_Store
+# NEVER commit game data
+gamedata/
+*.slf
+*.SLF
+*.sti
+*.STI
+*.wav
+*.ogg
+*.smk
+*.bik
+vm/
+# build/package outputs
+stage/
+dist/
+__pycache__/
+*.pyc
+
+# runtime logs written by the game
+*.log
+
+# ZCode plugin session droppings (video2code / video-agent-kit cache markers, e.g. .v2c/, .video_agent/)
+.v2c/
+.video_agent/

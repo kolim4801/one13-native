@@ -1,0 +1,85 @@
+S-3 layout oracle: 71 save structs, 50 identical to the Windows (msvc32) layout on arm64 and x86_64, 21 differ
+SAVED_GAME_HEADER            same  sizeof=1324
+GAME_OPTIONS                 same  sizeof=515
+SOLDIERTYPE                  DIFF  (18 top-level pointers) arm64: sizeof 2664->3088, first moved field #11 'KEY_ON_RING * pKeyRing' 36->40; x86_64: sizeof 2664->3088, first moved field #11 'KEY_ON_RING * pKeyRing' 36->40
+MERCPROFILESTRUCT            DIFF  (0 top-level pointers) arm64: sizeof 6344->6384, first moved field #154 'class std::vector<int> inv' 844->848; x86_64: sizeof 6344->6384, first moved field #154 'class std::vector<int> inv' 844->848
+OBJECTTYPE                   DIFF  (0 top-level pointers) arm64: sizeof 20->32, fields same, tail padding differs; x86_64: sizeof 20->32, fields same, tail padding differs
+WORLDITEM                    DIFF  (0 top-level pointers) arm64: sizeof 40->56, first moved field #9 'class OBJECTTYPE object' 20->24; x86_64: sizeof 40->56, first moved field #9 'class OBJECTTYPE object' 20->24
+GROUP                        DIFF  (2 top-level pointers) arm64: sizeof 84->96, first moved field #25 'UINT8 ubTransportationMask' 36->40; x86_64: sizeof 84->96, first moved field #25 'UINT8 ubTransportationMask' 36->40
+PLAYERGROUP                  DIFF  (2 top-level pointers) arm64: sizeof 16->32, first moved field #2 'SOLDIERTYPE * pSoldier' 4->8; x86_64: sizeof 16->32, first moved field #2 'SOLDIERTYPE * pSoldier' 4->8
+WAYPOINT                     DIFF  (1 top-level pointers) arm64: sizeof 8->16, first moved field #2 'struct WAYPOINT * next' 4->8; x86_64: sizeof 8->16, first moved field #2 'struct WAYPOINT * next' 4->8
+ENEMYGROUP                   same  sizeof=29
+STRATEGICEVENT               DIFF  (1 top-level pointers) arm64: sizeof 28->32, first moved field #1 'UINT32 uiTimeStamp' 4->8; x86_64: sizeof 28->32, first moved field #1 'UINT32 uiTimeStamp' 4->8
+SECTORINFO                   same  sizeof=116
+UNDERGROUND_SECTORINFO       DIFF  (1 top-level pointers) arm64: sizeof 72->80, first moved field #11 'struct UNDERGROUND_SECTORINFO * next' 20->24; x86_64: sizeof 72->80, first moved field #11 'struct UNDERGROUND_SECTORINFO * next' 20->24
+STRATEGIC_STATUS             same  sizeof=16124
+TOWN_LOYALTY                 same  sizeof=26
+MINE_STATUS_TYPE             same  sizeof=52
+HEAD_MINER_TYPE              same  sizeof=8
+GARRISON_GROUP               same  sizeof=14
+PATROL_GROUP                 same  sizeof=20
+ARMY_COMPOSITION             same  sizeof=20
+VEHICLETYPE                  DIFF  (1 top-level pointers) arm64: sizeof 132->176, first moved field #1 'UINT8 ubMovementGroup' 4->8; x86_64: sizeof 132->176, first moved field #1 'UINT8 ubMovementGroup' 4->8
+CONTRACT_NEWAL_LIST_NODE     same  sizeof=4
+ROTTING_CORPSE_DEFINITION    same  sizeof=184
+MEANWHILE_DEFINITION         same  sizeof=8
+KEY_ON_RING                  same  sizeof=2
+KEY                          same  sizeof=8
+DOOR                         same  sizeof=12
+DOOR_STATUS                  same  sizeof=8
+SMOKEEFFECT                  same  sizeof=28
+LIGHTEFFECT                  same  sizeof=28
+LIGHT_NODE                   same  sizeof=6
+LIGHT_SPRITE                 same  sizeof=24
+BULLET                       DIFF  (4 top-level pointers) arm64: sizeof 408->664, first moved field #1 'INT32 iBullet' 240->480; x86_64: sizeof 408->664, first moved field #1 'INT32 iBullet' 240->480
+EXPLOSIONTYPE                same  sizeof=40
+BASIC_SOLDIERCREATE_STRUCT   same  sizeof=64
+MODIFY_MAP                   same  sizeof=12
+AMBIENTDATA_STRUCT           same  sizeof=116
+STRUCTURE_FILE_HEADER        same  sizeof=16
+REAL_OBJECT                  DIFF  (2 top-level pointers) arm64: sizeof 256->280, first moved field #26 'LEVELNODE * pShadow' 148->152; x86_64: sizeof 256->280, first moved field #26 'LEVELNODE * pShadow' 148->152
+MERCPROFILEGEAR              DIFF  (0 top-level pointers) arm64: sizeof 328->400, first moved field #7 'class std::vector<int> iStatus' 260->272; x86_64: sizeof 328->400, first moved field #7 'class std::vector<int> iStatus' 260->272
+DEALER_SPECIAL_ITEM          DIFF  (0 top-level pointers) arm64: sizeof 40->56, first moved field #6 'class OBJECTTYPE object' 20->24; x86_64: sizeof 40->56, first moved field #6 'class OBJECTTYPE object' 20->24
+INVENTORY_IN_SLOT            DIFF  (0 top-level pointers) arm64: sizeof 48->64, first moved field #9 'class OBJECTTYPE ItemObject' 28->32; x86_64: sizeof 48->64, first moved field #9 'class OBJECTTYPE ItemObject' 28->32
+SOLDIERCREATE_STRUCT         DIFF  (1 top-level pointers) arm64: sizeof 300->344, first moved field #39 'SOLDIERTYPE * pExistingSoldier' 252->256; x86_64: sizeof 300->344, first moved field #39 'SOLDIERTYPE * pExistingSoldier' 252->256
+LBENODE                      DIFF  (0 top-level pointers) arm64: sizeof 32->48, first moved field #7 'class std::vector<class OBJECTTYPE> inv' 20->24; x86_64: sizeof 32->48, first moved field #7 'class std::vector<class OBJECTTYPE> inv' 20->24
+ObjectData                   same  sizeof=48
+StackedObjectData            DIFF  (0 top-level pointers) arm64: sizeof 64->72, first moved field #1 'class ObjectData data' 16->24; x86_64: sizeof 64->72, first moved field #1 'class ObjectData data' 16->24
+Incident_Stats               same  sizeof=216
+Campaign_Stats               DIFF  (0 top-level pointers) arm64: sizeof 276->288, fields same, tail padding differs; x86_64: sizeof 276->288, fields same, tail padding differs
+LaptopSaveInfoStruct         DIFF  (2 top-level pointers) arm64: sizeof 257840->257856, first moved field #15 'UINT8 usNumberOfBobbyRayOrderItems' 257676->257680; x86_64: sizeof 257840->257856, first moved field #15 'UINT8 usNumberOfBobbyRayOrderItems' 257676->257680
+LIFE_INSURANCE_PAYOUT        same  sizeof=8
+BobbyRayOrderStruct          same  sizeof=804
+NewBobbyRayOrderStruct       same  sizeof=824
+PMCGlobalData                same  sizeof=12
+PMCReinforcesHireEvent       same  sizeof=8
+STRUCT_Records               same  sizeof=104
+SavedEmailStruct             same  sizeof=52
+ShipmentListSaveFileDataHeaderStruct same  sizeof=12
+ShipmentPackageStruct        same  sizeof=4
+ShipmentSaveFileDataStruct   same  sizeof=24
+TacticalStatusType           same  sizeof=664
+NPCQuoteInfo                 same  sizeof=40
+ExplosionQueueElement        same  sizeof=12
+AssociatedMineSector         same  sizeof=4
+DynamicOpinionSpeechEvent    same  sizeof=28
+DynamicOpinionSpeechEvent_EventData same  sizeof=16
+SGPPaletteEntry              same  sizeof=4
+PathSt                       DIFF  (2 top-level pointers) arm64: sizeof 20->32, first moved field #3 'struct path * pNext' 12->16; x86_64: sizeof 20->32, first moved field #3 'struct path * pNext' 12->16
+GENERAL_SAVE_INFO            same  sizeof=2280
+AIR_RAID_SAVE_STRUCT         same  sizeof=132
+TEAM_TURN_SAVE_STRUCT        same  sizeof=26
+StringSaveStruct             same  sizeof=28
+  SOLDIERTYPE saved POD block = offsetof(endOfPOD): msvc32 1476, arm64 1860, x86_64 1860  (DIFF)
+  MERCPROFILESTRUCT saved POD block = offsetof(endOfPOD): msvc32 840, arm64 840, x86_64 840  (same)
+  OBJECTTYPE saved POD block = offsetof(endOfPOD): msvc32 5, arm64 5, x86_64 5  (same)
+  WORLDITEM saved POD block = offsetof(endOfPod): msvc32 16, arm64 16, x86_64 16  (same)
+  REAL_OBJECT saved POD block = offsetof(endOfPod): msvc32 235, arm64 243, x86_64 243  (DIFF)
+  MERCPROFILEGEAR saved POD block = offsetof(endOfPOD): msvc32 246, arm64 246, x86_64 246  (same)
+  DEALER_SPECIAL_ITEM saved POD block = offsetof(endOfPod): msvc32 17, arm64 17, x86_64 17  (same)
+  INVENTORY_IN_SLOT saved POD block = offsetof(endOfPod): msvc32 24, arm64 24, x86_64 24  (same)
+  SOLDIERCREATE_STRUCT saved POD block = offsetof(endOfPOD): msvc32 263, arm64 271, x86_64 271  (DIFF)
+  LBENODE saved POD block = offsetof(endOfPOD): msvc32 16, arm64 16, x86_64 16  (same)
+  ObjectData saved POD block = offsetof(endOfPOD): msvc32 15, arm64 15, x86_64 15  (same)
+  Incident_Stats saved POD block = offsetof(endOfPOD): msvc32 212, arm64 212, x86_64 212  (same)
+  Campaign_Stats saved POD block = offsetof(endOfPOD): msvc32 260, arm64 260, x86_64 260  (same)

@@ -1,0 +1,45 @@
+# ja2n language manifest v1 (hashes and names only, never data; BACKLOG H-10)
+# GOG Classic 6.08dlc build 67213 (the Classic DLC of the Wildfire purchase, D-042), hashed 2026-11-01.
+# Lists the game files that differ from English GOG Classic or exist only in this set. Manuals, readmes,
+# MSS32.DLL and Ja2.set (rewritten by the game) are left out. Names match case-insensitively (D-022).
+# Russian text and Russian voices. Ships no Intro videos and 25 loose override files (21 in Data/npc_speech,
+# Data/speech, Data/laptop; 4 in BattleSnds, bigitems, tilesets, TILECACHE; listed below, they override the SLFs). Its GOG installer unpacks without the
+# "Jagged Alliance 2 Classic" folder. Brothel: sex.wav and curtain sounds present.
+lang=ru
+name=Russkij (GOG Classic)
+marker=Data/RUSSIAN.SLF
+0cce8e7acf84162dcc43e38288c9150c51bdef62e3bec194a434665fd52a8b5c Data/BATTLESNDS.SLF
+f50eeadf012ebe14df1f2dbf135e2ddc45fe02a2265e80356e3363100267425e Data/BattleSnds/000_ENEMY.WAV
+9b9d518c45f4682f7790047122f541ac4311440f77ef5e2d9148a6d39493f7a8 Data/bigitems/p1item99.sti
+ab04e55d4afeba9b5c36d7d59b63b8bb22e56acd63d401fee0975b93932483dc Data/BINARYDATA.SLF
+e95bfd7178b09c097790f56a427e7758df812bae8c88b8674c4271788a2caf62 Data/FONTS.SLF
+391d686cc41b5c9f32f92e8aa41ab3eaf162d0a95e510d17a7708233941e2076 Data/laptop/bobbyraytitle.sti
+81a7fc8632766e0ac08ee2b0ae8433e8b86fa80343cfe99a68cbfb0597f4160a Data/laptop/br.sti
+1c92502fd17959edaab9fea613bd4070ad9e849c51ffcb581a81f4fdc6f5857c Data/MAPS.SLF
+98e8555e750e62cbbe0c2ca12aec7fa7fb80e8d5039bbfb35cc30713b2d6af58 Data/MERCEDT.SLF
+e99815cc4103611acb926b4f9e87fda56056303fc4c248070d43e882787eff2e Data/NPC_SPEECH.SLF
+a431828754e5e2c9a3b4f5f2c195d2e4f0e8c0096b32305a8e3a74e6ef5aebdb Data/npc_speech/067_024.wav
+71c7ddc6dd2720f7e9edb8d6eef227a3c50377b32535fa337f83afb50cf03d35 Data/npc_speech/067_025.gap
+4eae76573a5aef5f0f9276e6640c0ae1e604bf067730f361362191a6aec697ea Data/npc_speech/067_025.wav
+c8cf8efd9c6a8918b4193f2ca3617749291b6d33119860023a87f6ef91c95da6 Data/npc_speech/073_000.WAV
+4a93334d1954e5ae2fc89cd669a3cffbf7f2d14b9cb4db92cb28e1ee8bc9b723 Data/npc_speech/073_001.WAV
+ec9edcfc91d38884a93c0965d07d09fa4c3e4f513f08efddd15b29d5210a0bc5 Data/npc_speech/073_004.WAV
+9ecfc098741643c077f4f2a40c628d2e92dcf74e5b67ebc8a83847ee1cf47266 Data/npc_speech/073_006.WAV
+1db9173d2136c5bf115cd21aec27fa613378f300a37408d3994f271075ee221a Data/npc_speech/073_007.WAV
+8d003baf214e7649fd4aecef081652401e0103c7547140469e9c1d0404352e49 Data/npc_speech/073_008.WAV
+2936704981f66d8b3fcd94a027e08a19222d8edc5d64d5ca52f665291e20304c Data/npc_speech/073_009.WAV
+40ccb6e2baf302842e33eb99c865305874a31490c3629aaf60474655fe603d32 Data/npc_speech/073_010.WAV
+1f926b0d84210ce3f0b69757f2cb39808cdec2089bd0d455653c0bb8a5a44275 Data/npc_speech/073_011.WAV
+edeba9ef5db7115e83d46eec5699765105bebf4f74dc723841ceb44614ca6772 Data/npc_speech/073_012.WAV
+72a29b10f7f31ac566d1157adfbadd6481a989caefb657908f16c70c8d958792 Data/npc_speech/073_013.WAV
+500880cc6797c3f6495f2424cf627a9c674f1397e8821f3b3c246f36509e5861 Data/npc_speech/098_026.GAP
+04c1e903c408e0edfbb6afa6d554b1a026fbe2382edfcb187a21c911154006c9 Data/npc_speech/098_026.WAV
+43aa2732c037ef2c5b7b6473351355b4bcc43aec388d51730aef2cd20a60641d Data/NPCDATA.SLF
+d0a26eddbfb299b18f69513ec73cde261c0047e372748c0872e114b6a3aeb641 Data/RUSSIAN.SLF
+1d53b7ad0da5386f87e016eea7512c2d6cac8c31e39b3ffc684ac013bd092596 Data/SPEECH.SLF
+417095d85df0a6e917b6aa3c54fa93f725c8d40620b0136713e8033b25fc0716 Data/speech/007_078.gap
+45edb070af0df1eba47f5bf2c00c9097918f624822dd3493866e8518028c4eff Data/speech/007_078.wav
+ba354d1fb41941b02dfff49d38d0a8f0b02b93f8a107f26f48d9f7828efd2a4d Data/TILECACHE/P_DECOMP2.jsd
+3e606bf05aa7c57cfcfaaf90e298f595bc84b581601806c6d657cd2007694252 Data/tilesets/33/p-furn3.jsd
+3e606bf05aa7c57cfcfaaf90e298f595bc84b581601806c6d657cd2007694252 Data/tilesets/45/p-furn3.jsd
+e93a064cdc39c5cf618f1044968c8ce66726aa415622f8a069d39eef8af1b5ba ja2.exe

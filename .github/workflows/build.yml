@@ -1,0 +1,82 @@
+# Native build + unit tests on Linux x86_64, plus an aarch64 cross-build package leg (BACKLOG 0-4 / release readiness).
+# Manual trigger only while the repository is private (no Actions minutes are used unless someone starts it); v* tags
+# build release packages. After a public release, add `push:` / `pull_request:` triggers; hosted runners are free for public repos.
+# No game data is used or downloaded: the build needs only the source tree and distro packages.
+#
+# Cost: the account's hosted Actions minutes are exhausted (hosted jobs are blocked), so both legs run on the
+# self-hosted netcup runner (x86_64), which is free for private repos. The aarch64 leg cross-builds there with the
+# Debian toolchain (scripts/build-cross-aarch64.sh) instead of a hosted arm runner (dropped in 8f3ac92).
+name: build
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  linux-x86_64:
+    runs-on: [self-hosted, netcup]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the release check needs the upstream import commit for the change-notice check
+      - name: dependencies (hosted only; the self-hosted runner has them preinstalled)
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cmake ninja-build pkg-config g++ libsdl2-dev libexpat1-dev liblua5.1-0-dev file python3
+      - name: release check (tree only; report only until the publish history exists)
+        continue-on-error: true
+        run: scripts/check-release.sh --no-history
+      - name: unit tests
+        run: tests/unit/run.sh build/unit
+      - name: installer tests (synthetic data only)
+        run: tests/installer/run.sh
+      - name: build (all languages; the installer needs bin/ja2-<lang> for the user's copy)
+        run: for l in en de fr pl ru; do scripts/build-linux.sh --lang "$l" --prefix stage || exit 1; done
+      - name: package
+        run: scripts/package.sh --stage stage --out dist --arch x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ja2-native-x86_64
+          path: dist/*.tar.gz*
+          retention-days: 7
+
+  linux-aarch64-cross:
+    # Package leg for the second architecture on the x86_64 self-hosted runner (Debian cross toolchain,
+    # M5): every dispatch and every v* tag produces ja2-native-aarch64 again. Unit/installer tests stay
+    # on the x86_64 leg (same source); this leg verifies the aarch64 build itself (ELF check + qemu-user
+    # smoke test per language are part of the build script).
+    runs-on: [self-hosted, netcup]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # package.sh names the tarball via git describe (needs the tags)
+      - name: sysroot cache
+        # ~1 GB arm64 sysroot (SDL2/expat/lua5.1 + runtime debs); exact key only — a changed script
+        # prepares a fresh sysroot. Restore/save failures are non-fatal by design: a miss rebuilds
+        # the sysroot in user space (apt-get download + dpkg -x, no root needed on this host).
+        id: sysroot
+        uses: actions/cache@v4
+        with:
+          path: build/cross/aarch64-sysroot
+          key: aarch64-sysroot-v2-${{ runner.os }}-${{ hashFiles('scripts/build-cross-aarch64.sh') }}
+      - name: prepare sysroot (cache miss only)
+        if: steps.sysroot.outputs.cache-hit != 'true'
+        run: scripts/build-cross-aarch64.sh --prepare-deps-only
+      - name: build (all languages, staged for package.sh)
+        run: |
+          mkdir -p stage-cross/bin
+          for l in en de fr pl ru; do
+            scripts/build-cross-aarch64.sh --lang "$l" || exit 1
+            cp "build/cross/aarch64-$l/ja2" "stage-cross/bin/ja2-$l"
+          done
+      - name: package
+        run: scripts/package.sh --stage stage-cross --out dist --arch aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ja2-native-aarch64
+          path: dist/*.tar.gz*
+          retention-days: 7

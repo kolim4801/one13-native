@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(sdl_hello C)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+add_executable(sdl_hello main.c)
+target_link_libraries(sdl_hello PkgConfig::SDL2)

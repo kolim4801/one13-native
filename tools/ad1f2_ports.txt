@@ -1,0 +1,164 @@
+// A-D1f tranche 4 / 16bpp tranche 2 port bodies (D-016): each section replaces the single
+// JA2_ASM_UNPORTED(); line inside the named function of
+// src/Standard Gaming Platform/vobject_blitters.cpp. Consumed by tools/port_ad1f2.c.
+=== Blt8BPPDataTo16BPPBufferTransZNBClipColor
+	// D-016: C++ port of the asm above (clipped; every opaque pixel inside the window
+	// writes: z <= usZValue writes the palette pixel, z failure writes usColor; the z
+	// buffer is never updated)
+	(void)Unblitted; (void)LSCount; (void)LineSkip;
+	ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
+		[&]( INT32 r, INT32 c, UINT8 b ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			*d = ( *z <= usZValue ) ? p16BPPPalette[ b ] : usColor; } );
+=== Blt8BPPDataTo16BPPBuffer
+	// D-016: C++ port of the asm above (flat palette-converted copy of the whole surface;
+	// the asm's right-to-left word/dword chunking is an x86 optimization with identical
+	// results — same port as the Sub variant above)
+	(void)rows; (void)LineSkip;
+	for ( UINT32 r = 0; r < usHeight; ++r )
+		for ( UINT32 c = 0; c < usWidth; ++c )
+			*(UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES + c * 2 ) = p16BPPPalette[ SrcPtr[ r * usWidth + c ] ];
+=== Blt8BPPDataTo16BPPBufferHalfRect
+	// D-016: C++ port of the asm above (identical asm to the Half variant above: every
+	// second pixel of every second row of the pRect sub-region)
+	for (UINT32 r = usHeight >> 1; r; --r, SrcPtr += uiSrcSkip, DestPtr += LineSkip)
+		for (UINT32 c = usWidth >> 1; c; --c, SrcPtr += 2, DestPtr += 2)
+			*(UINT16 *)DestPtr = p16BPPPalette[*SrcPtr];
+=== Blt8BPPDataTo16BPPBufferMask
+	// D-016: C++ port of the asm above (the mask parameters select the mask ETRLE but the
+	// asm never reads mask pixels — every opaque source pixel is written through the
+	// palette; upstream quirk kept: the destination origin uses the MASK object's
+	// sOffsetX/sOffsetY because pTrav was reassigned before the offset math)
+	(void)MaskPtr; (void)usMHeight; (void)usMWidth; (void)LineSkip;
+	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 c, UINT8 b ) { *(UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES + c * 2 ) = p16BPPPalette[ b ]; } );
+=== Blt8BPPDataTo16BPPBufferTransMirror
+	// D-016: C++ port of the asm above (unclipped mirrored blit: the destination cursor
+	// starts at the row's right edge and walks left one pixel per source pixel; each row
+	// restarts at the next row's right edge)
+	(void)uiDestSkip;
+	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 c, UINT8 b ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) - c; *d = p16BPPPalette[ b ]; } );
+=== Blt8BPPDataTo16BPPBufferMonoShadow
+	// D-016: C++ port of the asm above (mono template — upstream quirk kept: the "jb"
+	// test sends only source index 0 to the background path, so every index >= 1 writes
+	// black and the usForeground write is dead code; transparent runs fill usBackground
+	// when it is nonzero)
+	(void)p16BPPPalette; (void)LineSkip; (void)usForeground;
+	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 c, UINT8 b ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( b != 0 ) *d = 0;
+			else if ( usBackground != 0 ) *d = usBackground; },
+		[&]( INT32 r, INT32 c, INT32 n ) { if ( usBackground != 0 ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c; for ( INT32 k = 0; k < n; ++k ) d[ k ] = usBackground; } } );
+=== Blt8BPPDataTo16BPPBufferOutlineZClip
+	// D-016: C++ port of the asm above (clipped outline family: pixels pass z <= usZValue;
+	// source 254 is the outline marker and writes s16BPPColor without a z write when
+	// fDoOutline is set; upstream quirk kept: the z write stores (usZValue & 0xff00) | b
+	// because the asm's al was clobbered by the source index load before the store)
+	(void)Unblitted; (void)LSCount; (void)LineSkip;
+	ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
+		[&]( INT32 r, INT32 c, UINT8 b ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( usZValue < *z ) return;
+			if ( b == 254 ) { if ( fDoOutline ) *d = (UINT16)s16BPPColor; }
+			else { *z = (UINT16)( ( usZValue & 0xff00 ) | b ); *d = p16BPPPalette[ b ]; } } );
+=== Blt8BPPDataTo16BPPBufferOutlineZPixelateObscuredClip
+	// D-016: C++ port of the asm above (obscured pixels pass a checkerboard gate — address
+	// bit 1 against the row phase anchored at the unclipped iTempY; the visible path and
+	// the even-phase obscured path pre-write z = usZValue; every drawn non-outline pixel
+	// then overwrites z with (usZValue & 0xff00) | b, the asm's al-clobber quirk)
+	(void)Unblitted; (void)LSCount; (void)LineSkip; (void)uiLineFlag;
+	ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
+		[&]( INT32 r, INT32 c, UINT8 b ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( *z <= usZValue ) *z = usZValue;
+			else
+			{
+				if ( ( ( (uintptr_t)d >> 1 ) & 1 ) != ( ( iTempY + r ) & 1 ) ) return;
+				if ( !( ( iTempY + r ) & 1 ) ) *z = usZValue;
+			}
+			if ( b == 254 ) { if ( fDoOutline ) *d = (UINT16)s16BPPColor; }
+			else { *z = (UINT16)( ( usZValue & 0xff00 ) | b ); *d = p16BPPPalette[ b ]; } } );
+=== Blt8BPPDataTo16BPPBufferOutlineShadowClip
+	// D-016: C++ port of the asm above (clipped shadow under every opaque pixel — unlike
+	// the unclipped variant there is no 254 skip in the blit loops here. Documented
+	// deviation: the asm's top-skip scanner treats an opaque run whose first data byte is
+	// 254 as the next run code without advancing past the run, desyncing the row parse;
+	// like the run-aware EOL fix of tranche 1 the port keeps the sane run-aware parse)
+	(void)Unblitted; (void)LSCount; (void)LineSkip; (void)p16BPPPalette;
+	ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
+		[&]( INT32 r, INT32 c, UINT8 ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c; *d = ShadeTable[ *d ]; } );
+=== Blt8BPPDataTo16BPPBufferOutlineZ
+	// D-016: C++ port of the asm above (unclipped outline family: pixels pass z <= usZValue;
+	// 254 writes s16BPPColor when fDoOutline is set, without a z write; upstream quirk
+	// kept: the z write stores (usZValue & 0xff00) | b — the asm's al was clobbered by the
+	// source index load before the store)
+	(void)LineSkip;
+	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 c, UINT8 b ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( usZValue < *z ) return;
+			if ( b == 254 ) { if ( fDoOutline ) *d = (UINT16)s16BPPColor; }
+			else { *z = (UINT16)( ( usZValue & 0xff00 ) | b ); *d = p16BPPPalette[ b ]; } } );
+=== Blt8BPPDataTo16BPPBufferOutlineZPixelateObscured
+	// D-016: C++ port of the asm above (obscured-pixelate variant of OutlineZ; visible
+	// requires strictly z < usZValue here — the obscured branch is jbe, unlike the Clip
+	// sibling's jb; the checkerboard gate lets an obscured pixel through when address bit 1
+	// matches the row phase; only the visible path and the even-phase obscured path write
+	// z = usZValue — the pixel loop itself never writes z, the Clip sibling's second z
+	// store does not exist here)
+	(void)LineSkip; (void)uiLineFlag;
+	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 c, UINT8 b ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( *z < usZValue ) *z = usZValue;
+			else
+			{
+				if ( ( ( (uintptr_t)d >> 1 ) & 1 ) != ( ( iTempY + r ) & 1 ) ) return;
+				if ( !( ( iTempY + r ) & 1 ) ) *z = usZValue;
+			}
+			if ( b == 254 ) { if ( fDoOutline ) *d = (UINT16)s16BPPColor; }
+			else *d = p16BPPPalette[ b ]; } );
+=== Blt8BPPDataTo16BPPBufferOutlineZNB
+	// D-016: C++ port of the asm above (as OutlineZ but the z write is commented out
+	// upstream — the z buffer is only tested, never updated)
+	(void)LineSkip;
+	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 c, UINT8 b ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( usZValue < *z ) return;
+			if ( b == 254 ) { if ( fDoOutline ) *d = (UINT16)s16BPPColor; }
+			else *d = p16BPPPalette[ b ]; } );
+=== Blt8BPPDataTo16BPPBufferIntensityZ
+	// D-016: C++ port of the asm above (strict z < usZValue passes, updates z and darkens
+	// the destination through IntensityTable — the source index only masks the shadow)
+	(void)p16BPPPalette; (void)LineSkip;
+	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 c, UINT8 ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( *z < usZValue ) { *z = usZValue; *d = IntensityTable[ *d ]; } } );
+=== Blt8BPPDataTo16BPPBufferIntensityZClip
+	// D-016: C++ port of the asm above (clipped; strict z < usZValue passes, updates z and
+	// darkens the destination through IntensityTable)
+	(void)Unblitted; (void)LSCount; (void)LineSkip; (void)p16BPPPalette;
+	ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
+		[&]( INT32 r, INT32 c, UINT8 ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( *z < usZValue ) { *z = usZValue; *d = IntensityTable[ *d ]; } } );
+=== Blt8BPPDataTo16BPPBufferIntensityZNB
+	// D-016: C++ port of the asm above (as IntensityZ but the z buffer is never updated)
+	(void)p16BPPPalette; (void)LineSkip;
+	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 c, UINT8 ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( *z < usZValue ) *d = IntensityTable[ *d ]; } );
+=== Blt8BPPDataTo16BPPBufferIntensityZNBClip
+	// D-016: C++ port of the asm above (clipped; strict z < usZValue passes, z never
+	// updated, destination darkened through IntensityTable)
+	(void)Unblitted; (void)LSCount; (void)LineSkip; (void)p16BPPPalette;
+	ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
+		[&]( INT32 r, INT32 c, UINT8 ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
+			if ( *z < usZValue ) *d = IntensityTable[ *d ]; } );
+=== Blt8BPPDataTo16BPPBufferIntensityClip
+	// D-016: C++ port of the asm above (clipped; unconditional darkening of the
+	// destination through IntensityTable under every opaque pixel)
+	(void)Unblitted; (void)LSCount; (void)LineSkip; (void)p16BPPPalette;
+	ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
+		[&]( INT32 r, INT32 c, UINT8 ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c; *d = IntensityTable[ *d ]; } );
+=== Blt8BPPDataTo16BPPBufferIntensity
+	// D-016: C++ port of the asm above (unconditional darkening of the destination through
+	// IntensityTable under every opaque pixel)
+	(void)p16BPPPalette; (void)LineSkip;
+	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 c, UINT8 ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c; *d = IntensityTable[ *d ]; } );

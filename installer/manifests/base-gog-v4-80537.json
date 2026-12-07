@@ -1,0 +1,124 @@
+{
+ "format": "ja2n-base-manifest-1",
+ "edition": "gog-v4-80537",
+ "name": "Jagged Alliance 2 (GOG offline installer v4, build 80537, English Gold)",
+ "source_hint": "setup_jagged_alliance_2_26614298_gog_v4_(80537).exe, GOG id 1207658696",
+ "lang": "en",
+ "note": "File names, sizes and SHA-256 only (facts, no game data). Collected 2026-10-30 from the owner's own copy; re-checked 2026-11-01 (H-5).",
+ "optional": [
+  "Data/German.slf",
+  "Data/Tilecache/P_DECOMP2.jsd"
+ ],
+ "files": [
+  {
+   "path": "Data/Ambient.slf",
+   "size": 281098,
+   "sha256": "3fffcfe63fdc5e666985173ac50fc9a40c1689358720e15e18c5c58de08b9fbf"
+  },
+  {
+   "path": "Data/Anims.slf",
+   "size": 59226796,
+   "sha256": "24725c52de003c7025f4de601342ca98b5afbe2e3561804dc585e3e5b353b541"
+  },
+  {
+   "path": "Data/BattleSNDS.slf",
+   "size": 16177338,
+   "sha256": "260417903e8cf4a710c5a2ed46da10a0dbe63c911d21a6bbda66321ed2b38f1e"
+  },
+  {
+   "path": "Data/Bigitems.slf",
+   "size": 589854,
+   "sha256": "7f4ca6857585a6a15d6bcc7efc0efc54dcf10f0288e9bf624a7a1c8aefae5cd8"
+  },
+  {
+   "path": "Data/Binarydata.slf",
+   "size": 2047959,
+   "sha256": "2564cb2e0cf31bff1e98fde2e9a597d8280acc43da836979b99992162c63f1f8"
+  },
+  {
+   "path": "Data/Cursors.slf",
+   "size": 213001,
+   "sha256": "6c7dc12cc81cc81996ffe4ec41afdb94e9a503277e699c3e8cb7a5c8b7ff429b"
+  },
+  {
+   "path": "Data/Data.slf",
+   "size": 2057190,
+   "sha256": "cde8d13e7a2a5dbed18fb31448b1f7c3e22c6225df35256f176eefdd9d0cb2b0"
+  },
+  {
+   "path": "Data/Faces.slf",
+   "size": 6016442,
+   "sha256": "c54586f84e58bb88c6ad71985d55547bb616e05f7addea023d0417f2fff6a672"
+  },
+  {
+   "path": "Data/Fonts.slf",
+   "size": 399352,
+   "sha256": "75d1c6b6efea83d8cdbdb9ab615199f3197aaab2d803b170921abb9ec1ed42b5"
+  },
+  {
+   "path": "Data/Interface.slf",
+   "size": 8663775,
+   "sha256": "a682f94a574872ebfb93ed1451d81dddc1c2cc7c387bd7382b9791fb5745c88b"
+  },
+  {
+   "path": "Data/Intro.slf",
+   "size": 72223192,
+   "sha256": "e170bb5ae69f7fc6bc8cc8a2cf74a91fc3447ad3aea1db6a50e1020f8b5efd31"
+  },
+  {
+   "path": "Data/Laptop.slf",
+   "size": 9105761,
+   "sha256": "41dcb28830314f67fda0a7403592d6b44c477f2410d557dc863c8595ff3baf18"
+  },
+  {
+   "path": "Data/Loadscreens.slf",
+   "size": 26843078,
+   "sha256": "7223d9a0a2cb16897a32fcb94a5cdb9aac1ad536241fb71df9ba6c90800a38e7"
+  },
+  {
+   "path": "Data/Maps.slf",
+   "size": 78864275,
+   "sha256": "a878cdc28ed4ba497f4e58928d7f395f01ecc1f79fa834b38f50840e197061a0"
+  },
+  {
+   "path": "Data/Mercedt.slf",
+   "size": 3757205,
+   "sha256": "ca3ace9c02dd2781562f1def771f879b6ebd6b20a0c847e0c9d40f497f707975"
+  },
+  {
+   "path": "Data/Music.slf",
+   "size": 104434204,
+   "sha256": "41f2208c2aca3ae1cc19e51a52d030e3eb0d72e13d18d7e7f4739a5b0207dfda"
+  },
+  {
+   "path": "Data/Npc_speech.slf",
+   "size": 182015718,
+   "sha256": "05994380063151d0a8bee3322d697636722a069edc8cc3d1ef2c3feca10bc09c"
+  },
+  {
+   "path": "Data/Npcdata.slf",
+   "size": 2245528,
+   "sha256": "11ebc4b62c84fe5ca88172f647cad7c419b69bc13d008b00a8149bd809bb034a"
+  },
+  {
+   "path": "Data/Radarmaps.slf",
+   "size": 1678333,
+   "sha256": "9ba273b7546145357b98043bf1a6dfc9f2725c39455ad09db2ee9cc72e4ec56b"
+  },
+  {
+   "path": "Data/Sounds.slf",
+   "size": 19030241,
+   "sha256": "21f2f3643f9971a11da62558d56a70a4f8213859553d077cc754672ea9e9f051"
+  },
+  {
+   "path": "Data/Speech.slf",
+   "size": 231850918,
+   "sha256": "627d7534b311be25351c4c2cd3416157f47a1d92c4dfe49f2fc7469f475a2d7b"
+  },
+  {
+   "path": "Data/Tilesets.slf",
+   "size": 71646928,
+   "sha256": "e082390d9ed42db68400a3c1b3585879da79c7ba6a13c91083c9e3e0fe76517d"
+  }
+ ]
+}

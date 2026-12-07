@@ -1,0 +1,131 @@
+{
+ "format": "ja2n-base-manifest-1",
+ "edition": "ub-gog-17724",
+ "name": "Jagged Alliance 2: Unfinished Business (GOG offline installer 1.01, build 17724, English)",
+ "source_hint": "setup_ja2_-_unfinished_business_1.01_(17724).exe, GOG id 1207658653",
+ "lang": "en",
+ "note": "File names, sizes and SHA-256 only (facts, no game data). Collected 2026-12-01 from the owner's own GOG copy.",
+ "optional": [],
+ "files": [
+  {
+   "path": "Data/AMBIENT.SLF",
+   "size": 281098,
+   "sha256": "3fffcfe63fdc5e666985173ac50fc9a40c1689358720e15e18c5c58de08b9fbf"
+  },
+  {
+   "path": "Data/ANIMS.SLF",
+   "size": 59226796,
+   "sha256": "9972ca5f54fb4cc83408890e2832c143c44d42201f152bb23d1a3f64328f09d0"
+  },
+  {
+   "path": "Data/BIGITEMS.SLF",
+   "size": 653784,
+   "sha256": "716b4e9e9b9b968c4c4a8eaba65d7416a25aa89df94a566f030f38fa4a48451c"
+  },
+  {
+   "path": "Data/BINARYDATA.SLF",
+   "size": 3631382,
+   "sha256": "ee641eac75eb6f53b280bc4dccd0d14d5626af3e4edaa3f0f3c6d3930ebd5ffc"
+  },
+  {
+   "path": "Data/BattleSNDS.slf",
+   "size": 13810902,
+   "sha256": "f2c50cdd648f0c3663beed2bdde44cbfcdb880df8507a6cdc811599079619b96"
+  },
+  {
+   "path": "Data/CURSORS.SLF",
+   "size": 213001,
+   "sha256": "6c7dc12cc81cc81996ffe4ec41afdb94e9a503277e699c3e8cb7a5c8b7ff429b"
+  },
+  {
+   "path": "Data/DATA.SLF",
+   "size": 2057190,
+   "sha256": "cde8d13e7a2a5dbed18fb31448b1f7c3e22c6225df35256f176eefdd9d0cb2b0"
+  },
+  {
+   "path": "Data/EDITOR.SLF",
+   "size": 3444529,
+   "sha256": "24cd4448b836831a8d3c520d81c69ca960ce64455832df560e3a8b45e07ff780"
+  },
+  {
+   "path": "Data/FACES.SLF",
+   "size": 2394875,
+   "sha256": "78346448ad50d8fdb03dcc5deff2d0b30ea2f30dd53a41566bfe8de897929a3e"
+  },
+  {
+   "path": "Data/FONTS.SLF",
+   "size": 399352,
+   "sha256": "75d1c6b6efea83d8cdbdb9ab615199f3197aaab2d803b170921abb9ec1ed42b5"
+  },
+  {
+   "path": "Data/INTERFACE.SLF",
+   "size": 11041914,
+   "sha256": "c0e47e6a63588d547777e73cb363ff998699694985936109571059d8de387a71"
+  },
+  {
+   "path": "Data/INTRO.SLF",
+   "size": 30160192,
+   "sha256": "4a1377e15143237ff85282e30a011f36c6086b6abf581735225de62fa403295a"
+  },
+  {
+   "path": "Data/LAPTOP.SLF",
+   "size": 9142487,
+   "sha256": "568398000052e644b21856ca2e1528f614b0f0246bc95d7fd5ef1dab52961198"
+  },
+  {
+   "path": "Data/MERCEDT.SLF",
+   "size": 3964389,
+   "sha256": "9b330d0d7b238c4c550a80afe0d4e56c721430fd95f022569330c4ad6860ac23"
+  },
+  {
+   "path": "Data/MUSIC.SLF",
+   "size": 104434204,
+   "sha256": "522c820477ac5b84d6b2854c218a90ac5cfa3c3e47e23cca88f77fe472ff3703"
+  },
+  {
+   "path": "Data/NPCDATA.SLF",
+   "size": 2047320,
+   "sha256": "191f95c71d97ed727533edff16e9b171dfc678124f9772ac10c0c2f74a421e79"
+  },
+  {
+   "path": "Data/NPC_SPEECH.SLF",
+   "size": 34044088,
+   "sha256": "accbf0673447a0228a0da6081a5ea01a06d1d8f71061ac4a16c8d2a045414d96"
+  },
+  {
+   "path": "Data/RADARMAPS.SLF",
+   "size": 117536,
+   "sha256": "213d0120597ea397ba1dad453dc475c0d40c44407e23973a777f7b38f9158594"
+  },
+  {
+   "path": "Data/SOUNDS.SLF",
+   "size": 20307617,
+   "sha256": "fefa18776485643120824b5767e3ec5faba4e03a2142f6520bd83fd857c0f5f7"
+  },
+  {
+   "path": "Data/SPEECH.SLF",
+   "size": 246425868,
+   "sha256": "3c791071686fb83ea379f6081a7a73f6834fb210abcc02b56c6eac39d0425cf6"
+  },
+  {
+   "path": "Data/TILESETS.SLF",
+   "size": 84975011,
+   "sha256": "253956db68dcb9e7cfc409cac182c04fb0ee32946ad60d64a9cd8366d739a141"
+  },
+  {
+   "path": "Data/loadscreens.slf",
+   "size": 20673175,
+   "sha256": "10334b4406ff3218d66f9778729620bf00fa3b49204b4f16ac32e3d236ccd338"
+  },
+  {
+   "path": "Data/Campaigns/Unfinished Business/MAPS.SLF",
+   "size": 7855288,
+   "sha256": "a4f270b9f12bb1085353503d8f37d022b34761551a90bb70c67608c2a130317c"
+  },
+  {
+   "path": "Data/ShadeTables/RGBDist.dat",
+   "size": 12,
+   "sha256": "f2de5f590b71c8a6b953daa61d589841a94d0d4e8de80ed16f317b4a885bf40c"
+  }
+ ]
+}

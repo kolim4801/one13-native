@@ -1,0 +1,21 @@
+// Modified 2026-12-02 by the JA2 Native Port contributors: declare tactical chopper extraction.
+#ifndef _MERC_ENTRING_H
+#define _MERC_ENTRING_H
+
+
+void ResetHeliSeats( );
+void AddMercToHeli( UINT8 ubID );
+
+// Flugente: we might want to set the helicopter dropoff point without starting it at the same time
+void SetHelicopterDroppoint( INT32 sGridNo );
+
+void StartHelicopterRun();
+BOOLEAN RequestChopperExtractRun( void );
+void CancelChopperExtractRequest( BOOLEAN worldReplaced = FALSE );
+
+void HandleHeliDrop( );
+
+extern BOOLEAN		gfIngagedInDrop;
+
+#endif
+

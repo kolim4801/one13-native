@@ -1,0 +1,24 @@
+// Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+#ifndef __FOV_H
+#define __FOV_H
+
+#include "Overhead.h"
+
+void RevealRoofsAndItems(SOLDIERTYPE *pSoldier, UINT32 itemsToo, BOOLEAN fShowLocators, UINT8 ubLevel, BOOLEAN fForce );
+
+INT32 GetFreeSlantRoof( void );
+void RecountSlantRoofs( void );
+void ClearSlantRoofs( void );
+BOOLEAN FindSlantRoofSlot( INT32 sGridNo );
+void AddSlantRoofFOVSlot( INT32 sGridNo );
+void ExamineSlantRoofFOVSlots( );
+
+
+
+
+
+
+
+
+
+#endif

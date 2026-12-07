@@ -1,0 +1,35 @@
+# JA2 Native Port: default settings preset (PLAN 7.7, docs/settings-inventory.md). Values only, no upstream INI text.
+# Format: <file relative to the game dir> [<Section>] <KEY> = <value>   (see installer/lib/inipatch.py)
+# Applied to the user's own INI copies in game/; re-applied by --update only where the user did not change a value.
+# H-2 audit 2026-11-16: complete against docs/settings-inventory.md (18 components) - every INI-relevant setting
+# of the inventory's active configuration has a rule (27). No rule needed for: Mod_Settings.ini (AR ships it,
+# "used as is"), maxfps=60/renderer=opengl of the cnc-ddraw setup (native pacing is vsync, D-031 rev. 2, and SDL
+# picks the renderer), input=/coop=/adult_content= (installer-managed, not preset defaults). Section names are
+# verified against the engine reader by the H-2 block in tests/installer/run.sh.
+Ja2.ini [Ja2 Settings] VFS_CONFIG_INI = vfs_config.AR.ini
+Ja2.ini [Ja2 Settings] SCREEN_RESOLUTION = 0
+Ja2.ini [Ja2 Settings] SCREEN_MODE_WINDOWED = 0
+Ja2.ini [Ja2 Settings] PLAY_INTRO = 0
+Ja2.ini [Ja2 Settings] MERGE_INI_FILES = Ja2_Options.ini
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] DIFFICULTY_LEVEL = 1
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] BOBBY_RAY_QUALITY = 1
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] BOBBY_RAY_QUANTITY = 2
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] SKILL_TRAITS = 0
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] INVENTORY_ATTACHMENTS = 0
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] GAME_STYLE = 1
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] AVAILABLE_ARSENAL = 1
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] SQUAD_SIZE = 6
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] INVENTORY_USE_AP = 0
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] USE_NCTH = 0
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] IMPROVED_INTERRUPT_SYSTEM = 0
+Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] BACKGROUNDS = 0
+Data-1.13/Ja2_Options.INI [Strategic Progress Settings] ALTERNATE_PROGRESS_CALCULATION = FALSE
+Data-1.13/Ja2_Options.INI [Tactical Suppression Fire Settings] SUPPRESSION_EFFECTIVENESS = 0
+Profiles/UserProfile_JA2AR/Ja2_Settings.INI [JA2 Game Settings] ubMusicVolumeSetting = 65
+Profiles/UserProfile_JA2AR/Ja2_Settings.INI [JA2 Game Settings] ubSoundEffectsVolume = 65
+Profiles/UserProfile_JA2AR/Ja2_Settings.INI [JA2 Game Settings] ubSpeechVolume = 65
+Profiles/UserProfile_JA2AR/Ja2_Settings.INI [JA2 Game Settings] TOPTION_SHOW_MISSES = TRUE
+Profiles/UserProfile_JA2AR/Ja2_Settings.INI [JA2 Game Settings] TOPTION_SPACE_SELECTS_NEXT_SQUAD = FALSE
+Profiles/UserProfile_JA2AR/Ja2_Settings.INI [JA2 Game Settings] TOPTION_USE_AUTO_SAVE = TRUE
+Ja2.ini [Native] scale = fit
+Ja2.ini [Native] filter = linear

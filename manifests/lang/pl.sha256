@@ -1,0 +1,24 @@
+# ja2n language manifest v1 (hashes and names only, never data; BACKLOG H-10)
+# GOG Classic 6.08dlc build 67213 (the Classic DLC of the Wildfire purchase, D-042), hashed 2026-11-01.
+# Lists the game files that differ from English GOG Classic or exist only in this set. Manuals, readmes,
+# MSS32.DLL and Ja2.set (rewritten by the game) are left out. Names match case-insensitively (D-022).
+# Polish text; speech language unresolved (probably English). Brothel: sex.wav present, curtain sounds missing.
+lang=pl
+name=Polski (GOG Classic)
+marker=Data/Polish.slf
+72da08703f577f7d469964689dd334ed0bb02909f774517d382717c39589eb02 Data/Bigitems.slf
+4f647ae7d0e9f3c477e8a2de426d3d36caab32a5ec19d0adcbb3b16ebd024169 Data/Binarydata.slf
+1e73a22633cde7b00c6a2c849ad8f8eca5d5d0ed1337312889ce7a0662635a12 Data/Fonts.slf
+c5ebd39ac4b018125403377803826d26488e1b0630805ea785f28079f66d79e6 Data/Interface.slf
+b296ff8bc7b1d7e84a4729c1a1614e83b3862a6bc811c504d9d02f54bcfb7343 Data/Intro.slf
+5a4ce0f31b469e1a28744951910d477fa4d26c19768113522e4f35cef4877aa8 Data/Laptop.slf
+67cc6d210b3d12043a442f4808c874f062454aa396c1ce45e2346ed6189fae79 Data/Loadscreens.slf
+8d37c34912c2a7c49181f5b77b52df04643185810f6e3500ab37a92d8166f85e Data/Mercedt.slf
+2a0e3310aef23ecae448c1ff0ba45b3f3365196e0236191b34f61a812f24d7d0 Data/Npc_speech.slf
+8cf9871fd75b2803cb35ce80bafcc97207262bb7a9878d2f5b9fc4aed4ee7f71 Data/Npcdata.slf
+9b8410933a58269b62d0c0f4b1d12dad650e6859bc6345f0a0d5d95c741976af Data/Polish.slf
+d211903c409fdb3a79a4a1187c122494d02770a7f04ba04e0241e65e21b5d318 Data/Radarmaps.slf
+3e0e660734616777ab743e2f826c85f678ec625c8b4bcf5196f7c22795d2d9a4 Data/Sounds.slf
+64903f7fc4d71378f141ab2f3603cbd320840c7289c568d43c32a93fed164290 Data/Speech.slf
+ff58400babb19dc7758513d094512711c90acd0abb5a1f0d9408092bf206b197 Data/Tilesets.slf
+20b90ca6e7ef611ef39adcf82b1bd7a13098ceaba0e18b5514a5afa9a2d927ad ja2.exe

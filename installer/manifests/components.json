@@ -1,0 +1,561 @@
+{
+ "format": "ja2n-components-1",
+ "note": "Our own file: ids, authors, official pages, archive hashes, licence status. No mod data. See LEGAL.md 5.1. mode: user = the user supplies the archive or an unpacked tree; fetch = download from the pinned official URL after confirmation (needs LEGAL Q5/Q9, none enabled); bundle = shipped by us. default=true: installed unless --no-mods/--without (D-010).",
+ "components": [
+  {
+   "id": "sci-7609-ar",
+   "name": "JA2 v1.13 r7609 + Arulco Revisited 1.4 (Kitty SCI: 1.13 7435+7609, Strohmann AR 1.4, CVB patch 1.1, Greeneyes map)",
+   "authors": [
+    "JA2 v1.13 team",
+    "JAsmine & Beka (Arulco Revisited)",
+    "Strohmann (AR 1.4 for 7609)",
+    "CVB (bug-fix patch)",
+    "GreenEyes (strategic map)",
+    "Kitty (SCI assembly)"
+   ],
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=25108",
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=22153",
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=19441"
+   ],
+   "archive": "SCI-7609-AR.7z",
+   "size": 515952064,
+   "sha256": "d6e963f314c6d6ccea353fb6d8e932af1f3b6139b8b3a5146ba404efec481eb2",
+   "licence": "none",
+   "permission": "none",
+   "mode": "user",
+   "default": true,
+   "root_marker": "Data-AR",
+   "layers": [
+    "Data",
+    "Data-1.13",
+    "Data-AR",
+    "Data-UB",
+    "Profiles",
+    "Ja2.ini",
+    "vfs_config.AR.ini",
+    "german.cp"
+   ],
+   "exclude": [
+    "Data-AR/Music/*",
+    "*.exe",
+    "*.dll",
+    "MULTIPLAYER/*",
+    "Profiles/*/SavedGames/*",
+    "Profiles/*/Temp/*",
+    "Profiles/*/*.log",
+    "Profiles/*/*.txt",
+    "Profiles/*/ERROR_REPORT*"
+   ],
+   "exclude_why": "GOG music restored (settings-inventory #14); Windows binaries are replaced by the native build; D-045 supports Unfinished Business and keeps multiplayer excluded; never import saves. original_title (--original-title, off until PLAN R8 is verified in the native build): drop the 1.13/AR title images so the original ones from the user's Loadscreens.slf show (settings-inventory #18)",
+   "exclude_if": {
+    "original_title": [
+     "Data/Loadscreens/MainMenuBackGround*",
+     "Data/Loadscreens/JA2LOGO*",
+     "Data-AR/Loadscreens/MainMenuBackGround*",
+     "Data-AR/Loadscreens/JA2LOGO*"
+    ]
+   },
+   "urls_note": "Bear's Pit thread ids from LEGAL.md 5.1; download links are on those pages. Fetch mode is off (LEGAL Q5/Q9)."
+  },
+  {
+   "id": "mod-urban-chaos",
+   "name": "Urban Chaos 1.13",
+   "campaign_id": "tc-urban-chaos",
+   "authors": [
+    "The Mod Squad",
+    "Wil473 (1.13 adaptation)"
+   ],
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=15922"
+   ],
+   "archive": "uc_ub_113.7z",
+   "size": 795801318,
+   "sha256": "5011c9b381c087d45179e413d41beedad4a7466878ab35389307848606fc4212",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "Data-UC",
+   "extra_subpaths": [
+    "Data-UC113",
+    {"src": "Data-Graphics", "dst": "Data-Graphics-UC"}
+   ]
+  },
+  {
+   "id": "mod-aimnas",
+   "name": "AIMNAS Bigmaps",
+   "campaign_id": "tc-aimnas",
+   "authors": [
+    "smeagol (creator)",
+    "tais (repo maintainer)",
+    "AIMNAS contributors"
+   ],
+   "urls": [
+    "https://github.com/aimnas/core"
+   ],
+   "archive": "JA2.zip",
+   "size": 3443497,
+   "sha256": "652538a422efa4273f90509634a3a5e4a88dd0b3fff1cd486fdec486cff7a356",
+   "licence": "none",
+   "permission": "conditional-community-github",
+   "permission_note": "Repo maintainer tais (2026-12-02) noted public GitHub repos may be used with credits and repo links if creator smeagol does not respond.",
+   "mode": "user",
+   "default": false
+  },
+  {
+   "id": "mod-b2b",
+   "name": "Back to Business",
+   "campaign_id": "ub-b2b",
+   "authors": [
+    "Vereinigung der Mapdesigner"
+   ],
+   "version": "ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "archive": "back2business_eng.7z",
+   "size": 59340819,
+   "sha256": "e1ccc91d26aea6d69714334cd6e29f854c69d0316aa4641526156c477a6af4af",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 UB Back2Business ENG/Data",
+   "extra_files": [
+    "JA2 UB Back2Business ENG/Campaign.ini"
+   ]
+  },
+  {
+   "id": "mod-shady-job",
+   "name": "Shady Job",
+   "campaign_id": "ub-shady-job",
+   "authors": [
+    "Neyros",
+    "Inshy (English translation)"
+   ],
+   "version": "v1.02 ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "archive": "shady_job_v1.02_eng.7z",
+   "size": 244850442,
+   "sha256": "922d325868e93f912197d2be361d4b2d9526aa1f1d36facf26e75123057e000f",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 UB Shady Job v1.02 ENG/Data",
+   "extra_files": [
+    "JA2 UB Shady Job v1.02 ENG/Campaign.ini"
+   ]
+  },
+  {
+   "id": "mod-sierra-gorda",
+   "name": "Sierra Gorda",
+   "campaign_id": "ub-sierra-gorda",
+   "authors": [
+    "Becoming X"
+   ],
+   "version": "ENG",
+   "urls": [
+    "https://www.jaggedalliance.de/download/filearchiv_list.php"
+   ],
+   "archive": "sierra_gordo_corporate_warfare_eng.7z",
+   "size": 36028862,
+   "sha256": "6fd90c54940cf85af5a529ade3f7d690b32e60db523b68947eb28b2b7aa0ca63",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 UB Sierra Gordo Corporate Warfare ENG/Data",
+   "extra_files": [
+    "JA2 UB Sierra Gordo Corporate Warfare ENG/Campaign.ini"
+   ]
+  },
+  {
+   "id": "mod-sog69",
+   "name": "Vietnam SOG '69",
+   "campaign_id": "ub-sog69",
+   "authors": [
+    "Becoming X"
+   ],
+   "version": "ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "archive": "vietnam_sog69_eng.7z",
+   "size": 28867553,
+   "sha256": "4486030c1c1d2f06e89f2a92aa20e83ac1064ea74b4bf7ed2b67e44b2abbebe0",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 UB Vietnam SOG '69 ENG/Data",
+   "extra_files": [
+    "JA2 UB Vietnam SOG '69 ENG/Campaign.ini"
+   ]
+  },
+  {
+   "id": "mod-vengeance",
+   "name": "Vengeance: Reloaded 1.13",
+   "campaign_id": "tc-vengeance",
+   "authors": [
+    "Hawkeye",
+    "Scheinworld",
+    "Vengeance: Reloaded team",
+    "The Scorpion (original Vengeance)"
+   ],
+   "version": "v01.01.2021 ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=23264"
+   ],
+   "archive": "ja2_1.13(7609)_vengeance_reloaded_v01.01.2021_eng.7z",
+   "size": 861985150,
+   "sha256": "d2872bb39286cc5bdc3d7c5c9129870346b939bd61713dcad1cc295e94a2f18d",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 1.13(7609) Vengeance Reloaded v01.01.2021 ENG/Data-Vengeance",
+   "extra_subpaths": [
+    "JA2 1.13(7609) Vengeance Reloaded v01.01.2021 ENG/Data-Maps-Tiles",
+    "JA2 1.13(7609) Vengeance Reloaded v01.01.2021 ENG/Data-AIMv53",
+    "JA2 1.13(7609) Vengeance Reloaded v01.01.2021 ENG/Data-PCM",
+    "JA2 1.13(7609) Vengeance Reloaded v01.01.2021 ENG/Data-UI",
+    "JA2 1.13(7609) Vengeance Reloaded v01.01.2021 ENG/Data-Weapon-Sounds",
+    "JA2 1.13(7609) Vengeance Reloaded v01.01.2021 ENG/Data-Voice-Taunts",
+    "JA2 1.13(7609) Vengeance Reloaded v01.01.2021 ENG/Data-Music"
+   ]
+  },
+  {
+   "id": "mod-deidranna-lives",
+   "name": "Deidranna Lives! 1.13",
+   "campaign_id": "tc-deidranna-lives",
+   "authors": [
+    "The Mod Squad (original)",
+    "Wil473 (1.13 adaptation)"
+   ],
+   "version": "v4.50.1 ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=15922"
+   ],
+   "archive": "1.13(7609)_deidranna_lives_v4.50.1_eng.7z",
+   "size": 387421237,
+   "sha256": "7264601f2efa8e8bc6fe98c6b9ef7330f4bfe8b4f117bd8831a7aa66b65667a4",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 1.13(7609) Deidranna Lives v4.50.1 ENG/Data-DL",
+   "extra_subpaths": [
+    "JA2 1.13(7609) Deidranna Lives v4.50.1 ENG/Data-DL113",
+    {"src": "JA2 1.13(7609) Deidranna Lives v4.50.1 ENG/Data-Graphics", "dst": "Data-Graphics-DL"}
+   ]
+  },
+  {
+   "id": "mod-arulco-vacations",
+   "name": "Arulco Vacations 1.13",
+   "campaign_id": "tc-arulco-vacations",
+   "authors": [
+    "edmortimer"
+   ],
+   "version": "v1.11 ENG",
+   "urls": [
+    "https://arulco.blogspot.com/p/downloads.html"
+   ],
+   "archive": "ja2_1.13(7609)_arulco_vacations_v1.11_eng.7z",
+   "size": 780761886,
+   "sha256": "4cfca9f18cce328b0b037227956db705608d5cc0ea4c5085b36944369cc51532",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 1.13(7609) Arulco Vacations v1.11 ENG/Data-AV",
+   "extra_subpaths": ["JA2 1.13(7609) Arulco Vacations v1.11 ENG/Data-CamoInterface"]
+  },
+  {
+   "id": "mod-night-ops",
+   "name": "Night Ops 1.13",
+   "campaign_id": "tc-night-ops",
+   "authors": [
+    "The Agony Authorities"
+   ],
+   "version": "v1.11 rc2 ENG",
+   "urls": [
+    "https://vk.com/ja2nonews",
+    "https://thepit.ja-galaxy-forum.com/index.php?t=thread&frm_id=229"
+   ],
+   "archive": "night_ops_v1.11_rc2_eng.7z",
+   "size": 28052715,
+   "sha256": "926692c3ce5871d7f273c814675aa8fcef814a49801eed0bf496c579f12af86c",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 Night Ops v1.11 rc2 ENG/Data"
+  },
+  {
+   "id": "mod-afs",
+   "name": "Arulco Folding Stock (AFS) 1.13",
+   "campaign_id": "tc-afs",
+   "authors": [
+    "Wil473"
+   ],
+   "version": "v4.50.1 ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=15922"
+   ],
+   "archive": "1.13(7609)_arulco_folding_stock_v4.50.1_eng.7z",
+   "size": 374653982,
+   "sha256": "cddbb5fb98246ec0590ef26271ec4c91e8a2af12eb0e9ec948b3d99977e3b0e7",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 1.13(7609) Arulco Folding Stock v4.50.1 ENG/Data-AFS",
+   "extra_subpaths": [{"src": "JA2 1.13(7609) Arulco Folding Stock v4.50.1 ENG/Data-Graphics", "dst": "Data-Graphics-AFS"}]
+  },
+  {
+   "id": "mod-renegade-republic",
+   "name": "Renegade Republic 1.13",
+   "campaign_id": "tc-renegade-republic",
+   "authors": [
+    "The Scorpion"
+   ],
+   "version": "r2085 ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?goto=211932&t=msg&th=14663"
+   ],
+   "archive": "1.13(2085)_renegade_republic_eng.7z",
+   "size": 259992186,
+   "sha256": "3858eeba10e3e23ceb869fb354291c1ba9814f22cc97bd8b04d75aff0c12c19e",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 1.13(2085) Renegade Republic ENG/Data-renegade"
+  },
+  {
+   "id": "mod-biohazard",
+   "name": "Biohazard 1.13",
+   "campaign_id": "tc-biohazard",
+   "authors": [
+    "Zephalo",
+    "Badbiker",
+    "Khelbun",
+    "Patrizier",
+    "Nitrat",
+    "Azrael"
+   ],
+   "version": "ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?goto=211932&t=msg&th=14663"
+   ],
+   "archive": "biohazard_eng.7z",
+   "size": 20506364,
+   "sha256": "03689b8ea1752dc4fea6a8e9b8b8429c972698ce02fba63bc1cf3a522ac0c890",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 Biohazard ENG/Data"
+  },
+  {
+   "id": "mod-bloody-grounds",
+   "name": "Bloody Grounds 1.13",
+   "campaign_id": "tc-bloody-grounds",
+   "authors": [
+    "Cobain"
+   ],
+   "version": "v1.01b GER",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?goto=211932&t=msg&th=14663"
+   ],
+   "archive": "bloody_grounds_v1.01b_ger.7z",
+   "size": 19641202,
+   "sha256": "4624e4ccd4177899361bb28b798ef5a02e6f673d65987c2f4d398aecbdeb084b",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 Bloody Grounds v1.01b GER/Data"
+  },
+  {
+   "id": "mod-fight-for-freedom",
+   "name": "Fight for Freedom 1.13",
+   "campaign_id": "tc-fight-for-freedom",
+   "authors": [
+    "Fight for Freedom team"
+   ],
+   "version": "v0.99",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "archive": "1.13(4870)_fight_for_freedom_v0.99_eng.7z",
+   "size": 163134403,
+   "sha256": "c8b2180484b560ed5ec67d2f6fc529c4ea21c0fd6d3d5c1757096be9d2adb02b",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 1.13(4870) Fight For Freedom v0.99 ENG/Data-FFF",
+   "exclude": [
+    "scripts/initunderground.lua"
+   ]
+  },
+  {
+   "id": "mod-sweet-revenge",
+   "name": "Sweet Revenge v1.00",
+   "campaign_id": "tc-sweet-revenge",
+   "authors": [
+    "Sweet Revenge team"
+   ],
+   "version": "v1.00",
+   "urls": [
+    "https://www.moddb.com/mods/jagged-alliance-2-sweet-revenge"
+   ],
+   "archive": "ja2_sweet_revenge_v1.00.7z",
+   "size": 134004898,
+   "sha256": "dcc20d07fcfe8cb0eed511087681c22434f2f9d0e5efaa96e97f447229a3fdbe",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 Sweet Revenge v1.00/1.) Copy all files and folders directly to your JA2 main folder/Data"
+  },
+  {
+   "id": "mod-san-amaro",
+   "name": "Return to San Amaro",
+   "campaign_id": "tc-san-amaro",
+   "authors": [
+    "Return to San Amaro team"
+   ],
+   "version": "2023",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "archive": "return_to_san_amaro.7z",
+   "size": 64392871,
+   "sha256": "6b0f1de6e4933d4080e6e73d030bd80a136cf3a081a840c1e2c21d4e1e33fd06",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 Return to San Amaro/mods/return-to-san-amaro/data"
+  },
+  {
+   "id": "mod-metavira",
+   "name": "JA2/1 Metavira v1.07b (ENG)",
+   "campaign_id": "tc-metavira",
+   "authors": ["JA2/1 Metavira Team"],
+   "version": "1.07b",
+   "urls": [
+    "https://kermi.pp.fi/JA_2/Mods_v1.12/Metavira/ja2_metavira_v1.07b_eng.7z"
+   ],
+   "target_dir": "Data-Metavira",
+   "archive": "ja2_metavira_v1.07b_eng.7z",
+   "archive_name": "ja2_metavira_v1.07b_eng.7z",
+   "size": 257687504,
+   "size_bytes": 257687504,
+   "sha256": "c7e67e4bbb9d3d7637e466be95bb4791cf395f1184c3beab4c448ec826979950",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 Metavira v1.07b ENG/Metavira",
+   "converter": "tools/metavira-to-113.py"
+  },
+  {
+   "id": "mod-legion2",
+   "name": "Legion 2 v38 (ENG)",
+   "campaign_id": "tc-legion2",
+   "authors": ["Legion 2 Team (JACenter.pl)"],
+   "version": "v38",
+   "urls": [
+    "https://jagged-alliance.pl/plik575/",
+    "https://storage.rcs-rds.ro/links/4729f8d6-f44b-42b7-aa3e-e0ddc6deead6?path=%2FJA_2%2FMods_v1.13%2FLegion2%2Fv38"
+   ],
+   "target_dir": "Data-Legion2",
+   "archive": "1.13(7609)_legion2_v38_eng.7z",
+   "archive_name": "1.13(7609)_legion2_v38_eng.7z",
+   "size": 545071040,
+   "size_bytes": 545071040,
+   "sha256": "c89498fb3c247e979d5acbf742c617a9ac2f04c106d79fae3682a9f1f18b28e5",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 1.13(7609) Legion 2 v38 ENG/Data-Legion2/Data-Files"
+  },
+  {
+   "id": "mod-hard-to-die",
+   "name": "Hard to Die (UB)",
+   "campaign_id": "ub-hard-to-die",
+   "authors": [
+    "Hard to Die team"
+   ],
+   "version": "ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "archive": "hard_to_die_eng.7z",
+   "size": 28227058,
+   "sha256": "fee282b5749702d408f9f6d96f1cbbc3b05ad707b044ed2d8ab50706f7a4714c",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA25 Hard To Die ENG/Data",
+   "extra_files": [
+    "JA25 Hard To Die ENG/Campaign.ini"
+   ]
+  },
+  {
+   "id": "mod-critical-edge",
+   "name": "Critical Edge (UB)",
+   "campaign_id": "ub-critical-edge",
+   "authors": [
+    "Critical Edge team"
+   ],
+   "version": "ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "archive": "critical_edge_eng.7z",
+   "size": 3230587,
+   "sha256": "2bf13ea4200d63083270bb6b0c3a58f53649c5bc80df49cef0cd34efcca2094c",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 UB Critical Edge ENG/Data",
+   "extra_files": [
+    "JA2 UB Critical Edge ENG/Campaign.ini"
+   ]
+  },
+  {
+   "id": "mod-rubicon",
+   "name": "Rubicon Campaign (UB)",
+   "campaign_id": "ub-rubicon",
+   "authors": [
+    "Rubicon Campaign team"
+   ],
+   "version": "ENG",
+   "urls": [
+    "https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=14663"
+   ],
+   "archive": "rubicon_campaign_eng.7z",
+   "size": 15561112,
+   "sha256": "1e3f99d9b8f84b1564ad09052b153e21da0c1c824c9127e77b2e3a1e38283917",
+   "licence": "none",
+   "permission": "pending",
+   "mode": "user",
+   "default": false,
+   "archive_subpath": "JA2 UB Rubicon Campaign ENG/Data",
+   "extra_files": [
+    "JA2 UB Rubicon Campaign ENG/Campaign.ini"
+   ]
+  }
+ ]
+}
