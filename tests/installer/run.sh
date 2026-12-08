@@ -367,5 +367,34 @@ run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang_case" --binary "
 check "H-8: --lang de preserves case-mismatched SLF without deleting twin" \
   '[ "$rc" = 0 ] && [ -f "$t/pde_case/game/Data/BIGITEMS.SLF" ] && [ -f "$t/pde_case/game/Data/AMBIENT.SLF" ] && cmp -s "$t/orig_de_case/DATA/Bigitems.slf" "$t/pde_case/game/Data/BIGITEMS.SLF"'
 
+# Regression: BusyBox compatibility (no tar -z)
+mkdir -p "$t/bb_run/ja2-native-port-1.5.1-linux-x86_64"
+printf '#!/bin/sh\necho STUB_LIGHT_RUN_OK\n' > "$t/bb_run/ja2-native-port-1.5.1-linux-x86_64/install"
+chmod 0755 "$t/bb_run/ja2-native-port-1.5.1-linux-x86_64/install"
+(cd "$t/bb_run" && tar czf "ja2-native-port-1.5.1-linux-x86_64.tar.gz" "ja2-native-port-1.5.1-linux-x86_64")
+sh scripts/make-run.sh "$t/bb_run/ja2-native-port-1.5.1-linux-x86_64.tar.gz" --out "$t/bb_out"
+REAL_TAR=$(command -v tar)
+mkdir -p "$t/bb_bin"
+cat > "$t/bb_bin/tar" << EOF
+#!/bin/sh
+prev=""
+i=0
+for a in "\$@"; do
+  i=\$((i + 1))
+  case "\$prev" in -f|-C) prev=""; continue ;; esac
+  if [ "\$i" -eq 1 ]; then
+    case "\$a" in *z*) echo "busybox stub: -z not supported" >&2; exit 2 ;; esac
+  fi
+  case "\$a" in
+    -z|-[!-]*z*|--gzip|--gunzip) echo "busybox stub: -z not supported" >&2; exit 2 ;;
+    -f|-C) prev="\$a" ;;
+  esac
+done
+exec $REAL_TAR "\$@"
+EOF
+chmod 0755 "$t/bb_bin/tar"
+    BB_OUT=$(PATH="$t/bb_bin:$PATH" JA2N_IGNORE_ARCH=1 sh "$t/bb_out/ja2-native-port-1.5.1-linux-x86_64-light.run" --cli 2>&1); rc=$?
+    check "make-run.sh -light.run unpacks with gzip -dc without tar -z (BusyBox)" '[ "$rc" = 0 ] && [ -f "$t/bb_out/ja2-native-port-1.5.1-linux-x86_64-light.run.sha256" ] && echo "$BB_OUT" | grep -q "STUB_LIGHT_RUN_OK"'
+
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

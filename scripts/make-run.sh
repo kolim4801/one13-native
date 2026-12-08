@@ -1,6 +1,6 @@
 #!/bin/sh
-# Self-extracting Linux installer: wraps Light (.tar.gz) or Full Offline (.tar) release packages into a .run file.
-# Uses streaming tail | sha256sum and tail | tar (zero multi-GB temporary copies, zero python3/7-Zip needed).
+# Self-extracting Linux installer: wraps Light (.tar.gz -> -light.run) or Full Offline (.tar -> -all-mods.run) release packages into a .run file.
+# Uses streaming tail | sha256sum and gzip -dc | tar xf - for Light (so BusyBox tar without -z works) or tail | tar for Full.
 # Usage: scripts/make-run.sh dist/ja2-native-port-<ver>-linux-<arch>[ -all-mods].{tar.gz|tar} [--out DIR]
 set -eu
 tgz='' out=''
@@ -28,7 +28,11 @@ case "$base" in
   *) echo "not a release archive name: $(basename "$tgz")" >&2; exit 2 ;;
 esac
 
-tar "t${tar_z}f" "$tgz" "$base/install" >/dev/null 2>&1 || { echo "$tgz has no $base/install" >&2; exit 1; }
+if [ -n "$tar_z" ]; then
+  gzip -dc "$tgz" | tar tf - "$base/install" >/dev/null 2>&1 || { echo "$tgz has no $base/install" >&2; exit 1; }
+else
+  tar tf "$tgz" "$base/install" >/dev/null 2>&1 || { echo "$tgz has no $base/install" >&2; exit 1; }
+fi
 sha=$(sha256sum "$tgz" | cut -d' ' -f1)
 payload_bytes=$(wc -c <"$tgz" | tr -d ' ')
 need_kb=$(( payload_bytes / 1024 + 262144 ))
@@ -36,7 +40,12 @@ need_kb=$(( payload_bytes / 1024 + 262144 ))
 
 [ -n "$out" ] || out=$(dirname "$tgz")
 mkdir -p "$out"
-run="$out/$base.run"
+if [ -n "$tar_z" ]; then
+  out_name="$base-light.run"
+else
+  out_name="$base.run"
+fi
+run="$out/$out_name"
 hdr=$(mktemp); trap 'rm -f "$hdr"' EXIT
 cat >"$hdr" <<EOF
 #!/bin/sh
@@ -93,7 +102,11 @@ if [ "$ACTUAL_SHA" != "$EXPECTED_SHA256" ]; then
   exit 1
 fi
 
-LC_ALL=C tail -n +"$PAYLOAD_LINE" "$0" | tar "x${TAR_Z}f" - -C "$WORK_DIR"
+if [ -n "$TAR_Z" ]; then
+  LC_ALL=C tail -n +"$PAYLOAD_LINE" "$0" | gzip -dc | tar xf - -C "$WORK_DIR"
+else
+  LC_ALL=C tail -n +"$PAYLOAD_LINE" "$0" | tar xf - -C "$WORK_DIR"
+fi
 PKG_DIR="$WORK_DIR/$PKG_SUBDIR"
 export JA2_PKG_DIR="$PKG_DIR"
 
@@ -127,5 +140,5 @@ cat "$tgz" >>"$run.part"
 chmod 755 "$run.part"
 mv -f "$run.part" "$run"
 tail -n +"$n" "$run" | cmp -s - "$tgz" || { echo "payload check failed for $run" >&2; exit 1; }
-(cd "$out" && sha256sum "$base.run" >"$base.run.sha256")
+(cd "$out" && sha256sum "$out_name" >"$out_name.sha256")
 echo "$run (payload line $n, sha256 $sha)"

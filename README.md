@@ -36,8 +36,8 @@ Public source repository: [kolim4801/one13-native](https://github.com/kolim4801/
 One-click Light or Full Offline `.run` on Linux (or `.zip`/`-setup.exe` on Windows, `.dmg` on macOS):
 
 ```sh
-chmod +x ja2-native-port-1.5.1-linux-x86_64.run
-./ja2-native-port-1.5.1-linux-x86_64.run
+chmod +x ja2-native-port-1.5.1-linux-x86_64-light.run
+./ja2-native-port-1.5.1-linux-x86_64-light.run
 # Or headless CLI:
 ./ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire
 ./ja2n-install --credits    # list license disclaimer & all mod author credits

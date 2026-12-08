@@ -4,6 +4,7 @@
 - Fix case-insensitive base/language SLF copy bug when installing on POSIX filesystems (e.g., `--lang de`/`fr`/`pl`/`ru`).
 - Propagate copy failures for improved installation reliability.
 - Added regression test for case-insensitive SLF handling.
+- Fix BusyBox `tar` compatibility in `scripts/make-run.sh` (decompresses Light archives via `gzip -dc | tar xf -` instead of `tar -z` on minimal/embedded systems such as Khadas VIM1S) and output explicit `-light.run` names for Light self-extractors.
 
 ## 1.5.0 (2026-12-08)
 
