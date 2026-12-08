@@ -29,7 +29,7 @@ done
 [ -f installer/gamecontrollerdb.txt ] || { echo "missing installer/gamecontrollerdb.txt" >&2; exit 1; }
 [ "$(uname -s)" = Darwin ] || { echo "scripts/build-macos.sh must run on macOS" >&2; exit 2; }
 [ "$(uname -m)" = arm64 ] || { echo "scripts/build-macos.sh requires a native arm64 shell" >&2; exit 2; }
-[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.0)
+[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.1)
 
 # Find real GNU GCC (never Apple Clang)
 cxx='' cc=''

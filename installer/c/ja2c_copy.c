@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #if !defined(_WIN32)
 #include <unistd.h>
+#include <sys/stat.h>
 #endif
 
 /* Forward declarations of helpers assumed to exist per instructions */
@@ -103,36 +104,50 @@ bool ja2c_copy_lib_tree(const char* src_dir, const char* dst_dir) {
 
 static int copy_or_link_file_ci(const char* src_root, const char* dst_root, const char* rel, bool link_file) {
     char rpar[JA2C_MAX_PATH], par[JA2C_MAX_PATH], dst[JA2C_MAX_PATH], src[JA2C_MAX_PATH], twin[JA2C_MAX_PATH];
-    ja2c_path_join(src, sizeof(src), src_root, rel);
+    if (!ja2c_ci_find(src_root, rel, src, sizeof(src))) {
+        ja2c_path_join(src, sizeof(src), src_root, rel);
+    }
+    
+    if (!ja2c_file_exists(src) || ja2c_is_dir(src)) return -1;
+    
     ja2c_parent_dir(rpar, sizeof(rpar), rel);
-
     if (!rpar[0] || strcmp(rpar, ".") == 0) {
         snprintf(par, sizeof(par), "%s", dst_root);
     } else {
         ja2c_ci_dst(dst_root, rpar, par, sizeof(par));
     }
     
-    ja2c_mkdir_p(par);
+    if (!ja2c_mkdir_p(par)) return -1;
     ja2c_path_join(dst, sizeof(dst), par, ja2c_basename(rel));
 
-    if (ja2c_ci_find(par, ja2c_basename(rel), twin, sizeof(twin))) {
-        if (strcmp(twin, dst) != 0) {
-            /* Remove case-folded twin if exists and is not the exact same path */
-            remove(twin);
+    bool has_twin = ja2c_ci_find(par, ja2c_basename(rel), twin, sizeof(twin)) && strcmp(twin, dst) != 0;
+
+    bool ok = false;
+#if defined(_WIN32)
+    if (has_twin) remove(twin);
+    ok = link_file ? ja2c_symlink_atomic(src, dst) : ja2c_copy_file_atomic(src, dst);
+#else
+    ok = link_file ? ja2c_symlink_atomic(src, dst) : ja2c_copy_file_atomic(src, dst);
+    if (ok && has_twin) {
+        struct stat st_twin, st_dst;
+        if (lstat(twin, &st_twin) == 0 && lstat(dst, &st_dst) == 0) {
+            if (st_twin.st_dev != st_dst.st_dev || st_twin.st_ino != st_dst.st_ino) {
+                remove(twin);
+            } else {
+                rename(twin, dst);
+            }
         }
     }
-
-    if (link_file) {
-        return ja2c_symlink_atomic(src, dst) ? 0 : -1;
-    } else {
-        return ja2c_copy_file_atomic(src, dst) ? 0 : -1;
-    }
+#endif
+    return ok ? 0 : -1;
 }
 
 typedef struct {
     const Ja2InstallOpts* opts;
     const char* src_root;
     const char* game_dir;
+    bool failed;
+    char failed_rel[JA2C_MAX_PATH];
 } SlfCtx;
 
 static bool slf_walk_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* user_data) {
@@ -145,7 +160,11 @@ static bool slf_walk_cb(const char* rel_path, const char* full_path, bool is_dir
     if (dot && ja2c_strcasecmp(dot, ".slf") == 0) {
         char dst_data[JA2C_MAX_PATH];
         ja2c_ci_dst(ctx->game_dir, "Data", dst_data, sizeof(dst_data));
-        copy_or_link_file_ci(ctx->src_root, dst_data, rel_path, ctx->opts->link_base);
+        if (copy_or_link_file_ci(ctx->src_root, dst_data, rel_path, ctx->opts->link_base) != 0) {
+            ctx->failed = true;
+            snprintf(ctx->failed_rel, sizeof(ctx->failed_rel), "%s", rel_path);
+            return false;
+        }
     }
     return true;
 }
@@ -157,8 +176,13 @@ bool ja2c_install_base_slfs_and_lang(const Ja2InstallOpts* opts, const char* ori
         return false;
     }
 
-    SlfCtx slf_ctx = { opts, orig_data, game_dir };
-    ja2c_walk_dir(orig_data, slf_walk_cb, &slf_ctx);
+    SlfCtx slf_ctx = { opts, orig_data, game_dir, false, {0} };
+    if (!ja2c_walk_dir(orig_data, slf_walk_cb, &slf_ctx)) {
+        if (slf_ctx.failed) {
+            if (err && errsz) snprintf(err, errsz, "Failed to copy SLF: %s", slf_ctx.failed_rel);
+            return false;
+        }
+    }
 
     if (lang && lang[0] && ja2c_strcasecmp(lang, "en") != 0) {
         char manifest_path[JA2C_MAX_PATH];
@@ -175,11 +199,20 @@ bool ja2c_install_base_slfs_and_lang(const Ja2InstallOpts* opts, const char* ori
                     !strstr(line, "lang=") && !strstr(line, "name=") && !strstr(line, "marker")) {
                     char hash[65], rel[JA2C_MAX_PATH];
                     if (sscanf(line, "%64s %1023s", hash, rel) == 2) {
+                        const char* dot = strrchr(rel, '.');
+                        if (dot && (ja2c_strcasecmp(dot, ".exe") == 0 || ja2c_strcasecmp(dot, ".dll") == 0)) {
+                             line = strtok(NULL, "\n"); continue;
+                        }
+
                         char src_path[JA2C_MAX_PATH];
                         if (ja2c_ci_find(orig_root, rel, src_path, sizeof(src_path))) {
                             char file_hash[65];
                             if (ja2c_sha256_file(src_path, file_hash) && ja2c_strcasecmp(hash, file_hash) == 0) {
-                                copy_or_link_file_ci(orig_root, game_dir, rel, opts->link_base);
+                                if (copy_or_link_file_ci(orig_root, game_dir, rel, opts->link_base) != 0) {
+                                    free(content);
+                                    if (err && errsz) snprintf(err, errsz, "Failed to copy language file: %s", rel);
+                                    return false;
+                                }
                             }
                         }
                     }

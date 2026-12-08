@@ -239,7 +239,7 @@ void ja2c_free_hash_set(Ja2HashSet* set) {
 char* ja2c_format_credits(const Ja2Catalog* cat) {
     Ja2StrBuf sb;
     ja2c_sb_init(&sb);
-    ja2c_sb_append(&sb, "Jagged Alliance 2 Native Port v1.5.0 — Credits & Attribution\n\n");
+    ja2c_sb_append(&sb, "Jagged Alliance 2 Native Port v1.5.1 — Credits & Attribution\n\n");
     ja2c_sb_append(&sb, "Original Game / SFI-SCLA credit\n");
     ja2c_sb_append(&sb, "Sir-Tech Canada / Strategy First Inc. (SFI Source Code License Agreement, non-commercial)\n\n");
     ja2c_sb_append(&sb, "Core Engine & AI\n");

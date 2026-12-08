@@ -20,7 +20,7 @@
 #include <unistd.h>
 #endif
 
-#define JA2N_CLI_VERSION "1.5.0"
+#define JA2N_CLI_VERSION "1.5.1"
 
 static void cli_log(const char* msg, void* userdata) {
     (void)userdata;

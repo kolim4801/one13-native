@@ -312,7 +312,7 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
 
     Ja2StrBuf rsb;
     ja2c_sb_init(&rsb);
-    ja2c_sb_append(&rsb, "{\n  \"version\": \"1.5.0\",\n  \"edition\": ");
+    ja2c_sb_append(&rsb, "{\n  \"version\": \"1.5.1\",\n  \"edition\": ");
     ja2_json_escape(&rsb, edition);
     ja2c_sb_append(&rsb, ",\n  \"lang\": ");
     ja2_json_escape(&rsb, chosen_lang);

@@ -25,7 +25,7 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.5.0 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.5.1 --out "$t/cbin" || exit 1
 
 for b in ja2n-install ja2n-campaign ja2-setup-gui ja2-campaign-gui; do
   extra=$(readelf -d "$t/cbin/$b" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | grep -vE '^(libc\.so\.6|libm\.so\.6|ld-linux-(x86-64|aarch64)\.so\.[12]|libSDL2-2\.0\.so\.0)$' || true)
@@ -178,7 +178,7 @@ PY
 cat >"$t/fakebin" <<'SH'
 #!/bin/sh
 case "$#:${1-}" in
-  1:--version) echo "ja2 test 1.5.0" ;;
+  1:--version) echo "ja2 test 1.5.1" ;;
   0:|1:--pad-mapper) printf '%s\n' "${0##*/}" "$(pwd -P)" "$@" ;;
   1:--input-settings|2:--input-settings) shift; exec "$JA2N_TEST_INPUT_SETTINGS" "$@" ;;
   *) exit 0 ;;
@@ -195,7 +195,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.5.0" 'echo "$v" | grep -q "1.5.0"'
+check "ja2n-install --version prints 1.5.1" 'echo "$v" | grep -q "1.5.1"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -339,6 +339,33 @@ check "H-8: --lang de --force overrides with warning and installs ja2-de" '[ "$r
 
 DRY_OUT=$(PATH="$t/nopystrip" "$t/cbin/ja2n-campaign" --game-dir "$PV/game" --bin-dir "$PV/bin" --manifests "$t/manifests" --play arulco-revisited --dry-run 2>&1)
 check "ja2n-campaign --play --dry-run emits launch command" 'echo "$DRY_OUT" | grep -q -- "--campaign-id arulco-revisited"'
+
+python3 - "$t" <<'PY'
+import hashlib, os, shutil, struct, sys
+t = sys.argv[1]
+orig = os.path.join(t, 'orig_de_case')
+shutil.copytree(os.path.join(t, 'orig', 'Jagged Alliance 2 Gold'), orig)
+def slf(name):
+    b = bytearray(532)
+    b[0:len(name)] = name.encode()
+    struct.pack_into('<iiHHii', b, 512, 0, 0, 0x0200, 0x0100, 0, 0)
+    return bytes(b) + name.encode() * 32
+big = slf('BIGITEMS')
+ger = slf('GERMAN')
+open(os.path.join(orig, 'DATA', 'Bigitems.slf'), 'wb').write(big)
+open(os.path.join(orig, 'DATA', 'GERMAN.SLF'), 'wb').write(ger)
+ld = os.path.join(t, 'lang_case')
+os.makedirs(ld, exist_ok=True)
+open(os.path.join(ld, 'de.sha256'), 'w').write(
+    f"lang=de\nname=Deutsch\nmarker=Data/GERMAN.SLF\n"
+    f"{hashlib.sha256(big).hexdigest()} Data/BIGITEMS.SLF\n"
+    f"{hashlib.sha256(ger).hexdigest()} Data/GERMAN.SLF\n"
+)
+PY
+run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang_case" --binary "$t/fakebin" \
+  --original "$t/orig_de_case" --prefix "$t/pde_case" --lang de --no-mods --no-launcher --yes >"$t/l-de-case" 2>&1; rc=$?
+check "H-8: --lang de preserves case-mismatched SLF without deleting twin" \
+  '[ "$rc" = 0 ] && [ -f "$t/pde_case/game/Data/BIGITEMS.SLF" ] && [ -f "$t/pde_case/game/Data/AMBIENT.SLF" ] && cmp -s "$t/orig_de_case/DATA/Bigitems.slf" "$t/pde_case/game/Data/BIGITEMS.SLF"'
 
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

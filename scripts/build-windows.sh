@@ -24,7 +24,7 @@ for ini in Ja2_Options.INI Skills_Settings.INI; do
   [ -f "installer/plus_ai/$ini" ] || { echo "missing installer/plus_ai/$ini" >&2; exit 1; }
 done
 [ -f installer/gamecontrollerdb.txt ] || { echo "missing installer/gamecontrollerdb.txt" >&2; exit 1; }
-[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.0)
+[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.1)
 case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
 [ -z "$mods_dir" ] || case "$mods_dir" in /*) ;; *) mods_dir="$PWD/$mods_dir" ;; esac
 

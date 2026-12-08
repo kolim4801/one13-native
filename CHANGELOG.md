@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1 (2026-12-08)
+- Fix case-insensitive base/language SLF copy bug when installing on POSIX filesystems (e.g., `--lang de`/`fr`/`pl`/`ru`).
+- Propagate copy failures for improved installation reliability.
+- Added regression test for case-insensitive SLF handling.
+
 ## 1.5.0 (2026-12-08)
 
 - **Pure C11 Zero-Dependency Installer & Campaign Launcher (`installer/c/`).** Rewrote the entire setup wizard (`ja2-setup-gui`), campaign selector (`ja2-campaign-gui`), and CLI tools (`ja2n-install`, `ja2n-campaign`) from scratch in strict C11 (`-std=c11 -O2 -Wall -Wextra -Werror`) with zero Python, zero 7-Zip for verified mods, and zero C++ runtime dependencies (`libc.so.6` / `KERNEL32.dll`+`msvcrt.dll` + `SDL2` for GUIs).
