@@ -145,6 +145,7 @@
    "name": "Tracona Expanded (UB 1.13)",
    "authors": ["Sir-Tech Canada (UB)", "JA2 v1.13 team (UB adaptation)", "Will Gates (MFM: Tracona)", "Bear's Pit UB Campaign One contributors", "JA2 Native Port contributors (assembly)"],
    "version": "r7609 / UB 1.01",
+   "component_id": "mod-tracona-expanded",
    "act": "2",
    "kind": "expansion",
    "engine": "ja2-ub",
@@ -410,6 +411,7 @@
    "name": "Wildfire 6.07 on 1.13",
    "authors": ["Jax (Jelinobas)", "smeagol", "silversurfer (1.13 updates)"],
    "version": "6.07",
+   "component_id": "mod-wildfire",
    "act": "3+",
    "kind": "total_conversion",
    "engine": "ja2",
@@ -527,7 +529,7 @@
     "Data-1.13",
     "Data-AIM"
    ],
-   "optional_layers": ["Data-Bigmaps-Complete"],
+   "optional_layers": ["Data-Bigmaps-Complete", "Data-Bigmaps"],
    "profile_dir": "Profiles/UserProfile_AIM",
    "vfs_config": "vfs_config.AIM.ini",
    "pin_unified_pool": true,
@@ -740,7 +742,12 @@
    "sectors_note": "66 custom Metavira island maps adapted to native 1.13 via tools/metavira-to-113.py (+AI Tactical compatible).",
    "version": "1.07b (1.13 adapted)",
    "component_id": "mod-metavira",
-   "authors": "JA2/1 Metavira Team (JA2.su / JACenter.pl)"
+   "authors": [
+    "JA2/1 Metavira Team (JA2.su / JACenter.pl)"
+   ],
+   "source_urls": [
+    "https://kermi.pp.fi/JA_2/Mods_v1.12/Metavira/ja2_metavira_v1.07b_eng.7z"
+   ]
   },
   {
    "id": "tc-legion2",
@@ -763,7 +770,13 @@
    "sectors_note": "331 custom maps powered by built-in Legion 2 Lua compatibility shim (+AI Tactical compatible).",
    "version": "v38 (1.13 adapted)",
    "component_id": "mod-legion2",
-   "authors": "Legion 2 Team (JACenter.pl)"
+   "authors": [
+    "Legion 2 Team (JACenter.pl)"
+   ],
+   "source_urls": [
+    "https://jagged-alliance.pl/plik575/",
+    "https://storage.rcs-rds.ro/links/4729f8d6-f44b-42b7-aa3e-e0ddc6deead6?path=%2FJA_2%2FMods_v1.13%2FLegion2%2Fv38"
+   ]
   },
   {
    "id": "ub-critical-edge",

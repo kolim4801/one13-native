@@ -1,165 +1,31 @@
-#!/usr/bin/env python3
-"""Manage installed JA2 Native campaigns and NG+ transitions."""
-
-import argparse
-import configparser
-import os
-from pathlib import Path
-import shlex
-import subprocess
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-
-from ja2n_campaigns import (
-    campaign_vfs_path,
-    detect_installed,
-    export_status_lines,
-    format_credits,
-    install_all_mods,
-    install_campaign_mod,
-    launch_campaign,
-    load_catalog,
-    prepare_campaign,
-    resolve_engine_variant,
-    select_campaign,
-    status_payload,
-)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--game-dir", type=Path, default=Path.cwd())
-    parser.add_argument("--bin-dir", type=Path, help="directory containing the game binaries")
-    parser.add_argument("--lang", default="en")
-    parser.add_argument("--engine", choices=("auto", "plus-ai", "classic"), default=None)
-    carryover = parser.add_mutually_exclusive_group()
-    carryover.add_argument("--ngplus", type=Path, metavar="FILE")
-    carryover.add_argument("--import-save", type=Path, metavar="FILE")
-    parser.add_argument("--strict-hash", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
-    actions = parser.add_mutually_exclusive_group(required=False)
-    actions.add_argument("--list", action="store_true")
-    actions.add_argument("--status-tsv", action="store_true")
-    actions.add_argument("--prepare", metavar="ID")
-    actions.add_argument("--play", metavar="ID")
-    actions.add_argument("--select", action="store_true")
-    actions.add_argument("--install-mod", nargs=2, metavar=("ID", "PATH"))
-    actions.add_argument("--install-all-mods", nargs="?", const="mods", metavar="DIR")
-    actions.add_argument("--credits", action="store_true")
-    launcher_args = sys.argv[1:]
-    engine_args = []
-    if "--" in launcher_args:
-        split = launcher_args.index("--")
-        launcher_args, engine_args = launcher_args[:split], launcher_args[split + 1:]
-    args = parser.parse_args(launcher_args)
-    if engine_args and any((args.list, args.status_tsv, args.prepare, args.install_mod,
-                            args.install_all_mods, args.credits)):
-        parser.error("engine arguments after -- require a campaign launch")
-    gui_launch = args.play and os.environ.get("JA2N_CAMPAIGN_GUI") == "1"
-    engine_ran = False
-
-    def mark_engine_run():
-        nonlocal engine_ran
-        engine_ran = True
-
-    try:
-        game = args.game_dir.resolve()
-        catalog = load_catalog()
-        resolved_bin = args.bin_dir or (game if game.is_dir() else None)
-        engine_variant = resolve_engine_variant(game, resolved_bin, args.lang, args.engine)
-        if args.credits:
-            print(format_credits(catalog))
-            return 0
-        if args.status_tsv:
-            export_status_lines(game, catalog, bin_dir=resolved_bin, lang=args.lang,
-                                engine_variant=engine_variant)
-            return 0
-        if args.list:
-            for campaign in detect_installed(game, catalog):
-                status = "installed" if campaign["installed"] else (
-                    "missing " + ", ".join(campaign["missing"])
-                )
-                badge = " [RECOMMENDED]" if campaign["id"] == "arulco-revisited" else ""
-                print(f"{campaign['id']}  {campaign['name']}  [{status}]{badge}")
-        elif args.install_all_mods is not None:
-            mods_dir = Path(args.install_all_mods)
-            resolved_dir = next((path for path in (mods_dir, game / mods_dir)
-                                 if path.exists()),
-                                Path(__file__).resolve().parent.parent / mods_dir)
-            for match in install_all_mods(game, resolved_dir, catalog,
-                                          dry_run=args.dry_run):
-                if args.dry_run:
-                    campaign_id, archive = match
-                    print(f"{campaign_id}\t{archive}")
-                else:
-                    print(match)
-        elif args.prepare or args.install_mod:
-            campaign_id = args.prepare or args.install_mod[0]
-            if args.install_mod:
-                print(install_campaign_mod(game, campaign_id, args.install_mod[1], catalog,
-                                           strict_hash=args.strict_hash, dry_run=args.dry_run))
-            elif args.dry_run:
-                campaign = next((item for item in catalog["campaigns"]
-                                 if item["id"] == campaign_id), None)
-                if campaign is None:
-                    raise ValueError(f"Unknown campaign: {campaign_id}")
-                print(campaign_vfs_path(game, campaign_id))
-            else:
-                print(prepare_campaign(game, campaign_id, catalog, bin_dir=args.bin_dir,
-                                       lang=args.lang, engine_variant=engine_variant))
-        else:
-            bin_dir = resolved_bin or game
-            campaign_id = args.play or select_campaign(
-                game, catalog, bin_dir=bin_dir, lang=args.lang, engine_variant=engine_variant)
-            if campaign_id:
-                ngplus_file = args.ngplus
-                if ngplus_file is None and args.import_save is not None:
-                    try:
-                        from ja2n_campaigns import export_save_to_ngp
-                    except ImportError as error:
-                        raise ValueError("--import-save requires export_save_to_ngp in ja2n_campaigns") from error
-                    ngplus_file = export_save_to_ngp(game, bin_dir, args.import_save,
-                                                    catalog, lang=args.lang, dry_run=args.dry_run)
-                elif args.select and ngplus_file is None:
-                    payload = status_payload(game, catalog, bin_dir=bin_dir, lang=args.lang,
-                                             engine_variant=engine_variant)
-                    carryovers = payload.get("carryovers")
-                    if carryovers:
-                        default = payload["ngplus_file"]
-                        for number, carryover in enumerate(carryovers, 1):
-                            print(f"  {number}. {carryover['label']}")
-                        if default:
-                            prompt = (f"Import carried NG+ squad ({Path(default).name})? "
-                                      f"[Y/n or 1-{len(carryovers)}]: ")
-                        else:
-                            prompt = f"Enter 1-{len(carryovers)} to carry over a save or Enter to start fresh: "
-                        try:
-                            answer = input(prompt).strip().lower()
-                        except EOFError:
-                            answer = ""
-                        if answer in ("", "y", "yes") and default:
-                            ngplus_file = Path(default).resolve()
-                        elif answer not in ("", "n", "no"):
-                            for number, carryover in enumerate(carryovers, 1):
-                                if answer == str(number):
-                                    ngplus_file = Path(carryover["path"]).resolve()
-                                    break
-                            else:
-                                raise ValueError(f"Invalid carryover choice: {answer}")
-                result = launch_campaign(game, bin_dir, campaign_id, catalog,
-                                         ngplus_file=ngplus_file, lang=args.lang,
-                                         dry_run=args.dry_run, on_engine_run=mark_engine_run,
-                                         engine_variant=engine_variant, engine_args=engine_args)
-                if args.dry_run:
-                    print(shlex.join(result))
-                else:
-                    return result if result >= 0 else 128 - result
-    except (OSError, ValueError, configparser.Error, subprocess.SubprocessError) as error:
-        print(f"ja2n-campaign: {error}", file=sys.stderr)
-        return 75 if gui_launch and not engine_ran else 1
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+#!/bin/sh
+# JA2 Native Port pure C11 campaign launcher entry point (zero Python / zero 7-Zip).
+set -eu
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+if [ -x "$root/bin/ja2n-campaign" ]; then
+  exec "$root/bin/ja2n-campaign" "$@"
+fi
+cache_dir="$root/build/installer-c-bin"
+cache_bin="$cache_dir/ja2n-campaign"
+need_build=0
+if [ ! -x "$cache_bin" ] || find "$root/installer/c" -type f -newer "$cache_bin" 2>/dev/null | grep -q .; then
+  need_build=1
+fi
+if [ "$need_build" = 1 ] && command -v cc >/dev/null 2>&1; then
+  mkdir -p "$cache_dir"
+  tmp_bin="$cache_bin.tmp.$$"
+  trap 'rm -f "$tmp_bin"' EXIT HUP INT TERM
+  cc -std=c11 -O2 -Wall -Wextra -Werror -DJA2N_VERSION='"1.5.0"' -I"$root/installer/c" \
+    "$root/installer/c/ja2c_hash.c" "$root/installer/c/ja2c_fs.c" "$root/installer/c/ja2c_dir.c" \
+    "$root/installer/c/ja2c_proc.c" "$root/installer/c/ja2c_json.c" "$root/installer/c/ja2c_ini.c" \
+    "$root/installer/c/ja2c_inflate.c" "$root/installer/c/ja2c_zip.c" "$root/installer/c/ja2c_slf.c" \
+    "$root/installer/c/ja2c_http.c" "$root/installer/c/ja2c_mod.c" "$root/installer/c/ja2c_mod_inst.c" \
+    "$root/installer/c/ja2c_campaign_prefs.c" "$root/installer/c/ja2c_campaign_vfs.c" \
+    "$root/installer/c/ja2c_campaign.c" "$root/installer/c/ja2n_campaign_cli.c" -o "$tmp_bin"
+  mv -f "$tmp_bin" "$cache_bin"
+  trap - EXIT HUP INT TERM
+fi
+[ -x "$cache_bin" ] && exec "$cache_bin" "$@"
+echo "ja2n-campaign: build with: sh scripts/build-installer-c.sh --target linux-\$(uname -m) --out bin" >&2
+exit 3

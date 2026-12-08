@@ -6,19 +6,15 @@ your own copy of Jagged Alliance 2. See the disclaimer in `README.md`.
 ## 1. Requirements
 
 - Linux on x86_64 or aarch64, a desktop session (X11 or Wayland) or KMS/DRM console.
-- Runtime libraries for the prebuilt binary and tools for the installer:
+- Runtime libraries for the prebuilt pure C11 installer, launcher, and game binaries:
 
-  | Distribution | Command |
+  | Distribution | Command (only `libsdl2-2.0-0` needed for GUI; `innoextract` optional for GOG `.exe`) |
   |---|---|
-  | Debian / Ubuntu | `sudo apt install python3 libsdl2-2.0-0 7zip innoextract` (older releases: `p7zip-full` instead of `7zip`) |
-  | Fedora | `sudo dnf install python3 SDL2 p7zip-plugins innoextract` |
-  | Arch | `sudo pacman -S --needed python sdl2 7zip innoextract` |
+  | Debian / Ubuntu | `sudo apt install libsdl2-2.0-0` (plus `innoextract` if unpacking a GOG `.exe`) |
+  | Fedora | `sudo dnf install SDL2` (plus `innoextract` if unpacking a GOG `.exe`) |
+  | Arch | `sudo pacman -S --needed sdl2` (plus `innoextract` if unpacking a GOG `.exe`) |
 
-  Since 1.0.1 the release binaries contain Lua 5.1, expat and the C++ runtime (statically linked), so they need only
-  glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39 and later) and SDL2. Older systems: build from source (section 6).
-- `7z`/`7zz` is needed for the `.7z` mod archive, `innoextract` only when you install straight from the GOG `.exe`.
-  Both are third-party tools that you install yourself; the installer only calls them and stops with the install
-  command before copying anything if one is missing. The `.run` installer also needs `tar` and `gzip`.
+  Since 1.5.0, the installer (`ja2n-install`, `ja2-setup-gui`) and campaign selector (`ja2n-campaign`, `ja2-campaign-gui`) are pure C11 (`libc` + `SDL2`), needing **zero Python**, **zero 7-Zip**, and **zero C++ runtime libraries** (`libstdc++`/`libc++`). The release `.run` installer unpacks via streaming `tail` + `tar` (+ `gzip` for Light).
 - Khadas VIM1S console: install on a PC-class aarch64 system or in the console's programs chroot with `--vim1s`
   (writes `launch.sh` for the Games section); `cover.png` for the Games tile is placed next to it.
 
@@ -43,16 +39,11 @@ The 22 base `.slf` files are checked against `installer/manifests/base-*.json` (
 far: GOG Gold build 80537 and GOG Classic 6.08dlc build 67213 (both English). Other editions are reported with the closest match and the files that differ; `--force`
 installs anyway (unsupported). `--quick-verify` checks sizes only. Your original files are never changed.
 
-## 3. Mods (on by default)
+## 3. Mods (Light On-Demand or Full Offline Pack)
 
-The default is the "SCI 7609 + Arulco Revisited 1.4" package (JA2 v1.13 team; JAsmine & Beka; Strohmann; CVB;
-GreenEyes; Kitty). It is not included and not downloaded: get it from the authors' pages, which the installer
-prints if the archive is missing. Pass it with `--mod PATH` (archive or unpacked folder) or leave
-`SCI-7609-AR.7z` in the current folder or `~/Downloads`. Archives are checked by SHA-256; an unpacked folder
-cannot be verified and is used as is.
-
-- `--no-mods`: plain 1.13 engine on the base game. `--without ID`: skip one component.
-- `--original-title`: use the original title and main-menu images from your own files instead of the mod ones.
+- **Light Installer:** Fetches pinned SHA-256-verified `.zip` mod archives over HTTPS `GET` directly from `goodoldgames.dev/media/ja2-mods/` (no Python, no 7-Zip required).
+- **Full Offline All-Mods Installer:** Bundles all **25 verified `.zip` mod archives** (`4.16 GiB`, unlocking all **27 campaigns**) offline; use one-click GUI or `--offline`.
+- **Defaults & flags:** `--all-mods` (default: all 27 campaigns), `--ar` (Arulco Revisited 1.4 only), `--base-only` / `--no-mods` (plain 1.13 on base data), `--mod ID[=PATH]`, `--without ID`, `--original-title`, and `--credits` to inspect full engine & mod author credits.
 
 ## 4. Options chosen at install time
 
@@ -141,9 +132,7 @@ launcher reports an unavailable language or missing files before starting the ga
 
 ## 6. Building from source
 
-`installer/ja2n-install ... --build` (or `scripts/build-linux.sh --lang en --prefix DIR`) needs cmake, ninja or make,
-pkg-config, gcc 12+ or clang 15+, and the SDL2, expat and Lua 5.1 development packages. Missing packages are
-printed with the install command for your distribution (exit code 3).
+Run `sh scripts/build-installer-c.sh --target linux-$(uname -m) --out bin` to build the 4 pure C11 installer/launcher tools, and `scripts/build-linux.sh --lang en --prefix DIR` to build the engine (`cmake`, `ninja` or `make`, `pkg-config`, `gcc` 12+ or `clang` 15+, SDL2, expat, Lua 5.1 `-dev` packages).
 
 ## 7. Update, repair, uninstall
 

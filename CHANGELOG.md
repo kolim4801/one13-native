@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0 (2026-12-08)
+
+- **Pure C11 Zero-Dependency Installer & Campaign Launcher (`installer/c/`).** Rewrote the entire setup wizard (`ja2-setup-gui`), campaign selector (`ja2-campaign-gui`), and CLI tools (`ja2n-install`, `ja2n-campaign`) from scratch in strict C11 (`-std=c11 -O2 -Wall -Wextra -Werror`) with zero Python, zero 7-Zip for verified mods, and zero C++ runtime dependencies (`libc.so.6` / `KERNEL32.dll`+`msvcrt.dll` + `SDL2` for GUIs).
+- **Light & Full Offline All-Mods Installers Across All 4 Platforms.** Added one-click Light installers (fetching SHA-256 & byte-size verified `.zip` mods via HTTPS `GET` on demand) and Full Offline All-Mods installers (bundling all **25 verified `.zip` mod archives** unlocking all **27 campaigns**, 4.16 GiB) for **Linux `x86_64`**, **Linux `ARM64` (`aarch64`)**, **macOS Apple Silicon (`arm64`)**, and **Windows `x64`** (ZIP64 store-only + `Install-JA2.bat`, NSIS, UDRO `.dmg`, streaming `.run`).
+- **Full Credits Integration.** Embedded `CREDITS.md` attributions directly in `ja2n-install --credits`, `ja2n-campaign --credits`, and scrollable GUI Credits views across every campaign card (`By: <authors>`).
+- **Installer & Launcher Bug Fixes.** Fixed case-insensitive twin layer extraction, ZIP/ZIP64 + RFC 1951 DEFLATE bounds and security checks (`..`, symlink, `.exe`/`.dll`, `Data/*.slf` protection), INI comment preservation and multi-run `--update` idempotency, Wildfire Classic DLC vs DLC-less error distinction, French/localized `.sha256` marker detection, uppercase `TITLETEXT_MP_<LANG>.STI` extraction, full `<IMP>...</IMP>` XML merging, UB `Data-UB-GOG` support, Start Menu shortcut subfolder creation/removal, canonicalized file-browser navigation, online release tarball `.sha256` verification, and visible Launch error diagnostics.
+- **Public Open-Source Source Release.** Exported clean verified C/C++ port source under SFI-SCLA (non-commercial, zero copyrighted game data) to [`kolim4801/one13-native`](https://github.com/kolim4801/one13-native).
+
 ## 1.4.0 (2026-12-07)
 
 - **Controller overlays.** Controller-type glyphs for Xbox, PlayStation, and Nintendo pads in the Cheat Sheet and Virtual Keyboard; hide fully unbound rows and show brief HUD toasts for runtime actions.

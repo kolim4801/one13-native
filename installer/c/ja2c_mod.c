@@ -1,0 +1,270 @@
+#include "ja2c_mod.h"
+#include "ja2c_core.h"
+#include "ja2c_json.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void join_str_or_arr(const Ja2Json* obj, const char* key, char* dst, size_t dst_sz) {
+    const Ja2Json* val = ja2_json_get(obj, key);
+    if (!val) return;
+    if (val->type == JA2J_STR) {
+        snprintf(dst, dst_sz, "%s", val->sval);
+    } else if (val->type == JA2J_ARR) {
+        size_t written = 0;
+        for (size_t i = 0; i < val->len; ++i) {
+            if (i > 0) {
+                if (written + 2 < dst_sz) {
+                    strcat(dst, ", ");
+                    written += 2;
+                }
+            }
+            if (val->items[i]->type == JA2J_STR) {
+                size_t l = strlen(val->items[i]->sval);
+                if (written + l < dst_sz) {
+                    strcat(dst, val->items[i]->sval);
+                    written += l;
+                }
+            }
+        }
+    }
+}
+
+bool ja2c_catalog_load(Ja2Catalog* cat, const char* manifests_dir, char* err, size_t errsz) {
+    memset(cat, 0, sizeof(*cat));
+    char path[JA2C_MAX_PATH];
+
+    snprintf(path, sizeof(path), "%s/components.json", manifests_dir);
+    Ja2Json* comp_root = ja2_json_parse_file(path, err, errsz);
+    if (!comp_root) return false;
+
+    const Ja2Json* comp_arr = ja2_json_get(comp_root, "components");
+    if (!comp_arr || comp_arr->type != JA2J_ARR) {
+        ja2_json_free(comp_root);
+        snprintf(err, errsz, "components.json: missing or invalid components array");
+        return false;
+    }
+
+    cat->comp_count = comp_arr->len;
+    cat->components = calloc(cat->comp_count, sizeof(Ja2Component));
+    for (size_t i = 0; i < cat->comp_count; ++i) {
+        const Ja2Json* c = comp_arr->items[i];
+        Ja2Component* comp = &cat->components[i];
+        snprintf(comp->id, sizeof(comp->id), "%s", ja2_json_str(c, "id", ""));
+        snprintf(comp->name, sizeof(comp->name), "%s", ja2_json_str(c, "name", ""));
+        snprintf(comp->campaign_id, sizeof(comp->campaign_id), "%s", ja2_json_str(c, "campaign_id", ""));
+        join_str_or_arr(c, "authors", comp->authors, sizeof(comp->authors));
+        join_str_or_arr(c, "urls", comp->urls, sizeof(comp->urls));
+        snprintf(comp->archive, sizeof(comp->archive), "%s", ja2_json_str(c, "archive", ""));
+        comp->size = ja2_json_u64(c, "size", 0);
+        snprintf(comp->sha256, sizeof(comp->sha256), "%s", ja2_json_str(c, "sha256", ""));
+        snprintf(comp->permission, sizeof(comp->permission), "%s", ja2_json_str(c, "permission", ""));
+        snprintf(comp->mode, sizeof(comp->mode), "%s", ja2_json_str(c, "mode", ""));
+        snprintf(comp->download_layout, sizeof(comp->download_layout), "%s", ja2_json_str(c, "download_layout", ""));
+        snprintf(comp->download_archive, sizeof(comp->download_archive), "%s", ja2_json_str(c, "download_archive", ""));
+        snprintf(comp->download_url, sizeof(comp->download_url), "%s", ja2_json_str(c, "download_url", ""));
+        comp->download_size = ja2_json_u64(c, "download_size", 0);
+        snprintf(comp->download_sha256, sizeof(comp->download_sha256), "%s", ja2_json_str(c, "download_sha256", ""));
+        comp->is_default = ja2_json_bool(c, "default", false);
+        snprintf(comp->root_marker, sizeof(comp->root_marker), "%s", ja2_json_str(c, "root_marker", ""));
+        // Layers
+        const Ja2Json* layers = ja2_json_get(c, "layers");
+        if (layers && layers->type == JA2J_ARR) {
+            comp->layer_count = layers->len > 16 ? 16 : layers->len;
+            for (size_t j = 0; j < comp->layer_count; ++j) snprintf(comp->layers[j], sizeof(comp->layers[j]), "%s", layers->items[j]->sval);
+        }
+        const Ja2Json* opt_layers = ja2_json_get(c, "optional_layers");
+        if (opt_layers && opt_layers->type == JA2J_ARR) {
+            comp->opt_layer_count = opt_layers->len > 8 ? 8 : opt_layers->len;
+            for (size_t j = 0; j < comp->opt_layer_count; ++j) snprintf(comp->optional_layers[j], sizeof(comp->optional_layers[j]), "%s", opt_layers->items[j]->sval);
+        }
+        snprintf(comp->archive_subpath, sizeof(comp->archive_subpath), "%s", ja2_json_str(c, "archive_subpath", ""));
+    }
+    ja2_json_free(comp_root);
+
+    snprintf(path, sizeof(path), "%s/campaigns.json", manifests_dir);
+    cat->raw_campaigns_json = ja2_json_parse_file(path, err, errsz);
+    if (!cat->raw_campaigns_json) {
+        ja2c_catalog_free(cat);
+        return false;
+    }
+
+    const Ja2Json* camp_arr = ja2_json_get(cat->raw_campaigns_json, "campaigns");
+    if (!camp_arr || camp_arr->type != JA2J_ARR) {
+        ja2c_catalog_free(cat);
+        snprintf(err, errsz, "campaigns.json: missing or invalid campaigns array");
+        return false;
+    }
+
+    cat->camp_count = camp_arr->len;
+    cat->campaigns = calloc(cat->camp_count, sizeof(Ja2CampaignMeta));
+    for (size_t i = 0; i < cat->camp_count; ++i) {
+        const Ja2Json* c = camp_arr->items[i];
+        Ja2CampaignMeta* camp = &cat->campaigns[i];
+        snprintf(camp->id, sizeof(camp->id), "%s", ja2_json_str(c, "id", ""));
+        snprintf(camp->name, sizeof(camp->name), "%s", ja2_json_str(c, "name", ""));
+        join_str_or_arr(c, "authors", camp->authors, sizeof(camp->authors));
+        snprintf(camp->version, sizeof(camp->version), "%s", ja2_json_str(c, "version", ""));
+        snprintf(camp->component_id, sizeof(camp->component_id), "%s", ja2_json_str(c, "component_id", ""));
+        snprintf(camp->act, sizeof(camp->act), "%s", ja2_json_str(c, "act", ""));
+        snprintf(camp->kind, sizeof(camp->kind), "%s", ja2_json_str(c, "kind", ""));
+        snprintf(camp->engine, sizeof(camp->engine), "%s", ja2_json_str(c, "engine", ""));
+        // requires_base
+        const Ja2Json* reqs = ja2_json_get(c, "requires_base");
+        if (reqs && reqs->type == JA2J_ARR) {
+            camp->requires_base_count = reqs->len > 4 ? 4 : reqs->len;
+            for (size_t j = 0; j < camp->requires_base_count; ++j) snprintf(camp->requires_base[j], sizeof(camp->requires_base[j]), "%s", reqs->items[j]->sval);
+        }
+        // mod_layers
+        const Ja2Json* mlayers = ja2_json_get(c, "mod_layers");
+        if (mlayers && mlayers->type == JA2J_ARR) {
+            camp->mod_layer_count = mlayers->len > 16 ? 16 : mlayers->len;
+            for (size_t j = 0; j < camp->mod_layer_count; ++j) snprintf(camp->mod_layers[j], sizeof(camp->mod_layers[j]), "%s", mlayers->items[j]->sval);
+        }
+        // opt_layers
+        const Ja2Json* olayers = ja2_json_get(c, "optional_layers");
+        if (olayers && olayers->type == JA2J_ARR) {
+            camp->opt_layer_count = olayers->len > 8 ? 8 : olayers->len;
+            for (size_t j = 0; j < camp->opt_layer_count; ++j) snprintf(camp->optional_layers[j], sizeof(camp->optional_layers[j]), "%s", olayers->items[j]->sval);
+        }
+        snprintf(camp->profile_dir, sizeof(camp->profile_dir), "%s", ja2_json_str(c, "profile_dir", ""));
+        snprintf(camp->vfs_config, sizeof(camp->vfs_config), "%s", ja2_json_str(c, "vfs_config", ""));
+        join_str_or_arr(c, "source_urls", camp->source_urls, sizeof(camp->source_urls));
+        snprintf(camp->sectors_note, sizeof(camp->sectors_note), "%s", ja2_json_str(c, "sectors_note", ""));
+        snprintf(camp->default_next, sizeof(camp->default_next), "%s", ja2_json_str(c, "default_next", ""));
+        camp->pin_unified_pool = ja2_json_bool(c, "pin_unified_pool", false);
+        camp->ngplus_compatible = ja2_json_bool(c, "ngplus_compatible", false);
+        camp->optional = ja2_json_bool(c, "optional", false);
+        // ub_options_overrides
+        const Ja2Json* ub_opts = ja2_json_get(c, "ub_options_overrides");
+        if (ub_opts && ub_opts->type == JA2J_OBJ) {
+            camp->ub_opt_count = ub_opts->len > 8 ? 8 : ub_opts->len;
+            for (size_t j = 0; j < camp->ub_opt_count; ++j) {
+                snprintf(camp->ub_opt_keys[j], sizeof(camp->ub_opt_keys[j]), "%s", ub_opts->keys[j]);
+                const Ja2Json* ov = ub_opts->items[j]; const char* sval = (ov->type == JA2J_BOOL) ? (ov->bval ? "TRUE" : "FALSE") : (ov->sval ? ov->sval : ""); snprintf(camp->ub_opt_vals[j], sizeof(camp->ub_opt_vals[j]), "%s", sval);
+            }
+        }
+    }
+
+    return true;
+}
+
+void ja2c_catalog_free(Ja2Catalog* cat) {
+    if (!cat) return;
+    if (cat->components) free(cat->components);
+    if (cat->campaigns) free(cat->campaigns);
+    if (cat->raw_campaigns_json) ja2_json_free(cat->raw_campaigns_json);
+    memset(cat, 0, sizeof(*cat));
+}
+
+const Ja2Component* ja2c_find_component(const Ja2Catalog* cat, const char* id) {
+    if (!cat || !id) return NULL;
+    for (size_t i = 0; i < cat->comp_count; ++i) {
+        if (strcmp(cat->components[i].id, id) == 0) return &cat->components[i];
+    }
+    return NULL;
+}
+
+const Ja2Component* ja2c_find_component_by_campaign(const Ja2Catalog* cat, const char* campaign_id) {
+    if (!cat || !campaign_id) return NULL;
+    for (size_t i = 0; i < cat->comp_count; ++i) {
+        if (strcmp(cat->components[i].campaign_id, campaign_id) == 0) return &cat->components[i];
+    }
+    return NULL;
+}
+
+const Ja2CampaignMeta* ja2c_find_campaign(const Ja2Catalog* cat, const char* id) {
+    if (!cat || !id) return NULL;
+    for (size_t i = 0; i < cat->camp_count; ++i) {
+        if (strcmp(cat->campaigns[i].id, id) == 0) return &cat->campaigns[i];
+    }
+    return NULL;
+}
+
+typedef struct {
+    Ja2HashSet* set;
+} BaseHashCtx;
+
+static bool base_hash_walk_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* userdata) {
+    (void)size;
+    if (is_dir || is_symlink) return true;
+    const char* bn = ja2c_basename(rel_path);
+    if (strncmp(bn, "base-", 5) == 0 && strstr(bn, ".json") != NULL) {
+        BaseHashCtx* ctx = (BaseHashCtx*)userdata;
+        char err[128];
+        Ja2Json* root = ja2_json_parse_file(full_path, err, sizeof(err));
+        if (!root) return true;
+        const Ja2Json* files = ja2_json_get(root, "files");
+        if (files && files->type == JA2J_ARR) {
+            for (size_t i = 0; i < files->len; ++i) {
+                const char* sha = ja2_json_str(files->items[i], "sha256", "");
+                if (strlen(sha) == 64) {
+                    bool exists = false;
+                    for (size_t j = 0; j < ctx->set->count; ++j) {
+                        if (ja2c_strcasecmp(ctx->set->hashes[j], sha) == 0) {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (!exists) {
+                        void* tmp = realloc(ctx->set->hashes, (ctx->set->count + 1) * 65);
+                        if (tmp) {
+                            ctx->set->hashes = tmp;
+                            memcpy(ctx->set->hashes[ctx->set->count], sha, 65);
+                            ctx->set->count++;
+                        }
+                    }
+                }
+            }
+        }
+        ja2_json_free(root);
+    }
+    return true;
+}
+
+bool ja2c_load_base_hashes(const char* manifests_dir, Ja2HashSet* out_set) {
+    memset(out_set, 0, sizeof(*out_set));
+    BaseHashCtx ctx = { .set = out_set };
+    return ja2c_walk_dir(manifests_dir, base_hash_walk_cb, &ctx);
+}
+
+void ja2c_free_hash_set(Ja2HashSet* set) {
+    if (set && set->hashes) {
+        free(set->hashes);
+        set->hashes = NULL;
+        set->count = 0;
+    }
+}
+
+char* ja2c_format_credits(const Ja2Catalog* cat) {
+    Ja2StrBuf sb;
+    ja2c_sb_init(&sb);
+    ja2c_sb_append(&sb, "Jagged Alliance 2 Native Port v1.5.0 — Credits & Attribution\n\n");
+    ja2c_sb_append(&sb, "Original Game / SFI-SCLA credit\n");
+    ja2c_sb_append(&sb, "Sir-Tech Canada / Strategy First Inc. (SFI Source Code License Agreement, non-commercial)\n\n");
+    ja2c_sb_append(&sb, "Core Engine & AI\n");
+    ja2c_sb_append(&sb, "JA2 v1.13 Team & Bear's Pit Community\n");
+    ja2c_sb_append(&sb, "sevenfm (Ja2_AI)\n");
+    ja2c_sb_append(&sb, "travnik (Ja2_AI_travnik)\n");
+    ja2c_sb_append(&sb, "smeagol & tais (AIMNAS Bigmaps)\n");
+    ja2c_sb_append(&sb, "JA2 Native Port (goodoldgames.dev, Michael & contributors)\n\n");
+
+    if (cat && cat->camp_count > 0) {
+        ja2c_sb_append(&sb, "Campaigns & Verified Mods\n");
+        for (size_t i = 0; i < cat->camp_count; ++i) {
+            ja2c_sb_appendf(&sb, "%s (%s) — By: %s\n", cat->campaigns[i].name, cat->campaigns[i].id, cat->campaigns[i].authors);
+        }
+        ja2c_sb_append(&sb, "\n");
+    }
+
+    ja2c_sb_append(&sb, "Third-Party Libraries\n");
+    ja2c_sb_append(&sb, "SDL2\n");
+    ja2c_sb_append(&sb, "SDL_GameControllerDB contributors\n");
+
+    if (!sb.data) {
+        char* empty = malloc(1);
+        *empty = 0;
+        return empty;
+    }
+    return sb.data;
+}

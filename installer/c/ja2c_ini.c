@@ -1,0 +1,371 @@
+#include "ja2c_json.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char* trim_trailing_comments_and_space(char* s) {
+    return ja2c_trim_inplace(s);
+}
+
+bool ja2c_ini_get(const char* ini_path, const char* section, const char* key, char* out, size_t cap) {
+    if (!ini_path || !key || !out || cap == 0) return false;
+    out[0] = '\0';
+    size_t len = 0;
+    char* content = ja2c_read_file(ini_path, &len);
+    if (!content) return false;
+
+    const char* ptr = content;
+    if (len >= 3 && (unsigned char)content[0] == 0xEF &&
+        (unsigned char)content[1] == 0xBB && (unsigned char)content[2] == 0xBF) {
+        ptr += 3;
+    }
+
+    char current_sec[128] = "";
+    bool found = false;
+    char line_buf[1024];
+
+    while (*ptr) {
+        size_t i = 0;
+        while (*ptr && *ptr != '\n' && *ptr != '\r' && i < sizeof(line_buf) - 1) {
+            line_buf[i++] = *ptr++;
+        }
+        line_buf[i] = '\0';
+        if (*ptr == '\r') ptr++;
+        if (*ptr == '\n') ptr++;
+
+        char* trimmed = ja2c_trim_inplace(line_buf);
+        if (trimmed[0] == '\0' || trimmed[0] == ';' || trimmed[0] == '#') continue;
+
+        if (trimmed[0] == '[') {
+            char* end_b = strchr(trimmed, ']');
+            if (end_b) {
+                *end_b = '\0';
+                char* sec_name = ja2c_trim_inplace(trimmed + 1);
+                snprintf(current_sec, sizeof(current_sec), "%s", sec_name);
+            }
+            continue;
+        }
+
+        if (section && ja2c_strcasecmp(current_sec, section) != 0) continue;
+
+        char* eq = strchr(trimmed, '=');
+        if (eq) {
+            *eq = '\0';
+            char* k = ja2c_trim_inplace(trimmed);
+            if (ja2c_strcasecmp(k, key) == 0) {
+                char* v = trim_trailing_comments_and_space(eq + 1);
+                snprintf(out, cap, "%s", v);
+                found = true;
+                break;
+            }
+        }
+    }
+
+    free(content);
+    return found;
+}
+
+bool ja2c_ini_set(const char* ini_path, const char* section, const char* key, const char* value) {
+    if (!ini_path || !key || !value) return false;
+    const char* sec_name = section ? section : "";
+    size_t orig_len = 0;
+    char* content = ja2c_read_file(ini_path, &orig_len);
+
+    Ja2StrBuf sb;
+    ja2c_sb_init(&sb);
+
+    bool has_bom = false;
+    const char* ptr = content ? content : "";
+    if (content && orig_len >= 3 && (unsigned char)content[0] == 0xEF &&
+        (unsigned char)content[1] == 0xBB && (unsigned char)content[2] == 0xBF) {
+        has_bom = true;
+        ptr += 3;
+        ja2c_sb_append(&sb, "\xEF\xBB\xBF");
+    }
+
+    bool in_target_sec = false;
+    bool key_replaced = false;
+    bool sec_found = false;
+    char current_sec[128] = "";
+    const char* eol = "\n";
+    if (content && strstr(content, "\r\n")) eol = "\r\n";
+
+    while (*ptr) {
+        const char* line_start = ptr;
+        char line_buf[1024];
+        size_t i = 0;
+        while (*ptr && *ptr != '\n' && *ptr != '\r' && i < sizeof(line_buf) - 1) {
+            line_buf[i++] = *ptr++;
+        }
+        line_buf[i] = '\0';
+
+        const char* line_eol = "";
+        if (*ptr == '\r' && ptr[1] == '\n') { line_eol = "\r\n"; ptr += 2; }
+        else if (*ptr == '\n') { line_eol = "\n"; ptr++; }
+        else if (*ptr == '\r') { line_eol = "\r"; ptr++; }
+
+        char temp_line[1024];
+        snprintf(temp_line, sizeof(temp_line), "%s", line_buf);
+        char* trimmed = ja2c_trim_inplace(temp_line);
+
+        if (trimmed[0] == '[') {
+            char* end_b = strchr(trimmed, ']');
+            if (end_b) {
+                if (in_target_sec && !key_replaced) {
+                    ja2c_sb_append(&sb, key);
+                    ja2c_sb_append(&sb, " = ");
+                    ja2c_sb_append(&sb, value);
+                    ja2c_sb_append(&sb, eol);
+                    key_replaced = true;
+                }
+                *end_b = '\0';
+                char* parsed_sec = ja2c_trim_inplace(trimmed + 1);
+                snprintf(current_sec, sizeof(current_sec), "%s", parsed_sec);
+                if (ja2c_strcasecmp(current_sec, sec_name) == 0) {
+                    in_target_sec = true;
+                    sec_found = true;
+                } else {
+                    in_target_sec = false;
+                }
+            }
+        } else if (in_target_sec && !key_replaced && trimmed[0] != ';' && trimmed[0] != '#') {
+            char* eq = strchr(trimmed, '=');
+            if (eq) {
+                *eq = '\0';
+                char* k = ja2c_trim_inplace(trimmed);
+                if (ja2c_strcasecmp(k, key) == 0) {
+                    ja2c_sb_append(&sb, key);
+                    ja2c_sb_append(&sb, " = ");
+                    ja2c_sb_append(&sb, value);
+                    ja2c_sb_append(&sb, line_eol[0] ? line_eol : eol);
+                    key_replaced = true;
+                    continue;
+                }
+            }
+        }
+
+        size_t line_len = (size_t)(ptr - line_start);
+        (void)line_len;
+        ja2c_sb_append(&sb, line_buf);
+        ja2c_sb_append(&sb, line_eol);
+    }
+
+    if (!sec_found) {
+        if (sb.len > 0 && sb.data[sb.len - 1] != '\n') ja2c_sb_append(&sb, eol);
+        ja2c_sb_append(&sb, "[");
+        ja2c_sb_append(&sb, sec_name);
+        ja2c_sb_append(&sb, "]");
+        ja2c_sb_append(&sb, eol);
+        ja2c_sb_append(&sb, key);
+        ja2c_sb_append(&sb, " = ");
+        ja2c_sb_append(&sb, value);
+        ja2c_sb_append(&sb, eol);
+    } else if (!key_replaced) {
+        if (sb.len > 0 && sb.data[sb.len - 1] != '\n') ja2c_sb_append(&sb, eol);
+        ja2c_sb_append(&sb, key);
+        ja2c_sb_append(&sb, " = ");
+        ja2c_sb_append(&sb, value);
+        ja2c_sb_append(&sb, eol);
+    }
+
+    (void)has_bom;
+    char pdir[JA2C_MAX_PATH];
+    ja2c_parent_dir(pdir, sizeof(pdir), ini_path);
+    if (pdir[0]) ja2c_mkdir_p(pdir);
+    bool ok = ja2c_write_file_atomic(ini_path, sb.data ? sb.data : "", sb.len);
+    ja2c_sb_free(&sb);
+    free(content);
+    return ok;
+}
+
+bool ja2c_ini_remove(const char* ini_path, const char* section, const char* key) {
+    if (!ini_path || !key) return false;
+    const char* sec_name = section ? section : "";
+    size_t orig_len = 0;
+    char* content = ja2c_read_file(ini_path, &orig_len);
+    if (!content) return false;
+
+    Ja2StrBuf sb;
+    ja2c_sb_init(&sb);
+    const char* ptr = content;
+
+    if (orig_len >= 3 && (unsigned char)content[0] == 0xEF &&
+        (unsigned char)content[1] == 0xBB && (unsigned char)content[2] == 0xBF) {
+        ptr += 3;
+        ja2c_sb_append(&sb, "\xEF\xBB\xBF");
+    }
+
+    bool in_target_sec = false;
+    bool modified = false;
+    char current_sec[128] = "";
+
+    while (*ptr) {
+        char line_buf[1024];
+        size_t i = 0;
+        while (*ptr && *ptr != '\n' && *ptr != '\r' && i < sizeof(line_buf) - 1) {
+            line_buf[i++] = *ptr++;
+        }
+        line_buf[i] = '\0';
+
+        const char* line_eol = "";
+        if (*ptr == '\r' && ptr[1] == '\n') { line_eol = "\r\n"; ptr += 2; }
+        else if (*ptr == '\n') { line_eol = "\n"; ptr++; }
+        else if (*ptr == '\r') { line_eol = "\r"; ptr++; }
+
+        char temp_line[1024];
+        snprintf(temp_line, sizeof(temp_line), "%s", line_buf);
+        char* trimmed = ja2c_trim_inplace(temp_line);
+
+        if (trimmed[0] == '[') {
+            char* end_b = strchr(trimmed, ']');
+            if (end_b) {
+                *end_b = '\0';
+                char* parsed_sec = ja2c_trim_inplace(trimmed + 1);
+                snprintf(current_sec, sizeof(current_sec), "%s", parsed_sec);
+                in_target_sec = (ja2c_strcasecmp(current_sec, sec_name) == 0);
+            }
+        } else if (in_target_sec && trimmed[0] != ';' && trimmed[0] != '#') {
+            char* eq = strchr(trimmed, '=');
+            if (eq) {
+                *eq = '\0';
+                char* k = ja2c_trim_inplace(trimmed);
+                if (ja2c_strcasecmp(k, key) == 0) {
+                    modified = true;
+                    continue;
+                }
+            }
+        }
+
+        ja2c_sb_append(&sb, line_buf);
+        ja2c_sb_append(&sb, line_eol);
+    }
+
+    bool ok = true;
+    if (modified) {
+        ok = ja2c_write_file_atomic(ini_path, sb.data ? sb.data : "", sb.len);
+    }
+    ja2c_sb_free(&sb);
+    free(content);
+    return ok;
+}
+
+typedef struct {
+    char key[600];
+    char val[512];
+} StateEntry;
+
+bool ja2c_ini_apply_preset(const char* game_dir, const char* preset_path, const Ja2PresetRule* extra_rules, size_t extra_count, bool update_mode, bool dry_run, int* changes_out) {
+    if (changes_out) *changes_out = 0;
+    if (!game_dir) return false;
+
+    Ja2PresetRule rules[256];
+    size_t rule_count = 0;
+
+    if (preset_path && preset_path[0]) {
+        size_t p_len = 0;
+        char* p_text = ja2c_read_file(preset_path, &p_len);
+        if (p_text) {
+            const char* ptr = p_text;
+            while (*ptr && rule_count < 250) {
+                char line[1024];
+                size_t i = 0;
+                while (*ptr && *ptr != '\n' && *ptr != '\r' && i < sizeof(line) - 1) {
+                    line[i++] = *ptr++;
+                }
+                line[i] = '\0';
+                if (*ptr == '\r') ptr++;
+                if (*ptr == '\n') ptr++;
+
+                char* trimmed = ja2c_trim_inplace(line);
+                if (trimmed[0] == '\0' || trimmed[0] == '#' || trimmed[0] == ';') continue;
+
+                char* b_open = strchr(trimmed, '[');
+                char* b_close = b_open ? strchr(b_open, ']') : NULL;
+                char* eq = b_close ? strchr(b_close, '=') : NULL;
+
+                if (b_open && b_close && eq && b_open < b_close && b_close < eq) {
+                    *b_open = '\0';
+                    *b_close = '\0';
+                    *eq = '\0';
+
+                    char* rel = ja2c_trim_inplace(trimmed);
+                    char* sec = ja2c_trim_inplace(b_open + 1);
+                    char* k = ja2c_trim_inplace(b_close + 1);
+                    char* v = ja2c_trim_inplace(eq + 1);
+
+                    snprintf(rules[rule_count].rel_file, sizeof(rules[rule_count].rel_file), "%s", rel);
+                    snprintf(rules[rule_count].section, sizeof(rules[rule_count].section), "%s", sec);
+                    snprintf(rules[rule_count].key, sizeof(rules[rule_count].key), "%s", k);
+                    snprintf(rules[rule_count].value, sizeof(rules[rule_count].value), "%s", v);
+                    rule_count++;
+                }
+            }
+            free(p_text);
+        }
+    }
+
+    if (extra_rules) {
+        for (size_t i = 0; i < extra_count && rule_count < 256; i++) {
+            rules[rule_count++] = extra_rules[i];
+        }
+    }
+
+    char state_path[JA2C_MAX_PATH];
+    ja2c_path_join(state_path, sizeof(state_path), game_dir, ".preset-applied.json");
+    char jerr[128] = "";
+    Ja2Json* state_json = ja2_json_parse_file(state_path, jerr, sizeof(jerr));
+
+    StateEntry new_state[256];
+    size_t state_count = 0;
+
+    for (size_t i = 0; i < rule_count; i++) {
+        char c_key[600];
+        snprintf(c_key, sizeof(c_key), "%.255s|%.127s|%.127s", rules[i].rel_file, rules[i].section, rules[i].key);
+
+        char target_path[JA2C_MAX_PATH];
+        ja2c_ci_dst(game_dir, rules[i].rel_file, target_path, sizeof(target_path));
+
+        char cur_val[512] = "";
+        bool cur_exists = ja2c_ini_get(target_path, rules[i].section, rules[i].key, cur_val, sizeof(cur_val));
+
+        const char* prev_val = state_json ? ja2_json_str(state_json, c_key, NULL) : NULL;
+
+        const char* final_val = rules[i].value;
+        if (update_mode && prev_val && cur_exists && strcmp(cur_val, prev_val) != 0) {
+            final_val = prev_val;
+        } else if (!cur_exists || strcmp(cur_val, rules[i].value) != 0) {
+            if (changes_out) (*changes_out)++;
+            if (!dry_run) {
+                ja2c_ini_set(target_path, rules[i].section, rules[i].key, rules[i].value);
+            }
+            final_val = rules[i].value;
+        }
+
+        if (state_count < 256) {
+            snprintf(new_state[state_count].key, sizeof(new_state[state_count].key), "%s", c_key);
+            snprintf(new_state[state_count].val, sizeof(new_state[state_count].val), "%s", final_val);
+            state_count++;
+        }
+    }
+
+    if (state_json) ja2_json_free(state_json);
+
+    if (!dry_run) {
+        Ja2StrBuf sb;
+        ja2c_sb_init(&sb);
+        ja2c_sb_append(&sb, "{\n");
+        for (size_t i = 0; i < state_count; i++) {
+            ja2c_sb_append(&sb, "  ");
+            ja2_json_escape(&sb, new_state[i].key);
+            ja2c_sb_append(&sb, ": ");
+            ja2_json_escape(&sb, new_state[i].val);
+            ja2c_sb_append(&sb, (i + 1 < state_count) ? ",\n" : "\n");
+        }
+        ja2c_sb_append(&sb, "}\n");
+        ja2c_write_file_atomic(state_path, sb.data ? sb.data : "", sb.len);
+        ja2c_sb_free(&sb);
+    }
+
+    return true;
+}

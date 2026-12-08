@@ -8,12 +8,13 @@ set -eu
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-ver='' out=dist langs='en de fr pl ru'
+ver='' out=dist langs='en de fr pl ru' mods_dir=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) ver=${2:?}; shift 2 ;;
     --out) out=${2:?}; shift 2 ;;
     --langs) langs=${2?}; shift 2 ;;
+    --mods-dir) mods_dir=${2:?}; shift 2 ;;
     -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -28,7 +29,7 @@ done
 [ -f installer/gamecontrollerdb.txt ] || { echo "missing installer/gamecontrollerdb.txt" >&2; exit 1; }
 [ "$(uname -s)" = Darwin ] || { echo "scripts/build-macos.sh must run on macOS" >&2; exit 2; }
 [ "$(uname -m)" = arm64 ] || { echo "scripts/build-macos.sh requires a native arm64 shell" >&2; exit 2; }
-[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.4.0)
+[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.0)
 
 # Find real GNU GCC (never Apple Clang)
 cxx='' cc=''
@@ -112,15 +113,8 @@ for l in $langs; do
   done
 done
 
-# Build graphical setup wizard with the same GNU GCC
-"$cxx" -O2 -std=c++17 -pthread -DJA2N_VERSION="\"$ver\"" -DSDL_MAIN_HANDLED \
-  -I"$SDL2_INC" installer/ja2_online_setup_gui.cpp "$SDL2_LIB" \
-  -o "$stage/bin/ja2-setup-gui"
-strip -S "$stage/bin/ja2-setup-gui" 2>/dev/null || true
-"$cxx" -O2 -std=c++17 -pthread -DJA2N_VERSION="\"$ver\"" -DSDL_MAIN_HANDLED \
-  -I"$SDL2_INC" installer/ja2_campaign_selector_gui.cpp "$SDL2_LIB" \
-  -o "$stage/bin/ja2-campaign-gui"
-strip -S "$stage/bin/ja2-campaign-gui" 2>/dev/null || true
+sh scripts/build-installer-c.sh --target macos-arm64 --version "$ver" --out "$stage/bin" \
+  --cc "$cc" --sdl2-inc "$SDL2_INC" --sdl2-lib "$SDL2_LIB"
 
 # Follow Mach-O load commands at the original locations before relocating dylibs.
 macho_paths() {
@@ -293,7 +287,7 @@ for f in sorted(os.listdir(os.path.join(stage, 'lib'))):
     files.append((os.path.join(stage, 'lib', f), 'lib/' + f, 0o755))
 for top in ('installer', 'manifests/lang'):  # includes installer/plus_ai
     for root, dirs, fs in os.walk(top):
-        dirs[:] = sorted(d for d in dirs if d not in ('__pycache__', 'win64') and not d.startswith('.'))
+        dirs[:] = sorted(d for d in dirs if d not in ('__pycache__', 'win64', 'c', 'lib') and not d.startswith('.'))
         for f in sorted(fs):
             if f.endswith('.pyc') or f.startswith('.'):
                 continue
@@ -302,7 +296,7 @@ for top in ('installer', 'manifests/lang'):  # includes installer/plus_ai
 for p in ('tools/unified-item-pool.py', 'tools/ub-sector-audit.py',
           'tools/metavira-to-113.py', 'tools/aimnas-bigmap-complete.py'):
     files.append((p, p, 0o755))
-for p in ('README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', 'LEGAL.md', 'docs/user-guide.md',
+for p in ('README.md', 'CREDITS.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', 'LEGAL.md', 'docs/user-guide.md',
           'src/ext/VFS/COPYING', 'src/ext/libpng/LICENSE', 'src/ext/libsmacker/COPYING',
           'src/ext/zlib/README', 'src/ext/VFS/ext/7z/doc/lzma.txt',
           'docs/third-party/lua-5.1-LICENSE.txt', 'docs/third-party/expat-COPYING.txt',
@@ -346,7 +340,7 @@ with open(tgz + '.part', 'wb') as raw, gzip.GzipFile(filename='', mode='wb', fil
             continue
         with open(src, 'rb') as rf:
             add(t, arc, rf.read(), mode)
-    add(t, 'install', b'#!/bin/sh\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\nexec "$(dirname "$0")/installer/ja2n-install" "$@"\n', 0o755)
+    add(t, 'install', b'#!/bin/sh\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\nSCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexport JA2_PKG_DIR="$SCRIPT_DIR"\nexec "$SCRIPT_DIR/bin/ja2n-install" "$@"\n', 0o755)
     add(t, 'setup-gui', b'#!/bin/sh\nset -eu\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\nSCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexport JA2_PKG_DIR="$SCRIPT_DIR"\nexec "$SCRIPT_DIR/bin/ja2-setup-gui" "$@"\n', 0o755)
     add(t, 'VERSION', ('%s macos-arm64\n' % ver).encode(), 0o644)
 os.replace(tgz + '.part', tgz)
@@ -385,9 +379,9 @@ Jagged Alliance 2: Arulco Revisited — Native macOS Apple Silicon Port (v$ver)
 1. Double-click "Jagged Alliance 2 Setup.app" to open the graphical Setup Wizard.
    (If Gatekeeper blocks an unsigned developer app: right-click -> Open, or run:
     xattr -cr "Jagged Alliance 2 Setup.app")
-2. Point the Setup Wizard to your GOG Jagged Alliance 2 Classic .exe installer or
-   existing game folder, and optionally SCI-7609-AR.7z.
-3. Once finished, launch "Jagged Alliance 2 Native Port.app" in ~/Applications!
+2. Point the Setup Wizard to your existing Jagged Alliance 2 folder or GOG Classic .exe.
+3. Click Install, then Finish & Launch (or open "Jagged Alliance 2 Native Port.app" in ~/Applications).
+   See CREDITS.md for all mod and engine credits.
 EOF
 
 codesign --force --deep --sign - "$app"
@@ -396,3 +390,46 @@ rm -f "$dmg_out"
 hdiutil create -volname "Jagged Alliance 2 v$ver" -srcfolder "$dmg_src" -ov -format UDZO "$dmg_out"
 (cd "$out" && shasum -a 256 "$name.dmg" >"$name.dmg.sha256")
 ls -lh "$out/$name.tar.gz" "$dmg_out"
+
+if [ -n "$mods_dir" ]; then
+  mkdir -p "$app/Contents/Resources/mods"
+  python3 - "$PWD/installer/manifests/components.json" "$mods_dir" "$app/Contents/Resources/mods" <<'PY'
+import hashlib, json, os, shutil, sys
+comp_file, src_dir, dst_dir = sys.argv[1:4]
+doc = json.load(open(comp_file, encoding='utf-8'))
+def sha256_file(p):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for chunk in iter(lambda: f.read(4 * 1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+for c in doc.get('components', []):
+    arc = c.get('download_archive') or c.get('archive')
+    if not arc:
+        continue
+    src = os.path.join(src_dir, arc)
+    sz = c.get('download_size') or c.get('size') or 0
+    sha = (c.get('download_sha256') or c.get('sha256') or '').lower()
+    if not os.path.isfile(src) or (sz and os.path.getsize(src) != sz):
+        sys.exit('missing or size-mismatched mod archive: %s' % src)
+    if sha and sha256_file(src) != sha:
+        sys.exit('sha256-mismatched mod archive: %s' % src)
+    shutil.copy2(src, os.path.join(dst_dir, arc))
+PY
+  cat >"$dmg_src/README.txt" <<EOF
+Jagged Alliance 2: Arulco Revisited — Native macOS Full Offline Edition (v$ver)
+=============================================================================
+
+Includes all 25 verified mod archives (27 campaigns) offline inside the app bundle!
+1. Double-click "Jagged Alliance 2 Setup.app" (if Gatekeeper blocks: right-click -> Open,
+   or run: xattr -cr "Jagged Alliance 2 Setup.app").
+2. Point the Setup Wizard to your Jagged Alliance 2 folder or GOG Classic .exe.
+3. Click Install, then open "Jagged Alliance 2 Native Port.app" in ~/Applications!
+EOF
+  codesign --force --deep --sign - "$app"
+  dmg_full="$out/$name-all-mods.dmg"
+  rm -f "$dmg_full"
+  hdiutil create -volname "JA2 Native v$ver All Mods" -srcfolder "$dmg_src" -ov -format UDRO "$dmg_full"
+  (cd "$out" && shasum -a 256 "$name-all-mods.dmg" >"$name-all-mods.dmg.sha256")
+  ls -lh "$dmg_full"
+fi

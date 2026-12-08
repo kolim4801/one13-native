@@ -2,7 +2,7 @@
 ; Built on Linux via makensis (NSIS 3.x) by scripts/build-windows.sh
 
 !ifndef JA2N_VERSION
-  !define JA2N_VERSION "1.4.0"
+  !define JA2N_VERSION "1.5.0"
 !endif
 !ifndef JA2N_STAGE
   !if /FileExists "build\release-stage-win64\LICENSE"
@@ -50,6 +50,7 @@ Section "Native 64-Bit Engine & Setup Wizard" SecMain
   SetOutPath "$INSTDIR"
 
   File "${JA2N_STAGE}\README.md"
+  File "${JA2N_STAGE}\CREDITS.md"
   File "${JA2N_STAGE}\CHANGELOG.md"
   File "${JA2N_STAGE}\LICENSE"
   File "${JA2N_STAGE}\LICENSES.md"
@@ -103,6 +104,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\docs"
   RMDir /r "$INSTDIR\src"
   Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\CREDITS.md"
   Delete "$INSTDIR\CHANGELOG.md"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\LICENSES.md"

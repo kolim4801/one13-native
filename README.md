@@ -26,29 +26,29 @@ Public source repository: [kolim4801/one13-native](https://github.com/kolim4801/
   inside it) or the Classic DLC offline installer. Other GOG/Steam/CD copies work if they match a manifest. The
   installer checks every base file against a SHA-256 manifest; verified so far: GOG Classic 6.08dlc build 67213 and
   GOG Gold build 80537 (English). Wildfire's own game data is not used (docs/plan/wildfire-extras.md).
-- The mod archive(s) you want, downloaded yourself from the authors' pages (the installer prints the links).
-  Default: the "SCI 7609 + Arulco Revisited 1.4" package. `--no-mods` installs plain 1.13 on the base game.
-- Linux on x86_64 or aarch64 (glibc 2.38 or newer) with SDL2 (`libsdl2-2.0-0`) for the game and Python 3.8+ for the
-  installer (package names: `docs/user-guide.md`). Since 1.0.1 Lua 5.1 and expat are linked into the release binaries.
-  `7z`/`7zz` (7-Zip or p7zip) for the `.7z` mod archive; `innoextract` only if you install straight from the GOG `.exe`.
-  The installer checks these up front and names the missing package.
+- **Mods (Light or Full Offline, zero external unpacker needed):**
+  - **Light Installer:** Downloads pinned SHA-256-verified `.zip` mod archives via HTTPS `GET` on demand using pure C11 HTTP + pure C11 RFC 1951 inflate/ZIP64 (no `python3`, no `7z`).
+  - **Full Offline All-Mods Installer:** Bundles all **25 verified `.zip` mod archives** (`4.16 GiB`) unlocking all **27 campaigns** offline out of the box (1-click GUI or `--offline`). Default selects `All 27 Campaigns`; `--ar` installs Arulco Revisited 1.4 only; `--base-only` / `--no-mods` installs plain 1.13 on the base game.
+- **Runtime:** Pure C11 installers & GUIs (`libc` + `SDL2` on Linux; `KERNEL32`/`msvcrt` + `SDL2.dll` on Windows; Apple Silicon `.app` on macOS). Zero Python, zero 7-Zip, and zero `libstdc++`/`libc++` required; `innoextract` is only needed on Linux/macOS when unpacking straight from a GOG `.exe`.
 
 ## Quick start
 
-From a release tarball:
+One-click Light or Full Offline `.run` on Linux (or `.zip`/`-setup.exe` on Windows, `.dmg` on macOS):
 
-```
-tar xzf ja2-native-port-<version>-linux-<arch>.tar.gz
-cd ja2-native-port-<version>-linux-<arch>
-./install --gog-installer ~/Downloads/setup_jagged_alliance_2_classic_*.exe --mod ~/Downloads/SCI-7609-AR.7z
-# or an installed copy: ./install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire --mod ~/Downloads/SCI-7609-AR.7z
-ja2-native-port            # launcher in ~/.local/bin
+```sh
+chmod +x ja2-native-port-1.5.0-linux-x86_64.run
+./ja2-native-port-1.5.0-linux-x86_64.run
+# Or headless CLI:
+./ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire
+./ja2n-install --credits    # list license disclaimer & all mod author credits
+ja2-native-port             # launches the Campaign Selector GUI
 ```
 
-From source (builds the binary first; needs cmake, a C++ compiler and the -dev packages):
+From source (`bin/` C11 tools + game engine):
 
-```
-installer/ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2 --build
+```sh
+sh scripts/build-installer-c.sh --target linux-$(uname -m) --out bin
+bin/ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2 --yes
 ```
 
 Everything else (input choice, language, adult content, update, uninstall, troubleshooting): `docs/user-guide.md`.
@@ -59,32 +59,20 @@ the port; when enabled, only your own hash-verified German data is used (`LEGAL.
 
 ## Status
 
-Released: 1.4.0 (2026-12-07, UX polish and stability fixes; see [CHANGELOG.md](CHANGELOG.md)). Native builds are available for Linux x86_64 and
-aarch64, macOS arm64, and Windows x64. All 27/27 campaigns were live-verified on both Classic (`v1.1.0`) and
-Tactical AI Plus (`ja2-ai` / `ja2-ub-ai`, including tactical combat turns in *Arulco Revisited*).
-The MSI Claw and Apple Silicon were live playtested. The Windows build was verified via Wine and binary checks.
-Local co-op with multiple physical controllers remains experimental. See `BACKLOG.md` for open items.
+Released: 1.5.0 (2026-12-08, pure C11 one-click Light & Full Offline All-Mods installers across all 4 platforms + full credits; see [CHANGELOG.md](CHANGELOG.md)). Native builds are available for Linux `x86_64` and `aarch64`, macOS `arm64`, and Windows `x64`. All 27/27 campaigns were live-verified on both Classic and Tactical AI Plus (`ja2-ai` / `ja2-ub-ai`).
 
-- **Controllers.** Bundled mappings in `installer/gamecontrollerdb.txt`. Hold `Back` for the Controller Cheat Sheet or press `L3 + R3` for the D-pad Virtual Keyboard, both with controller-type glyphs. Unbound cheat-sheet rows are hidden; optional controller rumble is enabled with `[Native] rumble=1`.
-- **Display and screenshots.** `Shift+F11` cycles Linear, Sharp Pixel, Integer Sharp, and CRT modes; `Ctrl+F11` toggles aspect fit/stretch. `F12` saves PNG screenshots to `Screenshots/`, with a brief HUD toast.
-- **Launcher and PlusAI.** Resume Last Campaign in one click, scan drop-in mods with `Scan & Install Mods/`, and choose `Balanced` or `Full` for PlusAI Artillery. Gamepad navigation and display, sector autosave, rumble, and Remap Controls buttons expand launcher setup. The Main Menu shows `+AI` when running Tactical AI Plus.
-- **Audio, saves, and errors.** SDL switches playback devices without dropping active audio. Enable `Mute Unfocused` in the launcher or set `[Native] mute_unfocused=1` in the INI. Sector entry shares the five rotating autosave slots (`[Native] sector_autosave=1`). Missing-XML VFS logs are concise, and fatal errors show GUI popups.
+- **Pure C11 One-Click Setup & Launcher.** Both GUIs (`ja2-setup-gui`, `ja2-campaign-gui`) and CLIs (`ja2n-install`, `ja2n-campaign`) run natively in strict C11 with zero Python or C++ runtime overhead.
+- **Controllers.** Bundled mappings in `installer/gamecontrollerdb.txt`. Hold `Back` for the Controller Cheat Sheet or press `L3 + R3` for the D-pad Virtual Keyboard, both with controller-type glyphs. Optional controller rumble (`[Native] rumble=1`).
+- **Display and screenshots.** `Shift+F11` cycles Linear, Sharp Pixel, Integer Sharp, and CRT modes; `Ctrl+F11` toggles aspect fit/stretch. `F12` saves PNG screenshots to `Screenshots/`.
+- **Launcher and PlusAI.** Resume Last Campaign, `INSTALL MOD` / `Install All / Scan Mods`, `Credits [K]`, and Balanced/Full PlusAI Artillery toggles.
 
 ## Licences
 
-- `LICENSE`: the SFI Source Code License Agreement (verbatim) for the engine and everything derived from it.
+- `LICENSE`: the SFI Source Code License Agreement (verbatim) for the engine and everything derived from it (non-commercial only).
 - `LICENSES.md`: third-party components and their licences. `LEGAL.md`: what may be shipped and why.
-- Game and mod data are never in this repository or in a release: the installer uses your own files.
-- AI project credits go to [`travnik`](https://github.com/travnik/Ja2_AI_travnik) and [`sevenfm`](https://github.com/sevenfm/Ja2_AI). See the [campaign credits](CREDITS.md) and [permissions record](docs/outreach/PERMISSIONS-AND-CREDITS.md).
-- The catalogue includes **27 verified campaigns**, including JA2/1 Metavira and Legion 2.
-  Run `installer/ja2n-campaign --install-all-mods` to install campaign archives from a local
-  `mods/` directory. Install the default Arulco Revisited 1.4
-  base mod with `./install --mod /path/to/SCI-7609-AR.7z`.
-  Run `installer/ja2n-campaign --credits` to display credits.
-- `tools/aimnas-bigmap-complete.py` completes AIMNAS Bigmaps at 360×360.
-- The optional `[RECOMMENDED]` Tactical AI Plus engines (`--engine plus-ai`), `ja2-ai` and
-  `ja2-ub-ai`, are built and shipped alongside `ja2` and `ja2-ub`, with all five languages
-  available for each engine. The VFS mounts `Data-PlusAI` above campaign overlays.
+- Copyrighted original Jagged Alliance 2 data files are never included in Git or installers: you must supply your own copy.
+- AI & engine credits go to JA2 v1.13 Team, [`travnik`](https://github.com/travnik/Ja2_AI_travnik), and [`sevenfm`](https://github.com/sevenfm/Ja2_AI). Full campaign & mod attributions live in [CREDITS.md](CREDITS.md), [permissions record](docs/outreach/PERMISSIONS-AND-CREDITS.md), `--credits`, and the GUI.
+- Public source repository: [kolim4801/one13-native](https://github.com/kolim4801/one13-native) (exported via `scripts/export-public-source.sh`).
 
 ## For developers
 

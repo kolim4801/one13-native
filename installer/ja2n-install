@@ -1,15 +1,36 @@
 #!/bin/sh
-# JA2 Native Port installer entry point (Linux x86_64 / aarch64). Unofficial fan project: no game data is
-# included or downloaded; it installs from your own copy of Jagged Alliance 2. See README.md and docs/user-guide.md.
-# Needs python3 (3.8+). 7-Zip (for the .7z mod archive) and innoextract (for a GOG setup .exe) are checked by the
-# installer before it starts copying. --help lists the options.
+# JA2 Native Port pure C11 installer entry point (zero Python / zero 7-Zip).
+set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "ja2n-install: python3 (3.8 or newer) is required: apt install python3 | dnf install python3 | pacman -S python" >&2
-  exit 3
+root=$(cd "$here/.." && pwd)
+if [ -x "$root/bin/ja2n-install" ]; then
+  export JA2_PKG_DIR="$root"
+  exec "$root/bin/ja2n-install" "$@"
 fi
-if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
-  echo "ja2n-install: python3 is too old ($(python3 -V 2>&1)); 3.8 or newer is required" >&2
-  exit 3
+cache_dir="$root/build/installer-c-bin"
+cache_bin="$cache_dir/ja2n-install"
+need_build=0
+if [ ! -x "$cache_bin" ] || find "$root/installer/c" -type f -newer "$cache_bin" 2>/dev/null | grep -q .; then
+  need_build=1
 fi
-exec python3 "$here/lib/ja2n_install.py" "$@"
+if [ "$need_build" = 1 ] && command -v cc >/dev/null 2>&1; then
+  mkdir -p "$cache_dir"
+  tmp_bin="$cache_bin.tmp.$$"
+  trap 'rm -f "$tmp_bin"' EXIT HUP INT TERM
+  cc -std=c11 -O2 -Wall -Wextra -Werror -DJA2N_VERSION='"1.5.0"' -I"$root/installer/c" \
+    "$root/installer/c/ja2c_hash.c" "$root/installer/c/ja2c_fs.c" "$root/installer/c/ja2c_dir.c" \
+    "$root/installer/c/ja2c_proc.c" "$root/installer/c/ja2c_json.c" "$root/installer/c/ja2c_ini.c" \
+    "$root/installer/c/ja2c_inflate.c" "$root/installer/c/ja2c_zip.c" "$root/installer/c/ja2c_slf.c" \
+    "$root/installer/c/ja2c_http.c" "$root/installer/c/ja2c_mod.c" "$root/installer/c/ja2c_mod_inst.c" \
+    "$root/installer/c/ja2c_detect.c" "$root/installer/c/ja2c_verify.c" "$root/installer/c/ja2c_copy.c" \
+    "$root/installer/c/ja2c_imp_ub.c" "$root/installer/c/ja2c_shortcuts.c" "$root/installer/c/ja2c_install.c" \
+    "$root/installer/c/ja2n_install_cli.c" -o "$tmp_bin"
+  mv -f "$tmp_bin" "$cache_bin"
+  trap - EXIT HUP INT TERM
+fi
+if [ -x "$cache_bin" ]; then
+  export JA2_PKG_DIR="$root"
+  exec "$cache_bin" "$@"
+fi
+echo "ja2n-install: build with: sh scripts/build-installer-c.sh --target linux-\$(uname -m) --out bin" >&2
+exit 3

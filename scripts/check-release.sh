@@ -117,7 +117,7 @@ if [ -s LICENSE ]; then
 fi
 head -20 README.md | grep -q 'unofficial, non-commercial fan project' && ok "disclaimer at the top of README.md" || bad "README.md has no disclaimer in its first 20 lines (LEGAL.md section 4)"
 grep -qi 'unofficial, non-commercial' src/platform/ja2_main_posix.cpp && ok "--version prints the disclaimer" || bad "--version does not print the disclaimer"
-grep -q 'unofficial, non-commercial' installer/lib/ja2n_install.py && grep -q 'SFI Source Code License Agreement' installer/lib/ja2n_install.py \
+grep -q 'unofficial, non-commercial' installer/c/ja2c_install.c && grep -q 'SFI Source Code License Agreement' installer/c/ja2c_install.c \
   && ok "installer prints the disclaimer" || bad "installer does not print the full disclaimer (LEGAL.md section 4)"
 # SFI-SCLA clause 4: modified upstream files carry a dated change notice
 base=5a3452d
