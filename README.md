@@ -1,6 +1,6 @@
-# JA2 Native Port (working name)
+# one13-native (JA2 Native Port)
 
-> *JA2 Native Port is an unofficial, non-commercial fan project. It is not affiliated with, endorsed by, or
+> *JA2 Native Port (`one13-native`) is an unofficial, non-commercial fan project. It is not affiliated with, endorsed by, or
 > sponsored by THQ Nordic, Strategy First, Sir-Tech, or any other rights holder of Jagged Alliance.
 > "Jagged Alliance" and related names are trademarks of their respective owners and are used here only to
 > describe compatibility. This project contains no game data; you need your own legally purchased copy of
@@ -8,32 +8,53 @@
 > Strategy First Inc. in 2004 under the SFI Source Code License Agreement (see LICENSE); it may only be used
 > for non-commercial purposes.*
 
-An unofficial native 64-bit port of JA2 v1.13 (r7609, upstream 1dot13/source commit `af1f5c5e1`) and Unfinished
-Business (`ja2-ub`) for Linux x86_64, Linux ARM64 (aarch64, including Khadas VIM1S), macOS Apple Silicon (arm64),
-and Windows x64. Arulco Revisited 1.4 remains the default. The port supports 27 live-verified campaigns,
-Reverse Chopper Extraction for up to six mercs, and 1–6 player local co-op, with controller, touch, mouse,
-and keyboard input.
+An unofficial native 64-bit **C++17 & SDL2 / GLES2** port of **JA2 v1.13** (`r7609`, upstream `1dot13/source` commit `af1f5c5e1`) and **Unfinished Business** (`ja2-ub`) for **Linux `x86_64`**, **Linux `ARM64` (`aarch64`, including Khadas VIM1S)**, **macOS Apple Silicon (`arm64`)**, **Windows `x64`**, and **handhelds (MSI Claw)** — rebuilt cleanly for modern displays, smooth controls, and zero emulator overhead.
 
-Free and non-commercial: no paid builds, no donations, no ads (SFI-SCLA, see `LEGAL.md`).
+It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Revisited 1.4**, **Tactical AI Plus (`+AI`)**, and **CRT Scanlines**, and supports **27 live-verified campaigns**, **Reverse Chopper Extraction** (up to 6 mercs), **Endless New Game Plus (`20+` runs)**, and **experimental `1–6` player local co-op**.
 
-Public source repository: [kolim4801/one13-native](https://github.com/kolim4801/one13-native).
+**100% free and non-commercial**: no paid builds, no paywalls, no ads (SFI-SCLA, see `LICENSE` and `LEGAL.md`).
+
+## Official Links (`v1.5.2`)
+
+- **Website, Guides & Downloads (`v1.5.2`)**: https://goodoldgames.dev/page/jagged-alliance-2 *(all 14 verified packages for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`)*
+- **Good Old Games Dev Portal**: https://goodoldgames.dev
+- **Latest `v1.5.2` Devlog**: https://goodoldgames.dev/post/devlog-ja2-v152-c11-launcher-display-modes-27-campaigns
+- **Video Showcase & Short**: [YouTube Release Showcase](https://youtu.be/_lCEqh4F81Q) · [9:16 YouTube Short](https://youtube.com/shorts/urdxbVgszVg)
+- **Bug Reports & Community Forum**: [Bug Forum (`#bugreport`)](https://goodoldgames.dev/en/social/hashtag/bugreport?content_type=thread) · [Port Forum Hub](https://goodoldgames.dev/en/social)
+- **Public Source Repository**: [kolim4801/one13-native](https://github.com/kolim4801/one13-native)
+
+## Key Features (`v1.5.2`)
+
+- **Pure-C11 SDL2 Setup Wizard & Launcher (`~135 KiB` Online Wizard + Light / Full Offline Packs)**
+  Both graphical tools (`ja2-setup-gui`, `ja2-campaign-gui`) and CLIs (`ja2n-install`, `ja2n-campaign`) run in strict C11 with only `libc` + `SDL2` on Linux (`KERNEL32`/`msvcrt` + `SDL2.dll` on Windows; standalone Apple Silicon `.app` on macOS) — zero Python, 7-Zip, or C++ runtime overhead. Includes clear missing-original alerts, per-game Base `[B]` path setup (**Classic JA2**, **Unfinished Business**, **Local Mods**), automatic temp extraction cleanup, and a **first-run-only launcher lifecycle** (later starts boot your startup campaign directly; run `ja2-launcher` in the same folder anytime to change settings).
+- **Live Display Modes (`CRT Scanlines` Default) & Aspect-Correct Grunty `06.STI` Preview**
+  Preview **CRT Scanlines** (default, `crt=1`), **Linear Smooth**, **Sharp Pixel**, and **Integer Sharp** live inside `ja2-campaign-gui` using an aspect-correct runtime-loaded Grunty `06.STI` sample (inline `214×96` fit / `192×86` `2×` integer + `[Z]` zoom modal up to `6×`), or cycle all four anytime in-game with `Shift+F11` (`Ctrl+F11` toggles aspect-fit vs stretch; `F12` saves PNG screenshots into `Screenshots/`).
+- **27 Live-Verified Campaigns & Strict Savegame Isolation**
+  Supports **Arulco Revisited 1.4** *(default)*, **JA2 v1.13 Vanilla**, **Tracona Classic & Expanded (UB 1.13)**, **Urban Chaos 1.13**, **Deidranna Lives! 1.13**, **Back to Business**, **Shady Job**, **Sierra Gorda**, **Vietnam SOG '69**, **Vengeance: Reloaded 1.13**, **Wildfire 6.07 on 1.13**, **Arulco Vacations 1.13**, **Night Ops 1.13**, **AFS 1.13**, **Renegade Republic**, **Biohazard**, **Bloody Grounds**, **Fight for Freedom**, **Sweet Revenge**, **Return to San Amaro**, **Critical Edge**, **Hard to Die**, **Rubicon (UB)**, **JA2/1 Metavira**, **Legion 2**, and **AIMNAS Bigmaps**. Layers mount deterministically via `bfVFS` without modifying original files, and every campaign keeps isolated `PROFILE_ROOT` / `SavedGames` per campaign and language (campaign transfers only happen via in-game **Reverse Chopper Extraction**).
+- **Native Tactical AI Plus (`+AI`, Default Engine)**
+  Every release bundles `ja2` / `ja2-ub` alongside `ja2-ai` / `ja2-ub-ai` (`Data-PlusAI` balance presets, `Balanced` / `Full` PlusAI Artillery toggles in the launcher).
+- **Endless New Game Plus Carry-Over (`20+` Runs)**
+  Export any save (`--ngplus-export 0 ngplus.txt`) to carry surviving custom I.M.P.s (`1–6P`), A.I.M./M.E.R.C. veterans, permadeath state (`Quests.cpp`-safe), optional bank balance, and weapons/attachments into chained campaigns (`src/platform/ngplus.cpp`).
+- **40 Custom Animated Camo I.M.P. Mercenary Avatars (`v6.1`)**
+  Built-in Woodland, Urban, and Desert camo `.STI` portraits (`#220–#259` in `TableData/IMPPortraits.xml`) selectable alongside the classic roster.
+- **Controllers, Touch, Virtual Keyboard, Audio QoL & Native Cutscenes**
+  Bundled `SDL_GameControllerDB` (`installer/gamecontrollerdb.txt`), adaptive Xbox/PlayStation/Nintendo Cheat-Sheet Overlay (hold `Back`), built-in `4×11` D-Pad Virtual Keyboard (`L3 + R3`), interactive Remap Controls (`--pad-mapper`), optional controller rumble (`[Native] rumble=1`), native `SMK2`/`SMK4` Smacker cutscenes, audio hot-switch, mute-unfocus, and rolling sector-entry autosaves (`AutoSave 1–3`).
+- **Experimental 1–6 Player Local Co-op**
+  Play together on one shared screen with per-player merc ownership (`P1`–`P6` boot pips, `2 px` portrait trims, compact turn hand-over pill via `Guide` / `RB+Start`). Tested with virtual controllers so far; single-player works normally.
+- **Hardening & Verification (`v1.5.2`)**
+  Passed 15 bug-hunt rounds (including a 5-round zero-bug C11 launcher/installer audit), `-O1` ASan+LSan+UBSan checks, Xvfb `27/27` E2E campaign boot verification, `check-release.sh` (`0` blockers), and live MSI Claw + Khadas VIM1S verification (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## What you need
 
-- Your own copy of Jagged Alliance 2. Supported purchase: GOG "Jagged Alliance 2: Wildfire"; its bundled
-  "Jagged Alliance 2 Classic" DLC (the original game) is the base data, and the per-language Classic builds come
-  from the same purchase (D-042). Give the installer the Wildfire folder (it uses `Jagged Alliance 2 Classic/`
-  inside it) or the Classic DLC offline installer. Other GOG/Steam/CD copies work if they match a manifest. The
-  installer checks every base file against a SHA-256 manifest; verified so far: GOG Classic 6.08dlc build 67213 and
-  GOG Gold build 80537 (English). Wildfire's own game data is not used (docs/plan/wildfire-extras.md).
+- Your own legal copy of *Jagged Alliance 2* (and optionally *Unfinished Business* for UB campaigns). Supported purchase: GOG *Jagged Alliance 2: Wildfire*; its bundled *Jagged Alliance 2 Classic* DLC (the original game) is used as the base data, and per-language Classic builds come from the same purchase (D-042). Give the installer the Wildfire folder (it reads `Jagged Alliance 2 Classic/` inside it), GOG Classic/Gold, or a GOG `.exe` offline installer; every base file is verified against a SHA-256 manifest (verified: GOG Classic `6.08dlc` build `67213` and GOG Gold build `80537` EN). Wildfire's own game data is not used (`docs/plan/wildfire-extras.md`).
 - **Mods (Light or Full Offline, zero external unpacker needed):**
   - **Light Installer:** Downloads pinned SHA-256-verified `.zip` mod archives via HTTPS `GET` on demand using pure C11 HTTP + pure C11 RFC 1951 inflate/ZIP64 (no `python3`, no `7z`).
-  - **Full Offline All-Mods Installer:** Bundles all **25 verified `.zip` mod archives** (`4.16 GiB`) unlocking all **27 campaigns** offline out of the box (1-click GUI or `--offline`). Default selects `All 27 Campaigns`; `--ar` installs Arulco Revisited 1.4 only; `--base-only` / `--no-mods` installs plain 1.13 on the base game.
-- **Runtime:** Pure C11 installers & GUIs (`libc` + `SDL2` on Linux; `KERNEL32`/`msvcrt` + `SDL2.dll` on Windows; Apple Silicon `.app` on macOS). Zero Python, zero 7-Zip, and zero `libstdc++`/`libc++` required; `innoextract` is only needed on Linux/macOS when unpacking straight from a GOG `.exe`.
+  - **Full Offline All-Mods Installer:** Bundles all **25 verified `.zip` mod archives** (`4.16 GiB`) unlocking all **27 campaigns** offline out of the box (1-click GUI or `--offline`). Default selects all campaigns; `--ar` installs Arulco Revisited 1.4 only; `--base-only` / `--no-mods` installs plain 1.13 on the base game.
+- **Runtime tools:** Zero Python, zero 7-Zip, and zero C++ stdlib runtime required; `innoextract` is only needed on Linux/macOS when extracting directly from a GOG `.exe` installer.
 
 ## Quick start
 
-One-click Light or Full Offline `.run` on Linux (or `.zip`/`-setup.exe` on Windows, `.dmg` on macOS):
+One-click Light or Full Offline `.run` on Linux (or `.zip` / `-setup.exe` on Windows, `.dmg` on macOS from https://goodoldgames.dev/page/jagged-alliance-2):
 
 ```sh
 chmod +x ja2-native-port-1.5.2-linux-x86_64-light.run
@@ -41,7 +62,7 @@ chmod +x ja2-native-port-1.5.2-linux-x86_64-light.run
 # Or headless CLI:
 ./ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire
 ./ja2n-install --credits    # list license disclaimer & all mod author credits
-ja2-native-port             # launches the Campaign Selector GUI
+ja2-native-port             # launches startup campaign (run ja2-launcher to reconfigure)
 ```
 
 From source (`bin/` C11 tools + game engine):
@@ -53,31 +74,44 @@ bin/ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2 --yes
 
 Everything else (input choice, language, adult content, update, uninstall, troubleshooting): `docs/user-guide.md`.
 
-Adult content note: `--adult-content on` (uncensored German brothel scenes, San Mona) is a deliberate
-opt-in for adults only (fictional pixel content). It is off by default and data-only: nothing ships with
-the port; when enabled, only your own hash-verified German data is used (`LEGAL.md` §5.3).
+Adult content note: `--adult-content on` (uncensored German brothel scenes, San Mona) is a deliberate opt-in for adults only (fictional pixel content). It is off by default and data-only: nothing ships with the port; when enabled, only your own hash-verified German data is used (`LEGAL.md` §5.3).
 
-## Status
+## Hardware and Platform Verification (`v1.5.2`)
 
-Released: 1.5.2 (2026-12-09, 10-round C11 launcher/installer hardening, per-original Classic/UB path setup, display mode previews, Light & Full Offline installers across all 4 platforms; see [CHANGELOG.md](CHANGELOG.md)). Native builds are available for Linux `x86_64` and `aarch64`, macOS `arm64`, and Windows `x64`. All 27/27 campaigns were live-verified on both Classic and Tactical AI Plus (`ja2-ai` / `ja2-ub-ai`).
+| Target Platform | Hardware / Environment | Verification & Status |
+| :--- | :--- | :--- |
+| **Linux `x86_64`** | MSI Claw Handheld + Desktop | Live-verified: 27/27 campaigns, CRT/Linear/Sharp/Integer preview, Wayland Intel LNL Mesa OpenGL ES 3.2, Xbox pad |
+| **Linux `ARM64`** | Khadas VIM1S | Live-verified: 27/27 campaigns, Mali-G31 Panfrost Wayland GLES 3.1, OverlayFS + `ro,noatime` mount preserved |
+| **macOS Apple Silicon** | `arm64` | Native GNU GCC (`gcc-16`) `.dmg`, `-all-mods.dmg`, and `.tar.gz` ad-hoc signed with bundled dylibs and SHA-256 verified |
+| **Windows `x86_64`** | Windows 10 / 11 / Wine | All 24 `.exe` binaries verified clean DLL imports + Wine `--version`, NSIS `-setup.exe` & `-all-mods.zip` verified |
 
-- **Pure C11 One-Click Setup & Launcher.** Both GUIs (`ja2-setup-gui`, `ja2-campaign-gui`) and CLIs (`ja2n-install`, `ja2n-campaign`) run natively in strict C11 with zero Python or C++ runtime overhead.
-- **Controllers.** Bundled mappings in `installer/gamecontrollerdb.txt`. Hold `Back` for the Controller Cheat Sheet or press `L3 + R3` for the D-pad Virtual Keyboard, both with controller-type glyphs. Optional controller rumble (`[Native] rumble=1`).
-- **Display and screenshots.** `Shift+F11` cycles Linear, Sharp Pixel, Integer Sharp, and CRT modes; `Ctrl+F11` toggles aspect fit/stretch. `F12` saves PNG screenshots to `Screenshots/`.
-- **Launcher and PlusAI.** Resume Last Campaign, `INSTALL MOD` / `Install All / Scan Mods`, `Credits [K]`, and Balanced/Full PlusAI Artillery toggles.
+## Credits, Upstream Projects & Mod Preservation Permissions
 
-## Licences
+Players always supply their own legally purchased copy of *Jagged Alliance 2* and/or *Unfinished Business*.
+
+- **Sir-Tech Canada & Strategy First** — Original *Jagged Alliance 2* and *Jagged Alliance 2: Unfinished Business* (engine source governed by SFI-SCLA).
+- **JA2 v1.13 Team** — Community v1.13 engine and game directory: [1dot13/source](https://github.com/1dot13/source) · [1dot13/gamedir](https://github.com/1dot13/gamedir).
+- **`travnik`** — [Ja2_AI_travnik](https://github.com/travnik/Ja2_AI_travnik) (Tactical `+AI`). Written permission granted on 2026-12-02.
+- **`sevenfm`** — [Ja2_AI](https://github.com/sevenfm/Ja2_AI) (JA2 v1.13 r7609 & `7609+AI`). Written permission granted on 2026-12-02 under SFI-SCLA terms.
+- **`smeagol` (creator), `tais` (maintainer) & AIMNAS Contributors** — [AIMNAS Bigmaps (`aimnas/core`)](https://github.com/aimnas/core). Preservation use confirmed on 2026-12-02.
+- **Campaign & Community Mod Authors (All 27 Live-Verified):** Arulco Revisited 1.4 (JA2 v1.13 Team, JAsmine & Beka, Strohmann, CVB, GreenEyes, Kitty / [The Bear's Pit](https://thepit.ja-galaxy-forum.com/index.php?t=msg&th=25108)), Urban Chaos 1.13 & Deidranna Lives! 1.13 (The Mod Squad, Wil473), Tracona Classic & Expanded (Sir-Tech Canada, JA2 v1.13 Team, Will Gates, Bear's Pit UB Campaign One contributors), Back to Business / Shady Job / Sierra Gorda / Vietnam SOG '69 (V.d.M., Neyros & Inshy, Becoming X), Vengeance: Reloaded 1.13 (Hawkeye, Scheinworld, Vengeance: Reloaded Team, The Scorpion / [andrzejfalkowski.pl](https://andrzejfalkowski.pl/javr.html)), Wildfire 6.07 on 1.13 (Jax / Jelinobas, `smeagol`, silversurfer), Arulco Vacations 1.13 / Night Ops 1.13 / AFS 1.13 (edmortimer, The Agony Authorities, Wil473), Renegade Republic / Biohazard / Bloody Grounds / Fight for Freedom / Sweet Revenge / Return to San Amaro (The Scorpion, Zephalo, Badbiker, Khelbun, Patrizier, Nitrat & Azrael, Cobain & campaign teams), Critical Edge / Hard to Die / Rubicon (UB) & JA2/1 Metavira / Legion 2 ([JACenter.pl](https://jagged-alliance.pl/) & respective teams).
+- Full attributions live in [CREDITS.md](CREDITS.md), [permissions record](docs/outreach/PERMISSIONS-AND-CREDITS.md), `./ja2n-install --credits`, and `Credits [K]` in the launcher.
+
+## Licences & For Developers
 
 - `LICENSE`: the SFI Source Code License Agreement (verbatim) for the engine and everything derived from it (non-commercial only).
 - `LICENSES.md`: third-party components and their licences. `LEGAL.md`: what may be shipped and why.
 - Copyrighted original Jagged Alliance 2 data files are never included in Git or installers: you must supply your own copy.
-- AI & engine credits go to JA2 v1.13 Team, [`travnik`](https://github.com/travnik/Ja2_AI_travnik), and [`sevenfm`](https://github.com/sevenfm/Ja2_AI). Full campaign & mod attributions live in [CREDITS.md](CREDITS.md), [permissions record](docs/outreach/PERMISSIONS-AND-CREDITS.md), `--credits`, and the GUI.
 - Public source repository: [kolim4801/one13-native](https://github.com/kolim4801/one13-native) (exported via `scripts/export-public-source.sh`).
+- Developer docs: `HANDOVER.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `BACKLOG.md`, `DECISIONS.md`, and `docs/vim1s.md`.
+- Build: `scripts/build-linux.sh`, `scripts/build-macos.sh`, `scripts/build-windows.sh`, `scripts/build-installer-c.sh`; tests: `tests/unit/run.sh`, `tests/installer/run.sh`; release & hygiene check: `scripts/package.sh`, `scripts/check-release.sh`.
+- `src/` starts as the unmodified upstream import (commit `5a3452d`); every change after that is a small commit, so `git diff 5a3452d` shows the whole port. Modified upstream files carry a dated change notice on line 1.
 
-## For developers
+## Support & Voluntary Donations
 
-Start with `HANDOVER.md` (state and next steps), `ARCHITECTURE.md`, `ROADMAP.md`, `BACKLOG.md`, `DECISIONS.md`.
-Build: `scripts/build-linux.sh`; tests: `tests/unit/run.sh`, `tests/installer/run.sh`; release tarball:
-`scripts/package.sh`; release check: `scripts/check-release.sh`. Device bring-up: `docs/vim1s.md`.
-`src/` starts as the unmodified upstream import (commit 5a3452d); every change after that is a small commit,
-so `git diff 5a3452d` shows the whole port. Modified upstream files carry a dated change notice on line 1.
+**We do not ask for money — this port is 100% free and open source** under non-commercial fan-project terms (SFI-SCLA): there are **zero paid builds, zero paywalls, zero ads, and zero locked features or supporter-only perks**.
+
+If you enjoy the project and would like to help keep our **servers, the [goodoldgames.dev](https://goodoldgames.dev) website, test hardware, and future classic-port work** running, any voluntary help is genuinely appreciated:
+
+- **Voluntary Support / Donate Page:** https://goodoldgames.dev/page/donate *(one-time donation or optional monthly supporter tier via Hedgehog Studios — pure support, no paywalls or extra perks)*
+- **Good Old Games Dev Website:** https://goodoldgames.dev
