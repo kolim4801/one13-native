@@ -15,6 +15,12 @@ typedef struct {
     bool sector_autosave;
     bool rumble;
     char display_mode[16];     /* "linear", "sharp", "integer", "crt" */
+    bool first_run_done;
+    char classic_source[JA2C_MAX_PATH];
+    bool classic_source_is_gog;
+    char ub_source[JA2C_MAX_PATH];
+    bool ub_source_is_gog;
+    char mods_dir[JA2C_MAX_PATH];
 } Ja2LauncherPrefs;
 
 typedef struct {
@@ -31,6 +37,10 @@ typedef struct {
     bool recommended;
     bool last_played;
     bool ngplus_compatible;
+    bool mod_installed;
+    bool needs_classic_base;
+    bool needs_ub_base;
+    bool has_engine;
     int save_count;
 } Ja2CampaignStatus;
 

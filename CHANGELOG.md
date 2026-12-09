@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.2 (2026-12-09)
+- **10-Round C11 Launcher & Installer Audit.** Hardened worker thread snapshots, atomic monotonic temporary paths (`make_tmp_path`), subprocess `EINTR`/Win32 `realloc` bounds, HTTP redirect & DEFLATE Huffman tree checks, ZIP64 local header verification, INI long-line handling, VFS heap allocation, `-Wall -Wextra -Werror` format-truncation fixes, ASan+UBSan verification, and expanded regression tests in `tests/installer/run.sh`.
+- **Missing Original Game Warnings & Individual Base Targets.** Added prominent header `JA2:OK`/`JA2:MISS` and `UB:OK`/`UB:MISS` badges, clickable footer alert banner, and an upgraded Base Games modal (`Base [B]`) supporting separate saved Classic JA2, Unfinished Business, and Local Mods paths in `.ja2n-launcher.ini` plus Classic ↔ UB cross-validation.
+- **Visual Display Mode Preview & Launcher UX.** Added live graphical previews for Linear, Sharp Pixel, Integer Sharp, and CRT Scanlines (`Display`), defaulted to `plus-ai` engine and `arulco-revisited` startup campaign with `Set Startup`, first-run-only launcher flow (`ja2-launcher` placed alongside the game directory), and per-campaign / per-language savegame isolation.
+- **Setup Wizard & CLI Parity.** Updated setup wizard Classic/UB status badges and Clear buttons, fixed `ja2n-install` `--without`/`--credits` manifest probing and `--link` auto-detect validation, fixed `ja2n-campaign` installed index lookup, and removed erroneous `ja2-stracciatella` disclaimer text in favor of `one13-native`.
+
 ## 1.5.1 (2026-12-08)
 - Fix case-insensitive base/language SLF copy bug when installing on POSIX filesystems (e.g., `--lang de`/`fr`/`pl`/`ru`).
 - Propagate copy failures for improved installation reliability.

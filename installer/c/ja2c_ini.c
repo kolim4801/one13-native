@@ -30,6 +30,9 @@ bool ja2c_ini_get(const char* ini_path, const char* section, const char* key, ch
         while (*ptr && *ptr != '\n' && *ptr != '\r' && i < sizeof(line_buf) - 1) {
             line_buf[i++] = *ptr++;
         }
+        while (*ptr && *ptr != '\n' && *ptr != '\r') {
+            ptr++;
+        }
         line_buf[i] = '\0';
         if (*ptr == '\r') ptr++;
         if (*ptr == '\n') ptr++;
@@ -97,6 +100,9 @@ bool ja2c_ini_set(const char* ini_path, const char* section, const char* key, co
         size_t i = 0;
         while (*ptr && *ptr != '\n' && *ptr != '\r' && i < sizeof(line_buf) - 1) {
             line_buf[i++] = *ptr++;
+        }
+        while (*ptr && *ptr != '\n' && *ptr != '\r') {
+            ptr++;
         }
         line_buf[i] = '\0';
 
@@ -206,6 +212,9 @@ bool ja2c_ini_remove(const char* ini_path, const char* section, const char* key)
         while (*ptr && *ptr != '\n' && *ptr != '\r' && i < sizeof(line_buf) - 1) {
             line_buf[i++] = *ptr++;
         }
+        while (*ptr && *ptr != '\n' && *ptr != '\r') {
+            ptr++;
+        }
         line_buf[i] = '\0';
 
         const char* line_eol = "";
@@ -272,6 +281,9 @@ bool ja2c_ini_apply_preset(const char* game_dir, const char* preset_path, const 
                 size_t i = 0;
                 while (*ptr && *ptr != '\n' && *ptr != '\r' && i < sizeof(line) - 1) {
                     line[i++] = *ptr++;
+                }
+                while (*ptr && *ptr != '\n' && *ptr != '\r') {
+                    ptr++;
                 }
                 line[i] = '\0';
                 if (*ptr == '\r') ptr++;

@@ -36,8 +36,8 @@ Public source repository: [kolim4801/one13-native](https://github.com/kolim4801/
 One-click Light or Full Offline `.run` on Linux (or `.zip`/`-setup.exe` on Windows, `.dmg` on macOS):
 
 ```sh
-chmod +x ja2-native-port-1.5.1-linux-x86_64-light.run
-./ja2-native-port-1.5.1-linux-x86_64-light.run
+chmod +x ja2-native-port-1.5.2-linux-x86_64-light.run
+./ja2-native-port-1.5.2-linux-x86_64-light.run
 # Or headless CLI:
 ./ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire
 ./ja2n-install --credits    # list license disclaimer & all mod author credits
@@ -59,7 +59,7 @@ the port; when enabled, only your own hash-verified German data is used (`LEGAL.
 
 ## Status
 
-Released: 1.5.1 (2026-12-08, pure C11 one-click Light & Full Offline All-Mods installers across all 4 platforms + full credits; see [CHANGELOG.md](CHANGELOG.md)). Native builds are available for Linux `x86_64` and `aarch64`, macOS `arm64`, and Windows `x64`. All 27/27 campaigns were live-verified on both Classic and Tactical AI Plus (`ja2-ai` / `ja2-ub-ai`).
+Released: 1.5.2 (2026-12-09, 10-round C11 launcher/installer hardening, per-original Classic/UB path setup, display mode previews, Light & Full Offline installers across all 4 platforms; see [CHANGELOG.md](CHANGELOG.md)). Native builds are available for Linux `x86_64` and `aarch64`, macOS `arm64`, and Windows `x64`. All 27/27 campaigns were live-verified on both Classic and Tactical AI Plus (`ja2-ai` / `ja2-ub-ai`).
 
 - **Pure C11 One-Click Setup & Launcher.** Both GUIs (`ja2-setup-gui`, `ja2-campaign-gui`) and CLIs (`ja2n-install`, `ja2n-campaign`) run natively in strict C11 with zero Python or C++ runtime overhead.
 - **Controllers.** Bundled mappings in `installer/gamecontrollerdb.txt`. Hold `Back` for the Controller Cheat Sheet or press `L3 + R3` for the D-pad Virtual Keyboard, both with controller-type glyphs. Optional controller rumble (`[Native] rumble=1`).

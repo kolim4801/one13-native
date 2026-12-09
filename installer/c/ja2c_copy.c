@@ -58,6 +58,7 @@ static bool copy_walk_cb(const char* rel_path, const char* full_path, bool is_di
 
 bool ja2c_copy_tree_filtered(const char* src_dir, const char* dst_dir, bool skip_exes, bool skip_data_slfs, bool only_if_missing, bool link_files, int* out_copied) {
     if (out_copied) *out_copied = 0;
+    if (!src_dir || !src_dir[0] || !dst_dir || !dst_dir[0]) return false;
     CopyCtx ctx = { src_dir, dst_dir, skip_exes, skip_data_slfs, only_if_missing, link_files, out_copied };
     return ja2c_walk_dir(src_dir, copy_walk_cb, &ctx);
 }
@@ -170,7 +171,7 @@ static bool slf_walk_cb(const char* rel_path, const char* full_path, bool is_dir
 }
 
 bool ja2c_install_base_slfs_and_lang(const Ja2InstallOpts* opts, const char* orig_root, const char* lang, const char* game_dir, char* err, size_t errsz) {
-    char orig_data[4096];
+    char orig_data[JA2C_MAX_PATH];
     if (!ja2c_ci_find(orig_root, "Data", orig_data, sizeof(orig_data))) {
         if (err && errsz) snprintf(err, errsz, "Missing Data directory");
         return false;
@@ -180,8 +181,10 @@ bool ja2c_install_base_slfs_and_lang(const Ja2InstallOpts* opts, const char* ori
     if (!ja2c_walk_dir(orig_data, slf_walk_cb, &slf_ctx)) {
         if (slf_ctx.failed) {
             if (err && errsz) snprintf(err, errsz, "Failed to copy SLF: %s", slf_ctx.failed_rel);
-            return false;
+        } else if (err && errsz && !err[0]) {
+            snprintf(err, errsz, "Failed to read original Data directory");
         }
+        return false;
     }
 
     if (lang && lang[0] && ja2c_strcasecmp(lang, "en") != 0) {

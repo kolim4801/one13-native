@@ -18,14 +18,14 @@
 #include <string.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.5.1"
+#define JA2N_VERSION "1.5.2"
 #endif
 
 #define CAMP_W 960
-#define CAMP_H 640
-#define LIST_Y 92
+#define CAMP_H 680
+#define LIST_Y 82
 #define ROW_H 37
-#define VIS_ROWS 10
+#define VIS_ROWS 8
 
 typedef struct {
     char game_dir[JA2C_MAX_PATH];
@@ -42,9 +42,15 @@ typedef struct {
     bool select_only;
     bool select_handoff;
     Uint32 exit_after_ms;
+    char display_mode[16];
+    char script[4096];
+    bool auto_launch;
+    bool launcher_mode;
 } CampOpts;
 
 typedef enum { ACT_NONE = 0, ACT_PLAY, ACT_REMAP, ACT_QUIT } GuiAction;
+
+typedef enum { WORK_NONE = 0, WORK_MOD_ALL, WORK_MOD_SINGLE, WORK_IMPORT_CLASSIC, WORK_IMPORT_UB } WorkerKind;
 
 typedef struct {
     CampOpts opt;
@@ -63,10 +69,23 @@ typedef struct {
     bool worker_busy;
     bool worker_done;
     bool worker_ok;
-    bool worker_all;
+    WorkerKind worker_kind;
     char worker_camp_id[64];
     int mod_pct;
     char mod_status[256];
+    bool base_modal_open;
+    char base_classic_src[JA2C_MAX_PATH];
+    bool base_classic_is_gog;
+    char base_ub_src[JA2C_MAX_PATH];
+    bool base_ub_is_gog;
+    char worker_classic_src[JA2C_MAX_PATH];
+    bool worker_classic_is_gog;
+    char worker_ub_src[JA2C_MAX_PATH];
+    bool worker_ub_is_gog;
+    char worker_mods_dir[JA2C_MAX_PATH];
+    bool auto_detected_once;
+    SDL_Texture* tex_linear;
+    SDL_Texture* tex_nearest;
 } CampGui;
 
 static void probe_camp_paths(CampOpts* o) {
@@ -116,9 +135,26 @@ static void refresh_campaigns(CampGui* g, bool reset_sel) {
     ja2c_scan_campaigns(g->opt.game_dir, g->opt.bin_dir, g->opt.lang, g->opt.engine_variant, &g->cat, &g->state);
     if (reset_sel) {
         g->selected = 0;
-        for (size_t i = 0; i < g->state.count; ++i) {
-            if (g->state.campaigns[i].last_played) { g->selected = i; break; }
-            if (g->state.campaigns[i].recommended) g->selected = i;
+        bool matched_last = false;
+        if (g->prefs.last_campaign[0]) {
+            for (size_t i = 0; i < g->state.count; ++i) {
+                if (strcmp(g->state.campaigns[i].id, g->prefs.last_campaign) == 0) {
+                    g->selected = i;
+                    matched_last = true;
+                    break;
+                }
+            }
+        }
+        if (!matched_last && g->state.count > 0) {
+            bool found = false;
+            for (size_t i = 0; i < g->state.count; ++i) {
+                if (strcmp(g->state.campaigns[i].id, "arulco-revisited") == 0) { g->selected = i; found = true; break; }
+            }
+            if (!found) {
+                for (size_t i = 0; i < g->state.count; ++i) {
+                    if (g->state.campaigns[i].recommended) { g->selected = i; break; }
+                }
+            }
         }
     } else if (prev_id[0]) {
         for (size_t i = 0; i < g->state.count; ++i) {
@@ -130,21 +166,46 @@ static void refresh_campaigns(CampGui* g, bool reset_sel) {
     if (g->carryover_idx > g->state.carryover_count) g->carryover_idx = 0;
 }
 
-static void mod_dl_cb(uint64_t done, uint64_t total, void* ud) {
-    CampGui* g = (CampGui*)ud;
-    if (!g || total == 0) return;
-    int pct = (int)((done * 100ULL) / total);
+static void cleanup_launcher_temp_files(const char* game_dir) {
+    const char* dirs[] = {".ja2n-mods-cache", ".ja2n-dl", ".ja2n-ub-tmp", ".ja2n-classic-tmp", ".ja2n-gog-tmp", ".ja2n-online-pkg", "mods-cache"};
+    for (size_t i = 0; i < 7; ++i) {
+        char p[JA2C_MAX_PATH];
+        ja2c_path_join(p, sizeof(p), game_dir, dirs[i]);
+        ja2c_remove_tree(p);
+    }
+    const char* up_dirs[] = {"../mods-cache", "../.ja2n-mods-cache", "../.ja2n-online-pkg"};
+    for (size_t i = 0; i < 3; ++i) {
+        char p[JA2C_MAX_PATH];
+        ja2c_path_join(p, sizeof(p), game_dir, up_dirs[i]);
+        ja2c_remove_tree(p);
+    }
+}
+
+static void mod_dl_cb(uint64_t downloaded, uint64_t total, void* userdata) {
+    CampGui* g = (CampGui*)userdata;
+    if (!g || !g->mtx) return;
     SDL_LockMutex(g->mtx);
-    g->mod_pct = pct;
-    snprintf(g->mod_status, sizeof(g->mod_status), "Downloading verified mod (%d%%)...", pct);
+    if (total > 0) {
+        int pct = 5 + (int)((downloaded * 85) / total);
+        if (pct < 5) pct = 5;
+        if (pct > 90) pct = 90;
+        g->mod_pct = pct;
+        snprintf(g->mod_status, sizeof(g->mod_status), "Downloaded %.1f / %.1f MB",
+                 (double)downloaded / (1024.0 * 1024.0), (double)total / (1024.0 * 1024.0));
+    }
     SDL_UnlockMutex(g->mtx);
 }
 
-static void mod_log_cb(const char* msg, void* ud) {
-    CampGui* g = (CampGui*)ud;
-    if (!g || !msg || !msg[0]) return;
+static void mod_log_cb(const char* msg, void* userdata) {
+    CampGui* g = (CampGui*)userdata;
+    if (!g || !g->mtx || !msg || !msg[0]) return;
     SDL_LockMutex(g->mtx);
-    snprintf(g->mod_status, sizeof(g->mod_status), "%.255s", msg);
+    snprintf(g->mod_status, sizeof(g->mod_status), "%s", msg);
+    size_t len = strlen(g->mod_status);
+    while (len > 0 && (g->mod_status[len - 1] == '\n' || g->mod_status[len - 1] == '\r' || g->mod_status[len - 1] == ' ')) {
+        g->mod_status[--len] = '\0';
+    }
+    if (g->mod_pct < 92) g->mod_pct++;
     SDL_UnlockMutex(g->mtx);
 }
 
@@ -152,53 +213,66 @@ static int mod_worker_fn(void* data) {
     CampGui* g = (CampGui*)data;
     char err[512] = "";
     bool ok = false;
-    if (g->worker_all) {
+    if (g->worker_kind == WORK_MOD_ALL) {
         int cnt = 0;
-        ok = ja2c_install_all_mods(g->opt.game_dir, g->opt.manifests_dir, g->opt.mods_dir,
-                                   false, mod_dl_cb, NULL, mod_log_cb, g, &cnt, err, sizeof(err));
-    } else {
-        ok = ja2c_install_single_campaign_mod(g->opt.game_dir, g->opt.manifests_dir, g->worker_camp_id,
-                                               g->opt.mods_dir, false, mod_dl_cb, NULL, mod_log_cb, g, err, sizeof(err));
+        ok = ja2c_install_all_mods(g->opt.game_dir, g->opt.manifests_dir, g->worker_mods_dir, false, mod_dl_cb, NULL, mod_log_cb, g, &cnt, err, sizeof(err));
+    } else if (g->worker_kind == WORK_MOD_SINGLE) {
+        ok = ja2c_install_single_campaign_mod(g->opt.game_dir, g->opt.manifests_dir, g->worker_camp_id, g->worker_mods_dir, false, mod_dl_cb, NULL, mod_log_cb, g, err, sizeof(err));
+    } else if (g->worker_kind == WORK_IMPORT_CLASSIC) {
+        char lang_path[JA2C_MAX_PATH];
+        ja2c_path_join(lang_path, sizeof(lang_path), g->opt.manifests_dir, "lang");
+        if (!ja2c_is_dir(lang_path)) {
+            ja2c_path_join(lang_path, sizeof(lang_path), g->opt.manifests_dir, "../lang");
+            if (!ja2c_is_dir(lang_path)) {
+                ja2c_path_join(lang_path, sizeof(lang_path), g->opt.game_dir, "../manifests/lang");
+                if (!ja2c_is_dir(lang_path)) snprintf(lang_path, sizeof(lang_path), "%s", g->opt.manifests_dir);
+            }
+        }
+        ok = ja2c_import_classic_base(g->opt.game_dir, g->opt.manifests_dir, lang_path, g->worker_classic_src, g->worker_classic_is_gog, g->opt.lang[0] ? g->opt.lang : "auto", mod_log_cb, g, err, sizeof(err));
+    } else if (g->worker_kind == WORK_IMPORT_UB) {
+        ok = ja2c_import_ub_base(g->opt.game_dir, g->opt.manifests_dir, g->worker_ub_src, g->worker_ub_is_gog, mod_log_cb, g, err, sizeof(err));
     }
+    cleanup_launcher_temp_files(g->opt.game_dir);
     SDL_LockMutex(g->mtx);
     g->worker_ok = ok;
     g->worker_done = true;
     g->mod_pct = ok ? 100 : g->mod_pct;
-    snprintf(g->mod_status, sizeof(g->mod_status), "%s", ok ? "Mod installation complete!" : (err[0] ? err : "Mod install failed"));
+    snprintf(g->mod_status, sizeof(g->mod_status), "%.255s", ok ? "Operation complete!" : (err[0] ? err : "Operation failed"));
     SDL_UnlockMutex(g->mtx);
     return ok ? 0 : 1;
 }
 
-static void start_mod_install(CampGui* g, bool all, const char* camp_id) {
+static void start_worker(CampGui* g, WorkerKind kind, const char* camp_id) {
     if (g->worker_busy) return;
     g->worker_busy = true;
     g->worker_done = false;
     g->worker_ok = false;
-    g->worker_all = all;
+    g->worker_kind = kind;
     snprintf(g->worker_camp_id, sizeof(g->worker_camp_id), "%s", camp_id ? camp_id : "");
+    snprintf(g->worker_classic_src, sizeof(g->worker_classic_src), "%s", g->base_classic_src);
+    g->worker_classic_is_gog = g->base_classic_is_gog;
+    snprintf(g->worker_ub_src, sizeof(g->worker_ub_src), "%s", g->base_ub_src);
+    g->worker_ub_is_gog = g->base_ub_is_gog;
+    snprintf(g->worker_mods_dir, sizeof(g->worker_mods_dir), "%s", g->opt.mods_dir);
     g->mod_pct = 5;
-    snprintf(g->mod_status, sizeof(g->mod_status), all ? "Scanning / Installing all missing verified mods..." : "Installing verified mod...");
-    g->worker = SDL_CreateThread(mod_worker_fn, "ja2_mod", g);
+    snprintf(g->mod_status, sizeof(g->mod_status), "Working...");
+    g->worker = SDL_CreateThread(mod_worker_fn, "ja2_worker", g);
+    if (!g->worker) {
+        SDL_LockMutex(g->mtx);
+        g->worker_busy = false;
+        g->worker_done = false;
+        g->mod_pct = 0;
+        snprintf(g->mod_status, sizeof(g->mod_status), "Failed to start background worker thread");
+        SDL_UnlockMutex(g->mtx);
+    }
 }
 
-static void cycle_artillery(CampGui* g) {
-    snprintf(g->prefs.plus_ai_artillery, sizeof(g->prefs.plus_ai_artillery),
-             strcmp(g->prefs.plus_ai_artillery, "full") == 0 ? "balanced" : "full");
-    ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
-}
-
-static void cycle_display(CampGui* g) {
-    static const char* const modes[4] = {"linear", "sharp", "integer", "crt"};
-    int cur = 0;
-    for (int i = 0; i < 4; ++i) if (strcmp(g->prefs.display_mode, modes[i]) == 0) cur = i;
-    snprintf(g->prefs.display_mode, sizeof(g->prefs.display_mode), "%s", modes[(cur + 1) % 4]);
-    ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
-    ja2c_sync_native_ini_prefs(g->opt.game_dir, &g->prefs);
+static void start_mod_install(CampGui* g, bool all, const char* camp_id) {
+    start_worker(g, all ? WORK_MOD_ALL : WORK_MOD_SINGLE, camp_id);
 }
 
 static void toggle_engine(CampGui* g) {
     if (strcmp(g->opt.engine_variant, "plus-ai") == 0) snprintf(g->opt.engine_variant, sizeof(g->opt.engine_variant), "classic");
-    else if (strcmp(g->opt.engine_variant, "classic") == 0) snprintf(g->opt.engine_variant, sizeof(g->opt.engine_variant), "auto");
     else snprintf(g->opt.engine_variant, sizeof(g->opt.engine_variant), "plus-ai");
     snprintf(g->prefs.last_engine, sizeof(g->prefs.last_engine), "%s", g->opt.engine_variant);
     ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
@@ -218,97 +292,325 @@ static void move_sel(CampGui* g, int delta) {
     if (g->selected >= g->scroll + VIS_ROWS) g->scroll = g->selected - VIS_ROWS + 1;
 }
 
+static void sync_base_paths_to_prefs(CampGui* g) {
+    snprintf(g->prefs.classic_source, sizeof(g->prefs.classic_source), "%s", g->base_classic_src);
+    g->prefs.classic_source_is_gog = g->base_classic_is_gog;
+    snprintf(g->prefs.ub_source, sizeof(g->prefs.ub_source), "%s", g->base_ub_src);
+    g->prefs.ub_source_is_gog = g->base_ub_is_gog;
+    snprintf(g->prefs.mods_dir, sizeof(g->prefs.mods_dir), "%s", g->opt.mods_dir);
+    ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
+}
+
+static const char* startup_campaign_id(const CampGui* g) {
+    return g->prefs.last_campaign[0] ? g->prefs.last_campaign : "arulco-revisited";
+}
+
+static void auto_detect_into_base_fields(CampGui* g, bool force) {
+    Ja2DetectedSources det;
+    ja2c_auto_detect_sources(&det);
+    bool changed = false;
+    if (force || !g->base_classic_src[0]) {
+        bool is_gog = (det.gog_count > 0 && det.gog_installers[0][0] != '\0');
+        const char* new_src = is_gog ? det.gog_installers[0] : (det.classic_count > 0 ? det.classic_paths[0] : "");
+        if (strcmp(g->base_classic_src, new_src) != 0 || g->base_classic_is_gog != is_gog) {
+            snprintf(g->base_classic_src, sizeof(g->base_classic_src), "%s", new_src);
+            g->base_classic_is_gog = is_gog;
+            changed = true;
+        }
+    }
+    if (force || !g->base_ub_src[0]) {
+        bool is_gog = (det.ub_gog_count > 0 && det.ub_gog_installers[0][0] != '\0');
+        const char* new_src = is_gog ? det.ub_gog_installers[0] : (det.ub_count > 0 ? det.ub_paths[0] : "");
+        if (strcmp(g->base_ub_src, new_src) != 0 || g->base_ub_is_gog != is_gog) {
+            snprintf(g->base_ub_src, sizeof(g->base_ub_src), "%s", new_src);
+            g->base_ub_is_gog = is_gog;
+            changed = true;
+        }
+    }
+    if (changed) sync_base_paths_to_prefs(g);
+    SDL_LockMutex(g->mtx);
+    snprintf(g->mod_status, sizeof(g->mod_status), "Detected JA2 (%zu dir, %zu GOG) / UB (%zu dir, %zu GOG)",
+             det.classic_count, det.gog_count, det.ub_count, det.ub_gog_count);
+    SDL_UnlockMutex(g->mtx);
+}
+
+static void open_base_modal(CampGui* g) {
+    if (!g->base_modal_open) {
+        g->base_modal_open = true;
+        auto_detect_into_base_fields(g, false);
+    }
+}
+
+static void set_display_mode(CampGui* g, const char* mode) {
+    snprintf(g->prefs.display_mode, sizeof(g->prefs.display_mode), "%s", mode);
+    ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
+    ja2c_sync_native_ini_prefs(g->opt.game_dir, &g->prefs);
+}
+
+static bool all_campaigns_ready(const CampGui* g, size_t* out_installed) {
+    size_t installed = 0;
+    for (size_t i = 0; i < g->state.count; ++i) {
+        if (g->state.campaigns[i].installed) installed++;
+    }
+    if (out_installed) *out_installed = installed;
+    return g->state.classic_base_ok && g->state.ub_base_ok && g->state.count > 0 && installed == g->state.count;
+}
+
+static void build_preview_textures(CampGui* g, SDL_Renderer* r) {
+    if (g->tex_linear) SDL_DestroyTexture(g->tex_linear);
+    if (g->tex_nearest) SDL_DestroyTexture(g->tex_nearest);
+    uint32_t pix[40 * 30];
+    for (int y = 0; y < 30; y++) {
+        for (int x = 0; x < 40; x++) {
+            uint32_t c = ((x + y) & 1) ? 0xFF283A26 : 0xFF21311F;
+            if (x < 16 && y >= 11 && y <= 20) {
+                c = ((x + y) % 3 == 0) ? 0xFF454C55 : 0xFF565E68;
+            } else if (x < 16 && y >= 2 && y <= 10) {
+                c = 0xFF7D5C3E;
+            } else if (x == 24 && y == 15) {
+                c = 0xFFFF2222;
+            } else if (x >= 23 && x <= 25 && y >= 12 && y <= 19) {
+                c = 0xFFFFFFFF;
+            } else if (x >= 27 && x <= 37 && y >= 2 && y <= 6) {
+                c = 0xFFE6BE5A;
+            } else if (y >= 26 && y <= 29) {
+                c = (x % 2 == 0) ? 0xFF00FF00 : 0xFFE6BE5A;
+            }
+            if (y >= 4 && y <= 8) {
+                if (x >= 2 && x <= 4 && (y == 4 || x == 4 || (y == 8 && x >= 2) || (y >= 6 && x == 2))) c = 0xFFE6BE5A;
+                else if (x >= 6 && x <= 8 && (y == 4 || y == 6 || x == 6 || x == 8)) c = 0xFFE6BE5A;
+                else if (x >= 10 && x <= 12 && (y == 4 || y == 6 || y == 8 || (y == 5 && x == 12) || (y == 7 && x == 10))) c = 0xFFE6BE5A;
+            }
+            pix[y * 40 + x] = c;
+        }
+    }
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+    g->tex_linear = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 40, 30);
+    SDL_UpdateTexture(g->tex_linear, NULL, pix, 40 * 4);
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+    g->tex_nearest = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 40, 30);
+    SDL_UpdateTexture(g->tex_nearest, NULL, pix, 40 * 4);
+}
+
+static void render_display_sample(SDL_Renderer* r, const CampGui* g, SDL_Rect box) {
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+    SDL_RenderFillRect(r, &box);
+    SDL_Rect inner = {box.x + 2, box.y + 2, box.w - 4, box.h - 4};
+    SDL_Rect full43 = {inner.x + (inner.w - 116) / 2, inner.y + (inner.h - 87) / 2, 116, 87};
+    SDL_Rect frame_rc = full43;
+    if (strcmp(g->prefs.display_mode, "linear") == 0) SDL_RenderCopy(r, g->tex_linear, NULL, &full43);
+    else if (strcmp(g->prefs.display_mode, "sharp") == 0) SDL_RenderCopy(r, g->tex_nearest, NULL, &full43);
+    else if (strcmp(g->prefs.display_mode, "integer") == 0) {
+        frame_rc = (SDL_Rect){inner.x + (inner.w - 80) / 2, inner.y + (inner.h - 60) / 2, 80, 60};
+        SDL_RenderCopy(r, g->tex_nearest, NULL, &frame_rc);
+    } else if (strcmp(g->prefs.display_mode, "crt") == 0) {
+        SDL_RenderCopy(r, g->tex_linear, NULL, &full43);
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 120);
+        for (int i = 0; i < full43.h; i += 3) SDL_RenderDrawLine(r, full43.x, full43.y + i, full43.x + full43.w - 1, full43.y + i);
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+    } else {
+        SDL_RenderCopy(r, g->tex_nearest, NULL, &full43);
+    }
+    ja2ui_draw_rect(r, frame_rc.x, frame_rc.y, frame_rc.w, frame_rc.h, JA2UI_DIM);
+}
+
+static void render_base_modal(SDL_Renderer* r, CampGui* g) {
+    if (!g->base_modal_open) return;
+    bool busy; int pct; char st_txt[256];
+    SDL_LockMutex(g->mtx);
+    busy = g->worker_busy; pct = g->mod_pct; snprintf(st_txt, sizeof(st_txt), "%s", g->mod_status);
+    SDL_UnlockMutex(g->mtx);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    ja2ui_fill_rect(r, 0, 0, CAMP_W, CAMP_H, (SDL_Color){0,0,0,150});
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+    ja2ui_fill_rect(r, 50, 66, 860, 500, JA2UI_BG);
+    ja2ui_draw_rect(r, 50, 66, 860, 500, JA2UI_GOLD);
+
+    ja2ui_draw_text(r, 74, 80, "Original Game Target Locations & Mod Sources", 2, JA2UI_GOLD);
+    ja2ui_draw_text(r, 74, 102, "Set individual folder or GOG .exe for each original game, then click Import.", 1, JA2UI_MUTED);
+
+    ja2ui_draw_text(r, 74, 130, "1. Classic JA2 Base (Data/):", 1, JA2UI_GOLD);
+    ja2ui_draw_text(r, 350, 130, g->state.classic_base_ok ? "[INSTALLED]" : "[MISSING]", 1, g->state.classic_base_ok ? JA2UI_GREEN : JA2UI_RED);
+    ja2ui_draw_rect(r, 74, 152, 480, 28, JA2UI_DIM);
+    ja2ui_draw_text_clip(r, 82, 158, g->base_classic_src[0] ? g->base_classic_src : "(none selected)", 1, JA2UI_MUTED, 56);
+    ja2ui_draw_button(r, (SDL_Rect){564, 152, 92, 28}, "Folder", false, !busy, false);
+    ja2ui_draw_button(r, (SDL_Rect){664, 152, 102, 28}, "GOG .exe", false, !busy, false);
+    ja2ui_draw_button(r, (SDL_Rect){774, 152, 112, 28}, "Import JA2", false, !busy, false);
+
+    ja2ui_draw_text(r, 74, 198, "2. Unfinished Business Base (Data-UB-GOG/):", 1, JA2UI_GOLD);
+    ja2ui_draw_text(r, 425, 198, g->state.ub_base_ok ? "[INSTALLED]" : "[MISSING]", 1, g->state.ub_base_ok ? JA2UI_GREEN : JA2UI_RED);
+    ja2ui_draw_rect(r, 74, 220, 480, 28, JA2UI_DIM);
+    ja2ui_draw_text_clip(r, 82, 226, g->base_ub_src[0] ? g->base_ub_src : "(none selected)", 1, JA2UI_MUTED, 56);
+    ja2ui_draw_button(r, (SDL_Rect){564, 220, 92, 28}, "Folder", false, !busy, false);
+    ja2ui_draw_button(r, (SDL_Rect){664, 220, 102, 28}, "GOG .exe", false, !busy, false);
+    ja2ui_draw_button(r, (SDL_Rect){774, 220, 112, 28}, "Import UB", false, !busy, false);
+
+    ja2ui_draw_text(r, 74, 266, "3. Local Mods Archive Folder (optional .zip dir):", 1, JA2UI_GOLD);
+    ja2ui_draw_rect(r, 74, 288, 582, 28, JA2UI_DIM);
+    ja2ui_draw_text_clip(r, 82, 294, g->opt.mods_dir[0] ? g->opt.mods_dir : "(auto-detect / online HTTPS)", 1, JA2UI_MUTED, 68);
+    ja2ui_draw_button(r, (SDL_Rect){664, 288, 102, 28}, "Folder", false, !busy, false);
+    ja2ui_draw_button(r, (SDL_Rect){774, 288, 112, 28}, "Clear", false, !busy, false);
+
+    ja2ui_draw_rect(r, 74, 336, 812, 156, JA2UI_DIM);
+    ja2ui_draw_progress_bar(r, 86, 356, 788, 22, pct);
+    ja2ui_draw_text_clip(r, 86, 396, st_txt[0] ? st_txt : "Select a folder or GOG .exe installer for Classic JA2 and UB.", 1, busy ? JA2UI_GOLD : JA2UI_INK, 92);
+
+    ja2ui_draw_button(r, (SDL_Rect){74, 516, 200, 34}, "Auto-Detect GOG [Y]", false, !busy, false);
+    ja2ui_draw_button(r, (SDL_Rect){286, 516, 210, 34}, "Verify / Scan Mods", false, !busy, false);
+    ja2ui_draw_button(r, (SDL_Rect){766, 516, 120, 34}, "Close [Esc]", false, !busy, false);
+}
+
 static void render_gui(SDL_Renderer* r, CampGui* g) {
-    static const SDL_Rect cred_btn = {496, 12, 144, 28};
-    static const SDL_Rect engine_pill = {652, 8, 272, 28};
-    static const SDL_Rect carryover_pill = {652, 42, 272, 28};
-    static const SDL_Rect artillery_box = {36, 511, 290, 28};
-    static const SDL_Rect mute_box = {336, 511, 280, 28};
-    static const SDL_Rect mods_box = {626, 511, 298, 28};
-    static const SDL_Rect display_box = {36, 545, 248, 28};
-    static const SDL_Rect autosave_box = {294, 545, 210, 28};
-    static const SDL_Rect rumble_box = {514, 545, 180, 28};
-    static const SDL_Rect remap_box = {704, 545, 220, 28};
-    static const SDL_Rect toggle_box = {36, 582, 560, 36};
-    static const SDL_Rect play_box = {606, 582, 212, 36};
-    static const SDL_Rect quit_box = {828, 582, 96, 36};
-
+    size_t inst_cnt = 0;
+    (void)inst_cnt;
     ja2ui_fill_rect(r, 0, 0, CAMP_W, CAMP_H, JA2UI_BG);
-    ja2ui_fill_rect(r, 0, 0, CAMP_W, 78, JA2UI_CARD);
-    ja2ui_draw_rect(r, 0, 77, CAMP_W, 1, JA2UI_GOLD);
-    ja2ui_draw_text(r, 36, 16, "JA2 NATIVE PORT — CAMPAIGNS v" JA2N_VERSION, 2, JA2UI_GOLD);
-    ja2ui_draw_text(r, 36, 48, g->state.ai_payload_ok ? "+AI Tactical Ready | Select Mission" : "Classic / 1.13 Engine | Select Mission", 1, JA2UI_MUTED);
+    bool all_ready = all_campaigns_ready(g, &inst_cnt);
+    const char* start_id = startup_campaign_id(g);
 
-    ja2ui_draw_button(r, cred_btn, "Credits [K]", false, true, false);
-    char ebuf[48], cbuf[64];
-    snprintf(ebuf, sizeof(ebuf), "Engine: %s", g->opt.engine_variant);
-    ja2ui_draw_button(r, engine_pill, ebuf, false, true, false);
-    if (g->carryover_idx == 0) snprintf(cbuf, sizeof(cbuf), "NG+ Carryover: OFF (%zu avail)", g->state.carryover_count);
-    else snprintf(cbuf, sizeof(cbuf), "NG+: %.24s", g->state.carryovers[g->carryover_idx - 1].label);
-    ja2ui_draw_button(r, carryover_pill, cbuf, g->carryover_idx > 0, true, false);
+    SDL_LockMutex(g->mtx);
+    bool busy = g->worker_busy;
+    int pct = g->mod_pct;
+    char st_txt[256];
+    snprintf(st_txt, sizeof(st_txt), "%s", g->mod_status);
+    SDL_UnlockMutex(g->mtx);
+
+    ja2ui_fill_rect(r, 0, 0, CAMP_W, 74, JA2UI_CARD);
+    ja2ui_draw_rect(r, 0, 73, CAMP_W, 1, JA2UI_GOLD);
+    ja2ui_draw_text(r, 36, 14, "JA2 NATIVE PORT v" JA2N_VERSION, 2, JA2UI_GOLD);
+
+    bool missing_orig = !g->state.classic_base_ok || !g->state.ub_base_ok;
+    const char* sub = missing_orig ? "MISSING ORIGINAL(S): Open Base [B]" : (strcmp(g->opt.engine_variant, "classic") == 0 ? "Classic Engine | Select Mission" : "+AI Tactical Ready | Select Mission");
+    ja2ui_draw_text_clip(r, 36, 48, sub, 1, missing_orig ? JA2UI_RED : (all_ready ? JA2UI_GREEN : JA2UI_MUTED), 42);
+
+    ja2ui_draw_button(r, (SDL_Rect){418, 12, 110, 28}, "Credits [K]", false, true, false);
+    bool primary = missing_orig;
+    ja2ui_draw_button(r, (SDL_Rect){536, 12, 108, 28}, all_ready ? "Setup [B]" : "Base [B]", primary, true, false);
+
+    ja2ui_draw_text(r, 418, 48, g->state.classic_base_ok ? "JA2:OK" : "JA2:MISS", 1, g->state.classic_base_ok ? JA2UI_GREEN : JA2UI_RED);
+    ja2ui_draw_text(r, 516, 48, g->state.ub_base_ok ? "UB:OK" : "UB:MISS", 1, g->state.ub_base_ok ? JA2UI_GREEN : JA2UI_RED);
+
+    const char* eng_text = strcmp(g->opt.engine_variant, "classic") == 0 ? "Engine: Classic" : "Engine: +AI Tactical";
+    ja2ui_draw_button(r, (SDL_Rect){652, 8, 272, 28}, eng_text, false, true, false);
+
+    char carr_text[64];
+    if (g->carryover_idx == 0) snprintf(carr_text, sizeof(carr_text), "NG+ Carryover: OFF (%zu avail)", g->state.carryover_count);
+    else snprintf(carr_text, sizeof(carr_text), "NG+: %.24s", g->state.carryovers[g->carryover_idx - 1].label);
+    ja2ui_draw_button(r, (SDL_Rect){652, 42, 272, 28}, carr_text, g->carryover_idx > 0, true, false);
 
     for (size_t i = 0; i < VIS_ROWS && (g->scroll + i) < g->state.count; ++i) {
         size_t idx = g->scroll + i;
         const Ja2CampaignStatus* cs = &g->state.campaigns[idx];
         int y = LIST_Y + (int)i * ROW_H;
         bool is_sel = (idx == g->selected);
-        SDL_Color bg = is_sel ? (SDL_Color){44, 54, 48, 255} : JA2UI_CARD;
+        SDL_Color bg = is_sel ? (SDL_Color){44,54,48,255} : JA2UI_CARD;
         SDL_Color bd = is_sel ? JA2UI_GOLD : JA2UI_DIM;
         ja2ui_fill_rect(r, 36, y, CAMP_W - 72, ROW_H - 4, bg);
         ja2ui_draw_rect(r, 36, y, CAMP_W - 72, ROW_H - 4, bd);
+        ja2ui_draw_text_clip(r, 48, y + 11, cs->name, 1, cs->installed ? JA2UI_INK : JA2UI_MUTED, 36);
 
-        ja2ui_draw_text_clip(r, 48, y + 12, cs->name, 1, cs->installed ? JA2UI_INK : JA2UI_MUTED, 44);
-        if (cs->recommended) ja2ui_draw_text(r, 456, y + 12, "[RECOMMENDED]", 1, JA2UI_GOLD);
-        else if (cs->last_played) ja2ui_draw_text(r, 456, y + 12, "[LAST PLAYED]", 1, JA2UI_GREEN);
+        if (strcmp(cs->id, start_id) == 0) ja2ui_draw_text(r, 392, y + 11, "[STARTUP]", 1, JA2UI_GREEN);
+        else if (cs->recommended) ja2ui_draw_text(r, 392, y + 11, "[RECOMMENDED]", 1, JA2UI_GOLD);
+        else if (cs->last_played) ja2ui_draw_text(r, 392, y + 11, "[LAST PLAYED]", 1, JA2UI_GREEN);
+
         if (cs->save_count > 0) {
             char sv[32]; snprintf(sv, sizeof(sv), "%d saves", cs->save_count);
-            ja2ui_draw_text(r, 592, y + 12, sv, 1, JA2UI_MUTED);
+            ja2ui_draw_text(r, 546, y + 11, sv, 1, JA2UI_MUTED);
         }
-        ja2ui_fill_rect(r, 796, y + 5, 114, 22, cs->installed ? (SDL_Color){36, 70, 46, 255} : (SDL_Color){72, 46, 26, 255});
-        ja2ui_draw_rect(r, 796, y + 5, 114, 22, cs->installed ? JA2UI_GREEN : JA2UI_GOLD);
-        ja2ui_draw_text(r, 808, y + 12, cs->installed ? "INSTALLED" : "INSTALL MOD", 1, cs->installed ? JA2UI_INK : JA2UI_GOLD);
+
+        SDL_Color b_fill = cs->installed ? (SDL_Color){36,70,46,255} : (SDL_Color){76,52,20,255};
+        SDL_Color b_txt_col = cs->installed ? JA2UI_INK : JA2UI_GOLD;
+        const char* b_txt = cs->installed ? "INSTALLED" : (cs->needs_ub_base ? "NEED UB BASE" : (cs->needs_classic_base ? "NEED JA2 BASE" : (!cs->has_engine ? "NO ENGINE" : "INSTALL MOD")));
+        ja2ui_fill_rect(r, 774, y + 5, 136, 22, b_fill);
+        ja2ui_draw_rect(r, 774, y + 5, 136, 22, b_txt_col);
+        ja2ui_draw_text(r, 784, y + 11, b_txt, 1, b_txt_col);
     }
 
-    ja2ui_fill_rect(r, 36, 468, CAMP_W - 72, 34, JA2UI_CARD);
-    ja2ui_draw_rect(r, 36, 468, CAMP_W - 72, 34, JA2UI_DIM);
+    ja2ui_fill_rect(r, 36, 384, 888, 34, JA2UI_CARD);
+    ja2ui_draw_rect(r, 36, 384, 888, 34, JA2UI_DIM);
     if (g->selected < g->state.count) {
         const Ja2CampaignStatus* cs = &g->state.campaigns[g->selected];
         char auth_line[256];
         snprintf(auth_line, sizeof(auth_line), "By: %s", cs->authors[0] ? cs->authors : "JA2 Native Port / Original Authors");
-        ja2ui_draw_text_clip(r, 46, 475, auth_line, 1, JA2UI_GOLD, 94);
-        if (cs->sectors_note[0]) ja2ui_draw_text_clip(r, 46, 488, cs->sectors_note, 1, JA2UI_MUTED, 94);
+        ja2ui_draw_text_clip(r, 46, 390, auth_line, 1, JA2UI_GOLD, 94);
+        const char* note = cs->needs_ub_base ? "Missing original: Unfinished Business (Data-UB-GOG/) - open Base [B] to set target path." : (cs->needs_classic_base ? "Missing original: Classic JA2 (Data/) - open Base [B] to set target path." : (!cs->has_engine ? "Engine binary missing in bin/ for selected variant/language." : cs->sectors_note));
+        if (note[0]) ja2ui_draw_text_clip(r, 46, 404, note, 1, JA2UI_MUTED, 94);
     }
 
-    char art_l[48], mute_l[40], mod_l[48], disp_l[40], auto_l[32], rumb_l[32];
-    snprintf(art_l, sizeof(art_l), "+AI Artillery: %s", g->prefs.plus_ai_artillery);
-    snprintf(mute_l, sizeof(mute_l), "Mute Unfocused: %s", g->prefs.mute_unfocused ? "ON" : "OFF");
-    SDL_LockMutex(g->mtx);
-    if (g->worker_busy) snprintf(mod_l, sizeof(mod_l), "Installing... %d%%", g->mod_pct);
-    else snprintf(mod_l, sizeof(mod_l), "Install All / Scan Mods");
-    SDL_UnlockMutex(g->mtx);
-    snprintf(disp_l, sizeof(disp_l), "Display: %s", g->prefs.display_mode);
-    snprintf(auto_l, sizeof(auto_l), "Sector Autosave: %s", g->prefs.sector_autosave ? "ON" : "OFF");
+    ja2ui_fill_rect(r, 36, 426, 888, 108, JA2UI_CARD);
+    ja2ui_draw_rect(r, 36, 426, 888, 108, JA2UI_DIM);
+    render_display_sample(r, g, (SDL_Rect){46, 434, 228, 92});
+
+    const char* d_mode = (strcmp(g->prefs.display_mode, "linear") == 0) ? "Linear Smooth" : ((strcmp(g->prefs.display_mode, "sharp") == 0) ? "Sharp Pixel" : ((strcmp(g->prefs.display_mode, "integer") == 0) ? "Integer Sharp" : ((strcmp(g->prefs.display_mode, "crt") == 0) ? "CRT Scanlines" : "Custom")));
+    char disp_h[128]; snprintf(disp_h, sizeof(disp_h), "Display Mode Sample (Shift+F11 in-game): %s", d_mode);
+    ja2ui_draw_text(r, 286, 436, disp_h, 1, JA2UI_GOLD);
+
+    ja2ui_draw_button(r, (SDL_Rect){286,456,136,28}, "Linear", strcmp(g->prefs.display_mode, "linear") == 0, true, false);
+    ja2ui_draw_button(r, (SDL_Rect){432,456,150,28}, "Sharp Pixel", strcmp(g->prefs.display_mode, "sharp") == 0, true, false);
+    ja2ui_draw_button(r, (SDL_Rect){592,456,162,28}, "Integer Sharp", strcmp(g->prefs.display_mode, "integer") == 0, true, false);
+    ja2ui_draw_button(r, (SDL_Rect){764,456,150,28}, "CRT Scanlines", strcmp(g->prefs.display_mode, "crt") == 0, true, false);
+
+    const char *d1 = "", *d2 = "";
+    if (strcmp(g->prefs.display_mode, "linear") == 0) { d1 = "Smoothly filters textures when scaling."; d2 = "Good for modern resolutions."; }
+    else if (strcmp(g->prefs.display_mode, "sharp") == 0) { d1 = "Preserves pixel sharpness."; d2 = "Best for standard pixel art scaling."; }
+    else if (strcmp(g->prefs.display_mode, "integer") == 0) { d1 = "Uses integer scaling for perfect pixels."; d2 = "Best for high-res monitors."; }
+    else if (strcmp(g->prefs.display_mode, "crt") == 0) { d1 = "Simulates vintage CRT scanlines."; d2 = "Retro aesthetic with filter."; }
+    ja2ui_draw_text(r, 286, 493, d1, 1, JA2UI_MUTED);
+    ja2ui_draw_text(r, 286, 510, d2, 1, JA2UI_MUTED);
+
+    char art_l[48], mute_l[40], auto_l[32], rumb_l[32];
+    snprintf(art_l, sizeof(art_l), "+AI Artil: %s", g->prefs.plus_ai_artillery[0] ? g->prefs.plus_ai_artillery : "balanced");
+    snprintf(mute_l, sizeof(mute_l), "Mute BG: %s", g->prefs.mute_unfocused ? "ON" : "OFF");
+    snprintf(auto_l, sizeof(auto_l), "Autosave: %s", g->prefs.sector_autosave ? "ON" : "OFF");
     snprintf(rumb_l, sizeof(rumb_l), "Rumble: %s", g->prefs.rumble ? "ON" : "OFF");
+    ja2ui_draw_button(r, (SDL_Rect){36,544,214,28}, art_l, false, true, false);
+    ja2ui_draw_button(r, (SDL_Rect){258,544,186,28}, mute_l, false, true, false);
+    ja2ui_draw_button(r, (SDL_Rect){452,544,186,28}, auto_l, false, true, false);
+    ja2ui_draw_button(r, (SDL_Rect){646,544,118,28}, rumb_l, false, true, false);
+    ja2ui_draw_button(r, (SDL_Rect){772,544,152,28}, "Remap Controls", false, true, false);
 
-    ja2ui_draw_button(r, artillery_box, art_l, false, true, false);
-    ja2ui_draw_button(r, mute_box, mute_l, false, true, false);
-    ja2ui_draw_button(r, mods_box, mod_l, g->worker_busy, !g->worker_busy, false);
-    ja2ui_draw_button(r, display_box, disp_l, false, true, false);
-    ja2ui_draw_button(r, autosave_box, auto_l, false, true, false);
-    ja2ui_draw_button(r, rumble_box, rumb_l, false, true, false);
-    ja2ui_draw_button(r, remap_box, "Remap Controls", false, true, false);
+    if (!all_ready) {
+        ja2ui_draw_button(r, (SDL_Rect){36,584,174,36}, "Base Games [B]", missing_orig, true, false);
+        char ins_btn[64];
+        if (busy) snprintf(ins_btn, sizeof(ins_btn), "Installing %d%%", pct);
+        else snprintf(ins_btn, sizeof(ins_btn), "Install Mods [I]");
+        ja2ui_draw_button(r, (SDL_Rect){218,584,184,36}, ins_btn, false, !busy, false);
+        bool sel_ok = (g->selected < g->state.count);
+        ja2ui_draw_button(r, (SDL_Rect){410,584,148,36}, "Set Startup", false, sel_ok && !busy && g->state.campaigns[g->selected].installed && strcmp(g->state.campaigns[g->selected].id, start_id) != 0, false);
+    } else {
+        ja2ui_fill_rect(r, 36, 584, 340, 36, (SDL_Color){28,48,34,255});
+        ja2ui_draw_rect(r, 36, 584, 340, 36, JA2UI_GREEN);
+        char rdy[64]; snprintf(rdy, sizeof(rdy), "PORT READY - %zu/%zu CAMPAIGNS", g->state.count, g->state.count);
+        ja2ui_draw_text(r, 48, 598, rdy, 1, JA2UI_GREEN);
+        bool sel_ok = (g->selected < g->state.count);
+        ja2ui_draw_button(r, (SDL_Rect){386,584,170,36}, "Set as Startup", false, sel_ok && !busy && strcmp(g->state.campaigns[g->selected].id, start_id) != 0, false);
+    }
 
-    bool sel_installed = (g->selected < g->state.count && g->state.campaigns[g->selected].installed);
-    ja2ui_draw_button(r, toggle_box, ebuf, false, true, false);
-    ja2ui_draw_button(r, play_box, sel_installed ? "PLAY CAMPAIGN" : "INSTALL MOD", true, !g->worker_busy, false);
-    ja2ui_draw_button(r, quit_box, "Quit", false, true, false);
+    const char* p_lbl = "PLAY CAMPAIGN";
+    if (g->selected < g->state.count && !g->state.campaigns[g->selected].installed) {
+        if (g->state.campaigns[g->selected].needs_ub_base) p_lbl = "SET UB BASE";
+        else if (g->state.campaigns[g->selected].needs_classic_base) p_lbl = "SET JA2 BASE";
+        else p_lbl = "INSTALL MOD";
+    }
+    ja2ui_draw_button(r, (SDL_Rect){566,584,250,36}, p_lbl, true, !busy, false);
+    ja2ui_draw_button(r, (SDL_Rect){826,584,98,36}, "Quit", false, true, false);
 
-    SDL_LockMutex(g->mtx);
-    bool show_st = (g->mod_status[0] != '\0');
-    char st_txt[256]; snprintf(st_txt, sizeof(st_txt), "%s", g->mod_status);
-    SDL_UnlockMutex(g->mtx);
-    if (show_st) ja2ui_draw_text_clip(r, 36, 624, st_txt, 1, g->worker_busy ? JA2UI_GOLD : JA2UI_MUTED, 98);
+    if (missing_orig && !busy && !st_txt[0]) {
+        char missing_name[128];
+        if (!g->state.classic_base_ok && !g->state.ub_base_ok) snprintf(missing_name, sizeof(missing_name), "Classic JA2 & Unfinished Business");
+        else if (!g->state.classic_base_ok) snprintf(missing_name, sizeof(missing_name), "Classic JA2");
+        else snprintf(missing_name, sizeof(missing_name), "Unfinished Business");
+        char warn_msg[256];
+        snprintf(warn_msg, sizeof(warn_msg), "WARNING: Missing %s! Click here or press [B] to set path.", missing_name);
+        ja2ui_fill_rect(r, 36, 626, 888, 40, (SDL_Color){56, 22, 22, 255});
+        ja2ui_draw_rect(r, 36, 626, 888, 40, JA2UI_RED);
+        ja2ui_draw_text_clip(r, 46, 638, warn_msg, 1, JA2UI_GOLD, 96);
+    } else {
+        if (st_txt[0]) ja2ui_draw_text_clip(r, 36, 642, st_txt, 1, busy ? JA2UI_GOLD : JA2UI_MUTED, 96);
+        else ja2ui_draw_text_clip(r, 36, 642, "Normal port start boots startup campaign directly. Run ja2-launcher to configure.", 1, JA2UI_MUTED, 96);
+    }
 
+    render_base_modal(r, g);
     ja2ui_browser_render(r, &g->browser, CAMP_W, CAMP_H);
     ja2ui_credits_render(r, &g->credits, CAMP_W, CAMP_H);
 }
@@ -319,144 +621,316 @@ static void toggle_bool_pref(CampGui* g, bool* field) {
     ja2c_sync_native_ini_prefs(g->opt.game_dir, &g->prefs);
 }
 
-static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char* chosen_ngp, size_t ngp_sz) {
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) != 0) {
-        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
-        return ACT_QUIT;
+static void cycle_artillery(CampGui* g) {
+    if (strcmp(g->prefs.plus_ai_artillery, "full") == 0) snprintf(g->prefs.plus_ai_artillery, sizeof(g->prefs.plus_ai_artillery), "balanced");
+    else snprintf(g->prefs.plus_ai_artillery, sizeof(g->prefs.plus_ai_artillery), "full");
+    ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
+    ja2c_sync_native_ini_prefs(g->opt.game_dir, &g->prefs);
+}
+
+static void cycle_display(CampGui* g) {
+    const char* next = "linear";
+    if (strcmp(g->prefs.display_mode, "linear") == 0) next = "sharp";
+    else if (strcmp(g->prefs.display_mode, "sharp") == 0) next = "integer";
+    else if (strcmp(g->prefs.display_mode, "integer") == 0) next = "crt";
+    set_display_mode(g, next);
+}
+static void resolve_src_dir(const CampGui* g, const char* src, char* out, size_t outsz) {
+    if (src && src[0]) {
+        if (ja2c_is_dir(src)) { snprintf(out, outsz, "%s", src); return; }
+        ja2c_parent_dir(out, outsz, src);
+        if (out[0] && ja2c_is_dir(out)) return;
     }
+    snprintf(out, outsz, "%s", g->opt.game_dir);
+}
+
+static void set_startup_selected(CampGui* g) {
+    if (g->selected < g->state.count) {
+        snprintf(g->prefs.last_campaign, sizeof(g->prefs.last_campaign), "%s", g->state.campaigns[g->selected].id);
+        ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
+        SDL_LockMutex(g->mtx);
+        snprintf(g->mod_status, sizeof(g->mod_status), "Startup campaign set: %s", g->state.campaigns[g->selected].name);
+        SDL_UnlockMutex(g->mtx);
+        refresh_campaigns(g, false);
+    }
+}
+
+static void handle_play_or_setup(CampGui* g, GuiAction* out, bool* done) {
+    if (g->selected >= g->state.count) return;
+    if (!g->state.campaigns[g->selected].installed) {
+        if (g->state.campaigns[g->selected].needs_ub_base || g->state.campaigns[g->selected].needs_classic_base) open_base_modal(g);
+        else if (!g->worker_busy) start_mod_install(g, false, g->state.campaigns[g->selected].id);
+    } else {
+        *out = ACT_PLAY;
+        *done = true;
+    }
+}
+
+static SDL_Keycode script_key_from_name(const char* s) {
+    if (ja2c_strcasecmp(s, "up") == 0) return SDLK_UP;
+    if (ja2c_strcasecmp(s, "down") == 0) return SDLK_DOWN;
+    if (ja2c_strcasecmp(s, "pgup") == 0) return SDLK_PAGEUP;
+    if (ja2c_strcasecmp(s, "pgdn") == 0) return SDLK_PAGEDOWN;
+    if (ja2c_strcasecmp(s, "enter") == 0 || ja2c_strcasecmp(s, "return") == 0) return SDLK_RETURN;
+    if (ja2c_strcasecmp(s, "esc") == 0 || ja2c_strcasecmp(s, "escape") == 0) return SDLK_ESCAPE;
+    if (ja2c_strcasecmp(s, "b") == 0) return SDLK_b;
+    if (ja2c_strcasecmp(s, "i") == 0) return SDLK_i;
+    if (ja2c_strcasecmp(s, "k") == 0) return SDLK_k;
+    if (ja2c_strcasecmp(s, "r") == 0) return SDLK_r;
+    if (ja2c_strcasecmp(s, "v") == 0) return SDLK_v;
+    if (ja2c_strcasecmp(s, "m") == 0) return SDLK_m;
+    if (ja2c_strcasecmp(s, "s") == 0) return SDLK_s;
+    if (ja2c_strcasecmp(s, "u") == 0) return SDLK_u;
+    if (ja2c_strcasecmp(s, "c") == 0) return SDLK_c;
+    if (ja2c_strcasecmp(s, "y") == 0) return SDLK_y;
+    if (ja2c_strcasecmp(s, "t") == 0) return SDLK_t;
+    return SDLK_UNKNOWN;
+}
+
+static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char* chosen_ngp, size_t ngp_sz) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) != 0) return ACT_QUIT;
     load_controller_db(g);
-    SDL_Window* win = SDL_CreateWindow("JA2 Native Port — Campaign Launcher v" JA2N_VERSION,
-        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, CAMP_W, CAMP_H, SDL_WINDOW_SHOWN);
+    SDL_Window* win = SDL_CreateWindow("JA2 Native Port - Campaign Launcher v" JA2N_VERSION, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, CAMP_W, CAMP_H, SDL_WINDOW_SHOWN);
     SDL_Renderer* ren = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : NULL;
     if (!ren && win) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-    if (!win || !ren) return ACT_QUIT;
+    if (!win || !ren) {
+        if (ren) SDL_DestroyRenderer(ren);
+        if (win) SDL_DestroyWindow(win);
+        SDL_Quit();
+        return ACT_QUIT;
+    }
+    build_preview_textures(g, ren);
 
     Uint32 t0 = SDL_GetTicks();
-    bool shot_saved = false;
     GuiAction out = ACT_QUIT;
+    bool done = false, script_waiting = false, script_wait_idle = false, shot_saved = false;
+    Uint32 wait_until = 0;
+    char script_buf[4096]; snprintf(script_buf, sizeof(script_buf), "%s", g->opt.script);
+    g->opt.script[0] = '\0';
+    char* script = script_buf;
+    char pending_shot[256] = {0};
     SDL_GameController* pad = NULL;
 
-    for (bool done = false; !done;) {
+    while (!done) {
+        if (!script_waiting && !script_wait_idle && script && *script) {
+            char* next = strchr(script, ';');
+            if (next) *next = '\0';
+            if (strncmp(script, "wait:", 5) == 0) { wait_until = SDL_GetTicks() + atoi(script + 5); script_waiting = true; }
+            else if (strcmp(script, "wait_idle") == 0) script_wait_idle = true;
+            else if (strncmp(script, "click:", 6) == 0) {
+                int x = 0, y = 0; if (sscanf(script + 6, "%d,%d", &x, &y) == 2) {
+                    SDL_Event e; memset(&e, 0, sizeof(e)); e.button.type = SDL_MOUSEBUTTONDOWN; e.button.x = x; e.button.y = y; e.button.button = SDL_BUTTON_LEFT; e.button.clicks = 1; SDL_PushEvent(&e);
+                    e.type = SDL_MOUSEBUTTONUP; SDL_PushEvent(&e);
+                }
+            } else if (strncmp(script, "rclick:", 7) == 0) {
+                int x = 0, y = 0; if (sscanf(script + 7, "%d,%d", &x, &y) == 2) {
+                    SDL_Event e; memset(&e, 0, sizeof(e)); e.button.type = SDL_MOUSEBUTTONDOWN; e.button.x = x; e.button.y = y; e.button.button = SDL_BUTTON_RIGHT; e.button.clicks = 1; SDL_PushEvent(&e);
+                    e.type = SDL_MOUSEBUTTONUP; SDL_PushEvent(&e);
+                }
+            } else if (strncmp(script, "key:", 4) == 0) {
+                SDL_Keycode k = script_key_from_name(script + 4);
+                SDL_Event e; memset(&e, 0, sizeof(e)); e.key.type = SDL_KEYDOWN; e.key.keysym.sym = k; e.key.state = SDL_PRESSED; SDL_PushEvent(&e);
+            } else if (strncmp(script, "shot:", 5) == 0) snprintf(pending_shot, sizeof(pending_shot), "%s", script + 5);
+            else if (strcmp(script, "dump") == 0) { size_t cnt; all_campaigns_ready(g, &cnt); printf("DUMP sel=%zu id=%s startup=%s engine=%s display=%s ready=%zu modal=%d busy=%d\n", g->selected, g->selected < g->state.count ? g->state.campaigns[g->selected].id : "none", g->prefs.last_campaign, g->opt.engine_variant, g->prefs.display_mode, cnt, g->base_modal_open, g->worker_busy); fflush(stdout); }
+            else if (strcmp(script, "quit") == 0) { out = ACT_QUIT; done = true; }
+            script = next ? next + 1 : NULL;
+        }
+        if (script_waiting && SDL_GetTicks() >= wait_until) script_waiting = false;
+        if (script_wait_idle && !g->worker_busy) script_wait_idle = false;
+        if (g->opt.exit_after_ms > 0 && (SDL_GetTicks() - t0) >= g->opt.exit_after_ms) { out = ACT_QUIT; done = true; }
+
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) { out = ACT_QUIT; done = true; break; }
-            if (g->credits.active) { ja2ui_credits_event(&g->credits, &ev, CAMP_W, CAMP_H); continue; }
-            if (g->browser.active) {
+            if (g->credits.active) ja2ui_credits_event(&g->credits, &ev, CAMP_W, CAMP_H);
+            else if (g->browser.active) {
                 if (!ja2ui_browser_event(&g->browser, &ev, CAMP_W, CAMP_H) && g->browser.confirmed) {
-                    snprintf(g->opt.mods_dir, sizeof(g->opt.mods_dir), "%s", g->browser.chosen);
-                    start_mod_install(g, true, "");
+                    switch (g->browser.target_field) {
+                        case 0: snprintf(g->opt.mods_dir, sizeof(g->opt.mods_dir), "%s", g->browser.chosen); sync_base_paths_to_prefs(g); if (!g->worker_busy) start_mod_install(g, true, ""); break;
+                        case 1: snprintf(g->base_classic_src, sizeof(g->base_classic_src), "%s", g->browser.chosen); g->base_classic_is_gog = false; sync_base_paths_to_prefs(g); break;
+                        case 2: snprintf(g->base_classic_src, sizeof(g->base_classic_src), "%s", g->browser.chosen); g->base_classic_is_gog = true; sync_base_paths_to_prefs(g); break;
+                        case 3: snprintf(g->base_ub_src, sizeof(g->base_ub_src), "%s", g->browser.chosen); g->base_ub_is_gog = false; sync_base_paths_to_prefs(g); break;
+                        case 4: snprintf(g->base_ub_src, sizeof(g->base_ub_src), "%s", g->browser.chosen); g->base_ub_is_gog = true; sync_base_paths_to_prefs(g); break;
+                        case 5: snprintf(g->opt.mods_dir, sizeof(g->opt.mods_dir), "%s", g->browser.chosen); sync_base_paths_to_prefs(g); break;
+                    }
                 }
-                continue;
-            }
-            if (ev.type == SDL_CONTROLLERDEVICEADDED && !pad) pad = SDL_GameControllerOpen(ev.cdevice.which);
-            else if (ev.type == SDL_CONTROLLERDEVICEREMOVED && pad) { SDL_GameControllerClose(pad); pad = NULL; }
-            else if (ev.type == SDL_MOUSEWHEEL) move_sel(g, ev.wheel.y < 0 ? 1 : -1);
-            else if (ev.type == SDL_KEYDOWN) {
-                SDL_Keycode k = ev.key.keysym.sym;
-                if (k == SDLK_ESCAPE) { out = ACT_QUIT; done = true; }
-                else if (k == SDLK_UP) move_sel(g, -1);
-                else if (k == SDLK_DOWN) move_sel(g, 1);
-                else if (k == SDLK_PAGEUP) move_sel(g, -VIS_ROWS);
-                else if (k == SDLK_PAGEDOWN) move_sel(g, VIS_ROWS);
-                else if (k == SDLK_r) cycle_artillery(g);
-                else if (k == SDLK_v) cycle_display(g);
-                else if (k == SDLK_m) toggle_bool_pref(g, &g->prefs.mute_unfocused);
-                else if (k == SDLK_i && !g->worker_busy) start_mod_install(g, true, "");
-                else if (k == SDLK_s) toggle_bool_pref(g, &g->prefs.sector_autosave);
-                else if (k == SDLK_u) toggle_bool_pref(g, &g->prefs.rumble);
-                else if (k == SDLK_c) { out = ACT_REMAP; done = true; }
-                else if (k == SDLK_k) ja2ui_credits_open(&g->credits, "JA2 Native Port — Credits", g->full_credits ? g->full_credits : JA2C_DISCLAIMER);
-                else if (k == SDLK_RETURN && g->selected < g->state.count) {
-                    if (g->state.campaigns[g->selected].installed) { out = ACT_PLAY; done = true; }
-                    else start_mod_install(g, false, g->state.campaigns[g->selected].id);
+            } else if (g->base_modal_open) {
+                if (ev.type == SDL_KEYDOWN) {
+                    if (ev.key.keysym.sym == SDLK_ESCAPE && !g->worker_busy) g->base_modal_open = false;
+                    else if (ev.key.keysym.sym == 'y' && !g->worker_busy) auto_detect_into_base_fields(g, true);
+                    else if (ev.key.keysym.sym == 'v' && !g->worker_busy) { size_t cnt = 0; all_campaigns_ready(g, &cnt); refresh_campaigns(g, false); SDL_LockMutex(g->mtx); snprintf(g->mod_status, sizeof(g->mod_status), "Verified: JA2:%s UB:%s (%zu/%zu campaigns ready)", g->state.classic_base_ok ? "OK" : "MISSING", g->state.ub_base_ok ? "OK" : "MISSING", cnt, g->state.count); SDL_UnlockMutex(g->mtx); }
+                } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                    if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_B && !g->worker_busy) g->base_modal_open = false;
+                    else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_Y && !g->worker_busy) auto_detect_into_base_fields(g, true);
+                } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
+                    int mx = ev.button.x, my = ev.button.y;
+                    if (!g->worker_busy) {
+                        if (ja2ui_hit_box(mx, my, 564, 152, 92, 28)) { char start_d[JA2C_MAX_PATH]; resolve_src_dir(g, g->base_classic_src, start_d, sizeof(start_d)); ja2ui_browser_open(&g->browser, start_d, true, 1); }
+                        else if (ja2ui_hit_box(mx, my, 664, 152, 102, 28)) { char start_d[JA2C_MAX_PATH]; resolve_src_dir(g, g->base_classic_src, start_d, sizeof(start_d)); ja2ui_browser_open(&g->browser, start_d, false, 2); }
+                        else if (ja2ui_hit_box(mx, my, 774, 152, 112, 28)) { if (g->base_classic_src[0]) { sync_base_paths_to_prefs(g); start_worker(g, WORK_IMPORT_CLASSIC, ""); } else { SDL_LockMutex(g->mtx); snprintf(g->mod_status, sizeof(g->mod_status), "Classic path required"); SDL_UnlockMutex(g->mtx); } }
+                        else if (ja2ui_hit_box(mx, my, 564, 220, 92, 28)) { char start_d[JA2C_MAX_PATH]; resolve_src_dir(g, g->base_ub_src, start_d, sizeof(start_d)); ja2ui_browser_open(&g->browser, start_d, true, 3); }
+                        else if (ja2ui_hit_box(mx, my, 664, 220, 102, 28)) { char start_d[JA2C_MAX_PATH]; resolve_src_dir(g, g->base_ub_src, start_d, sizeof(start_d)); ja2ui_browser_open(&g->browser, start_d, false, 4); }
+                        else if (ja2ui_hit_box(mx, my, 774, 220, 112, 28)) { if (g->base_ub_src[0]) { sync_base_paths_to_prefs(g); start_worker(g, WORK_IMPORT_UB, ""); } else { SDL_LockMutex(g->mtx); snprintf(g->mod_status, sizeof(g->mod_status), "UB path required"); SDL_UnlockMutex(g->mtx); } }
+                        else if (ja2ui_hit_box(mx, my, 664, 288, 102, 28)) { char start_d[JA2C_MAX_PATH]; resolve_src_dir(g, g->opt.mods_dir, start_d, sizeof(start_d)); ja2ui_browser_open(&g->browser, start_d, true, 5); }
+                        else if (ja2ui_hit_box(mx, my, 774, 288, 112, 28)) { g->opt.mods_dir[0] = '\0'; sync_base_paths_to_prefs(g); SDL_LockMutex(g->mtx); snprintf(g->mod_status, sizeof(g->mod_status), "Cleared local mods dir"); SDL_UnlockMutex(g->mtx); }
+                        else if (ja2ui_hit_box(mx, my, 74, 516, 200, 34)) auto_detect_into_base_fields(g, true);
+                        else if (ja2ui_hit_box(mx, my, 286, 516, 210, 34)) { size_t cnt = 0; all_campaigns_ready(g, &cnt); refresh_campaigns(g, false); SDL_LockMutex(g->mtx); snprintf(g->mod_status, sizeof(g->mod_status), "Verified: JA2:%s UB:%s (%zu/%zu campaigns ready)", g->state.classic_base_ok ? "OK" : "MISSING", g->state.ub_base_ok ? "OK" : "MISSING", cnt, g->state.count); SDL_UnlockMutex(g->mtx); }
+                        else if (ja2ui_hit_box(mx, my, 766, 516, 120, 34)) g->base_modal_open = false;
+                    }
                 }
-            } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
-                Uint8 btn = ev.cbutton.button;
-                if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP) move_sel(g, -1);
-                else if (btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN) move_sel(g, 1);
-                else if (btn == SDL_CONTROLLER_BUTTON_B) { out = ACT_QUIT; done = true; }
-                else if (btn == SDL_CONTROLLER_BUTTON_X) toggle_engine(g);
-                else if (btn == SDL_CONTROLLER_BUTTON_Y && g->state.carryover_count > 0) g->carryover_idx = (g->carryover_idx + 1) % (g->state.carryover_count + 1);
-                else if (btn == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) cycle_artillery(g);
-                else if (btn == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) cycle_display(g);
-                else if (btn == SDL_CONTROLLER_BUTTON_BACK) toggle_bool_pref(g, &g->prefs.mute_unfocused);
-                else if (btn == SDL_CONTROLLER_BUTTON_START && !g->worker_busy) start_mod_install(g, true, "");
-                else if (btn == SDL_CONTROLLER_BUTTON_A && g->selected < g->state.count) {
-                    if (g->state.campaigns[g->selected].installed) { out = ACT_PLAY; done = true; }
-                    else start_mod_install(g, false, g->state.campaigns[g->selected].id);
-                }
-            } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
-                int mx = ev.button.x, my = ev.button.y;
-                if (ev.button.button == SDL_BUTTON_RIGHT && ja2ui_hit_box(mx, my, 626, 511, 298, 28) && !g->worker_busy) {
-                    ja2ui_browser_open(&g->browser, g->opt.mods_dir, true, 0);
-                } else if (ev.button.button == SDL_BUTTON_LEFT) {
-                    if (ja2ui_hit_box(mx, my, 496, 12, 144, 28)) ja2ui_credits_open(&g->credits, "JA2 Native Port — Credits", g->full_credits ? g->full_credits : JA2C_DISCLAIMER);
-                    else if (ja2ui_hit_box(mx, my, 652, 8, 272, 28) || ja2ui_hit_box(mx, my, 36, 582, 560, 36)) toggle_engine(g);
-                    else if (ja2ui_hit_box(mx, my, 652, 42, 272, 28) && g->state.carryover_count > 0) g->carryover_idx = (g->carryover_idx + 1) % (g->state.carryover_count + 1);
-                    else if (ja2ui_hit_box(mx, my, 36, 511, 290, 28)) cycle_artillery(g);
-                    else if (ja2ui_hit_box(mx, my, 336, 511, 280, 28)) toggle_bool_pref(g, &g->prefs.mute_unfocused);
-                    else if (ja2ui_hit_box(mx, my, 626, 511, 298, 28) && !g->worker_busy) start_mod_install(g, true, "");
-                    else if (ja2ui_hit_box(mx, my, 36, 545, 248, 28)) cycle_display(g);
-                    else if (ja2ui_hit_box(mx, my, 294, 545, 210, 28)) toggle_bool_pref(g, &g->prefs.sector_autosave);
-                    else if (ja2ui_hit_box(mx, my, 514, 545, 180, 28)) toggle_bool_pref(g, &g->prefs.rumble);
-                    else if (ja2ui_hit_box(mx, my, 704, 545, 220, 28)) { out = ACT_REMAP; done = true; }
-                    else if (ja2ui_hit_box(mx, my, 828, 582, 96, 36)) { out = ACT_QUIT; done = true; }
-                    else if (ja2ui_hit_box(mx, my, 606, 582, 212, 36) && g->selected < g->state.count && !g->worker_busy) {
-                        if (g->state.campaigns[g->selected].installed) { out = ACT_PLAY; done = true; }
-                        else start_mod_install(g, false, g->state.campaigns[g->selected].id);
-                    } else if (mx >= 36 && mx < CAMP_W - 36 && my >= LIST_Y && my < LIST_Y + VIS_ROWS * ROW_H) {
-                        size_t idx = g->scroll + (size_t)((my - LIST_Y) / ROW_H);
-                        if (idx < g->state.count) {
-                            g->selected = idx;
-                            if (!g->state.campaigns[idx].installed && mx >= 796 && !g->worker_busy) {
-                                start_mod_install(g, false, g->state.campaigns[idx].id);
-                            } else if (ev.button.clicks >= 2 && g->state.campaigns[idx].installed) {
-                                out = ACT_PLAY; done = true;
+            } else {
+                if (ev.type == SDL_CONTROLLERDEVICEADDED && !pad) pad = SDL_GameControllerOpen(ev.cdevice.which);
+                else if (ev.type == SDL_CONTROLLERDEVICEREMOVED && pad) { SDL_GameControllerClose(pad); pad = NULL; }
+                else if (ev.type == SDL_MOUSEWHEEL) move_sel(g, ev.wheel.y < 0 ? 1 : -1);
+                else if (ev.type == SDL_KEYDOWN) {
+                    SDL_Keycode k = ev.key.keysym.sym;
+                    size_t cnt; bool ready = all_campaigns_ready(g, &cnt);
+                    if (k == SDLK_ESCAPE) { out = ACT_QUIT; done = true; }
+                    else if (k == SDLK_UP) move_sel(g, -1); else if (k == SDLK_DOWN) move_sel(g, 1);
+                    else if (k == SDLK_PAGEUP) move_sel(g, -VIS_ROWS); else if (k == SDLK_PAGEDOWN) move_sel(g, VIS_ROWS);
+                    else if (k == SDLK_b) open_base_modal(g); else if (k == SDLK_r) cycle_artillery(g);
+                    else if (k == SDLK_v) cycle_display(g); else if (k == SDLK_m) toggle_bool_pref(g, &g->prefs.mute_unfocused);
+                    else if (k == SDLK_s) toggle_bool_pref(g, &g->prefs.sector_autosave); else if (k == SDLK_u) toggle_bool_pref(g, &g->prefs.rumble);
+                    else if (k == SDLK_i && !g->worker_busy && !ready) start_mod_install(g, true, "");
+                    else if (k == SDLK_t && !g->worker_busy && g->selected < g->state.count && g->state.campaigns[g->selected].installed) set_startup_selected(g);
+                    else if (k == SDLK_c) { out = ACT_REMAP; done = true; }
+                    else if (k == SDLK_k) ja2ui_credits_open(&g->credits, "JA2 Native Port - Credits", g->full_credits ? g->full_credits : JA2C_DISCLAIMER);
+                    else if (k == SDLK_RETURN) handle_play_or_setup(g, &out, &done);
+                } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                    Uint8 btn = ev.cbutton.button; size_t cnt; bool ready = all_campaigns_ready(g, &cnt);
+                    if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP) move_sel(g, -1); else if (btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN) move_sel(g, 1);
+                    else if (btn == SDL_CONTROLLER_BUTTON_B) { out = ACT_QUIT; done = true; }
+                    else if (btn == SDL_CONTROLLER_BUTTON_X) toggle_engine(g); else if (btn == SDL_CONTROLLER_BUTTON_Y) { if (g->state.carryover_count > 0) g->carryover_idx = (g->carryover_idx + 1) % (g->state.carryover_count + 1); }
+                    else if (btn == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) cycle_artillery(g); else if (btn == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) cycle_display(g);
+                    else if (btn == SDL_CONTROLLER_BUTTON_BACK) toggle_bool_pref(g, &g->prefs.mute_unfocused);
+                    else if (btn == SDL_CONTROLLER_BUTTON_START) { if (!g->worker_busy && !ready) start_mod_install(g, true, ""); else open_base_modal(g); }
+                    else if (btn == SDL_CONTROLLER_BUTTON_A) handle_play_or_setup(g, &out, &done);
+                } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
+                    int mx = ev.button.x, my = ev.button.y; size_t cnt; bool ready = all_campaigns_ready(g, &cnt);
+                    if (ev.button.button == SDL_BUTTON_RIGHT && ja2ui_hit_box(mx, my, 218, 584, 184, 36) && !g->worker_busy && !ready) ja2ui_browser_open(&g->browser, g->opt.mods_dir, true, 0);
+                    else if (ev.button.button == SDL_BUTTON_LEFT) {
+                        if (ja2ui_hit_box(mx, my, 418, 12, 110, 28)) ja2ui_credits_open(&g->credits, "JA2 Native Port - Credits", g->full_credits ? g->full_credits : JA2C_DISCLAIMER);
+                        else if (ja2ui_hit_box(mx, my, 536, 12, 108, 28)) open_base_modal(g);
+                        else if (ja2ui_hit_box(mx, my, 652, 8, 272, 28)) toggle_engine(g);
+                        else if (ja2ui_hit_box(mx, my, 652, 42, 272, 28) && g->state.carryover_count > 0) g->carryover_idx = (g->carryover_idx + 1) % (g->state.carryover_count + 1);
+                        else if (ja2ui_hit_box(mx, my, 286, 456, 136, 28)) set_display_mode(g, "linear"); else if (ja2ui_hit_box(mx, my, 432, 456, 150, 28)) set_display_mode(g, "sharp"); else if (ja2ui_hit_box(mx, my, 592, 456, 162, 28)) set_display_mode(g, "integer"); else if (ja2ui_hit_box(mx, my, 764, 456, 150, 28)) set_display_mode(g, "crt");
+                        else if (ja2ui_hit_box(mx, my, 36, 544, 214, 28)) cycle_artillery(g); else if (ja2ui_hit_box(mx, my, 258, 544, 186, 28)) toggle_bool_pref(g, &g->prefs.mute_unfocused); else if (ja2ui_hit_box(mx, my, 452, 544, 186, 28)) toggle_bool_pref(g, &g->prefs.sector_autosave); else if (ja2ui_hit_box(mx, my, 646, 544, 118, 28)) toggle_bool_pref(g, &g->prefs.rumble); else if (ja2ui_hit_box(mx, my, 772, 544, 152, 28)) { out = ACT_REMAP; done = true; }
+                        else if (!ready && ja2ui_hit_box(mx, my, 36, 584, 174, 36)) open_base_modal(g);
+                        else if (!ready && ja2ui_hit_box(mx, my, 218, 584, 184, 36) && !g->worker_busy) start_mod_install(g, true, "");
+                        else if (!ready && ja2ui_hit_box(mx, my, 410, 584, 148, 36) && !g->worker_busy && g->selected < g->state.count && g->state.campaigns[g->selected].installed) set_startup_selected(g);
+                        else if (ready && ja2ui_hit_box(mx, my, 386, 584, 170, 36) && !g->worker_busy) set_startup_selected(g); else if (ja2ui_hit_box(mx, my, 566, 584, 250, 36) && !g->worker_busy) handle_play_or_setup(g, &out, &done);
+                        else if (ja2ui_hit_box(mx, my, 826, 584, 98, 36)) { out = ACT_QUIT; done = true; }
+                        else if (ja2ui_hit_box(mx, my, 36, 626, 888, 40) && (!g->state.classic_base_ok || !g->state.ub_base_ok)) open_base_modal(g);
+                        else if (mx >= 36 && mx < CAMP_W - 36 && my >= LIST_Y && my < LIST_Y + VIS_ROWS * ROW_H) {
+                            size_t idx = g->scroll + (size_t)((my - LIST_Y) / ROW_H);
+                            if (idx < g->state.count) {
+                                g->selected = idx;
+                                if (!g->state.campaigns[idx].installed && mx >= 774 && mx <= 910 && !g->worker_busy) { if (!g->state.campaigns[idx].needs_ub_base && !g->state.campaigns[idx].needs_classic_base) start_mod_install(g, false, g->state.campaigns[idx].id); else open_base_modal(g); }
+                                else if (ev.button.clicks >= 2 && g->state.campaigns[idx].installed && !g->worker_busy) { out = ACT_PLAY; done = true; }
                             }
                         }
                     }
                 }
             }
         }
+        bool w_done = false, w_ok = false;
+        SDL_LockMutex(g->mtx);
+        w_done = g->worker_done;
+        w_ok = g->worker_ok;
+        SDL_UnlockMutex(g->mtx);
 
-        if (g->worker_busy && g->worker_done) {
+        if (g->worker_busy && w_done) {
             if (g->worker) { SDL_WaitThread(g->worker, NULL); g->worker = NULL; }
+            SDL_LockMutex(g->mtx);
             g->worker_busy = false;
+            SDL_UnlockMutex(g->mtx);
             refresh_campaigns(g, false);
+            if (w_ok) {
+                size_t cnt;
+                all_campaigns_ready(g, &cnt);
+                SDL_LockMutex(g->mtx);
+                if (!g->state.classic_base_ok || !g->state.ub_base_ok) {
+                    char missing_name[128];
+                    if (!g->state.classic_base_ok && !g->state.ub_base_ok) snprintf(missing_name, sizeof(missing_name), "Classic JA2 & Unfinished Business");
+                    else if (!g->state.classic_base_ok) snprintf(missing_name, sizeof(missing_name), "Classic JA2");
+                    else snprintf(missing_name, sizeof(missing_name), "Unfinished Business");
+                    snprintf(g->mod_status, sizeof(g->mod_status), "Ready (%zu/%zu playable) - Missing %s (open Base [B])", cnt, g->state.count, missing_name);
+                } else if (cnt == g->state.count) {
+                    snprintf(g->mod_status, sizeof(g->mod_status), "Port Ready! (%zu/%zu campaigns)", cnt, g->state.count);
+                } else {
+                    snprintf(g->mod_status, sizeof(g->mod_status), "Ready (%zu/%zu campaigns)", cnt, g->state.count);
+                }
+                SDL_UnlockMutex(g->mtx);
+            }
         }
-
         render_gui(ren, g);
+        if (g->opt.screenshot[0] && !shot_saved) { ja2ui_save_screenshot_bmp(ren, CAMP_W, CAMP_H, g->opt.screenshot); shot_saved = true; }
+        if (pending_shot[0]) { ja2ui_save_screenshot_bmp(ren, CAMP_W, CAMP_H, pending_shot); pending_shot[0] = '\0'; }
         SDL_RenderPresent(ren);
-        if (g->opt.screenshot[0] && !shot_saved) {
-            ja2ui_save_screenshot_bmp(ren, CAMP_W, CAMP_H, g->opt.screenshot);
-            shot_saved = true;
-        }
-        if (g->opt.exit_after_ms > 0 && (SDL_GetTicks() - t0) >= g->opt.exit_after_ms) {
-            out = ACT_QUIT; break;
-        }
         SDL_Delay(16);
     }
-
     if (g->worker) { SDL_WaitThread(g->worker, NULL); g->worker = NULL; }
+    if (g->tex_linear) { SDL_DestroyTexture(g->tex_linear); g->tex_linear = NULL; }
+    if (g->tex_nearest) { SDL_DestroyTexture(g->tex_nearest); g->tex_nearest = NULL; }
     if (pad) SDL_GameControllerClose(pad);
-    SDL_DestroyRenderer(ren);
-    SDL_DestroyWindow(win);
-    SDL_Quit();
-
+    SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit();
     if ((out == ACT_PLAY || out == ACT_REMAP) && g->selected < g->state.count) {
         snprintf(chosen_id, cid_sz, "%s", g->state.campaigns[g->selected].id);
-        if (g->carryover_idx > 0 && g->carryover_idx <= g->state.carryover_count) {
-            snprintf(chosen_ngp, ngp_sz, "%s", g->state.carryovers[g->carryover_idx - 1].path);
-        } else {
-            chosen_ngp[0] = '\0';
-        }
+        if (g->carryover_idx > 0 && g->carryover_idx <= g->state.carryover_count) snprintf(chosen_ngp, ngp_sz, "%s", g->state.carryovers[g->carryover_idx - 1].path);
+        else chosen_ngp[0] = '\0';
     }
     return out;
 }
 
+static bool get_handoff_sig(const char* game_dir, char out65[65]) {
+    char p[4096];
+    if (ja2c_ci_find(game_dir, "Profiles/Shared/campaign_handoff.ini", p, sizeof(p))) {
+        return ja2c_sha256_file(p, out65);
+    }
+    out65[0] = '\0'; return false;
+}
+
+static void select_handoff_carryover(CampGui* g) {
+    char p[4096];
+    if (!ja2c_ci_find(g->opt.game_dir, "Profiles/Shared/campaign_handoff.ini", p, sizeof(p))) return;
+    char export_path[1024] = {0}, ngplus_file[1024] = {0}, source[1024] = {0}, from[1024] = {0}, recommended_next[1024] = {0};
+    ja2c_ini_get(p, "Handoff", "export_path", export_path, sizeof(export_path));
+    ja2c_ini_get(p, "Handoff", "ngplus_file", ngplus_file, sizeof(ngplus_file));
+    ja2c_ini_get(p, "Handoff", "source", source, sizeof(source));
+    ja2c_ini_get(p, "Handoff", "from", from, sizeof(from));
+    ja2c_ini_get(p, "Handoff", "recommended_next", recommended_next, sizeof(recommended_next));
+    const char* use_path = export_path[0] ? export_path : ngplus_file;
+    for (size_t i = 0; i < g->state.carryover_count; ++i) {
+        if (strcmp(g->state.carryovers[i].path, use_path) == 0 || strcmp(ja2c_basename(g->state.carryovers[i].path), ja2c_basename(use_path)) == 0 || (strcmp(source, "chopper_extract") == 0 && strcmp(g->state.carryovers[i].kind, "chopper") == 0)) {
+            g->carryover_idx = i + 1; break;
+        }
+    }
+    if (g->carryover_idx == 0 && g->state.carryover_count > 0) g->carryover_idx = 1;
+    if (recommended_next[0] && strcmp(recommended_next, "choose") != 0) {
+        for (size_t i = 0; i < g->state.count; ++i) {
+            if (strcmp(g->state.campaigns[i].id, recommended_next) == 0 && g->state.campaigns[i].installed) { g->selected = i; break; }
+        }
+    } else {
+        for (size_t i = 0; i < g->state.count; ++i) {
+            if (g->state.campaigns[i].installed && g->state.campaigns[i].ngplus_compatible && strcmp(g->state.campaigns[i].id, from) != 0) { g->selected = i; break; }
+        }
+    }
+    g->scroll = g->selected >= VIS_ROWS ? g->selected - VIS_ROWS / 2 : 0;
+    snprintf(g->mod_status, sizeof(g->mod_status), "Handoff ready - select next NG+ campaign");
+}
+
+static const char* resolve_auto_campaign(const CampGui* g) {
+    if (g->prefs.last_campaign[0]) {
+        for(size_t i=0; i<g->state.count; ++i) if(strcmp(g->state.campaigns[i].id, g->prefs.last_campaign) == 0 && g->state.campaigns[i].installed) return g->state.campaigns[i].id;
+    }
+    for(size_t i=0; i<g->state.count; ++i) if(strcmp(g->state.campaigns[i].id, "arulco-revisited") == 0 && g->state.campaigns[i].installed) return g->state.campaigns[i].id;
+    if (g->state.recommendation[0]) return g->state.recommendation;
+    for(size_t i=0; i<g->state.count; ++i) if(g->state.campaigns[i].installed) return g->state.campaigns[i].id;
+    return NULL;
+}
+
 int main(int argc, char** argv) {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) { printf("ja2-campaign-gui %s\n", JA2N_VERSION); return 0; }
-
     CampGui g;
     memset(&g, 0, sizeof(g));
     snprintf(g.opt.game_dir, sizeof(g.opt.game_dir), ".");
@@ -468,6 +942,8 @@ int main(int argc, char** argv) {
         if (strcmp(a, "--dry-run") == 0) g.opt.dry_run = true;
         else if (strcmp(a, "--select-only") == 0) g.opt.select_only = true;
         else if (strcmp(a, "--select-handoff") == 0) g.opt.select_handoff = true;
+        else if (strcmp(a, "--auto-launch") == 0) g.opt.auto_launch = true;
+        else if (strcmp(a, "--launcher") == 0) g.opt.launcher_mode = true;
         else if (i + 1 < argc) {
             const char* v = argv[++i];
             if (strcmp(a, "--game-dir") == 0) snprintf(g.opt.game_dir, sizeof(g.opt.game_dir), "%s", v);
@@ -484,8 +960,13 @@ int main(int argc, char** argv) {
             else if (strcmp(a, "--ngplus") == 0) snprintf(g.opt.ngplus_arg, sizeof(g.opt.ngplus_arg), "%s", v);
             else if (strcmp(a, "--screenshot") == 0) snprintf(g.opt.screenshot, sizeof(g.opt.screenshot), "%s", v);
             else if (strcmp(a, "--exit-after-ms") == 0) g.opt.exit_after_ms = (Uint32)strtoul(v, NULL, 10);
+            else if (strcmp(a, "--display-mode") == 0) snprintf(g.opt.display_mode, sizeof(g.opt.display_mode), "%s", v);
+            else if (strcmp(a, "--script") == 0) snprintf(g.opt.script, sizeof(g.opt.script), "%s", v);
         }
     }
+    const char* env_script = getenv("JA2N_GUI_SCRIPT");
+    if (!g.opt.script[0] && env_script && env_script[0]) snprintf(g.opt.script, sizeof(g.opt.script), "%s", env_script);
+    if (g.opt.launcher_mode) g.opt.auto_launch = false;
 
     probe_camp_paths(&g.opt);
     char err[512] = "";
@@ -495,8 +976,24 @@ int main(int argc, char** argv) {
     }
 
     ja2c_load_launcher_prefs(g.opt.game_dir, &g.prefs);
-    if (!g.opt.engine_explicit && g.prefs.last_engine[0]) snprintf(g.opt.engine_variant, sizeof(g.opt.engine_variant), "%s", g.prefs.last_engine);
+    if (g.prefs.classic_source[0]) { snprintf(g.base_classic_src, sizeof(g.base_classic_src), "%s", g.prefs.classic_source); g.base_classic_is_gog = g.prefs.classic_source_is_gog; }
+    if (g.prefs.ub_source[0]) { snprintf(g.base_ub_src, sizeof(g.base_ub_src), "%s", g.prefs.ub_source); g.base_ub_is_gog = g.prefs.ub_source_is_gog; }
+    if (!g.opt.mods_dir[0] && g.prefs.mods_dir[0]) snprintf(g.opt.mods_dir, sizeof(g.opt.mods_dir), "%s", g.prefs.mods_dir);
+    if (!g.opt.engine_explicit) {
+        snprintf(g.opt.engine_variant, sizeof(g.opt.engine_variant), "%s",
+                 (g.prefs.last_engine[0] && strcmp(g.prefs.last_engine, "auto") != 0) ? g.prefs.last_engine : "plus-ai");
+    }
+    if (g.opt.display_mode[0] &&
+        (strcmp(g.opt.display_mode, "linear") == 0 || strcmp(g.opt.display_mode, "sharp") == 0 ||
+         strcmp(g.opt.display_mode, "integer") == 0 || strcmp(g.opt.display_mode, "crt") == 0)) {
+        set_display_mode(&g, g.opt.display_mode);
+    }
     g.mtx = SDL_CreateMutex();
+    if (!g.mtx) {
+        fprintf(stderr, "ja2-campaign-gui: cannot create mutex\n");
+        ja2c_catalog_free(&g.cat);
+        return 75;
+    }
 
     Ja2StrBuf csb;
     ja2c_sb_init(&csb);
@@ -509,12 +1006,42 @@ int main(int argc, char** argv) {
     SDL_SetMainReady();
     refresh_campaigns(&g, true);
 
+    bool open_selector = true;
     int rc = 0;
     if (g.opt.play_id[0]) {
         rc = ja2c_launch_campaign(g.opt.game_dir, g.opt.bin_dir, g.opt.play_id, &g.cat, g.opt.lang,
                                   g.opt.engine_variant, g.prefs.plus_ai_artillery, g.opt.ngplus_arg, false, g.opt.dry_run, err, sizeof(err));
         if (rc != 0 && err[0]) fprintf(stderr, "ja2-campaign-gui: %s\n", err);
-    } else {
+        open_selector = false;
+    } else if (g.opt.auto_launch && g.prefs.first_run_done && !g.opt.select_only && !g.opt.select_handoff && !g.opt.screenshot[0]) {
+        const char* cid = resolve_auto_campaign(&g);
+        if (cid) {
+            char handoff_before[65] = "", handoff_after[65] = "";
+            get_handoff_sig(g.opt.game_dir, handoff_before);
+            rc = ja2c_launch_campaign(g.opt.game_dir, g.opt.bin_dir, cid, &g.cat, g.opt.lang,
+                                      g.opt.engine_variant, g.prefs.plus_ai_artillery, g.opt.ngplus_arg, false, g.opt.dry_run, err, sizeof(err));
+            if (rc == 0) {
+                if (g.opt.dry_run) {
+                    open_selector = false;
+                } else {
+                    get_handoff_sig(g.opt.game_dir, handoff_after);
+                    if (handoff_after[0] && strcmp(handoff_before, handoff_after) != 0) {
+                        refresh_campaigns(&g, true);
+                        select_handoff_carryover(&g);
+                    } else {
+                        open_selector = false;
+                    }
+                }
+            } else if (g.opt.dry_run) {
+                if (err[0]) fprintf(stderr, "ja2-campaign-gui: %s\n", err);
+                open_selector = false;
+            } else {
+                snprintf(g.mod_status, sizeof(g.mod_status), "%.255s", err[0] ? err : "Auto-launch failed");
+            }
+        }
+    }
+
+    if (open_selector) {
         for (;;) {
             char chosen_id[64] = "", chosen_ngp[JA2C_MAX_PATH] = "";
             GuiAction act = show_selector(&g, chosen_id, sizeof(chosen_id), chosen_ngp, sizeof(chosen_ngp));
@@ -533,6 +1060,8 @@ int main(int argc, char** argv) {
                 printf("%s\n", chosen_id);
                 break;
             }
+            char handoff_before[65] = "", handoff_after[65] = "";
+            get_handoff_sig(g.opt.game_dir, handoff_before);
             rc = ja2c_launch_campaign(g.opt.game_dir, g.opt.bin_dir, chosen_id, &g.cat, g.opt.lang,
                                       g.opt.engine_variant, g.prefs.plus_ai_artillery, chosen_ngp, false, g.opt.dry_run, err, sizeof(err));
             if (rc != 0) {
@@ -540,6 +1069,13 @@ int main(int argc, char** argv) {
                 break;
             }
             if (g.opt.dry_run) break;
+            get_handoff_sig(g.opt.game_dir, handoff_after);
+            if (handoff_after[0] && strcmp(handoff_before, handoff_after) != 0) {
+                refresh_campaigns(&g, true);
+                select_handoff_carryover(&g);
+                continue;
+            }
+            if (g.opt.auto_launch) break;
             refresh_campaigns(&g, true);
         }
     }

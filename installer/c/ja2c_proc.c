@@ -124,11 +124,19 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
         while (1) {
             if (total_read < out_cap - 1) {
                 ssize_t n = read(pfd[0], out_buf + total_read, out_cap - 1 - total_read);
-                if (n <= 0) break;
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    break;
+                }
+                if (n == 0) break;
                 total_read += (size_t)n;
             } else {
                 ssize_t n = read(pfd[0], drain_buf, sizeof(drain_buf));
-                if (n <= 0) break;
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    break;
+                }
+                if (n == 0) break;
             }
         }
         out_buf[total_read] = '\0';
@@ -136,8 +144,13 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
     }
 
     int st = 0;
-    while (waitpid(pid, &st, 0) < 0) {
+    int r;
+    while ((r = waitpid(pid, &st, 0)) < 0) {
         if (errno != EINTR) break;
+    }
+    if (r < 0) {
+        if (exit_code) *exit_code = -1;
+        return -1;
     }
 
     if (exit_code) {
@@ -161,7 +174,7 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
         env_block = (char*)malloc(capacity);
         if (env_block && sys_env) {
             const char *curr = sys_env;
-            while (*curr != '\0') {
+            while (*curr != '\0' && env_block != NULL) {
                 size_t elen = strlen(curr);
                 const char *eq = strchr(curr, '=');
                 int replace = 0;
@@ -183,9 +196,14 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
                     while (len + elen + 1 >= capacity) {
                         capacity *= 2;
                         char *tmp = (char*)realloc(env_block, capacity);
-                        if (!tmp) break;
+                        if (!tmp) {
+                            free(env_block);
+                            env_block = NULL;
+                            break;
+                        }
                         env_block = tmp;
                     }
+                    if (!env_block) break;
                     memcpy(env_block + len, curr, elen + 1);
                     len += elen + 1;
                 }
@@ -193,22 +211,31 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
             }
             FreeEnvironmentStringsA(sys_env);
 
-            for (size_t i = 0; env_kv[i] != NULL; ++i) {
-                size_t elen = strlen(env_kv[i]);
-                while (len + elen + 1 >= capacity) {
-                    capacity *= 2;
-                    char *tmp = (char*)realloc(env_block, capacity);
-                    if (!tmp) break;
-                    env_block = tmp;
+            if (env_block) {
+                for (size_t i = 0; env_kv[i] != NULL; ++i) {
+                    size_t elen = strlen(env_kv[i]);
+                    while (len + elen + 1 >= capacity) {
+                        capacity *= 2;
+                        char *tmp = (char*)realloc(env_block, capacity);
+                        if (!tmp) {
+                            free(env_block);
+                            env_block = NULL;
+                            break;
+                        }
+                        env_block = tmp;
+                    }
+                    if (!env_block) break;
+                    memcpy(env_block + len, env_kv[i], elen + 1);
+                    len += elen + 1;
                 }
-                memcpy(env_block + len, env_kv[i], elen + 1);
-                len += elen + 1;
             }
-            if (len + 1 > capacity) {
-                char *tmp = (char*)realloc(env_block, len + 1);
-                if (tmp) env_block = tmp;
+            if (env_block) {
+                if (len + 1 > capacity) {
+                    char *tmp = (char*)realloc(env_block, len + 1);
+                    if (tmp) env_block = tmp;
+                }
+                if (env_block) env_block[len] = '\0';
             }
-            if (env_block) env_block[len] = '\0';
         }
     }
 

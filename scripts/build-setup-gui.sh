@@ -3,7 +3,7 @@
 # Usage: scripts/build-setup-gui.sh [--arch x86_64|aarch64|native] [--version V] [--out DIR]
 set -eu
 cd "$(dirname "$0")/.."
-arch=$(uname -m) ver='1.5.1' out=dist
+arch=$(uname -m) ver='1.5.2' out=dist
 while [ $# -gt 0 ]; do
   case "$1" in
     --arch) arch=${2:?}; shift 2 ;;

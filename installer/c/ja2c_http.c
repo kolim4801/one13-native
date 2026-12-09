@@ -8,6 +8,7 @@
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <time.h>
+#include <errno.h>
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -153,6 +154,7 @@ static bool download_winhttp(const char* url, const char* part_path, uint64_t ex
         if (!dl_ok) { remove(part_path); set_err(err, errsz, "Write error"); return false; }
         return true;
     }
+    set_err(err, errsz, "Too many HTTP redirects");
     FreeLibrary(hMod); return false;
 }
 #else
@@ -166,17 +168,24 @@ static int run_dl_with_progress(const char* const argv[], const char* part_path,
         execvp(argv[0], (char* const*)argv); _exit(127);
     }
     int st;
-    while (waitpid(pid, &st, WNOHANG) == 0) {
-        if (cb) cb(ja2c_file_size(part_path), expected_size, userdata);
-        struct timespec ts = {0, 100000000}; nanosleep(&ts, NULL);
+    pid_t w;
+    while ((w = waitpid(pid, &st, WNOHANG)) == 0 || (w < 0 && errno == EINTR)) {
+        if (w == 0) {
+            if (cb) cb(ja2c_file_size(part_path), expected_size, userdata);
+            struct timespec ts = {0, 100000000}; nanosleep(&ts, NULL);
+        }
     }
+    if (w < 0) return -1;
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 #endif
 
 bool ja2c_download_verified(const char* url, const char* dst_path, uint64_t expected_size, const char* expected_sha256, Ja2HttpProgressCb cb, void* userdata, char* err, size_t errsz) {
-    if (!url || !dst_path) return false;
-    char part_path[2048], parent[2048];
+    if (!url || !dst_path || !url[0] || !dst_path[0]) {
+        set_err(err, errsz, "Invalid download arguments");
+        return false;
+    }
+    char part_path[JA2C_MAX_PATH + 16], parent[JA2C_MAX_PATH];
     snprintf(part_path, sizeof(part_path), "%s.part", dst_path);
     remove(part_path);
     
@@ -207,7 +216,7 @@ bool ja2c_download_verified(const char* url, const char* dst_path, uint64_t expe
         if (run_dl_with_progress(argv2, part_path, expected_size, cb, userdata) == 0) ok = true;
     }
 #endif
-    if (!ok) { remove(part_path); if (err && !err[0]) set_err(err, errsz, "Download failed"); return false; }
+    if (!ok) { remove(part_path); if (err && !err[0]) set_err(err, errsz, "Download failed (network/TLS error or missing curl/wget)"); return false; }
     if (expected_size > 0 && ja2c_file_size(part_path) != expected_size) { 
         remove(part_path); 
         set_err(err, errsz, "Size mismatch"); 

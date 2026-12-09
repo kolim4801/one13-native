@@ -3,18 +3,19 @@
 # + graphical setup wizard using Homebrew GNU GCC (NEVER Apple Clang: upstream relies on -fno-delete-null-pointer-checks
 # for ~80 `this == NULL` checks), bundles SDL2 and GCC runtime dylibs inside stage/lib/ with @executable_path/../lib,
 # ad-hoc codesigns everything, and packages .tar.gz + double-clickable .dmg.
-# Usage: scripts/build-macos.sh [--version V] [--out DIR] [--langs "en de fr pl ru"]
+# Usage: scripts/build-macos.sh [--version V] [--out DIR] [--langs "en de fr pl ru"] [--reuse-engines]
 set -eu
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-ver='' out=dist langs='en de fr pl ru' mods_dir=''
+ver='' out=dist langs='en de fr pl ru' mods_dir='' reuse_engines=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) ver=${2:?}; shift 2 ;;
     --out) out=${2:?}; shift 2 ;;
     --langs) langs=${2?}; shift 2 ;;
     --mods-dir) mods_dir=${2:?}; shift 2 ;;
+    --reuse-engines) reuse_engines=1; shift ;;
     -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -29,7 +30,7 @@ done
 [ -f installer/gamecontrollerdb.txt ] || { echo "missing installer/gamecontrollerdb.txt" >&2; exit 1; }
 [ "$(uname -s)" = Darwin ] || { echo "scripts/build-macos.sh must run on macOS" >&2; exit 2; }
 [ "$(uname -m)" = arm64 ] || { echo "scripts/build-macos.sh requires a native arm64 shell" >&2; exit 2; }
-[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.1)
+[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.2)
 
 # Find real GNU GCC (never Apple Clang)
 cxx='' cc=''
@@ -56,18 +57,20 @@ else
   EXPAT_LIB=/usr/local/opt/expat/lib/libexpat.a
 fi
 
-# Build static Lua 5.1.5 once in build/macos-deps (Homebrew dropped lua@5.1)
-deps_dir="$PWD/build/macos-deps"
-mkdir -p "$deps_dir"
-if [ ! -f "$deps_dir/lua-5.1.5/src/liblua5.1.a" ]; then
-  echo "Building static Lua 5.1.5 for macOS arm64..."
-  curl -fL -sS "https://www.lua.org/ftp/lua-5.1.5.tar.gz" -o "$deps_dir/lua-5.1.5.tar.gz"
-  tar xzf "$deps_dir/lua-5.1.5.tar.gz" -C "$deps_dir"
-  make -C "$deps_dir/lua-5.1.5/src" generic CC="$cc" MYCFLAGS="-O2 -DLUA_USE_POSIX" MYLDFLAGS="" -j"$(sysctl -n hw.ncpu)"
-  cp -f "$deps_dir/lua-5.1.5/src/liblua.a" "$deps_dir/lua-5.1.5/src/liblua5.1.a"
+if [ "$reuse_engines" -eq 0 ]; then
+  # Build static Lua 5.1.5 once in build/macos-deps (Homebrew dropped lua@5.1)
+  deps_dir="$PWD/build/macos-deps"
+  mkdir -p "$deps_dir"
+  if [ ! -f "$deps_dir/lua-5.1.5/src/liblua5.1.a" ]; then
+    echo "Building static Lua 5.1.5 for macOS arm64..."
+    curl -fL -sS "https://www.lua.org/ftp/lua-5.1.5.tar.gz" -o "$deps_dir/lua-5.1.5.tar.gz"
+    tar xzf "$deps_dir/lua-5.1.5.tar.gz" -C "$deps_dir"
+    make -C "$deps_dir/lua-5.1.5/src" generic CC="$cc" MYCFLAGS="-O2 -DLUA_USE_POSIX" MYLDFLAGS="" -j"$(sysctl -n hw.ncpu)"
+    cp -f "$deps_dir/lua-5.1.5/src/liblua.a" "$deps_dir/lua-5.1.5/src/liblua5.1.a"
+  fi
+  LUA_INC="$deps_dir/lua-5.1.5/src"
+  LUA_LIB="$deps_dir/lua-5.1.5/src/liblua5.1.a"
 fi
-LUA_INC="$deps_dir/lua-5.1.5/src"
-LUA_LIB="$deps_dir/lua-5.1.5/src/liblua5.1.a"
 
 gen='Unix Makefiles'
 command -v ninja >/dev/null 2>&1 && gen=Ninja
@@ -80,7 +83,20 @@ else
 fi
 
 stage="$PWD/build/release-stage-macos-arm64"
-rm -rf "$stage"
+if [ "$reuse_engines" -eq 1 ]; then
+  for l in $langs; do
+    case "$l" in
+      en) def=ENGLISH ;; de) def=GERMAN ;; fr) def=FRENCH ;; pl) def=POLISH ;; ru) def=RUSSIAN ;;
+      *) echo "bad lang: $l" >&2; exit 2 ;;
+    esac
+    for exe in ja2 ja2-ub ja2-ai ja2-ub-ai; do
+      [ -f "$stage/bin/$exe-$l" ] || { echo "missing prebuilt engine $stage/bin/$exe-$l for --reuse-engines" >&2; exit 1; }
+    done
+  done
+  echo "Reusing prebuilt macOS engine binaries in $stage/bin"
+else
+  rm -rf "$stage"
+fi
 mkdir -p "$stage/bin" "$stage/lib"
 
 SDL2_INC="$(pkg-config --variable=includedir sdl2)/SDL2"
@@ -89,29 +105,31 @@ SDL2_LIB="$SDL2_LIBDIR/libSDL2.dylib"
 [ -d "$SDL2_INC" ] || SDL2_INC=/opt/homebrew/include/SDL2
 [ -f "$SDL2_LIB" ] || SDL2_LIB=/opt/homebrew/lib/libSDL2.dylib
 
-for l in $langs; do
-  case "$l" in
-    en) def=ENGLISH ;; de) def=GERMAN ;; fr) def=FRENCH ;; pl) def=POLISH ;; ru) def=RUSSIAN ;;
-    *) echo "bad lang: $l" >&2; exit 2 ;;
-  esac
-  for exe in ja2 ja2-ub ja2-ai ja2-ub-ai; do
-    ub=OFF plus_ai=OFF
-    case "$exe" in ja2-ub*) ub=ON ;; esac
-    case "$exe" in *-ai) plus_ai=ON ;; esac
-    bdir="$PWD/build/release-macos-$l${exe#ja2}"
-    CC="$cc" CXX="$cxx" cmake -S . -B "$bdir" -G "$gen" \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" \
-      -DJA2_LANGUAGE="$def" -DJA2_STATIC_DEPS=ON -DJA2_UB="$ub" -DJA2_PLUS_AI="$plus_ai" \
-      -DJA2_LUA51_INCLUDE_DIR="$LUA_INC" -DJA2_LUA51_LIBRARY="$LUA_LIB" \
-      -DJA2_EXPAT_INCLUDE_DIRS="$EXPAT_INC" -DJA2_EXPAT_LIBRARIES="$EXPAT_LIB" \
-      -DJA2_SDL2_INCLUDE_DIRS="$SDL2_INC" -DJA2_SDL2_LIBRARIES="$SDL2_LIB" "$@"
-    cmake --build "$bdir" -j "$jobs"
-    "$bdir/$exe" --version >/dev/null
-    cp -f "$bdir/$exe" "$stage/bin/$exe-$l"
-    strip -S "$stage/bin/$exe-$l" 2>/dev/null || true
+if [ "$reuse_engines" -eq 0 ]; then
+  for l in $langs; do
+    case "$l" in
+      en) def=ENGLISH ;; de) def=GERMAN ;; fr) def=FRENCH ;; pl) def=POLISH ;; ru) def=RUSSIAN ;;
+      *) echo "bad lang: $l" >&2; exit 2 ;;
+    esac
+    for exe in ja2 ja2-ub ja2-ai ja2-ub-ai; do
+      ub=OFF plus_ai=OFF
+      case "$exe" in ja2-ub*) ub=ON ;; esac
+      case "$exe" in *-ai) plus_ai=ON ;; esac
+      bdir="$PWD/build/release-macos-$l${exe#ja2}"
+      CC="$cc" CXX="$cxx" cmake -S . -B "$bdir" -G "$gen" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" \
+        -DJA2_LANGUAGE="$def" -DJA2_STATIC_DEPS=ON -DJA2_UB="$ub" -DJA2_PLUS_AI="$plus_ai" \
+        -DJA2_LUA51_INCLUDE_DIR="$LUA_INC" -DJA2_LUA51_LIBRARY="$LUA_LIB" \
+        -DJA2_EXPAT_INCLUDE_DIRS="$EXPAT_INC" -DJA2_EXPAT_LIBRARIES="$EXPAT_LIB" \
+        -DJA2_SDL2_INCLUDE_DIRS="$SDL2_INC" -DJA2_SDL2_LIBRARIES="$SDL2_LIB" "$@"
+      cmake --build "$bdir" -j "$jobs"
+      "$bdir/$exe" --version >/dev/null
+      cp -f "$bdir/$exe" "$stage/bin/$exe-$l"
+      strip -S "$stage/bin/$exe-$l" 2>/dev/null || true
+    done
   done
-done
+fi
 
 sh scripts/build-installer-c.sh --target macos-arm64 --version "$ver" --out "$stage/bin" \
   --cc "$cc" --sdl2-inc "$SDL2_INC" --sdl2-lib "$SDL2_LIB"

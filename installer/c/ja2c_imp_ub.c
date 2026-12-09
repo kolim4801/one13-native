@@ -117,9 +117,44 @@ void ja2c_install_imp_and_plusai(const Ja2InstallOpts* opts, const char* game_di
     }
 }
 
+bool ja2c_import_ub_base(const char* game_dir, const char* manifests_dir,
+                         const char* src_path, bool is_gog_exe,
+                         Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
+    if (!game_dir || !game_dir[0] || !src_path || !src_path[0]) {
+        if (err && errsz) snprintf(err, errsz, "Invalid game_dir or src_path");
+        return false;
+    }
+
+    if (!is_gog_exe && strlen(src_path) >= 4 && ja2c_strcasecmp(src_path + strlen(src_path) - 4, ".exe") == 0) {
+        is_gog_exe = true;
+    }
+    if (is_gog_exe && ja2c_is_dir(src_path)) {
+        if (err && errsz) snprintf(err, errsz, "Expected a GOG setup .exe file, selected a folder");
+        return false;
+    }
+
+    Ja2InstallOpts opts;
+    ja2c_install_opts_default(&opts);
+    if (manifests_dir) snprintf(opts.manifests_dir, sizeof(opts.manifests_dir), "%s", manifests_dir);
+    if (is_gog_exe) {
+        snprintf(opts.ub_gog_installer, sizeof(opts.ub_gog_installer), "%s", src_path);
+    } else {
+        snprintf(opts.ub_original, sizeof(opts.ub_original), "%s", src_path);
+    }
+    opts.log_cb = log_cb;
+    opts.userdata = userdata;
+    
+    bool ok = ja2c_install_ub_base(&opts, game_dir, err, errsz);
+    
+    char tmp[JA2C_MAX_PATH];
+    ja2c_path_join(tmp, sizeof(tmp), game_dir, ".ja2n-ub-tmp");
+    ja2c_remove_tree(tmp);
+    
+    return ok;
+}
+
 bool ja2c_install_ub_base(const Ja2InstallOpts* opts, const char* game_dir, char* err, size_t errsz) {
     if (!opts->ub_original[0] && !opts->ub_gog_installer[0]) return true;
-
     char tmp_dir[JA2C_MAX_PATH], ub_data[JA2C_MAX_PATH];
     ja2c_path_join(tmp_dir, sizeof(tmp_dir), game_dir, ".ja2n-ub-tmp");
     bool from_gog = (opts->ub_gog_installer[0] != '\0');
@@ -138,6 +173,19 @@ bool ja2c_install_ub_base(const Ja2InstallOpts* opts, const char* game_dir, char
         if (!ja2c_ci_find(opts->ub_original, "Data", ub_data, sizeof(ub_data))) {
             snprintf(ub_data, sizeof(ub_data), "%s", opts->ub_original);
         }
+    }
+
+    if (!ja2c_is_dir(ub_data)) {
+        if (from_gog) ja2c_remove_tree(tmp_dir);
+        if (err && errsz) snprintf(err, errsz, "Unfinished Business Data folder not found.");
+        return false;
+    }
+
+    char ub_marker[JA2C_MAX_PATH];
+    if (!ja2c_ci_find(ub_data, "Campaigns/Unfinished Business/MAPS.SLF", ub_marker, sizeof(ub_marker)) || !ja2c_slf_valid(ub_marker)) {
+        if (from_gog) ja2c_remove_tree(tmp_dir);
+        if (err && errsz) snprintf(err, errsz, "Not a valid Unfinished Business folder (missing Data/Campaigns/Unfinished Business/MAPS.SLF).");
+        return false;
     }
 
     char man_path[JA2C_MAX_PATH];

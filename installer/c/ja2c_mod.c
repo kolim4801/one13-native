@@ -5,8 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef JA2N_VERSION
+#define JA2N_VERSION "1.5.2"
+#endif
+
 static void join_str_or_arr(const Ja2Json* obj, const char* key, char* dst, size_t dst_sz) {
     const Ja2Json* val = ja2_json_get(obj, key);
+    if (dst_sz > 0) dst[0] = '\0';
     if (!val) return;
     if (val->type == JA2J_STR) {
         snprintf(dst, dst_sz, "%s", val->sval);
@@ -239,7 +244,7 @@ void ja2c_free_hash_set(Ja2HashSet* set) {
 char* ja2c_format_credits(const Ja2Catalog* cat) {
     Ja2StrBuf sb;
     ja2c_sb_init(&sb);
-    ja2c_sb_append(&sb, "Jagged Alliance 2 Native Port v1.5.1 — Credits & Attribution\n\n");
+    ja2c_sb_append(&sb, "Jagged Alliance 2 Native Port v" JA2N_VERSION " — Credits & Attribution\n\n");
     ja2c_sb_append(&sb, "Original Game / SFI-SCLA credit\n");
     ja2c_sb_append(&sb, "Sir-Tech Canada / Strategy First Inc. (SFI Source Code License Agreement, non-commercial)\n\n");
     ja2c_sb_append(&sb, "Core Engine & AI\n");
@@ -263,7 +268,7 @@ char* ja2c_format_credits(const Ja2Catalog* cat) {
 
     if (!sb.data) {
         char* empty = malloc(1);
-        *empty = 0;
+        if (empty) *empty = 0;
         return empty;
     }
     return sb.data;

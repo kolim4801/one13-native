@@ -25,7 +25,7 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.5.1 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.5.2 --out "$t/cbin" || exit 1
 
 for b in ja2n-install ja2n-campaign ja2-setup-gui ja2-campaign-gui; do
   extra=$(readelf -d "$t/cbin/$b" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | grep -vE '^(libc\.so\.6|libm\.so\.6|ld-linux-(x86-64|aarch64)\.so\.[12]|libSDL2-2\.0\.so\.0)$' || true)
@@ -178,7 +178,7 @@ PY
 cat >"$t/fakebin" <<'SH'
 #!/bin/sh
 case "$#:${1-}" in
-  1:--version) echo "ja2 test 1.5.1" ;;
+  1:--version) echo "ja2 test 1.5.2" ;;
   0:|1:--pad-mapper) printf '%s\n' "${0##*/}" "$(pwd -P)" "$@" ;;
   1:--input-settings|2:--input-settings) shift; exec "$JA2N_TEST_INPUT_SETTINGS" "$@" ;;
   *) exit 0 ;;
@@ -195,7 +195,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.5.1" 'echo "$v" | grep -q "1.5.1"'
+check "ja2n-install --version prints 1.5.2" 'echo "$v" | grep -q "1.5.2"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -368,11 +368,11 @@ check "H-8: --lang de preserves case-mismatched SLF without deleting twin" \
   '[ "$rc" = 0 ] && [ -f "$t/pde_case/game/Data/BIGITEMS.SLF" ] && [ -f "$t/pde_case/game/Data/AMBIENT.SLF" ] && cmp -s "$t/orig_de_case/DATA/Bigitems.slf" "$t/pde_case/game/Data/BIGITEMS.SLF"'
 
 # Regression: BusyBox compatibility (no tar -z)
-mkdir -p "$t/bb_run/ja2-native-port-1.5.1-linux-x86_64"
-printf '#!/bin/sh\necho STUB_LIGHT_RUN_OK\n' > "$t/bb_run/ja2-native-port-1.5.1-linux-x86_64/install"
-chmod 0755 "$t/bb_run/ja2-native-port-1.5.1-linux-x86_64/install"
-(cd "$t/bb_run" && tar czf "ja2-native-port-1.5.1-linux-x86_64.tar.gz" "ja2-native-port-1.5.1-linux-x86_64")
-sh scripts/make-run.sh "$t/bb_run/ja2-native-port-1.5.1-linux-x86_64.tar.gz" --out "$t/bb_out"
+mkdir -p "$t/bb_run/ja2-native-port-1.5.2-linux-x86_64"
+printf '#!/bin/sh\necho STUB_LIGHT_RUN_OK\n' > "$t/bb_run/ja2-native-port-1.5.2-linux-x86_64/install"
+chmod 0755 "$t/bb_run/ja2-native-port-1.5.2-linux-x86_64/install"
+(cd "$t/bb_run" && tar czf "ja2-native-port-1.5.2-linux-x86_64.tar.gz" "ja2-native-port-1.5.2-linux-x86_64")
+sh scripts/make-run.sh "$t/bb_run/ja2-native-port-1.5.2-linux-x86_64.tar.gz" --out "$t/bb_out"
 REAL_TAR=$(command -v tar)
 mkdir -p "$t/bb_bin"
 cat > "$t/bb_bin/tar" << EOF
@@ -393,8 +393,196 @@ done
 exec $REAL_TAR "\$@"
 EOF
 chmod 0755 "$t/bb_bin/tar"
-    BB_OUT=$(PATH="$t/bb_bin:$PATH" JA2N_IGNORE_ARCH=1 sh "$t/bb_out/ja2-native-port-1.5.1-linux-x86_64-light.run" --cli 2>&1); rc=$?
-    check "make-run.sh -light.run unpacks with gzip -dc without tar -z (BusyBox)" '[ "$rc" = 0 ] && [ -f "$t/bb_out/ja2-native-port-1.5.1-linux-x86_64-light.run.sha256" ] && echo "$BB_OUT" | grep -q "STUB_LIGHT_RUN_OK"'
+    BB_OUT=$(PATH="$t/bb_bin:$PATH" JA2N_IGNORE_ARCH=1 sh "$t/bb_out/ja2-native-port-1.5.2-linux-x86_64-light.run" --cli 2>&1); rc=$?
+    check "make-run.sh -light.run unpacks with gzip -dc without tar -z (BusyBox)" '[ "$rc" = 0 ] && [ -f "$t/bb_out/ja2-native-port-1.5.2-linux-x86_64-light.run.sha256" ] && echo "$BB_OUT" | grep -q "STUB_LIGHT_RUN_OK"'
+
+# 9. First-run launcher defaults, ja2-launcher placement, save isolation, Chopper Extract, display modes, every button
+rm -f "$PV/game/.ja2n-launcher.ini"
+DUMP_DEF=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --auto-launch --game-dir "$PV/game" --bin-dir "$PV/bin" --manifests "$t/manifests" --script "dump;quit" 2>&1)
+check "first-run --auto-launch opens selector with default arulco-revisited + plus-ai" \
+  'echo "$DUMP_DEF" | grep -q "DUMP .*id=arulco-revisited .*engine=plus-ai "'
+
+check "same-folder ja2-launcher scripts exist with --launcher and play-ja2 passes --auto-launch" \
+  '[ -x "$PV/ja2-launcher" ] && [ -x "$PV/game/ja2-launcher" ] && grep -q -- "--launcher" "$PV/ja2-launcher" && grep -q -- "--launcher" "$PV/game/ja2-launcher" && grep -q -- "--auto-launch" "$PV/play-ja2"'
+
+printf '[Launcher]\nfirst_run_done = 1\nlast_campaign = arulco-revisited\nlast_engine = plus-ai\n' > "$PV/game/.ja2n-launcher.ini"
+DRY_AUTO=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --auto-launch --dry-run --game-dir "$PV/game" --bin-dir "$PV/bin" --manifests "$t/manifests" 2>&1)
+check "second run --auto-launch boots startup campaign directly without opening selector" \
+  'echo "$DRY_AUTO" | grep -q -- "--campaign-id arulco-revisited" && ! echo "$DRY_AUTO" | grep -q "DUMP"'
+
+DUMP_FORCED=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --script "dump;quit" --game-dir "$PV/game" --bin-dir "$PV/bin" --manifests "$t/manifests" 2>&1)
+check "--launcher forces selector even when first_run_done=1" \
+  'echo "$DUMP_FORCED" | grep -q "DUMP "'
+
+# 10. Per-campaign savegame isolation, per-language save count, UB options, Chopper Extract handoff
+mkdir -p "$t/pf2/bin" "$t/pf2/game/Data" "$t/pf2/game/Data-PlusAI" "$t/pf2/game/Data-AR" \
+  "$t/pf2/game/Data-UB-GOG/Campaigns/Unfinished Business" "$t/pf2/game/Data-B2B" \
+  "$t/pf2/game/Profiles/UserProfile_JA2AR_AI/SavedGames" "$t/pf2/game/Profiles/UserProfile_JA2AR_AI/SavedGames-de" \
+  "$t/manifests2"
+cp "$t/manifests/base-gog-test.json" "$t/manifests/base-hashes.json" "$t/manifests2/"
+printf '{"components":[]}\n' > "$t/manifests2/components.json"
+python3 - "$repo" "$t/manifests2/campaigns.json" <<'PY'
+import json, os, sys
+repo, dst = sys.argv[1], sys.argv[2]
+real_cat = json.load(open(os.path.join(repo, 'installer', 'manifests', 'campaigns.json')))
+out = {
+    'ub_option_sections': real_cat['ub_option_sections'],
+    'campaigns': [
+        {
+            'id': 'ja2-classic', 'name': 'Jagged Alliance 2 Classic', 'engine': 'ja2',
+            'requires_base': ['ja2-classic'], 'mod_layers': [],
+            'profile_dir': 'Profiles/UserProfile', 'vfs_config': 'vfs_config.JA2Native.ini',
+            'ngplus_compatible': True
+        },
+        {
+            'id': 'arulco-revisited', 'name': 'Arulco Revisited 1.4', 'engine': 'ja2',
+            'requires_base': ['ja2-classic'], 'mod_layers': ['Data-AR'],
+            'profile_dir': 'Profiles/UserProfile_JA2AR', 'vfs_config': 'vfs_config.AR.ini',
+            'ngplus_compatible': True
+        },
+        {
+            'id': 'ub-b2b', 'name': 'Back to Business (UB)', 'engine': 'ja2-ub',
+            'requires_base': ['ja2-ub'], 'mod_layers': ['Data-B2B'],
+            'profile_dir': 'Profiles/UserProfile_B2B', 'vfs_config': 'vfs_config.B2B.ini',
+            'ngplus_compatible': True,
+            'ub_options_overrides': {'USE_ENEMY_ARMY_XMLS': 'TRUE'}
+        }
+    ]
+}
+json.dump(out, open(dst, 'w'), indent=2)
+PY
+
+cp "$t/orig/Jagged Alliance 2 Gold/DATA/"*.SLF "$t/pf2/game/Data/"
+cp "$t/orig/Jagged Alliance 2 Gold/DATA/FACES.SLF" "$t/pf2/game/Data-UB-GOG/FACES.SLF"
+cp "$t/orig/Jagged Alliance 2 Gold/DATA/DATA.SLF" "$t/pf2/game/Data-UB-GOG/TILESETS.SLF"
+cp "$t/orig/Jagged Alliance 2 Gold/DATA/DATA.SLF" "$t/pf2/game/Data/GERMAN.SLF"
+echo "ai" > "$t/pf2/game/Data-PlusAI/Skills_Settings.INI"
+echo "ar" > "$t/pf2/game/Data-AR/x.txt"
+echo "b2b" > "$t/pf2/game/Data-B2B/x.txt"
+cp "$t/orig/Jagged Alliance 2 Gold/DATA/MAPS.SLF" "$t/pf2/game/Data-UB-GOG/Campaigns/Unfinished Business/MAPS.SLF"
+printf 'SAV1' > "$t/pf2/game/Profiles/UserProfile_JA2AR_AI/SavedGames/Slot01.sav"
+printf 'SAV2' > "$t/pf2/game/Profiles/UserProfile_JA2AR_AI/SavedGames/Slot02.sav"
+printf 'SAVDE' > "$t/pf2/game/Profiles/UserProfile_JA2AR_AI/SavedGames-de/Slot01.sav"
+for b in ja2 ja2-de ja2-ai ja2-ai-de ja2-ub ja2-ub-de ja2-ub-ai ja2-ub-ai-de; do
+  printf '#!/bin/sh\nexit 0\n' > "$t/pf2/bin/$b"
+  chmod 0755 "$t/pf2/bin/$b"
+done
+
+"$t/cbin/ja2n-campaign" --prepare ja2-classic --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" >/dev/null
+"$t/cbin/ja2n-campaign" --prepare arulco-revisited --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" >/dev/null
+"$t/cbin/ja2n-campaign" --prepare ub-b2b --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" >/dev/null
+PROFS=$(grep -h "^PROFILE_ROOT" "$t/pf2/game/vfs_config.ja2n-"*.ini | sort -u | wc -l)
+check "3 prepared campaigns have 3 distinct PROFILE_ROOTs, active Ja2.ini VFS, and UB Ja2_Options.INI overrides" \
+  '[ "$PROFS" = "3" ] && grep -q "VFS_CONFIG_INI = vfs_config.ja2n-ub-b2b.ini" "$t/pf2/game/Ja2.ini" && grep -q "USE_ENEMY_ARMY_XMLS = TRUE" "$t/pf2/game/Profiles/UserProfile_B2B_AI/Ja2_Options.INI" && grep -q "Data-UB-GOG/FACES.SLF" "$t/pf2/game/vfs_config.ja2n-ub-b2b.ini" && grep -q "Data/GERMAN.SLF" "$t/pf2/game/vfs_config.ja2n-ub-b2b.ini"'
+
+EN_SAVES=$("$t/cbin/ja2n-campaign" --lang en --status-tsv --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" | awk -F'\t' '$1=="arulco-revisited"{print $5}')
+DE_SAVES=$("$t/cbin/ja2n-campaign" --lang de --status-tsv --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" | awk -F'\t' '$1=="arulco-revisited"{print $5}')
+check "per-language save counts isolate SavedGames (2) vs SavedGames-de (1)" '[ "$EN_SAVES" = "2" ] && [ "$DE_SAVES" = "1" ]'
+
+cat > "$t/pf2/bin/ja2-ai" <<'SH'
+#!/bin/sh
+gd=$(pwd)
+mkdir -p "$gd/Profiles/Shared"
+printf 'campaign=arulco-revisited\n' > "$gd/Profiles/Shared/ngplus_extract.txt"
+cat > "$gd/Profiles/Shared/campaign_handoff.ini" <<EOF
+[Handoff]
+source=chopper_extract
+from=arulco-revisited
+recommended_next=ub-b2b
+export_path=$gd/Profiles/Shared/ngplus_extract.txt
+ngplus_file=$gd/Profiles/Shared/ngplus_extract.txt
+run=1
+EOF
+exit 0
+SH
+chmod 0755 "$t/pf2/bin/ja2-ai"
+printf '[Launcher]\nfirst_run_done = 1\nlast_campaign = arulco-revisited\nlast_engine = plus-ai\n' > "$t/pf2/game/.ja2n-launcher.ini"
+HANDOFF_DUMP=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --auto-launch --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" --script "dump;quit" 2>&1)
+check "Chopper Extract handoff reopens selector with next campaign pre-selected" \
+  'echo "$HANDOFF_DUMP" | grep -q "DUMP .*id=ub-b2b"'
+
+# 11. Four distinct display mode previews & full scripted button clicks
+for m in linear sharp integer crt; do
+  SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --display-mode "$m" --screenshot "$t/disp_$m.bmp" --exit-after-ms 250 \
+    --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" >/dev/null 2>&1
+done
+UNIQ_SHOTS=$(sha256sum "$t/disp_"*.bmp | awk '{print $1}' | sort -u | wc -l)
+check "4 display modes produce 4 distinct non-empty BMP screenshots" '[ "$UNIQ_SHOTS" = "4" ] && [ -s "$t/disp_crt.bmp" ]'
+
+SCRIPT_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
+  --script "click:418,12;key:esc;click:536,12;click:74,516;click:286,516;click:766,516;click:286,456;click:432,456;click:592,456;click:764,456;click:652,8;click:36,544;click:258,544;click:452,544;click:646,544;click:120,98;click:386,584;dump;click:826,584" 2>&1)
+check "scripted every-button click test updates startup, engine, and CRT display mode" \
+  'echo "$SCRIPT_OUT" | grep -q "id=ja2-classic startup=ja2-classic engine=classic display=crt ready=3"'
+
+mkdir -p "$t/pf2_miss/game/Data" "$t/pf2_miss/game/Data-PlusAI" "$t/pf2_miss/game/Data-AR" "$t/pf2_miss/game/Data-B2B"
+cp -r "$t/pf2/bin" "$t/pf2_miss/"
+cp "$t/pf2/game/Data/"*.SLF "$t/pf2_miss/game/Data/"
+cp "$t/pf2/game/Data-PlusAI/Skills_Settings.INI" "$t/pf2_miss/game/Data-PlusAI/"
+cp "$t/pf2/game/Data-AR/x.txt" "$t/pf2_miss/game/Data-AR/"
+cp "$t/pf2/game/Data-B2B/x.txt" "$t/pf2_miss/game/Data-B2B/"
+MISS_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2_miss/bin" --manifests "$t/manifests2" \
+  --script "click:36,584;dump;click:766,516;click:826,584" 2>&1)
+check "missing-base !all_ready state opens Base Games modal via button click" 'echo "$MISS_OUT" | grep -q "modal=1"'
+
+mkdir -p "$t/fake_home/Downloads"
+touch "$t/fake_home/Downloads/setup_ja2_-_unfinished_business_1.01_(test).exe"
+DETECT_JSON=$(HOME="$t/fake_home" "$t/cbin/ja2n-install" --detect 2>&1)
+check "ja2n-install --detect --json discovers UB GOG installer under ub_gog" \
+  'echo "$DETECT_JSON" | grep -q "\"ub_gog\"" && echo "$DETECT_JSON" | grep -q "unfinished_business_1.01"'
+
+CRED_OUT=$("$t/cbin/ja2n-install" --credits --manifests "$t/manifests" 2>&1)
+check "--credits disclaimer mentions one13-native and Strategy First but not ja2-stracciatella" \
+  'echo "$CRED_OUT" | grep -q "one13-native" && echo "$CRED_OUT" | grep -q "Strategy First" && ! echo "$CRED_OUT" | grep -q "ja2-stracciatella"'
+
+check "ja2n-campaign --version reports 1.5.x" \
+  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.5\."'
+
+MISS_BANNER_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
+  --script "click:300,645;dump;click:766,516;click:826,584" 2>&1)
+check "missing-base footer alert banner click opens Base Games modal" \
+  'echo "$MISS_BANNER_OUT" | grep -q "modal=1"'
+
+mkdir -p "$t/pf2_miss_both/game/Data"
+cp -r "$t/pf2/bin" "$t/pf2_miss_both/"
+MISS_BOTH_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss_both/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
+  --script "dump;click:300,645;dump;click:766,516;click:826,584" 2>&1)
+check "missing both base games has ready=0 before click and modal=1 after footer alert banner click" \
+  'echo "$MISS_BOTH_OUT" | grep -q "ready=0" && echo "$MISS_BOTH_OUT" | grep -q "modal=1"'
+
+printf '[Launcher]\nfirst_run_done = 1\nlast_campaign = arulco-revisited\n' > "$t/pf2_miss/game/.ja2n-launcher.ini"
+SET_STARTUP_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
+  --script "click:120,98;click:410,584;dump;click:826,584" 2>&1)
+check "Set Startup works when !all_ready, updating startup and ini" \
+  'echo "$SET_STARTUP_OUT" | grep -q "startup=ja2-classic" && grep -q "last_campaign = ja2-classic" "$t/pf2_miss/game/.ja2n-launcher.ini"'
+
+cat > "$t/pf2_miss/game/.ja2n-launcher.ini" <<EOF
+[Launcher]
+classic_source = /tmp/test_classic
+classic_source_is_gog = 1
+ub_source = /tmp/test_ub.exe
+ub_source_is_gog = 1
+mods_dir = /tmp/test_mods
+EOF
+SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
+  --script "click:764,456;click:536,12;click:774,288;key:esc;click:826,584" >/dev/null 2>&1
+check "per-original target persistence keeps classic/ub sources while clearing mods_dir" \
+  'grep -q "classic_source = /tmp/test_classic" "$t/pf2_miss/game/.ja2n-launcher.ini" && grep -q "ub_source = /tmp/test_ub.exe" "$t/pf2_miss/game/.ja2n-launcher.ini" && grep -q "ub_source_is_gog = 1" "$t/pf2_miss/game/.ja2n-launcher.ini" && ! grep -q "/tmp/test_mods" "$t/pf2_miss/game/.ja2n-launcher.ini"'
+
+mkdir -p "$t/ub_only_orig/Data" "$t/ub_only_orig/Campaigns/Unfinished Business"
+cp "$t/orig/Jagged Alliance 2 Gold/DATA/FACES.SLF" "$t/ub_only_orig/Data/"
+cp "$t/orig/Jagged Alliance 2 Gold/DATA/DATA.SLF" "$t/ub_only_orig/Data/"
+cp "$t/orig/Jagged Alliance 2 Gold/DATA/MAPS.SLF" "$t/ub_only_orig/Campaigns/Unfinished Business/"
+"$t/cbin/ja2n-install" --yes --no-shortcuts --no-selftest --base-only --original "$t/ub_only_orig" --prefix "$t/cross_c" --pkg-root "$t/pkg" --manifests "$t/manifests" --lang-manifests "$repo/manifests/lang" --bin-dir "$t/pf2/bin" >/dev/null 2>&1
+RC_CC=$?
+"$t/cbin/ja2n-install" --yes --no-shortcuts --no-selftest --base-only --original "$t/orig/Jagged Alliance 2 Gold" --ub-original "$t/orig/Jagged Alliance 2 Gold" --prefix "$t/cross_u" --pkg-root "$t/pkg" --manifests "$t/manifests" --lang-manifests "$repo/manifests/lang" --bin-dir "$t/pf2/bin" >/dev/null 2>&1
+RC_CU=$?
+check "cross-rejection between Classic and UB installation sources" '[ "$RC_CC" != 0 ] && [ "$RC_CU" != 0 ]'
+
+printf '[Launcher]\nfirst_run_done = 1\nlast_campaign = arulco-revisited\nlast_engine = plus-ai\n' > "$t/pf2/game/.ja2n-launcher.ini"
+NONREP_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
+  --script "click:652,8;dump;click:826,584" 2>&1)
+check "non-replaying --script toggles engine once without replaying back" \
+  'echo "$NONREP_OUT" | grep -q "DUMP .*engine=classic"'
 
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

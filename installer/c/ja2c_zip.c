@@ -42,6 +42,7 @@ void ja2c_zip_close(Ja2ZipArchive* za) {
 bool ja2c_zip_open(Ja2ZipArchive* za, const char* path, char* err, size_t errsz) {
     char dummy_err[1];
     if (!err || errsz == 0) { err = dummy_err; errsz = sizeof(dummy_err); }
+    if (!za || !path || !path[0]) { snprintf(err, errsz, "Invalid ZIP arguments"); return false; }
     memset(za, 0, sizeof(*za));
     strncpy(za->path, path, JA2C_MAX_PATH - 1);
 
@@ -51,8 +52,17 @@ bool ja2c_zip_open(Ja2ZipArchive* za, const char* path, char* err, size_t errsz)
         return false;
     }
 
-    FSEEK(f, 0, SEEK_END);
+    if (FSEEK(f, 0, SEEK_END) != 0) {
+        snprintf(err, errsz, "Seek to end failed");
+        fclose(f);
+        return false;
+    }
     uint64_t file_size = FTELL(f);
+    if (file_size == (uint64_t)-1) {
+        snprintf(err, errsz, "Tell failed");
+        fclose(f);
+        return false;
+    }
     if (file_size < 22) {
         snprintf(err, errsz, "ZIP too small");
         fclose(f);
@@ -63,7 +73,12 @@ bool ja2c_zip_open(Ja2ZipArchive* za, const char* path, char* err, size_t errsz)
     uint64_t scan_start = file_size - scan_size;
     uint8_t* buf = malloc(scan_size ? (size_t)scan_size : 1);
     if (!buf) { fclose(f); return false; }
-    FSEEK(f, scan_start, SEEK_SET);
+    if (FSEEK(f, scan_start, SEEK_SET) != 0) {
+        snprintf(err, errsz, "Seek failed");
+        free(buf);
+        fclose(f);
+        return false;
+    }
     if (fread(buf, 1, (size_t)scan_size, f) != (size_t)scan_size) {
         snprintf(err, errsz, "Failed reading tail");
         free(buf);
@@ -87,7 +102,7 @@ bool ja2c_zip_open(Ja2ZipArchive* za, const char* path, char* err, size_t errsz)
     }
 
     uint8_t eocd[22];
-    FSEEK(f, eocd_pos, SEEK_SET);
+    if (FSEEK(f, eocd_pos, SEEK_SET) != 0) { snprintf(err, errsz, "Seek failed"); fclose(f); return false; }
     if (fread(eocd, 1, 22, f) != 22) { snprintf(err, errsz, "Failed reading EOCD"); fclose(f); return false; }
 
     uint64_t cd_entries = read_u16(eocd + 10);
@@ -96,15 +111,17 @@ bool ja2c_zip_open(Ja2ZipArchive* za, const char* path, char* err, size_t errsz)
 
     if (eocd_pos >= 20) {
         uint8_t loc[20];
-        FSEEK(f, eocd_pos - 20, SEEK_SET);
-        if (fread(loc, 1, 20, f) == 20 && read_u32(loc) == 0x06074b50) {
-            uint64_t z64_off = read_u64(loc + 8);
-            uint8_t z64[56];
-            FSEEK(f, z64_off, SEEK_SET);
-            if (fread(z64, 1, 56, f) == 56 && read_u32(z64) == 0x06064b50) {
-                cd_entries = read_u64(z64 + 32);
-                cd_size = read_u64(z64 + 40);
-                cd_offset = read_u64(z64 + 48);
+        if (FSEEK(f, eocd_pos - 20, SEEK_SET) == 0) {
+            if (fread(loc, 1, 20, f) == 20 && read_u32(loc) == 0x06074b50) {
+                uint64_t z64_off = read_u64(loc + 8);
+                uint8_t z64[56];
+                if (FSEEK(f, z64_off, SEEK_SET) == 0) {
+                    if (fread(z64, 1, 56, f) == 56 && read_u32(z64) == 0x06064b50) {
+                        cd_entries = read_u64(z64 + 32);
+                        cd_size = read_u64(z64 + 40);
+                        cd_offset = read_u64(z64 + 48);
+                    }
+                }
             }
         }
     }
@@ -122,7 +139,7 @@ bool ja2c_zip_open(Ja2ZipArchive* za, const char* path, char* err, size_t errsz)
 
     uint8_t* cd_buf = malloc(cd_size ? (size_t)cd_size : 1);
     if (!cd_buf) { fclose(f); return false; }
-    FSEEK(f, cd_offset, SEEK_SET);
+    if (FSEEK(f, cd_offset, SEEK_SET) != 0) { snprintf(err, errsz, "Seek failed"); free(cd_buf); fclose(f); return false; }
     if (cd_size > 0 && fread(cd_buf, 1, (size_t)cd_size, f) != (size_t)cd_size) { free(cd_buf); fclose(f); return false; }
     fclose(f);
 
@@ -189,6 +206,10 @@ static bool read_entry_fp(FILE* f, uint64_t file_size, const Ja2ZipEntry* e, uin
     uint8_t lfh[30];
     if (fread(lfh, 1, 30, f) != 30) {
         snprintf(err, errsz, "Failed reading local header");
+        return false;
+    }
+    if (read_u32(lfh) != 0x04034b50u) {
+        snprintf(err, errsz, "Invalid ZIP local header signature");
         return false;
     }
     uint64_t data_off = e->local_header_offset + 30 + read_u16(lfh + 26) + read_u16(lfh + 28);
@@ -265,6 +286,7 @@ bool ja2c_zip_extract_direct_layers(const char* zip_path, const char* dst_dir, b
         Ja2ZipEntry* e = &za.entries[i];
         for (char* p = e->name; *p; p++) if (*p == '\\') *p = '/';
         if (strncmp(e->name, "./", 2) == 0) memmove(e->name, e->name + 2, strlen(e->name) - 1);
+        if (strcmp(e->name, ".") == 0) continue;
         bool has_dot_dot = false;
         for (const char* p = e->name; *p; ) {
             if (strncmp(p, "..", 2) == 0) {
@@ -316,6 +338,7 @@ bool ja2c_zip_extract_direct_layers(const char* zip_path, const char* dst_dir, b
             written++;
             if (cb) cb(i, za.count, e->name, userdata);
         } else {
+            if (err && errsz) snprintf(err, errsz, "Failed writing file: %s", dst_path);
             fclose(zf); ja2c_zip_close(&za); free(buf); return false;
         }
         free(buf);

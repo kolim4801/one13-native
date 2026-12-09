@@ -17,7 +17,7 @@ if [ "$need_build" = 1 ] && command -v cc >/dev/null 2>&1; then
   mkdir -p "$cache_dir"
   tmp_bin="$cache_bin.tmp.$$"
   trap 'rm -f "$tmp_bin"' EXIT HUP INT TERM
-  cc -std=c11 -O2 -Wall -Wextra -Werror -DJA2N_VERSION='"1.5.1"' -I"$root/installer/c" \
+  cc -std=c11 -O2 -Wall -Wextra -Werror -DJA2N_VERSION='"1.5.2"' -I"$root/installer/c" \
     "$root/installer/c/ja2c_hash.c" "$root/installer/c/ja2c_fs.c" "$root/installer/c/ja2c_dir.c" \
     "$root/installer/c/ja2c_proc.c" "$root/installer/c/ja2c_json.c" "$root/installer/c/ja2c_ini.c" \
     "$root/installer/c/ja2c_inflate.c" "$root/installer/c/ja2c_zip.c" "$root/installer/c/ja2c_slf.c" \

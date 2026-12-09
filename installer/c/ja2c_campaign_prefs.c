@@ -27,10 +27,12 @@ void ja2c_load_launcher_prefs(const char* game_dir, Ja2LauncherPrefs* prefs) {
     prefs->mute_unfocused = false;
     prefs->sector_autosave = true;
     prefs->rumble = true;
+    prefs->first_run_done = false;
     snprintf(prefs->display_mode, sizeof(prefs->display_mode), "linear");
+    snprintf(prefs->last_engine, sizeof(prefs->last_engine), "plus-ai");
     if (!game_dir || !game_dir[0]) return;
 
-    char ja2_ini[JA2C_MAX_PATH], l_ini[JA2C_MAX_PATH], val[128];
+    char ja2_ini[JA2C_MAX_PATH], l_ini[JA2C_MAX_PATH], val[128], pval[JA2C_MAX_PATH];
     if (ja2c_ci_find(game_dir, "Ja2.ini", ja2_ini, sizeof(ja2_ini))) {
         if (ja2c_ini_get(ja2_ini, "Native", "mute_unfocused", val, sizeof(val))) prefs->mute_unfocused = parse_bool_str(val, prefs->mute_unfocused);
         if (ja2c_ini_get(ja2_ini, "Native", "sector_autosave", val, sizeof(val))) prefs->sector_autosave = parse_bool_str(val, prefs->sector_autosave);
@@ -43,9 +45,9 @@ void ja2c_load_launcher_prefs(const char* game_dir, Ja2LauncherPrefs* prefs) {
     ja2c_path_join(l_ini, sizeof(l_ini), game_dir, ".ja2n-launcher.ini");
     if (ja2c_file_exists(l_ini)) {
         if (ja2c_ini_get(l_ini, "Launcher", "last_campaign", val, sizeof(val))) snprintf(prefs->last_campaign, sizeof(prefs->last_campaign), "%.63s", val);
-        if (ja2c_ini_get(l_ini, "Launcher", "last_engine", val, sizeof(val)) &&
-            (ja2c_strcasecmp(val, "plus-ai") == 0 || ja2c_strcasecmp(val, "classic") == 0)) {
-            snprintf(prefs->last_engine, sizeof(prefs->last_engine), "%s", ja2c_strcasecmp(val, "plus-ai") == 0 ? "plus-ai" : "classic");
+        if (ja2c_ini_get(l_ini, "Launcher", "last_engine", val, sizeof(val))) {
+            if (ja2c_strcasecmp(val, "classic") == 0) snprintf(prefs->last_engine, sizeof(prefs->last_engine), "classic");
+            else snprintf(prefs->last_engine, sizeof(prefs->last_engine), "plus-ai");
         }
         if (ja2c_ini_get(l_ini, "Launcher", "plus_ai_artillery", val, sizeof(val)) && ja2c_strcasecmp(val, "full") == 0) {
             snprintf(prefs->plus_ai_artillery, sizeof(prefs->plus_ai_artillery), "full");
@@ -59,6 +61,12 @@ void ja2c_load_launcher_prefs(const char* game_dir, Ja2LauncherPrefs* prefs) {
                 snprintf(prefs->display_mode, sizeof(prefs->display_mode), "%.15s", val);
             }
         }
+        if (ja2c_ini_get(l_ini, "Launcher", "first_run_done", val, sizeof(val))) prefs->first_run_done = parse_bool_str(val, prefs->first_run_done);
+        if (ja2c_ini_get(l_ini, "Launcher", "classic_source", pval, sizeof(pval))) snprintf(prefs->classic_source, sizeof(prefs->classic_source), "%s", pval);
+        if (ja2c_ini_get(l_ini, "Launcher", "classic_source_is_gog", val, sizeof(val))) prefs->classic_source_is_gog = parse_bool_str(val, prefs->classic_source_is_gog);
+        if (ja2c_ini_get(l_ini, "Launcher", "ub_source", pval, sizeof(pval))) snprintf(prefs->ub_source, sizeof(prefs->ub_source), "%s", pval);
+        if (ja2c_ini_get(l_ini, "Launcher", "ub_source_is_gog", val, sizeof(val))) prefs->ub_source_is_gog = parse_bool_str(val, prefs->ub_source_is_gog);
+        if (ja2c_ini_get(l_ini, "Launcher", "mods_dir", pval, sizeof(pval))) snprintf(prefs->mods_dir, sizeof(prefs->mods_dir), "%s", pval);
     }
 }
 
@@ -68,12 +76,18 @@ bool ja2c_save_launcher_prefs(const char* game_dir, const Ja2LauncherPrefs* pref
     ja2c_path_join(l_ini, sizeof(l_ini), game_dir, ".ja2n-launcher.ini");
     bool ok = true;
     ok &= ja2c_ini_set(l_ini, "Launcher", "last_campaign", prefs->last_campaign);
-    ok &= ja2c_ini_set(l_ini, "Launcher", "last_engine", prefs->last_engine[0] ? prefs->last_engine : "auto");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "last_engine", (!prefs->last_engine[0] || strcmp(prefs->last_engine, "auto") == 0) ? "plus-ai" : prefs->last_engine);
     ok &= ja2c_ini_set(l_ini, "Launcher", "plus_ai_artillery", prefs->plus_ai_artillery[0] ? prefs->plus_ai_artillery : "balanced");
     ok &= ja2c_ini_set(l_ini, "Launcher", "mute_unfocused", prefs->mute_unfocused ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "sector_autosave", prefs->sector_autosave ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "rumble", prefs->rumble ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "display_mode", prefs->display_mode[0] ? prefs->display_mode : "linear");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "first_run_done", prefs->first_run_done ? "1" : "0");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "classic_source", prefs->classic_source);
+    ok &= ja2c_ini_set(l_ini, "Launcher", "classic_source_is_gog", prefs->classic_source_is_gog ? "1" : "0");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "ub_source", prefs->ub_source);
+    ok &= ja2c_ini_set(l_ini, "Launcher", "ub_source_is_gog", prefs->ub_source_is_gog ? "1" : "0");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "mods_dir", prefs->mods_dir);
     return ok;
 }
 
@@ -168,7 +182,8 @@ static bool save_cnt_cb(const char* rel_path, const char* full_path, bool is_dir
     (void)full_path; (void)size;
     if (is_dir || is_symlink) return true;
     SaveCntCtx* ctx = (SaveCntCtx*)ud;
-    if (ja2c_strcasestr(rel_path, ctx->folder)) {
+    size_t flen = strlen(ctx->folder);
+    if (ja2c_strncasecmp(rel_path, ctx->folder, flen) == 0 && (rel_path[flen] == '/' || rel_path[flen] == '\\')) {
         size_t len = strlen(rel_path);
         if (len >= 4 && (ja2c_strcasecmp(rel_path + len - 4, ".sav") == 0 || ja2c_strcasecmp(rel_path + len - 4, ".dat") == 0)) {
             ctx->count++;
@@ -217,18 +232,24 @@ bool ja2c_scan_campaigns(const char* game_dir, const char* bin_dir, const char* 
 
         char ebin[JA2C_MAX_PATH];
         bool plus_ai = false;
-        bool ok = (!bin_dir || !bin_dir[0]) ? true : ja2c_find_engine_binary(bin_dir, m->engine, lang, variant, state->ai_payload_ok, ebin, sizeof(ebin), &plus_ai);
+        bool has_engine = (!bin_dir || !bin_dir[0]) ? true : ja2c_find_engine_binary(bin_dir, m->engine, lang, variant, state->ai_payload_ok, ebin, sizeof(ebin), &plus_ai);
+        bool needs_classic = false, needs_ub = false;
         for (size_t b = 0; b < m->requires_base_count; ++b) {
-            if (strcmp(m->requires_base[b], "ja2-classic") == 0) ok &= state->classic_base_ok;
-            else if (strcmp(m->requires_base[b], "ja2-ub") == 0) ok &= state->ub_base_ok;
+            if (strcmp(m->requires_base[b], "ja2-classic") == 0 && !state->classic_base_ok) needs_classic = true;
+            else if (strcmp(m->requires_base[b], "ja2-ub") == 0 && !state->ub_base_ok) needs_ub = true;
         }
+        bool mod_ok = true;
         for (size_t l = 0; l < m->mod_layer_count; ++l) {
             char ldir[JA2C_MAX_PATH];
             if (!ja2c_ci_find(game_dir, m->mod_layers[l], ldir, sizeof(ldir)) || !dir_has_files(ldir)) {
-                ok = false; break;
+                mod_ok = false; break;
             }
         }
-        cs->installed = ok;
+        cs->has_engine = has_engine;
+        cs->needs_classic_base = needs_classic;
+        cs->needs_ub_base = needs_ub;
+        cs->mod_installed = mod_ok;
+        cs->installed = has_engine && mod_ok && !needs_classic && !needs_ub;
         if (cs->installed && strcmp(state->recommendation, "arulco-revisited") != 0 && strcmp(m->id, "arulco-revisited") == 0) {
             snprintf(state->recommendation, sizeof(state->recommendation), "%s", m->id);
             cs->recommended = true;
@@ -238,7 +259,11 @@ bool ja2c_scan_campaigns(const char* game_dir, const char* bin_dir, const char* 
             snprintf(p_rel, sizeof(p_rel), "%s%s", m->profile_dir, plus_ai ? "_AI" : "");
             if (ja2c_ci_find(game_dir, p_rel, ppath, sizeof(ppath))) {
                 SaveCntCtx sctx = {0, ""};
-                snprintf(sctx.folder, sizeof(sctx.folder), "%s", (!lang[0] || strcmp(lang, "en") == 0) ? "SavedGames" : "SavedGames-");
+                if (!lang || !lang[0] || ja2c_strcasecmp(lang, "en") == 0) {
+                    snprintf(sctx.folder, sizeof(sctx.folder), "SavedGames");
+                } else {
+                    snprintf(sctx.folder, sizeof(sctx.folder), "SavedGames-%s", lang);
+                }
                 ja2c_walk_dir(ppath, save_cnt_cb, &sctx);
                 cs->save_count = sctx.count;
             }

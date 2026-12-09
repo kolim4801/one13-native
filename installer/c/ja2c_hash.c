@@ -44,10 +44,12 @@ void ja2c_sb_append(Ja2StrBuf* sb, const char* str) {
 }
 
 void ja2c_sb_appendf(Ja2StrBuf* sb, const char* fmt, ...) {
+    if (!sb || !fmt) return;
     va_list ap1, ap2;
     va_start(ap1, fmt);
     va_copy(ap2, ap1);
-    int needed = vsnprintf(NULL, 0, fmt, ap1);
+    char probe[1];
+    int needed = vsnprintf(probe, 0, fmt, ap1);
     va_end(ap1);
     if (needed > 0) {
         sb_reserve(sb, (size_t)needed);

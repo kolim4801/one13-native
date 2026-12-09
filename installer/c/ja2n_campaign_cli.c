@@ -18,7 +18,9 @@
 #include <unistd.h>
 #endif
 
-#define JA2N_CLI_VERSION "1.5.1"
+#ifndef JA2N_VERSION
+#define JA2N_VERSION "1.5.2"
+#endif
 
 static void camp_log(const char* msg, void* userdata) {
     (void)userdata;
@@ -30,6 +32,7 @@ static void dl_prog(uint64_t done, uint64_t total, void* userdata) {
     if (total > 0) {
         int pct = (int)((done * 100ULL) / total);
         static int last_pct = -10;
+        if (done == 0 || pct < last_pct) last_pct = -10;
         if (pct >= last_pct + 10 || done == total) {
             last_pct = pct;
             printf("  downloading... %d%%\n", pct);
@@ -63,7 +66,7 @@ static void print_usage(void) {
         "  --credits               Print all campaign and mod author credits\n"
         "  --version, -V           Print version and exit\n"
         "  --help, -h              Show this help and exit\n",
-        JA2N_CLI_VERSION
+        JA2N_VERSION
     );
 }
 
@@ -108,12 +111,12 @@ static int run_select(const char* game_dir, const char* bin_dir, const Ja2Catalo
         if (st.campaigns[i].installed) avail[n++] = &st.campaigns[i];
     }
     if (n == 0) {
-        snprintf(err, errsz, "No installed campaigns found in %s", game_dir);
+        snprintf(err, errsz, "No installed campaigns found in %.460s", game_dir);
         return 1;
     }
     size_t def_idx = 0;
     for (size_t i = 0; i < n; ++i) {
-        if (st.campaigns[i].last_played) { def_idx = i; break; }
+        if (avail[i]->last_played) { def_idx = i; break; }
         if (strcmp(avail[i]->id, st.recommendation) == 0) def_idx = i;
     }
     printf("Available campaigns in %s:\n", game_dir);
@@ -180,10 +183,11 @@ int main(int argc, char** argv) {
         const char* a = argv[i];
         if (strcmp(a, "--") == 0) break;
         if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) { print_usage(); return 0; }
-        else if (strcmp(a, "--version") == 0 || strcmp(a, "-V") == 0) { printf("ja2n-campaign %s\n", JA2N_CLI_VERSION); return 0; }
+        else if (strcmp(a, "--version") == 0 || strcmp(a, "-V") == 0) { printf("ja2n-campaign %s\n", JA2N_VERSION); return 0; }
         else if (strcmp(a, "--list") == 0) act = ACT_LIST;
         else if (strcmp(a, "--status") == 0 || strcmp(a, "--status-tsv") == 0) act = ACT_STATUS;
-        else if (strcmp(a, "--select") == 0) act = ACT_SELECT;
+        else if (strcmp(a, "--select") == 0 || strcmp(a, "--launcher") == 0) act = ACT_SELECT;
+        else if (strcmp(a, "--auto-launch") == 0) { /* CLI wrapper compatibility */ }
         else if (strcmp(a, "--credits") == 0) act = ACT_CREDITS;
         else if (strcmp(a, "--offline") == 0) offline = true;
         else if (strcmp(a, "--dry-run") == 0) dry_run = true;
@@ -249,7 +253,7 @@ int main(int argc, char** argv) {
 
     Ja2LauncherPrefs prefs;
     ja2c_load_launcher_prefs(game_dir, &prefs);
-    if (!variant[0]) snprintf(variant, sizeof(variant), "%s", prefs.last_engine[0] ? prefs.last_engine : "auto");
+    if (!variant[0]) snprintf(variant, sizeof(variant), "%s", prefs.last_engine[0] ? prefs.last_engine : "plus-ai");
     if (!artillery[0]) snprintf(artillery, sizeof(artillery), "%s", prefs.plus_ai_artillery[0] ? prefs.plus_ai_artillery : "balanced");
 
     int rc = 0;

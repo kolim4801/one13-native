@@ -42,6 +42,13 @@ static bool build_huffman(Ja2Huffman* h, const uint8_t* lengths, size_t num_symb
     }
     h->counts[0] = 0;
 
+    int left = 1;
+    for (int bits = 1; bits <= 15; ++bits) {
+        left <<= 1;
+        left -= (int)h->counts[bits];
+        if (left < 0) return false;
+    }
+
     uint16_t offsets[16];
     offsets[1] = 0;
     for (int bits = 1; bits < 15; ++bits) {
@@ -133,10 +140,10 @@ bool ja2c_inflate_raw(const uint8_t* src, size_t src_len, uint8_t** out_buf,
                 for (int i=144; i<256; ++i) lens[i] = 9;
                 for (int i=256; i<280; ++i) lens[i] = 7;
                 for (int i=280; i<288; ++i) lens[i] = 8;
-                build_huffman(&lit_dec, lens, 288);
+                if (!build_huffman(&lit_dec, lens, 288)) goto err_out;
                 uint8_t dlens[32];
                 memset(dlens, 5, 32);
-                build_huffman(&dist_dec, dlens, 32);
+                if (!build_huffman(&dist_dec, dlens, 32)) goto err_out;
             } else {
                 uint32_t hlit = read_bits(&bs, 5);
                 uint32_t hdist = read_bits(&bs, 5);
@@ -210,7 +217,7 @@ bool ja2c_inflate_raw(const uint8_t* src, size_t src_len, uint8_t** out_buf,
             free(out); *out_buf = NULL; return false;
         }
     }
-    if (expected_len > 0 && pos != expected_len) {
+    if (pos != expected_len) {
         if (err && errsz > 0) snprintf(err, errsz, "Data length mismatch");
         free(out); *out_buf = NULL; return false;
     }

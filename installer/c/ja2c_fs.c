@@ -8,6 +8,7 @@
 #include "ja2c_core.h"
 
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,7 @@
 #endif
 
 void ja2c_normalize_slashes(char* path) {
+    if (!path) return;
     for (char* p = path; *p; ++p) {
         if (*p == '\\') *p = '/';
     }
@@ -148,6 +150,7 @@ uint64_t ja2c_file_size(const char* path) {
 
 char* ja2c_read_file(const char* path, size_t* out_len) {
     if (out_len) *out_len = 0;
+    if (!path || !*path) return NULL;
     FILE* f = fopen(path, "rb");
     if (!f) return NULL;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
@@ -181,10 +184,13 @@ static void make_tmp_path(char* tmp, size_t sz, const char* path) {
 #else
     int pid = (int)getpid();
 #endif
-    snprintf(tmp, sz, "%s.ja2n-tmp.%d", path, pid);
+    static _Atomic unsigned long long tmp_seq = 0;
+    unsigned long long seq = atomic_fetch_add_explicit(&tmp_seq, 1ULL, memory_order_relaxed);
+    snprintf(tmp, sz, "%s.ja2n-tmp.%d.%llu", path ? path : "", pid, seq);
 }
 
 bool ja2c_write_file_atomic(const char* path, const void* data, size_t len) {
+    if (!path || !*path || (len > 0 && !data)) return false;
     char parent[JA2C_MAX_PATH], tmp[JA2C_MAX_PATH];
     ja2c_parent_dir(parent, sizeof(parent), path);
     if (!ja2c_mkdir_p(parent)) return false;
@@ -198,6 +204,7 @@ bool ja2c_write_file_atomic(const char* path, const void* data, size_t len) {
 }
 
 bool ja2c_copy_file_atomic(const char* src, const char* dst) {
+    if (!src || !*src || !dst || !*dst) return false;
     char parent[JA2C_MAX_PATH], tmp[JA2C_MAX_PATH];
     ja2c_parent_dir(parent, sizeof(parent), dst);
     if (!ja2c_mkdir_p(parent)) return false;

@@ -20,7 +20,9 @@
 #include <unistd.h>
 #endif
 
-#define JA2N_CLI_VERSION "1.5.1"
+#ifndef JA2N_VERSION
+#define JA2N_VERSION "1.5.2"
+#endif
 
 static void cli_log(const char* msg, void* userdata) {
     (void)userdata;
@@ -79,7 +81,7 @@ static void print_usage(void) {
         "  --credits               Show license disclaimer and all mod/engine credits\n"
         "  --version, -V           Print version and exit\n"
         "  --help, -h              Show this help and exit\n",
-        JA2N_CLI_VERSION
+        JA2N_VERSION
     );
 }
 
@@ -170,7 +172,7 @@ static bool stage_single_binary(const char* bin_file, char* tmp_dir, size_t dsz,
 #endif
         ja2c_path_join(dst, sizeof(dst), tmp_dir, fname);
         if (!ja2c_copy_file_atomic(bin_file, dst)) {
-            snprintf(err, errsz, "cannot copy binary %s", bin_file);
+            snprintf(err, errsz, "cannot copy binary %.460s", bin_file);
             return false;
         }
 #if !defined(_WIN32)
@@ -197,6 +199,11 @@ static void print_detected_json(const Ja2DetectedSources* d) {
     for (size_t i = 0; i < d->gog_count; ++i) {
         if (i) ja2c_sb_append(&sb, ", ");
         ja2_json_escape(&sb, d->gog_installers[i]);
+    }
+    ja2c_sb_append(&sb, "],\n  \"ub_gog\": [");
+    for (size_t i = 0; i < d->ub_gog_count; ++i) {
+        if (i) ja2c_sb_append(&sb, ", ");
+        ja2_json_escape(&sb, d->ub_gog_installers[i]);
     }
     ja2c_sb_append(&sb, "]\n}\n");
     printf("%s", sb.data ? sb.data : "{}");
@@ -227,6 +234,25 @@ static int parse_on_off(int argc, char** argv, int* idx, bool* out_val) {
     return 0;
 }
 
+static void probe_cli_manifests(char* out, size_t outsz) {
+    char exe_d[JA2C_MAX_PATH] = "";
+    ja2c_exe_dir(exe_d, sizeof(exe_d));
+    const char* roots[2] = { exe_d[0] ? exe_d : NULL, "." };
+    const char* subs[4] = { "installer/manifests", "../installer/manifests", "manifests", "../manifests" };
+    for (int r = 0; r < 2; ++r) {
+        if (!roots[r] || !roots[r][0]) continue;
+        for (int s = 0; s < 4; ++s) {
+            char cand[JA2C_MAX_PATH], marker[JA2C_MAX_PATH];
+            ja2c_path_join(cand, sizeof(cand), roots[r], subs[s]);
+            ja2c_path_join(marker, sizeof(marker), cand, "campaigns.json");
+            if (ja2c_file_exists(marker)) {
+                ja2c_canonical_dir(cand, out, outsz);
+                return;
+            }
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     Ja2InstallOpts opts;
     ja2c_install_opts_default(&opts);
@@ -247,7 +273,7 @@ int main(int argc, char** argv) {
             print_usage();
             return 0;
         } else if (strcmp(a, "--version") == 0 || strcmp(a, "-V") == 0) {
-            printf("ja2n-install %s\n", JA2N_CLI_VERSION);
+            printf("ja2n-install %s\n", JA2N_VERSION);
             return 0;
         } else if (strcmp(a, "--detect") == 0) {
             want_detect = true;
@@ -365,6 +391,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (!opts.manifests_dir[0]) probe_cli_manifests(opts.manifests_dir, sizeof(opts.manifests_dir));
     if (want_credits) {
         Ja2Catalog cat;
         memset(&cat, 0, sizeof(cat));
@@ -392,11 +419,6 @@ int main(int argc, char** argv) {
             ja2c_path_join(opts.prefix, sizeof(opts.prefix), base, opts.name);
         }
 #endif
-    }
-
-    if (opts.link_base && opts.gog_installer[0]) {
-        fprintf(stderr, "error: --link needs a kept original (--original): the unpacked --gog-installer copy is temporary\n");
-        return 2;
     }
 
     if (without_n > 0 && strcmp(opts.mod_mode, "all") == 0 && opts.manifests_dir[0]) {
@@ -430,12 +452,14 @@ int main(int argc, char** argv) {
         } else if (ja2c_file_exists(binary_arg)) {
             if (!stage_single_binary(binary_arg, staged_bin_dir, sizeof(staged_bin_dir), err, sizeof(err))) {
                 fprintf(stderr, "error: %s\n", err);
-                return 1;
+                rc = 1;
+                goto done;
             }
             snprintf(opts.bin_dir, sizeof(opts.bin_dir), "%s", staged_bin_dir);
         } else {
             fprintf(stderr, "error: --binary not found: %s\n", binary_arg);
-            return 2;
+            rc = 2;
+            goto done;
         }
     }
 
@@ -453,6 +477,12 @@ int main(int argc, char** argv) {
             rc = 2;
             goto done;
         }
+    }
+
+    if (opts.link_base && opts.gog_installer[0]) {
+        fprintf(stderr, "error: --link needs a kept original (--original): the unpacked --gog-installer copy is temporary\n");
+        rc = 2;
+        goto done;
     }
 
     if (!ja2c_run_install(&opts, err, sizeof(err))) {

@@ -2,6 +2,15 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#ifndef JA2N_VERSION
+#define JA2N_VERSION "1.5.2"
+#endif
+
+const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one13-native)\n"
+                              "An unofficial, non-commercial fan port of Jagged Alliance 2 v1.13 r7609.\n"
+                              "Derivative work licensed under the Strategy First Inc. SFI Source Code License Agreement (SFI-SCLA).\n"
+                              "Contains no copyrighted game data; requires your own legal copy of Jagged Alliance 2 / UB.";
+
 #include "ja2c_install_int.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,14 +20,79 @@
 #include <sys/stat.h>
 #endif
 
-const char* JA2C_DISCLAIMER =
-    "JA2 Native Port installer. JA2 Native Port is an unofficial, non-commercial fan project. "
-    "It is not affiliated with, endorsed by, or sponsored by THQ Nordic, Strategy First, Sir-Tech, "
-    "or any other rights holder of Jagged Alliance. \"Jagged Alliance\" and related names are trademarks "
-    "of their respective owners and are used here only to describe compatibility. No game data is included: "
-    "this installs from your own copy of Jagged Alliance 2. The engine is a derivative of the Jagged Alliance 2 "
-    "source code released by Strategy First Inc. in 2004 under the SFI Source Code License Agreement "
-    "(see LICENSE); non-commercial use only. Mods remain the work of their authors (credits in CREDITS.md).";
+bool ja2c_import_classic_base(const char* game_dir, const char* manifests_dir, const char* lang_manifests_dir,
+                              const char* src_path, bool is_gog_exe, const char* lang,
+                              Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
+    if (!game_dir || !game_dir[0] || !src_path || !src_path[0]) {
+        if (err && errsz) snprintf(err, errsz, "Invalid game_dir or src_path");
+        return false;
+    }
+
+    if (is_gog_exe && ja2c_is_dir(src_path)) {
+        if (err && errsz) snprintf(err, errsz, "Expected a GOG setup .exe file, selected a folder");
+        return false;
+    }
+    if (!is_gog_exe && strlen(src_path) >= 4 && ja2c_strcasecmp(src_path + strlen(src_path) - 4, ".exe") == 0) {
+        is_gog_exe = true;
+    }
+
+    Ja2InstallOpts opts;
+    ja2c_install_opts_default(&opts);
+    if (manifests_dir) snprintf(opts.manifests_dir, sizeof(opts.manifests_dir), "%s", manifests_dir);
+    if (lang_manifests_dir && lang_manifests_dir[0] && ja2c_is_dir(lang_manifests_dir)) {
+        snprintf(opts.lang_manifests_dir, sizeof(opts.lang_manifests_dir), "%s", lang_manifests_dir);
+    }
+    opts.log_cb = log_cb;
+    opts.userdata = userdata;
+
+    char tmp[JA2C_MAX_PATH];
+    ja2c_path_join(tmp, sizeof(tmp), game_dir, ".ja2n-classic-tmp");
+    
+    char orig_root[JA2C_MAX_PATH];
+    if (is_gog_exe) {
+        if (!ja2c_extract_gog_installer(src_path, tmp, log_cb, userdata, err, errsz)) {
+            ja2c_remove_tree(tmp);
+            return false;
+        }
+        snprintf(opts.gog_installer, sizeof(opts.gog_installer), "%s", src_path);
+        snprintf(orig_root, sizeof(orig_root), "%s", tmp);
+    } else {
+        snprintf(opts.original, sizeof(opts.original), "%s", src_path);
+        snprintf(orig_root, sizeof(orig_root), "%s", src_path);
+    }
+
+    char data_root[JA2C_MAX_PATH];
+    bool is_wf = false;
+    if (!ja2c_find_data_root(orig_root, data_root, sizeof(data_root), &is_wf, err, errsz)) {
+        ja2c_remove_tree(tmp);
+        return false;
+    }
+
+    char edition[64] = "";
+    if (!ja2c_verify_base_dir(data_root, opts.manifests_dir, false, edition, sizeof(edition), err, errsz)) {
+        ja2c_remove_tree(tmp);
+        return false;
+    }
+
+    char chosen_lang[16];
+    if (lang && lang[0] && strcmp(lang, "auto") != 0) {
+        snprintf(chosen_lang, sizeof(chosen_lang), "%s", lang);
+    } else if (opts.lang_manifests_dir[0]) {
+        bool has[5];
+        if (!ja2c_classify_langs(data_root, opts.lang_manifests_dir, has, chosen_lang, sizeof(chosen_lang))) {
+             snprintf(chosen_lang, sizeof(chosen_lang), "en");
+        }
+    } else {
+        snprintf(chosen_lang, sizeof(chosen_lang), "en");
+    }
+
+    bool ok = ja2c_install_base_slfs_and_lang(&opts, data_root, chosen_lang, game_dir, err, errsz);
+    if (ok) {
+        ja2c_install_imp_and_plusai(&opts, game_dir);
+    }
+    ja2c_remove_tree(tmp);
+    return ok;
+}
 
 static void log_msg(const Ja2InstallOpts* opts, const char* msg) {
     if (opts && opts->log_cb) opts->log_cb(msg, opts->userdata);
@@ -312,7 +386,7 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
 
     Ja2StrBuf rsb;
     ja2c_sb_init(&rsb);
-    ja2c_sb_append(&rsb, "{\n  \"version\": \"1.5.1\",\n  \"edition\": ");
+    ja2c_sb_append(&rsb, "{\n  \"version\": \"" JA2N_VERSION "\",\n  \"edition\": ");
     ja2_json_escape(&rsb, edition);
     ja2c_sb_append(&rsb, ",\n  \"lang\": ");
     ja2_json_escape(&rsb, chosen_lang);

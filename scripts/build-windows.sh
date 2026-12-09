@@ -1,17 +1,18 @@
 #!/bin/sh
 # Cross-compile Windows x86_64 release builds (Light + optional Full Offline All-Mods) on Linux using
 # MinGW-w64 + static Lua 5.1.5 + static Expat + MinGW SDL2 + pure C11 installers/GUIs + NSIS.
-# Usage: scripts/build-windows.sh [--version V] [--out DIR] [--langs "en de fr pl ru"] [--mods-dir DIR]
+# Usage: scripts/build-windows.sh [--version V] [--out DIR] [--langs "en de fr pl ru"] [--mods-dir DIR] [--reuse-engines]
 set -eu
 cd "$(dirname "$0")/.."
 
-ver='' out=dist langs='en de fr pl ru' mods_dir=''
+ver='' out=dist langs='en de fr pl ru' mods_dir='' reuse_engines=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) ver=${2:?}; shift 2 ;;
     --out) out=${2:?}; shift 2 ;;
     --langs) langs=${2?}; shift 2 ;;
     --mods-dir) mods_dir=${2:?}; shift 2 ;;
+    --reuse-engines) reuse_engines=1; shift ;;
     -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -24,7 +25,7 @@ for ini in Ja2_Options.INI Skills_Settings.INI; do
   [ -f "installer/plus_ai/$ini" ] || { echo "missing installer/plus_ai/$ini" >&2; exit 1; }
 done
 [ -f installer/gamecontrollerdb.txt ] || { echo "missing installer/gamecontrollerdb.txt" >&2; exit 1; }
-[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.1)
+[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.2)
 case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
 [ -z "$mods_dir" ] || case "$mods_dir" in /*) ;; *) mods_dir="$PWD/$mods_dir" ;; esac
 
@@ -100,37 +101,47 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 EOF
 
 stage="$PWD/build/release-stage-win64"
-rm -rf "$stage" && mkdir -p "$stage/bin"
-jobs=$(nproc 2>/dev/null || echo 8)
-set --
-if command -v ccache >/dev/null 2>&1; then
-  set -- -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-else
-  set -- -DCMAKE_C_COMPILER_LAUNCHER= -DCMAKE_CXX_COMPILER_LAUNCHER=
-fi
-
-for l in $langs; do
-  case "$l" in
-    en) def=ENGLISH ;; de) def=GERMAN ;; fr) def=FRENCH ;; pl) def=POLISH ;; ru) def=RUSSIAN ;;
-    *) echo "bad lang: $l" >&2; exit 2 ;;
-  esac
-  for exe in ja2 ja2-ub ja2-ai ja2-ub-ai; do
-    ub=OFF plus_ai=OFF
-    case "$exe" in ja2-ub*) ub=ON ;; esac
-    case "$exe" in *-ai) plus_ai=ON ;; esac
-    bdir="${JA2N_WIN64_BUILD_ROOT:-${TMPDIR:-/tmp}}/ja2-win64-build-$l${exe#ja2}"
-    cmake -S . -B "$bdir" -G Ninja \
-      -DCMAKE_TOOLCHAIN_FILE="$tc" \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DJA2_LANGUAGE="$def" -DJA2_STATIC_DEPS=ON -DJA2_UB="$ub" -DJA2_PLUS_AI="$plus_ai" \
-      -DJA2_LUA51_INCLUDE_DIR="$LUA_INC" -DJA2_LUA51_LIBRARY="$LUA_LIB" \
-      -DJA2_EXPAT_INCLUDE_DIRS="$EXPAT_INC" -DJA2_EXPAT_LIBRARIES="$EXPAT_LIB" \
-      -DJA2_SDL2_INCLUDE_DIRS="$SDL2_INC/SDL2" -DJA2_SDL2_LIBRARIES="$SDL2_IMPLIB" "$@"
-    cmake --build "$bdir" -j "$jobs"
-    cp -f "$bdir/$exe.exe" "$stage/bin/$exe-$l.exe"
-    "$STRIP_WIN" "$stage/bin/$exe-$l.exe"
+if [ "$reuse_engines" = 1 ]; then
+  mkdir -p "$stage/bin"
+  for l in $langs; do
+    for exe in ja2 ja2-ub ja2-ai ja2-ub-ai; do
+      [ -f "$stage/bin/$exe-$l.exe" ] || { echo "missing prebuilt engine $stage/bin/$exe-$l.exe for --reuse-engines" >&2; exit 1; }
+    done
   done
-done
+  echo "Reusing prebuilt Windows engine binaries in $stage/bin"
+else
+  rm -rf "$stage" && mkdir -p "$stage/bin"
+  jobs=$(nproc 2>/dev/null || echo 8)
+  set --
+  if command -v ccache >/dev/null 2>&1; then
+    set -- -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+  else
+    set -- -DCMAKE_C_COMPILER_LAUNCHER= -DCMAKE_CXX_COMPILER_LAUNCHER=
+  fi
+
+  for l in $langs; do
+    case "$l" in
+      en) def=ENGLISH ;; de) def=GERMAN ;; fr) def=FRENCH ;; pl) def=POLISH ;; ru) def=RUSSIAN ;;
+      *) echo "bad lang: $l" >&2; exit 2 ;;
+    esac
+    for exe in ja2 ja2-ub ja2-ai ja2-ub-ai; do
+      ub=OFF plus_ai=OFF
+      case "$exe" in ja2-ub*) ub=ON ;; esac
+      case "$exe" in *-ai) plus_ai=ON ;; esac
+      bdir="${JA2N_WIN64_BUILD_ROOT:-${TMPDIR:-/tmp}}/ja2-win64-build-$l${exe#ja2}"
+      cmake -S . -B "$bdir" -G Ninja \
+        -DCMAKE_TOOLCHAIN_FILE="$tc" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DJA2_LANGUAGE="$def" -DJA2_STATIC_DEPS=ON -DJA2_UB="$ub" -DJA2_PLUS_AI="$plus_ai" \
+        -DJA2_LUA51_INCLUDE_DIR="$LUA_INC" -DJA2_LUA51_LIBRARY="$LUA_LIB" \
+        -DJA2_EXPAT_INCLUDE_DIRS="$EXPAT_INC" -DJA2_EXPAT_LIBRARIES="$EXPAT_LIB" \
+        -DJA2_SDL2_INCLUDE_DIRS="$SDL2_INC/SDL2" -DJA2_SDL2_LIBRARIES="$SDL2_IMPLIB" "$@"
+      cmake --build "$bdir" -j "$jobs"
+      cp -f "$bdir/$exe.exe" "$stage/bin/$exe-$l.exe"
+      "$STRIP_WIN" "$stage/bin/$exe-$l.exe"
+    done
+  done
+fi
 
 # Cross-compile pure C11 installer CLIs and GUIs
 sh scripts/build-installer-c.sh --target win64 --version "$ver" --out "$stage/bin" \

@@ -127,10 +127,19 @@ bool ja2c_verify_base_dir(const char* orig_root, const char* manifests_dir, bool
         closedir(d);
     }
 #endif
-    char d_slf[JA2C_MAX_PATH], f_slf[JA2C_MAX_PATH], t_slf[JA2C_MAX_PATH];
+    char d_slf[JA2C_MAX_PATH], f_slf[JA2C_MAX_PATH], t_slf[JA2C_MAX_PATH], m_slf[JA2C_MAX_PATH];
+    if (ja2c_ci_find(orig_root, "Data/Campaigns/Unfinished Business/MAPS.SLF", t_slf, sizeof(t_slf)) &&
+        !ja2c_ci_find(orig_root, "Data/Maps.slf", d_slf, sizeof(d_slf))) {
+        if (err && errsz > 0) {
+            snprintf(err, errsz, "Selected folder is Unfinished Business, not Classic JA2. Set Classic in Row 1 and UB in Row 2.");
+        }
+        return false;
+    }
     if (ja2c_ci_find(orig_root, "Data/Faces.slf", f_slf, sizeof(f_slf)) && 
+        ja2c_ci_find(orig_root, "Data/Maps.slf", m_slf, sizeof(m_slf)) &&
         (ja2c_ci_find(orig_root, "Data/Data.slf", d_slf, sizeof(d_slf)) || ja2c_ci_find(orig_root, "Data/Tilesets.slf", t_slf, sizeof(t_slf))) &&
-        ja2c_slf_valid(f_slf)) {
+        ja2c_slf_valid(f_slf) &&
+        ja2c_slf_valid(m_slf)) {
         snprintf(edition_out, edsz, "retail-slf");
         return true;
     }

@@ -107,7 +107,7 @@ bool ja2c_install_mod_component(const Ja2Component* comp, const char* game_dir, 
     bool downloaded_temp = false;
     if (!found) {
         if (offline_only || !url[0]) {
-            if (err) snprintf(err, errsz, "Mod archive not available locally: %s", arch);
+            if (err && errsz > 0) snprintf(err, errsz, "Mod archive not available locally: %s", arch);
             return false;
         }
         if (log_cb) log_cb("Downloading mod...", userdata);
@@ -121,7 +121,10 @@ bool ja2c_install_mod_component(const Ja2Component* comp, const char* game_dir, 
             ja2c_path_join(mod_path, sizeof(mod_path), dl_dir, arch);
             downloaded_temp = true;
         }
-        if (!ja2c_download_verified(url, mod_path, sz, sha, dl_cb, userdata, err, errsz)) return false;
+        if (!ja2c_download_verified(url, mod_path, sz, sha, dl_cb, userdata, err, errsz)) {
+            if (downloaded_temp) remove(mod_path);
+            return false;
+        }
     } else {
         if (log_cb) log_cb("Found local mod archive.", userdata);
     }
@@ -143,6 +146,11 @@ bool ja2c_install_mod_component(const Ja2Component* comp, const char* game_dir, 
                 break;
             }
         }
+        if (!success && err && !err[0] && errsz > 0)
+            snprintf(err, errsz, "7z extraction failed (install 7zip/p7zip or use verified .zip mods)");
+    } else {
+        if (err && errsz > 0)
+            snprintf(err, errsz, "Unsupported mod archive format: %s", arch);
     }
 
     if (downloaded_temp) remove(mod_path);

@@ -103,6 +103,7 @@ void ja2ui_draw_progress_bar(SDL_Renderer* r, int x, int y, int w, int h, int pc
 
 bool ja2ui_save_screenshot_bmp(SDL_Renderer* r, int w, int h, const char* path) {
     if (!r || !path || !path[0] || w <= 0 || h <= 0) return false;
+    if ((size_t)w > (size_t)-1 / 4U || (size_t)h > (size_t)-1 / ((size_t)w * 4U)) return false;
     void* px = malloc((size_t)w * (size_t)h * 4U);
     if (!px) return false;
     bool ok = false;
@@ -184,16 +185,24 @@ bool ja2ui_credits_event(Ja2CreditsModal* m, const SDL_Event* ev, int win_w, int
     if (!m || !m->active || !ev) return false;
     size_t vis = credits_vis_rows(win_h);
     size_t max_scroll = (m->count > vis) ? (m->count - vis) : 0;
+    if (m->scroll > max_scroll) m->scroll = max_scroll;
     if (ev->type == SDL_MOUSEWHEEL) {
         if (ev->wheel.y < 0 && m->scroll < max_scroll) m->scroll = (m->scroll + 3 <= max_scroll) ? (m->scroll + 3) : max_scroll;
         else if (ev->wheel.y > 0) m->scroll = (m->scroll >= 3) ? (m->scroll - 3) : 0;
     } else if (ev->type == SDL_KEYDOWN) {
         SDL_Keycode k = ev->key.keysym.sym;
-        if (k == SDLK_ESCAPE || k == SDLK_RETURN) { m->active = false; return false; }
+        if (k == SDLK_ESCAPE || k == SDLK_RETURN || k == SDLK_KP_ENTER) { m->active = false; return false; }
         if (k == SDLK_DOWN && m->scroll < max_scroll) m->scroll++;
-        if (k == SDLK_UP && m->scroll > 0) m->scroll--;
-        if (k == SDLK_PAGEDOWN) m->scroll = (m->scroll + vis <= max_scroll) ? (m->scroll + vis) : max_scroll;
-        if (k == SDLK_PAGEUP) m->scroll = (m->scroll >= vis) ? (m->scroll - vis) : 0;
+        else if (k == SDLK_UP && m->scroll > 0) m->scroll--;
+        else if (k == SDLK_PAGEDOWN) m->scroll = (m->scroll + vis <= max_scroll) ? (m->scroll + vis) : max_scroll;
+        else if (k == SDLK_PAGEUP) m->scroll = (m->scroll >= vis) ? (m->scroll - vis) : 0;
+        else if (k == SDLK_HOME) m->scroll = 0;
+        else if (k == SDLK_END) m->scroll = max_scroll;
+    } else if (ev->type == SDL_CONTROLLERBUTTONDOWN) {
+        Uint8 btn = ev->cbutton.button;
+        if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP && m->scroll > 0) m->scroll--;
+        else if (btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN && m->scroll < max_scroll) m->scroll++;
+        else if (btn == SDL_CONTROLLER_BUTTON_B || btn == SDL_CONTROLLER_BUTTON_A) { m->active = false; return false; }
     } else if (ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT) {
         SDL_Rect close_btn = {win_w - 146, win_h - 68, 100, 30};
         if (ja2ui_hit_rect(ev->button.x, ev->button.y, close_btn)) {
@@ -289,6 +298,7 @@ static void browser_refresh(Ja2FileBrowser* b) {
 
 void ja2ui_browser_open(Ja2FileBrowser* b, const char* start_dir, bool pick_dir, int target_field) {
     if (!b) return;
+    ja2ui_browser_close(b);
     memset(b, 0, sizeof(*b));
     b->active = true;
     b->pick_dir = pick_dir;
@@ -314,6 +324,9 @@ static size_t browser_vis_rows(int win_h) {
 }
 
 static void browser_ascend(Ja2FileBrowser* b) {
+#if defined(_WIN32)
+    if (strcmp(b->cur_dir, "DRIVES:") == 0) return;
+#endif
     char par[JA2C_MAX_PATH];
 #if defined(_WIN32)
     if (strlen(b->cur_dir) <= 3 && b->cur_dir[1] == ':') {
@@ -331,33 +344,120 @@ static void browser_ascend(Ja2FileBrowser* b) {
     browser_refresh(b);
 }
 
+static void browser_open_entry(Ja2FileBrowser* b, size_t idx) {
+    if (!b || idx >= b->count) return;
+    if (idx == 0 && strcmp(b->entries[0].name, ".. (Parent Folder)") == 0) {
+        browser_ascend(b);
+    } else if (b->entries[idx].is_dir) {
+        char nxt[JA2C_MAX_PATH];
+#if defined(_WIN32)
+        if (strcmp(b->cur_dir, "DRIVES:") == 0) snprintf(nxt, sizeof(nxt), "%s", b->entries[idx].name);
+        else ja2c_path_join(nxt, sizeof(nxt), b->cur_dir, b->entries[idx].name);
+#else
+        ja2c_path_join(nxt, sizeof(nxt), b->cur_dir, b->entries[idx].name);
+#endif
+        char canon[JA2C_MAX_PATH];
+        if (ja2c_canonical_dir(nxt, canon, sizeof(canon))) snprintf(b->cur_dir, sizeof(b->cur_dir), "%s", canon);
+        else snprintf(b->cur_dir, sizeof(b->cur_dir), "%s", nxt);
+        browser_refresh(b);
+    } else if (!b->pick_dir) {
+        ja2c_path_join(b->chosen, sizeof(b->chosen), b->cur_dir, b->entries[idx].name);
+        b->confirmed = true;
+        b->active = false;
+    }
+}
+
 bool ja2ui_browser_event(Ja2FileBrowser* b, const SDL_Event* ev, int win_w, int win_h) {
     if (!b || !b->active || !ev) return false;
     size_t vis = browser_vis_rows(win_h);
+    size_t max_scroll = (b->count > vis) ? (b->count - vis) : 0;
+    if (b->scroll > max_scroll) b->scroll = max_scroll;
+    if (b->selected >= b->count && b->count > 0) b->selected = b->count - 1;
+
     if (ev->type == SDL_MOUSEWHEEL) {
         if (ev->wheel.y < 0 && b->scroll + vis < b->count) b->scroll++;
         else if (ev->wheel.y > 0 && b->scroll > 0) b->scroll--;
     } else if (ev->type == SDL_KEYDOWN) {
         SDL_Keycode k = ev->key.keysym.sym;
         if (k == SDLK_ESCAPE) { b->active = false; b->confirmed = false; return false; }
-        if (k == SDLK_DOWN && b->selected + 1 < b->count) {
-            b->selected++;
+        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+            browser_open_entry(b, b->selected);
+            if (!b->active) return false;
+        } else if (k == SDLK_BACKSPACE) {
+            browser_ascend(b);
+        } else if (k == SDLK_DOWN && b->count > 0) {
+            if (b->selected + 1 < b->count) b->selected++;
             if (b->selected >= b->scroll + vis) b->scroll = b->selected - vis + 1;
         } else if (k == SDLK_UP && b->selected > 0) {
             b->selected--;
             if (b->selected < b->scroll) b->scroll = b->selected;
+        } else if (k == SDLK_PAGEUP) {
+            if (b->selected >= vis) b->selected -= vis;
+            else b->selected = 0;
+            if (b->selected < b->scroll) b->scroll = b->selected;
+        } else if (k == SDLK_PAGEDOWN && b->count > 0) {
+            size_t lim = b->count - 1;
+            b->selected = (b->selected + vis <= lim) ? (b->selected + vis) : lim;
+            if (b->selected >= b->scroll + vis) {
+                b->scroll = b->selected - vis + 1;
+                size_t ms = (b->count > vis) ? (b->count - vis) : 0;
+                if (b->scroll > ms) b->scroll = ms;
+            }
+        } else if (k == SDLK_HOME) {
+            b->selected = 0;
+            b->scroll = 0;
+        }
+    } else if (ev->type == SDL_CONTROLLERBUTTONDOWN) {
+        Uint8 btn = ev->cbutton.button;
+        if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP && b->selected > 0) {
+            b->selected--;
+            if (b->selected < b->scroll) b->scroll = b->selected;
+        } else if (btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN && b->selected + 1 < b->count) {
+            b->selected++;
+            if (b->selected >= b->scroll + vis) b->scroll = b->selected - vis + 1;
+        } else if (btn == SDL_CONTROLLER_BUTTON_B) {
+            b->active = false; b->confirmed = false; return false;
+        } else if (btn == SDL_CONTROLLER_BUTTON_A) {
+            if (b->selected < b->count) {
+                browser_open_entry(b, b->selected);
+                if (!b->active) return false;
+            }
+        } else if (btn == SDL_CONTROLLER_BUTTON_X || btn == SDL_CONTROLLER_BUTTON_START) {
+            bool can_sel = b->pick_dir || (b->selected < b->count && !b->entries[b->selected].is_dir);
+            if (can_sel) {
+                if (b->pick_dir) {
+                    snprintf(b->chosen, sizeof(b->chosen), "%s", b->cur_dir);
+                } else {
+                    ja2c_path_join(b->chosen, sizeof(b->chosen), b->cur_dir, b->entries[b->selected].name);
+                }
+                b->confirmed = true; b->active = false; return false;
+            }
         }
     } else if (ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT) {
         int mx = ev->button.x, my = ev->button.y;
+        SDL_Rect up_btn = {44, win_h - 74, 68, 30};
+        SDL_Rect home_btn = {120, win_h - 74, 80, 30};
         SDL_Rect sel_btn = {win_w - 260, win_h - 74, 110, 30};
         SDL_Rect can_btn = {win_w - 140, win_h - 74, 96, 30};
-        if (ja2ui_hit_rect(mx, my, can_btn)) { b->active = false; b->confirmed = false; return false; }
-        if (ja2ui_hit_rect(mx, my, sel_btn)) {
-            if (b->pick_dir) {
-                snprintf(b->chosen, sizeof(b->chosen), "%s", b->cur_dir);
-                b->confirmed = true; b->active = false; return false;
-            } else if (b->selected < b->count && !b->entries[b->selected].is_dir) {
-                ja2c_path_join(b->chosen, sizeof(b->chosen), b->cur_dir, b->entries[b->selected].name);
+        if (ja2ui_hit_rect(mx, my, up_btn)) {
+            browser_ascend(b);
+        } else if (ja2ui_hit_rect(mx, my, home_btn)) {
+            char home[JA2C_MAX_PATH];
+            if (!ja2c_home_dir(home, sizeof(home))) snprintf(home, sizeof(home), ".");
+            char canon[JA2C_MAX_PATH];
+            if (ja2c_canonical_dir(home, canon, sizeof(canon))) snprintf(b->cur_dir, sizeof(b->cur_dir), "%s", canon);
+            else snprintf(b->cur_dir, sizeof(b->cur_dir), "%s", home);
+            browser_refresh(b);
+        } else if (ja2ui_hit_rect(mx, my, can_btn)) {
+            b->active = false; b->confirmed = false; return false;
+        } else if (ja2ui_hit_rect(mx, my, sel_btn)) {
+            bool can_sel = b->pick_dir || (b->selected < b->count && !b->entries[b->selected].is_dir);
+            if (can_sel) {
+                if (b->pick_dir) {
+                    snprintf(b->chosen, sizeof(b->chosen), "%s", b->cur_dir);
+                } else if (b->selected < b->count && !b->entries[b->selected].is_dir) {
+                    ja2c_path_join(b->chosen, sizeof(b->chosen), b->cur_dir, b->entries[b->selected].name);
+                }
                 b->confirmed = true; b->active = false; return false;
             }
         }
@@ -368,24 +468,8 @@ bool ja2ui_browser_event(Ja2FileBrowser* b, const SDL_Event* ev, int win_w, int 
             if (idx < b->count) {
                 b->selected = idx;
                 if (ev->button.clicks >= 2 || b->entries[idx].is_dir) {
-                    if (idx == 0 && strcmp(b->entries[0].name, ".. (Parent Folder)") == 0) {
-                        browser_ascend(b);
-                    } else if (b->entries[idx].is_dir) {
-                        char nxt[JA2C_MAX_PATH];
-#if defined(_WIN32)
-                        if (strcmp(b->cur_dir, "DRIVES:") == 0) snprintf(nxt, sizeof(nxt), "%s", b->entries[idx].name);
-                        else ja2c_path_join(nxt, sizeof(nxt), b->cur_dir, b->entries[idx].name);
-#else
-                        ja2c_path_join(nxt, sizeof(nxt), b->cur_dir, b->entries[idx].name);
-#endif
-                        char canon[JA2C_MAX_PATH];
-                        if (ja2c_canonical_dir(nxt, canon, sizeof(canon))) snprintf(b->cur_dir, sizeof(b->cur_dir), "%s", canon);
-                        else snprintf(b->cur_dir, sizeof(b->cur_dir), "%s", nxt);
-                        browser_refresh(b);
-                    } else if (!b->pick_dir && ev->button.clicks >= 2) {
-                        ja2c_path_join(b->chosen, sizeof(b->chosen), b->cur_dir, b->entries[idx].name);
-                        b->confirmed = true; b->active = false; return false;
-                    }
+                    browser_open_entry(b, idx);
+                    if (!b->active) return false;
                 }
             }
         }
@@ -409,8 +493,14 @@ void ja2ui_browser_render(SDL_Renderer* r, const Ja2FileBrowser* b, int win_w, i
         snprintf(line, sizeof(line), "%s%s", b->entries[idx].is_dir ? "[D] " : "    ", b->entries[idx].name);
         ja2ui_draw_text_clip(r, 48, y + 3, line, 1, b->entries[idx].is_dir ? JA2UI_GOLD : JA2UI_INK, maxc);
     }
+    SDL_Rect up_btn = {44, win_h - 74, 68, 30};
+    SDL_Rect home_btn = {120, win_h - 74, 80, 30};
     SDL_Rect sel_btn = {win_w - 260, win_h - 74, 110, 30};
     SDL_Rect can_btn = {win_w - 140, win_h - 74, 96, 30};
-    ja2ui_draw_button(r, sel_btn, b->pick_dir ? "Use Folder" : "Select", true, true, false);
+    bool can_sel = b->pick_dir || (b->selected < b->count && !b->entries[b->selected].is_dir);
+    ja2ui_draw_button(r, up_btn, "Up", false, true, false);
+    ja2ui_draw_button(r, home_btn, "Home", false, true, false);
+    ja2ui_draw_text(r, 212, win_h - 63, "Enter: Open | Backspace: Up", 1, JA2UI_MUTED);
+    ja2ui_draw_button(r, sel_btn, b->pick_dir ? "Use Folder" : "Select", true, can_sel, false);
     ja2ui_draw_button(r, can_btn, "Cancel", false, true, false);
 }

@@ -2,7 +2,7 @@
 ; Built on Linux via makensis (NSIS 3.x) by scripts/build-windows.sh
 
 !ifndef JA2N_VERSION
-  !define JA2N_VERSION "1.5.1"
+  !define JA2N_VERSION "1.5.2"
 !endif
 !ifndef JA2N_STAGE
   !if /FileExists "build\release-stage-win64\LICENSE"

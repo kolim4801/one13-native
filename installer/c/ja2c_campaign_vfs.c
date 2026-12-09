@@ -65,12 +65,13 @@ static bool copy_ini_file_sections(const char* src_ini, const char* dst_ini) {
     char cur_sec[128] = "";
     char* p = txt;
     while (*p) {
-        char line[1024];
+        char line_buf[1024];
         size_t i = 0;
-        while (*p && *p != '\n' && *p != '\r' && i < sizeof(line) - 1) line[i++] = *p++;
-        line[i] = '\0';
+        while (*p && *p != '\n' && *p != '\r' && i < sizeof(line_buf) - 1) line_buf[i++] = *p++;
+        while (*p && *p != '\n' && *p != '\r') p++;
+        line_buf[i] = '\0';
         while (*p == '\r' || *p == '\n') p++;
-        char* t = ja2c_trim_inplace(line);
+        char* t = ja2c_trim_inplace(line_buf);
         if (!t[0] || t[0] == ';' || t[0] == '#') continue;
         if (t[0] == '[') {
             char* rb = strchr(t, ']');
@@ -90,7 +91,10 @@ static bool copy_ini_file_sections(const char* src_ini, const char* dst_ini) {
 }
 
 bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const Ja2Catalog* cat, bool plus_ai, const char* plus_ai_artillery, const Ja2LauncherPrefs* prefs_in, char* out_vfs_path, size_t vfs_sz, char* err, size_t errsz) {
-    if (!game_dir || !campaign_id || !cat) return false;
+    if (!game_dir || !campaign_id || !cat) {
+        if (err && errsz) snprintf(err, errsz, "Invalid prepare arguments");
+        return false;
+    }
     const Ja2CampaignMeta* camp = ja2c_find_campaign(cat, campaign_id);
     if (!camp) {
         if (err && errsz) snprintf(err, errsz, "Unknown campaign: %s", campaign_id);
@@ -106,6 +110,13 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
     ja2c_ci_dst(game_dir, prof_rel, profile, sizeof(profile));
     ja2c_ci_dst(profile, "SavedGames", prof_sg, sizeof(prof_sg));
     ja2c_mkdir_p(prof_sg);
+
+    static const char* const ldirs[4] = { "SavedGames-de", "SavedGames-fr", "SavedGames-pl", "SavedGames-ru" };
+    for (int li = 0; li < 4; ++li) {
+        char lsg[JA2C_MAX_PATH];
+        ja2c_ci_dst(profile, ldirs[li], lsg, sizeof(lsg));
+        ja2c_mkdir_p(lsg);
+    }
 
     ja2c_ci_dst(game_dir, "Profiles/Shared", shared, sizeof(shared));
     ja2c_ci_dst(shared, "UnifiedPool", pool, sizeof(pool));
@@ -142,7 +153,8 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
     }
 
     bool is_ub = (strcmp(camp->engine, "ja2-ub") == 0);
-    VfsMount mounts[128];
+    VfsMount* mounts = (VfsMount*)calloc(256, sizeof(VfsMount));
+    if (!mounts) return false;
     size_t mcount = 0;
 
     char data_dir[JA2C_MAX_PATH], ub_dir[JA2C_MAX_PATH], ub_gog[JA2C_MAX_PATH], t1[JA2C_MAX_PATH], t2[JA2C_MAX_PATH];
@@ -150,7 +162,20 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
     ja2c_ci_dst(game_dir, "Data-UB", ub_dir, sizeof(ub_dir));
     ja2c_ci_dst(game_dir, "Data-UB-GOG", ub_gog, sizeof(ub_gog));
     bool use_ub_gog = is_ub && ja2c_ci_find(ub_gog, "FACES.SLF", t1, sizeof(t1)) && ja2c_ci_find(ub_gog, "TILESETS.SLF", t2, sizeof(t2));
-    add_dir_slfs(mounts, &mcount, 128, use_ub_gog ? ub_gog : data_dir, is_ub && !use_ub_gog);
+    add_dir_slfs(mounts, &mcount, 256, use_ub_gog ? ub_gog : data_dir, is_ub && !use_ub_gog);
+    if (use_ub_gog) {
+        static const char* const lang_slfs[8] = {
+            "GERMAN.SLF", "FRENCH.SLF", "POLISH.SLF", "RUSSIAN.SLF",
+            "ITALIAN.SLF", "DUTCH.SLF", "SPANISH.SLF", "CHINESE.SLF"
+        };
+        for (int li = 0; li < 8; ++li) {
+            char lslf[JA2C_MAX_PATH];
+            if (!ja2c_ci_find(ub_gog, lang_slfs[li], lslf, sizeof(lslf)) &&
+                ja2c_ci_find(data_dir, lang_slfs[li], lslf, sizeof(lslf))) {
+                add_mount(mounts, &mcount, 256, lslf, "LIBRARY", "");
+            }
+        }
+    }
 
     char layers[32][64];
     size_t lcount = 0;
@@ -162,11 +187,11 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
             char bd[JA2C_MAX_PATH], mp[JA2C_MAX_PATH];
             if (ja2c_ci_find(game_dir, ubs[i], bd, sizeof(bd)) &&
                 ja2c_ci_find(bd, "Campaigns/Unfinished Business/MAPS.SLF", mp, sizeof(mp))) {
-                add_mount(mounts, &mcount, 128, mp, "LIBRARY", "");
+                add_mount(mounts, &mcount, 256, mp, "LIBRARY", "");
                 break;
             }
         }
-        add_dir_slfs(mounts, &mcount, 128, ub_dir, false);
+        add_dir_slfs(mounts, &mcount, 256, ub_dir, false);
         if (use_ub_gog) snprintf(layers[lcount++], 64, "Data-UB-GOG");
         snprintf(layers[lcount++], 64, "Data-UB");
         snprintf(layers[lcount++], 64, "Data-UB/AddOns/Data-UB-1.13");
@@ -178,23 +203,23 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
         char lp[JA2C_MAX_PATH];
         if (!ja2c_ci_find(game_dir, layers[i], lp, sizeof(lp)) || !ja2c_is_dir(lp)) continue;
         if (strcmp(lp, data_dir) != 0 && strcmp(lp, ub_gog) != 0 && (!is_ub || strcmp(lp, ub_dir) != 0)) {
-            add_dir_slfs(mounts, &mcount, 128, lp, false);
+            add_dir_slfs(mounts, &mcount, 256, lp, false);
         }
-        add_mount(mounts, &mcount, 128, lp, "DIRECTORY", "");
+        add_mount(mounts, &mcount, 256, lp, "DIRECTORY", "");
     }
 
     char cpool_rel[96], cpool[JA2C_MAX_PATH], cpool_items[JA2C_MAX_PATH];
     snprintf(cpool_rel, sizeof(cpool_rel), "Data-Unified-Pool-%s", campaign_id);
     if (ja2c_ci_find(game_dir, cpool_rel, cpool, sizeof(cpool)) && ja2c_ci_find(cpool, "TableData/Items/Items.xml", cpool_items, sizeof(cpool_items))) {
-        add_mount(mounts, &mcount, 128, cpool, "DIRECTORY", "");
+        add_mount(mounts, &mcount, 256, cpool, "DIRECTORY", "");
     } else {
-        add_mount(mounts, &mcount, 128, pool, "DIRECTORY", "");
+        add_mount(mounts, &mcount, 256, pool, "DIRECTORY", "");
     }
 
     char ai_dir[JA2C_MAX_PATH];
     if (plus_ai && ja2c_ci_find(game_dir, "Data-PlusAI", ai_dir, sizeof(ai_dir)) && ja2c_is_dir(ai_dir)) {
-        add_dir_slfs(mounts, &mcount, 128, ai_dir, false);
-        add_mount(mounts, &mcount, 128, ai_dir, "DIRECTORY", "");
+        add_dir_slfs(mounts, &mcount, 256, ai_dir, false);
+        add_mount(mounts, &mcount, 256, ai_dir, "DIRECTORY", "");
     }
 
     char vfs_name[96], vfs_path[JA2C_MAX_PATH];
@@ -221,13 +246,18 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
     ja2c_sb_free(&vsb);
     if (!v_ok) {
         if (err && errsz) snprintf(err, errsz, "Failed writing %s", vfs_path);
+        free(mounts);
         return false;
     }
 
     ja2c_sync_native_ini_prefs(game_dir, &prefs);
     char ja2_ini[JA2C_MAX_PATH];
     ja2c_ci_dst(game_dir, "Ja2.ini", ja2_ini, sizeof(ja2_ini));
-    ja2c_ini_set(ja2_ini, "Ja2 Settings", "VFS_CONFIG_INI", vfs_name);
+    if (!ja2c_ini_set(ja2_ini, "Ja2 Settings", "VFS_CONFIG_INI", vfs_name)) {
+        if (err && errsz) snprintf(err, errsz, "Failed updating Ja2.ini");
+        free(mounts);
+        return false;
+    }
 
     static const char* const inis[4] = { "Ja2.ini", "Ja2_sp.ini", "Ja2_Options.INI", "Ja2_Settings.INI" };
     const Ja2Json* preset = cat->raw_campaigns_json ? ja2_json_get(cat->raw_campaigns_json, "unified_gameplay_preset") : NULL;
@@ -266,6 +296,16 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
         }
     }
 
+    if (camp->ub_opt_count > 0) {
+        char opt_ini[JA2C_MAX_PATH];
+        ja2c_ci_dst(profile, "Ja2_Options.INI", opt_ini, sizeof(opt_ini));
+        const Ja2Json* ub_secs = cat->raw_campaigns_json ? ja2_json_get(cat->raw_campaigns_json, "ub_option_sections") : NULL;
+        for (size_t j = 0; j < camp->ub_opt_count; ++j) {
+            const char* sec = ub_secs ? ja2_json_str(ub_secs, camp->ub_opt_keys[j], "Campaign Settings") : "Campaign Settings";
+            ja2c_ini_set(opt_ini, sec, camp->ub_opt_keys[j], camp->ub_opt_vals[j]);
+        }
+    }
+
     if (plus_ai) {
         char sk_tgt[JA2C_MAX_PATH], ai_sk[JA2C_MAX_PATH];
         ja2c_ci_dst(profile, "Skills_Settings.INI", sk_tgt, sizeof(sk_tgt));
@@ -281,5 +321,6 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
     }
 
     if (out_vfs_path && vfs_sz) snprintf(out_vfs_path, vfs_sz, "%s", vfs_path);
+    free(mounts);
     return true;
 }

@@ -21,6 +21,7 @@
 #endif
 #endif
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -248,7 +249,7 @@ void ja2c_ci_dst(const char* base, const char* rel, char* dst, size_t size) {
         }
         char next_cur[JA2C_MAX_PATH];
         ja2c_path_join(next_cur, sizeof(next_cur), cur, part);
-        copy_str(cur, sizeof(cur), next_cur);
+        if (!copy_str(cur, sizeof(cur), next_cur)) return;
     }
 
     copy_str(dst, size, cur);
@@ -310,6 +311,9 @@ char* ja2c_mkdtemp(char* template_path) {
         }
         if (_mkdir(template_path) == 0) {
             return template_path;
+        }
+        if (errno != EEXIST) {
+            break;
         }
     }
     return NULL;
@@ -419,7 +423,10 @@ static bool walk_recursive(const char* root, const char* rel_dir, Ja2WalkCb cb, 
                 break;
             }
         } else {
-            copy_str(child_rel, sizeof(child_rel), names[i]);
+            if (!copy_str(child_rel, sizeof(child_rel), names[i])) {
+                ok = false;
+                break;
+            }
         }
 
         bool is_dir = false;

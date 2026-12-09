@@ -18,6 +18,8 @@ typedef struct {
     size_t ub_count;
     char gog_installers[8][JA2C_MAX_PATH];
     size_t gog_count;
+    char ub_gog_installers[8][JA2C_MAX_PATH];
+    size_t ub_gog_count;
 } Ja2DetectedSources;
 
 typedef struct {
@@ -62,6 +64,12 @@ typedef struct {
 } Ja2InstallOpts;
 
 void ja2c_install_opts_default(Ja2InstallOpts* opts);
+bool ja2c_import_classic_base(const char* game_dir, const char* manifests_dir, const char* lang_manifests_dir,
+                              const char* src_path, bool is_gog_exe, const char* lang,
+                              Ja2LogCb log_cb, void* userdata, char* err, size_t errsz);
+bool ja2c_import_ub_base(const char* game_dir, const char* manifests_dir,
+                         const char* src_path, bool is_gog_exe,
+                         Ja2LogCb log_cb, void* userdata, char* err, size_t errsz);
 bool ja2c_find_data_root(const char* top_dir, char* out_root, size_t outsz, bool* out_is_wildfire_dlc, char* err, size_t errsz);
 void ja2c_auto_detect_sources(Ja2DetectedSources* out);
 bool ja2c_classify_langs(const char* orig_root, const char* lang_manifests_dir, bool has_lang[5], char* auto_lang, size_t al_sz); /* index 0:en 1:de 2:fr 3:pl 4:ru */

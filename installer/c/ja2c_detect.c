@@ -119,7 +119,8 @@ static bool has_classic_slfs(const char* dir) {
     bool f1 = ja2c_ci_find(dir, "Data/Faces.slf", tmp, sizeof(tmp));
     bool f2 = ja2c_ci_find(dir, "Data/Data.slf", tmp, sizeof(tmp));
     bool f3 = ja2c_ci_find(dir, "Data/Tilesets.slf", tmp, sizeof(tmp));
-    return f1 && (f2 || f3);
+    bool f4 = ja2c_ci_find(dir, "Data/Maps.slf", tmp, sizeof(tmp));
+    return f1 && f4 && (f2 || f3);
 }
 
 typedef struct { char path[JA2C_MAX_PATH]; int depth; bool is_wildfire_branch; } QItem;
@@ -189,30 +190,50 @@ bool ja2c_find_data_root(const char* top_dir, char* out_root, size_t outsz, bool
     return false;
 }
 
+static void push_unique(char arr[][JA2C_MAX_PATH], size_t* count, size_t max, const char* path) {
+    if (*count >= max) return;
+    for (size_t i = 0; i < *count; i++) {
+        if (strcmp(arr[i], path) == 0) return;
+    }
+    snprintf(arr[(*count)++], JA2C_MAX_PATH, "%s", path);
+}
+
 static bool is_ub(const char* path) {
     char tmp[JA2C_MAX_PATH];
-    return ja2c_ci_find(path, "Data/MAPS.SLF", tmp, sizeof(tmp)) || ja2c_ci_find(path, "Data/TILESETS.SLF", tmp, sizeof(tmp));
+    return ja2c_ci_find(path, "Data/Campaigns/Unfinished Business/MAPS.SLF", tmp, sizeof(tmp)) ||
+           ja2c_ci_find(path, "ja2ub.exe", tmp, sizeof(tmp)) ||
+           ja2c_ci_find(path, "app/Data/Campaigns/Unfinished Business/MAPS.SLF", tmp, sizeof(tmp)) ||
+           ja2c_ci_find(path, "app/ja2ub.exe", tmp, sizeof(tmp));
+}
+
+static bool is_port_install_dir(const char* p) {
+    const char* markers[] = { ".ja2n-install.json", ".ja2n-installed-mods.json", ".ja2n-launcher.ini", ".ja2n-launch-lang" };
+    for (int i = 0; i < 4; i++) {
+        char path[JA2C_MAX_PATH];
+        ja2c_path_join(path, sizeof(path), p, markers[i]);
+        if (ja2c_file_exists(path)) return true;
+        char parent[JA2C_MAX_PATH];
+        ja2c_parent_dir(parent, sizeof(parent), p);
+        ja2c_path_join(path, sizeof(path), parent, markers[i]);
+        if (ja2c_file_exists(path)) return true;
+    }
+    char tmp[JA2C_MAX_PATH];
+    if (ja2c_ci_find(p, "Data-PlusAI", tmp, sizeof(tmp))) return true;
+    if (ja2c_ci_find(p, "bin/ja2-campaign-gui", tmp, sizeof(tmp))) return true;
+    if (ja2c_ci_find(p, "ja2-campaign-gui", tmp, sizeof(tmp))) return true;
+    return false;
 }
 
 static void check_detect_candidate(Ja2DetectedSources* out, const char* p) {
-    if (ja2c_strcasestr(ja2c_basename(p), "unfinished")) {
-        for (size_t i = 0; i < out->ub_count; i++) {
-            if (strcmp(out->ub_paths[i], p) == 0) return;
-        }
-        if (out->ub_count < 8 && is_ub(p)) {
-            snprintf(out->ub_paths[out->ub_count++], JA2C_MAX_PATH, "%s", p);
-        }
-    } else {
-        char root[JA2C_MAX_PATH], err[256];
-        bool is_wf = false;
-        if (ja2c_find_data_root(p, root, sizeof(root), &is_wf, err, sizeof(err))) {
-            for (size_t i = 0; i < out->classic_count; i++) {
-                if (strcmp(out->classic_paths[i], root) == 0) return;
-            }
-            if (out->classic_count < 8) {
-                snprintf(out->classic_paths[out->classic_count++], JA2C_MAX_PATH, "%s", root);
-            }
-        }
+    if (is_port_install_dir(p)) return;
+    if (is_ub(p)) {
+        push_unique(out->ub_paths, &out->ub_count, 8, p);
+        return;
+    }
+    char root[JA2C_MAX_PATH], err[256];
+    bool is_wf = false;
+    if (ja2c_find_data_root(p, root, sizeof(root), &is_wf, err, sizeof(err))) {
+        push_unique(out->classic_paths, &out->classic_count, 8, root);
     }
 }
 
@@ -223,42 +244,53 @@ typedef struct {
 } DetectCtx;
 
 static void auto_detect_cb(const char* name, bool is_dir, void* ud) {
-    DetectCtx* ctx = (DetectCtx*)ud;
     if (name[0] == '.') return;
-    
+    DetectCtx* ctx = (DetectCtx*)ud;
     char full[JA2C_MAX_PATH];
     ja2c_path_join(full, sizeof(full), ctx->parent, name);
-    if (!is_dir) return;
-    
-    check_detect_candidate(ctx->out, full);
-    
-    if (!ctx->sub) {
-        DetectCtx sub_ctx = { ctx->out, full, true };
-        list_entries(full, auto_detect_cb, &sub_ctx);
+
+    if (is_dir) {
+        check_detect_candidate(ctx->out, full);
+        if (!ctx->sub) {
+            DetectCtx sub_ctx = { ctx->out, full, true };
+            list_entries(full, auto_detect_cb, &sub_ctx);
+        }
     }
 }
 
 typedef struct {
     Ja2DetectedSources* out;
-    const char* dir;
-} DownloadCtx;
+    const char* parent;
+    int depth;
+} GogDetectCtx;
 
-static void download_cb(const char* name, bool is_dir, void* ud) {
-    DownloadCtx* ctx = (DownloadCtx*)ud;
-    Ja2DetectedSources* out = ctx->out;
-    if (out->gog_count >= 8) return;
-    if (is_dir) return;
-    
-    if (ja2c_strncasecmp(name, "setup_jagged_alliance_2", 23) == 0) {
-        if (ja2c_strcasestr(name, "wildfire") || ja2c_strcasestr(name, "unfinished")) return;
-        
+static void gog_detect_cb(const char* name, bool is_dir, void* ud) {
+    if (name[0] == '.') return;
+    GogDetectCtx* ctx = (GogDetectCtx*)ud;
+    char full[JA2C_MAX_PATH];
+    ja2c_path_join(full, sizeof(full), ctx->parent, name);
+
+    if (is_dir) {
+        if (is_port_install_dir(full)) return;
+        if (ctx->depth < 3) {
+            GogDetectCtx sub_ctx = { ctx->out, full, ctx->depth + 1 };
+            list_entries(full, gog_detect_cb, &sub_ctx);
+        }
+    } else {
         size_t len = strlen(name);
-        if (len < 4 || ja2c_strncasecmp(name + len - 4, ".exe", 4) != 0) return;
+        if (len < 4 || ja2c_strcasecmp(name + len - 4, ".exe") != 0) return;
         
-        char full[JA2C_MAX_PATH];
-        ja2c_path_join(full, sizeof(full), ctx->dir, name);
-        if (ja2c_file_exists(full)) {
-            snprintf(out->gog_installers[out->gog_count++], JA2C_MAX_PATH, "%s", full);
+        bool is_classic = ja2c_strncasecmp(name, "setup_jagged_alliance_2", 23) == 0 &&
+                          !ja2c_strcasestr(name, "wildfire") && !ja2c_strcasestr(name, "unfinished");
+        
+        bool is_ub_gog = ja2c_strncasecmp(name, "setup_", 6) == 0 &&
+                         (ja2c_strcasestr(name, "unfinished_business") || ja2c_strcasestr(name, "unfinished")) &&
+                         !ja2c_strcasestr(name, "wildfire");
+                          
+        if (is_classic) {
+             push_unique(ctx->out->gog_installers, &ctx->out->gog_count, 8, full);
+        } else if (is_ub_gog) {
+             push_unique(ctx->out->ub_gog_installers, &ctx->out->ub_gog_count, 8, full);
         }
     }
 }
@@ -269,16 +301,22 @@ void ja2c_auto_detect_sources(Ja2DetectedSources* out) {
     char home[JA2C_MAX_PATH];
     ja2c_home_dir(home, sizeof(home));
 
-    char search_paths[16][JA2C_MAX_PATH];
+    char search_paths[20][JA2C_MAX_PATH];
     int sp_count = 0;
 
+    // Search roots
 #if defined(_WIN32)
+    snprintf(search_paths[sp_count++], JA2C_MAX_PATH, "%s\\Downloads", getenv("USERPROFILE") ? getenv("USERPROFILE") : "C:\\");
     snprintf(search_paths[sp_count++], JA2C_MAX_PATH, "C:\\GOG Games");
     snprintf(search_paths[sp_count++], JA2C_MAX_PATH, "C:\\Games");
     snprintf(search_paths[sp_count++], JA2C_MAX_PATH, "C:\\Program Files (x86)\\GOG Galaxy\\Games");
+    snprintf(search_paths[sp_count++], JA2C_MAX_PATH, "C:\\Program Files (x86)\\Steam\\steamapps\\common");
 #else
-    ja2c_path_join(search_paths[sp_count++], JA2C_MAX_PATH, home, "GOG Games");
+    ja2c_path_join(search_paths[sp_count++], JA2C_MAX_PATH, home, "Downloads");
+    ja2c_path_join(search_paths[sp_count++], JA2C_MAX_PATH, home, "Games/GOG/installers");
     ja2c_path_join(search_paths[sp_count++], JA2C_MAX_PATH, home, "Games/GOG");
+    ja2c_path_join(search_paths[sp_count++], JA2C_MAX_PATH, home, "GOG Games");
+    ja2c_path_join(search_paths[sp_count++], JA2C_MAX_PATH, home, "Games");
     ja2c_path_join(search_paths[sp_count++], JA2C_MAX_PATH, home, "JA2-original");
     ja2c_path_join(search_paths[sp_count++], JA2C_MAX_PATH, home, ".local/share/Steam/steamapps/common");
     ja2c_path_join(search_paths[sp_count++], JA2C_MAX_PATH, home, "Library/Application Support/Steam/steamapps/common");
@@ -288,12 +326,20 @@ void ja2c_auto_detect_sources(Ja2DetectedSources* out) {
 
     for (int i = 0; i < sp_count; i++) {
         check_detect_candidate(out, search_paths[i]);
+        
         DetectCtx ctx = { out, search_paths[i], false };
         list_entries(search_paths[i], auto_detect_cb, &ctx);
+        
+        bool is_gog_root = false;
+        const char* p = search_paths[i];
+#if defined(_WIN32)
+        if (strstr(p, "Downloads") || strstr(p, "C:\\GOG Games") || strstr(p, "C:\\Games")) is_gog_root = true;
+#else
+        if (strstr(p, "Downloads") || strstr(p, "Games/GOG") || strstr(p, "GOG Games")) is_gog_root = true;
+#endif
+        if (is_gog_root) {
+            GogDetectCtx gctx = { out, search_paths[i], 0 };
+            list_entries(search_paths[i], gog_detect_cb, &gctx);
+        }
     }
-
-    char dl[JA2C_MAX_PATH];
-    ja2c_path_join(dl, sizeof(dl), home, "Downloads");
-    DownloadCtx dctx = { out, dl };
-    list_entries(dl, download_cb, &dctx);
 }

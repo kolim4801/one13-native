@@ -24,6 +24,47 @@ static bool has_files_cb(const char* rel, const char* full, bool is_dir, bool is
     return true;
 }
 
+static bool dir_has_files(const char* path) {
+    if (!ja2c_is_dir(path)) return false;
+    bool has = false;
+    ja2c_walk_dir(path, has_files_cb, &has);
+    return has;
+}
+
+static bool prune_mod_temp_dirs(const char* game_dir) {
+    char pdir[JA2C_MAX_PATH], t1[JA2C_MAX_PATH], t2[JA2C_MAX_PATH], t3[JA2C_MAX_PATH];
+    ja2c_path_join(t1, sizeof(t1), game_dir, ".ja2n-dl");
+    ja2c_path_join(t2, sizeof(t2), game_dir, ".ja2n-mods-cache");
+    ja2c_parent_dir(pdir, sizeof(pdir), game_dir);
+    ja2c_path_join(t3, sizeof(t3), pdir, "mods-cache");
+    ja2c_remove_tree(t1);
+    ja2c_remove_tree(t2);
+    ja2c_remove_tree(t3);
+    return true;
+}
+
+static bool is_component_installed(const Ja2Catalog* cat, const Ja2Component* comp, const char* game_dir) {
+    bool all_present = true;
+    int checked = 0;
+    for (size_t i = 0; i < cat->camp_count; ++i) {
+        if (strcmp(cat->campaigns[i].component_id, comp->id) == 0) {
+            checked++;
+            for (size_t l = 0; l < cat->campaigns[i].mod_layer_count; ++l) {
+                char ldir[JA2C_MAX_PATH];
+                if (!ja2c_ci_find(game_dir, cat->campaigns[i].mod_layers[l], ldir, sizeof(ldir)) || !dir_has_files(ldir)) all_present = false;
+            }
+        }
+    }
+    for (size_t l = 0; l < comp->layer_count; ++l) {
+        if (ja2c_strncasecmp(comp->layers[l], "Data", 4) == 0) {
+            checked++;
+            char ldir[JA2C_MAX_PATH];
+            if (!ja2c_ci_find(game_dir, comp->layers[l], ldir, sizeof(ldir)) || !dir_has_files(ldir)) all_present = false;
+        }
+    }
+    return (checked > 0 && all_present);
+}
+
 static bool has_ai_dir(const char* game_dir) {
     char ai[JA2C_MAX_PATH];
     if (!ja2c_ci_find(game_dir, "Data-PlusAI", ai, sizeof(ai)) || !ja2c_is_dir(ai)) return false;
@@ -93,19 +134,28 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
 
     Ja2LauncherPrefs prefs;
     ja2c_load_launcher_prefs(game_dir, &prefs);
-    snprintf(prefs.last_campaign, sizeof(prefs.last_campaign), "%s", campaign_id);
-    if (variant && (strcmp(variant, "plus-ai") == 0 || strcmp(variant, "classic") == 0)) {
-        snprintf(prefs.last_engine, sizeof(prefs.last_engine), "%s", variant);
-    }
-    if (plus_ai_artillery && plus_ai_artillery[0]) {
-        snprintf(prefs.plus_ai_artillery, sizeof(prefs.plus_ai_artillery), "%s", plus_ai_artillery);
-    }
-    ja2c_save_launcher_prefs(game_dir, &prefs);
 
     char vfs_path[JA2C_MAX_PATH];
     int rc = 1;
-    if (!ja2c_prepare_campaign(game_dir, campaign_id, cat, plus_ai, prefs.plus_ai_artillery, &prefs, vfs_path, sizeof(vfs_path), err, errsz)) {
+    bool prep_ok = ja2c_prepare_campaign(game_dir, campaign_id, cat, plus_ai, plus_ai_artillery && plus_ai_artillery[0] ? plus_ai_artillery : prefs.plus_ai_artillery, &prefs, vfs_path, sizeof(vfs_path), err, errsz);
+    if (!prep_ok) {
         goto restore_done;
+    }
+
+    if (!pad_mapper) {
+        snprintf(prefs.last_campaign, sizeof(prefs.last_campaign), "%s", campaign_id);
+        if (variant && (strcmp(variant, "plus-ai") == 0 || strcmp(variant, "classic") == 0)) {
+            snprintf(prefs.last_engine, sizeof(prefs.last_engine), "%s", variant);
+        }
+        if (plus_ai_artillery && plus_ai_artillery[0]) {
+            snprintf(prefs.plus_ai_artillery, sizeof(prefs.plus_ai_artillery), "%s", plus_ai_artillery);
+        }
+        prefs.first_run_done = true;
+        ja2c_save_launcher_prefs(game_dir, &prefs);
+    }
+    if (had_ini && ja2c_file_exists(bak_ini)) {
+        remove(bak_ini);
+        had_ini = false;
     }
 
     char handoff[JA2C_MAX_PATH];
@@ -141,6 +191,7 @@ restore_done:
         remove(bak_ini);
     }
 #if defined(_WIN32)
+    UnlockFileEx(lkh, 0, 1, 0, &ov);
     CloseHandle(lkh);
 #else
     close(lkfd);
@@ -153,9 +204,7 @@ static bool install_comp_and_record(const Ja2Catalog* cat, const Ja2Component* c
                                     const Ja2HashSet* hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb,
                                     Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
     (void)manifests_dir;
-    char cache_dir[JA2C_MAX_PATH];
-    ja2c_path_join(cache_dir, sizeof(cache_dir), game_dir, ".ja2n-mods-cache");
-    if (!ja2c_install_mod_component(comp, game_dir, sdirs, cache_dir, offline_only, hashes, dl_cb, ex_cb, log_cb, userdata, err, errsz)) {
+    if (!ja2c_install_mod_component(comp, game_dir, sdirs, NULL, offline_only, hashes, dl_cb, ex_cb, log_cb, userdata, err, errsz)) {
         return false;
     }
     const char* sha = comp->download_sha256[0] ? comp->download_sha256 : comp->sha256;
@@ -178,16 +227,58 @@ bool ja2c_install_single_campaign_mod(const char* game_dir, const char* manifest
         ? ja2c_find_component(&cat, cm->component_id)
         : ja2c_find_component_by_campaign(&cat, campaign_id);
     if (!comp) comp = ja2c_find_component(&cat, campaign_id);
+
+    Ja2HashSet hashes;
+    ja2c_load_base_hashes(manifests_dir, &hashes);
+    
+    if (cm && cm->mod_layer_count > 0) {
+        bool all_ok = true;
+        for (size_t l = 0; l < cm->mod_layer_count; ++l) {
+            char ldir[JA2C_MAX_PATH];
+            if (!ja2c_ci_find(game_dir, cm->mod_layers[l], ldir, sizeof(ldir)) || !dir_has_files(ldir)) {
+                all_ok = false; break;
+            }
+        }
+        if (all_ok) {
+            if (log_cb) log_cb("Mod files already installed.", userdata);
+            prune_mod_temp_dirs(game_dir);
+            ja2c_free_hash_set(&hashes);
+            ja2c_catalog_free(&cat);
+            return true;
+        }
+    }
+
+    if (!comp && cm) {
+        for (size_t k = 0; k < cat.comp_count; ++k) {
+            for (size_t l = 0; l < cat.components[k].layer_count; ++l) {
+                for (size_t m = 0; m < cm->mod_layer_count; ++m) {
+                    char ldir[JA2C_MAX_PATH];
+                    if (ja2c_ci_find(game_dir, cm->mod_layers[m], ldir, sizeof(ldir)) && dir_has_files(ldir)) continue;
+                    if (ja2c_strcasecmp(cat.components[k].layers[l], cm->mod_layers[m]) == 0) {
+                        comp = &cat.components[k];
+                        break;
+                    }
+                }
+                if (comp) break;
+            }
+            if (comp) break;
+        }
+    }
+
     if (!comp) {
         ja2c_catalog_free(&cat);
+        ja2c_free_hash_set(&hashes);
         if (err && errsz) snprintf(err, errsz, "No downloadable mod component for campaign: %s", campaign_id);
         return false;
     }
-    Ja2HashSet hashes;
-    ja2c_load_base_hashes(manifests_dir, &hashes);
+
     Ja2SearchDirs sdirs;
-    ja2c_default_mod_search_dirs(&sdirs, mods_dir, manifests_dir, game_dir);
+    char prefix_dir[JA2C_MAX_PATH];
+    ja2c_parent_dir(prefix_dir, sizeof(prefix_dir), game_dir);
+    ja2c_default_mod_search_dirs(&sdirs, mods_dir, manifests_dir, prefix_dir[0] ? prefix_dir : game_dir);
+
     bool ok = install_comp_and_record(&cat, comp, game_dir, manifests_dir, &sdirs, offline_only, &hashes, dl_cb, ex_cb, log_cb, userdata, err, errsz);
+    prune_mod_temp_dirs(game_dir);
     ja2c_free_hash_set(&hashes);
     ja2c_catalog_free(&cat);
     return ok;
@@ -203,17 +294,29 @@ bool ja2c_install_all_mods(const char* game_dir, const char* manifests_dir, cons
     Ja2HashSet hashes;
     ja2c_load_base_hashes(manifests_dir, &hashes);
     Ja2SearchDirs sdirs;
-    ja2c_default_mod_search_dirs(&sdirs, mods_dir, manifests_dir, game_dir);
+    char prefix_dir[JA2C_MAX_PATH];
+    ja2c_parent_dir(prefix_dir, sizeof(prefix_dir), game_dir);
+    ja2c_default_mod_search_dirs(&sdirs, mods_dir, manifests_dir, prefix_dir[0] ? prefix_dir : game_dir);
 
     bool ok = true;
     int cnt = 0;
     for (size_t i = 0; i < cat.comp_count; ++i) {
+        if (is_component_installed(&cat, &cat.components[i], game_dir)) {
+            if (log_cb) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "Skipping already installed: %s", cat.components[i].name);
+                log_cb(msg, userdata);
+            }
+            cnt++;
+            continue;
+        }
         if (!install_comp_and_record(&cat, &cat.components[i], game_dir, manifests_dir, &sdirs, offline_only, &hashes, dl_cb, ex_cb, log_cb, userdata, err, errsz)) {
             ok = false;
             break;
         }
         cnt++;
     }
+    prune_mod_temp_dirs(game_dir);
     if (installed_count) *installed_count = cnt;
     ja2c_free_hash_set(&hashes);
     ja2c_catalog_free(&cat);

@@ -96,24 +96,35 @@ bool ja2c_write_platform_shortcuts(const Ja2InstallOpts* opts, const char* lang,
     (void)err; (void)errsz;
     char game[JA2C_MAX_PATH], bin_d[JA2C_MAX_PATH], gui_exe[JA2C_MAX_PATH], eng_exe[JA2C_MAX_PATH];
     ja2c_path_join(game, sizeof(game), opts->prefix, "game");
+    ja2c_mkdir_p(game);
     ja2c_path_join(bin_d, sizeof(bin_d), opts->prefix, "bin");
     ja2c_path_join(gui_exe, sizeof(gui_exe), bin_d, "ja2-campaign-gui.exe");
     char ename[32]; snprintf(ename, sizeof(ename), "ja2-%s.exe", eff_lang);
     ja2c_path_join(eng_exe, sizeof(eng_exe), bin_d, ename);
     const char* target = ja2c_file_exists(gui_exe) ? gui_exe : eng_exe;
 
-    char play_bat[JA2C_MAX_PATH], camp_bat[JA2C_MAX_PATH], bat_txt[2048];
+    char play_bat[JA2C_MAX_PATH], camp_bat[JA2C_MAX_PATH], launch_bat[JA2C_MAX_PATH], game_launch_bat[JA2C_MAX_PATH];
+    char play_txt[2048], lbat_txt[2048];
     ja2c_path_join(play_bat, sizeof(play_bat), opts->prefix, "Play Jagged Alliance 2.bat");
     ja2c_path_join(camp_bat, sizeof(camp_bat), opts->prefix, "JA2 Campaigns.bat");
-    snprintf(bat_txt, sizeof(bat_txt),
-        "@echo off\r\ncd /d \"%s\" || exit /b 1\r\n\"%s\" --game-dir \"%s\" --bin-dir \"%s\" --lang %s %%*\r\n",
+    ja2c_path_join(launch_bat, sizeof(launch_bat), opts->prefix, "JA2 Launcher.bat");
+    ja2c_path_join(game_launch_bat, sizeof(game_launch_bat), game, "JA2 Launcher.bat");
+
+    snprintf(play_txt, sizeof(play_txt),
+        "@echo off\r\ncd /d \"%s\" || exit /b 1\r\n\"%s\" --auto-launch --game-dir \"%s\" --bin-dir \"%s\" --lang %s %%*\r\n",
         game, target, game, bin_d, eff_lang);
-    ja2c_write_file_atomic(play_bat, bat_txt, strlen(bat_txt));
-    ja2c_write_file_atomic(camp_bat, bat_txt, strlen(bat_txt));
+    snprintf(lbat_txt, sizeof(lbat_txt),
+        "@echo off\r\ncd /d \"%s\" || exit /b 1\r\n\"%s\" --launcher --game-dir \"%s\" --bin-dir \"%s\" --lang %s %%*\r\n",
+        game, target, game, bin_d, eff_lang);
+
+    ja2c_write_file_atomic(play_bat, play_txt, strlen(play_txt));
+    ja2c_write_file_atomic(camp_bat, lbat_txt, strlen(lbat_txt));
+    ja2c_write_file_atomic(launch_bat, lbat_txt, strlen(lbat_txt));
+    ja2c_write_file_atomic(game_launch_bat, lbat_txt, strlen(lbat_txt));
 
     if (!opts->no_shortcuts) {
         char args[2048];
-        snprintf(args, sizeof(args), "--game-dir \"%s\" --bin-dir \"%s\" --lang %s", game, bin_d, eff_lang);
+        snprintf(args, sizeof(args), "--auto-launch --game-dir \"%s\" --bin-dir \"%s\" --lang %s", game, bin_d, eff_lang);
         char desk[JA2C_MAX_PATH], sm[JA2C_MAX_PATH];
         if (get_win_folder(CSIDL_DESKTOPDIRECTORY, desk, sizeof(desk))) {
             char d_lnk[JA2C_MAX_PATH];
@@ -121,7 +132,7 @@ bool ja2c_write_platform_shortcuts(const Ja2InstallOpts* opts, const char* lang,
             if (!create_win_lnk(d_lnk, target, args, game, "Jagged Alliance 2 Native Port")) {
                 char d_bat[JA2C_MAX_PATH];
                 ja2c_path_join(d_bat, sizeof(d_bat), desk, "Play Jagged Alliance 2.bat");
-                ja2c_write_file_atomic(d_bat, bat_txt, strlen(bat_txt));
+                ja2c_write_file_atomic(d_bat, play_txt, strlen(play_txt));
             }
         }
         if (get_win_folder(CSIDL_PROGRAMS, sm, sizeof(sm))) {
@@ -130,24 +141,44 @@ bool ja2c_write_platform_shortcuts(const Ja2InstallOpts* opts, const char* lang,
             ja2c_mkdir_p(sm_sub);
             ja2c_path_join(s_lnk, sizeof(s_lnk), sm_sub, "Jagged Alliance 2 Native Port.lnk");
             create_win_lnk(s_lnk, target, args, game, "Jagged Alliance 2 Native Port");
+            char launch_args[2048], l_lnk[JA2C_MAX_PATH];
+            snprintf(launch_args, sizeof(launch_args), "--launcher --game-dir \"%s\" --bin-dir \"%s\" --lang %s", game, bin_d, eff_lang);
+            ja2c_path_join(l_lnk, sizeof(l_lnk), sm_sub, "Jagged Alliance 2 Launcher.lnk");
+            create_win_lnk(l_lnk, target, launch_args, game, "Jagged Alliance 2 Launcher & Settings");
         }
     }
     return true;
 #else
-    char play_sh[JA2C_MAX_PATH], camp_sh[JA2C_MAX_PATH], buf[4096];
+    char play_sh[JA2C_MAX_PATH], camp_sh[JA2C_MAX_PATH], launcher_sh[JA2C_MAX_PATH], game_launcher_sh[JA2C_MAX_PATH], game_dir[JA2C_MAX_PATH];
+    char buf[8192];
+    ja2c_path_join(game_dir, sizeof(game_dir), opts->prefix, "game");
+    ja2c_mkdir_p(game_dir);
+
     ja2c_path_join(play_sh, sizeof(play_sh), opts->prefix, "play-ja2");
     ja2c_path_join(camp_sh, sizeof(camp_sh), opts->prefix, "ja2-campaigns");
+    ja2c_path_join(launcher_sh, sizeof(launcher_sh), opts->prefix, "ja2-launcher");
+    ja2c_path_join(game_launcher_sh, sizeof(game_launcher_sh), game_dir, "ja2-launcher");
 
     snprintf(buf, sizeof(buf),
         "#!/bin/sh\nset -e\nprefix=\"%s\"\ngame=\"$prefix/game\"\nbin=\"$prefix/bin\"\n"
         "export LD_LIBRARY_PATH=\"$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n"
         "lang=\"%s\"\nif [ -f \"$game/.ja2n-launch-lang\" ]; then read -r lang < \"$game/.ja2n-launch-lang\" || true; fi\n"
         "cd \"$game\" || exit 1\n"
-        "if [ \"$#\" -eq 0 ] && [ -x \"$bin/ja2-campaign-gui\" ]; then\n"
-        "  exec \"$bin/ja2-campaign-gui\" --game-dir \"$game\" --bin-dir \"$bin\" --lang \"$lang\"\n"
-        "elif [ \"$#\" -eq 0 ] && [ -x \"$bin/ja2n-campaign\" ]; then\n"
-        "  exec \"$bin/ja2n-campaign\" --game-dir \"$game\" --bin-dir \"$bin\" --lang \"$lang\" --select\n"
-        "fi\nexec \"$bin/ja2-$lang\" \"$@\"\n",
+        "if [ \"$#\" -eq 0 ]; then\n"
+        "  if [ -x \"$bin/ja2-campaign-gui\" ]; then\n"
+        "    exec \"$bin/ja2-campaign-gui\" --auto-launch --game-dir \"$game\" --bin-dir \"$bin\" --lang \"$lang\"\n"
+        "  elif [ -x \"$bin/ja2n-campaign\" ]; then\n"
+        "    exec \"$bin/ja2n-campaign\" --game-dir \"$game\" --bin-dir \"$bin\" --lang \"$lang\" --select\n"
+        "  fi\n"
+        "elif [ \"${1:-}\" = \"--launcher\" ]; then\n"
+        "  shift\n"
+        "  if [ -x \"$bin/ja2-campaign-gui\" ]; then\n"
+        "    exec \"$bin/ja2-campaign-gui\" --launcher --game-dir \"$game\" --bin-dir \"$bin\" --lang \"$lang\" \"$@\"\n"
+        "  else\n"
+        "    exec \"$bin/ja2n-campaign\" --launcher --game-dir \"$game\" --bin-dir \"$bin\" --lang \"$lang\" \"$@\"\n"
+        "  fi\n"
+        "fi\n"
+        "exec \"$bin/ja2-$lang\" \"$@\"\n",
         opts->prefix, eff_lang);
     if (!write_script_exec(play_sh, buf)) {
         if (err && errsz) snprintf(err, errsz, "Cannot write %s", play_sh);
@@ -155,11 +186,17 @@ bool ja2c_write_platform_shortcuts(const Ja2InstallOpts* opts, const char* lang,
     }
 
     snprintf(buf, sizeof(buf),
-        "#!/bin/sh\nprefix=\"%s\"\nexport LD_LIBRARY_PATH=\"$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n"
-        "if [ -x \"$prefix/bin/ja2-campaign-gui\" ]; then\n"
-        "  exec \"$prefix/bin/ja2-campaign-gui\" --game-dir \"$prefix/game\" --bin-dir \"$prefix/bin\" --lang \"%s\" \"$@\"\n"
-        "fi\nexec \"$prefix/bin/ja2n-campaign\" --game-dir \"$prefix/game\" --bin-dir \"$prefix/bin\" --lang \"%s\" \"$@\"\n",
-        opts->prefix, eff_lang, eff_lang);
+        "#!/bin/sh\nprefix=\"%s\"\ngame=\"$prefix/game\"\nbin=\"$prefix/bin\"\n"
+        "export LD_LIBRARY_PATH=\"$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n"
+        "lang=\"%s\"\nif [ -f \"$game/.ja2n-launch-lang\" ]; then read -r lang < \"$game/.ja2n-launch-lang\" || true; fi\n"
+        "cd \"$game\" || exit 1\n"
+        "if [ -x \"$bin/ja2-campaign-gui\" ]; then\n"
+        "  exec \"$bin/ja2-campaign-gui\" --launcher --game-dir \"$game\" --bin-dir \"$bin\" --lang \"$lang\" \"$@\"\n"
+        "fi\n"
+        "exec \"$bin/ja2n-campaign\" --launcher --game-dir \"$game\" --bin-dir \"$bin\" --lang \"$lang\" \"$@\"\n",
+        opts->prefix, eff_lang);
+    write_script_exec(launcher_sh, buf);
+    write_script_exec(game_launcher_sh, buf);
     write_script_exec(camp_sh, buf);
 
     if (opts->vim1s) {
@@ -200,7 +237,7 @@ bool ja2c_write_platform_shortcuts(const Ja2InstallOpts* opts, const char* lang,
     }
 #else
     if (!opts->no_launcher && !opts->no_shortcuts && opts->appdir[0]) {
-        char dfile[JA2C_MAX_PATH], dname[96], icon_dst[JA2C_MAX_PATH], home[JA2C_MAX_PATH];
+        char dfile[JA2C_MAX_PATH], dname[JA2C_MAX_PATH], icon_dst[JA2C_MAX_PATH], home[JA2C_MAX_PATH];
         snprintf(dname, sizeof(dname), "%s.desktop", opts->name[0] ? opts->name : "ja2-native-port");
         ja2c_path_join(dfile, sizeof(dfile), opts->appdir, dname);
         icon_dst[0] = '\0';
@@ -218,10 +255,11 @@ bool ja2c_write_platform_shortcuts(const Ja2InstallOpts* opts, const char* lang,
             "[Desktop Entry]\nType=Application\nName=Jagged Alliance 2 Native Port\n"
             "Comment=Unofficial native JA2 v1.13 port (requires your own copy of Jagged Alliance 2)\n"
             "Exec=\"%s\"\n%s%s%sTerminal=false\nCategories=Game;StrategyGame;\n"
-            "Actions=ControllerMapping;InputSettings;\n\n"
+            "Actions=ControllerMapping;InputSettings;CampaignLauncher;\n\n"
             "[Desktop Action ControllerMapping]\nName=Controller Mapping\nExec=\"%s\" --pad-mapper\n\n"
-            "[Desktop Action InputSettings]\nName=Input Settings\nExec=\"%s\" --input-settings\n",
-            play_sh, icon_dst[0] ? "Icon=" : "", icon_dst, icon_dst[0] ? "\n" : "", play_sh, play_sh);
+            "[Desktop Action InputSettings]\nName=Input Settings\nExec=\"%s\" --input-settings\n\n"
+            "[Desktop Action CampaignLauncher]\nName=JA2 Launcher & Settings\nExec=\"%s\"\n",
+            play_sh, icon_dst[0] ? "Icon=" : "", icon_dst, icon_dst[0] ? "\n" : "", play_sh, play_sh, launcher_sh);
         ja2c_mkdir_p(opts->appdir);
         ja2c_write_file_atomic(dfile, buf, strlen(buf));
     }
@@ -243,7 +281,7 @@ bool ja2c_remove_platform_shortcuts(const Ja2InstallOpts* opts) {
         ja2c_path_join(p, sizeof(p), sm, "Jagged Alliance 2 Native Port"); ja2c_remove_tree(p);
     }
 #else
-    char p[JA2C_MAX_PATH], dname[96];
+    char p[JA2C_MAX_PATH], dname[JA2C_MAX_PATH];
     if (opts->bindir[0]) {
         ja2c_path_join(p, sizeof(p), opts->bindir, opts->name[0] ? opts->name : "ja2-native-port");
         remove(p);
