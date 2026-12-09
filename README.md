@@ -10,7 +10,7 @@
 
 An unofficial native 64-bit **C++17 & SDL2 / GLES2** port of **JA2 v1.13** (`r7609`, upstream `1dot13/source` commit `af1f5c5e1`) and **Unfinished Business** (`ja2-ub`) for **Linux `x86_64`**, **Linux `ARM64` (`aarch64`, including Khadas VIM1S)**, **macOS Apple Silicon (`arm64`)**, **Windows `x64`**, and **handhelds (MSI Claw)** — rebuilt cleanly for modern displays, smooth controls, and zero emulator overhead.
 
-It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Revisited 1.4**, **Tactical AI Plus (`+AI`)**, and **CRT Scanlines**, and supports **27 live-verified campaigns**, **Reverse Chopper Extraction** (up to 6 mercs), **Endless New Game Plus (`20+` runs)**, and **experimental `1–6` player local co-op**.
+It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Revisited 1.4**, **Tactical AI Plus (`+AI`)**, and **CRT Scanlines**, and supports **27 live-verified campaigns**, **Reverse Chopper Extraction** (up to 6 mercs per tactical chopper run; all active mercs via Strategic Map or Victory NG+), **Endless New Game Plus (`20+` runs)**, and **experimental `1–6` player local co-op**.
 
 **100% free and non-commercial**: no paid builds, no paywalls, no ads (SFI-SCLA, see `LICENSE` and `LEGAL.md`).
 
@@ -75,6 +75,27 @@ bin/ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2 --yes
 Everything else (input choice, language, adult content, update, uninstall, troubleshooting): `docs/user-guide.md`.
 
 Adult content note: `--adult-content on` (uncensored German brothel scenes, San Mona) is a deliberate opt-in for adults only (fictional pixel content). It is off by default and data-only: nothing ships with the port; when enabled, only your own hash-verified German data is used (`LEGAL.md` §5.3).
+
+## Customizing Hard Limits (Resolution, Squad Size & Max Mercs — Not Default)
+
+> **Retro Default Notice:** This port intentionally defaults to the authentic **1999 retro experience** — low-resolution **`640×480`** pixel art (hardware-scaled with CRT Scanlines / Sharp / Integer modes) and classic **6-merc squads**. Raising resolution, squad size, or roster limits is **not default** on this port and is documented below only for advanced players who want to experiment.
+
+- **Launcher Persistence Note (`installer/manifests/campaigns.json`):** Because `ja2-campaign-gui` / `ja2n-campaign` applies `"unified_gameplay_preset"` from `installer/manifests/campaigns.json` into `Ja2.ini` and `Profiles/<Campaign>/Ja2_sp.ini` before launching, update **`installer/manifests/campaigns.json`** (`"unified_gameplay_preset"`) so custom `SCREEN_RESOLUTION` and `SQUAD_SIZE` values persist across launcher runs (or edit `game/Ja2.ini` and `game/Profiles/<Campaign>/Ja2_sp.ini` directly when launching `bin/ja2*` manually).
+- **Resolution (`Ja2.ini` → `[Ja2 Settings]` → `SCREEN_RESOLUTION`):**
+  - `0` = **`640×480`** *(Port Default — authentic 1999 retro; locks `SQUAD_SIZE` to `6`)*
+  - `2` = `800×600` *(unlocks `SQUAD_SIZE = 8`)* · `4` = `1280×720` *(up to `8`)*
+  - `5` = **`1024×768`** *(minimum resolution required to unlock `SQUAD_SIZE = 10`)*
+  - Common widescreen / HD codes: `6` = `1280×768`, `8` = `1366×768`, `9` = `1280×800`, `10` = `1440×900`, `11` = `1600×900`, `12` = `1280×960`, `19` = `1680×1050`, `20` = `1920×1080`, `21` = `1600×1200`, `22` = `1920×1200`, `23` = `2560×1440`, `24` = `2560×1600`
+  - `25` = Custom resolution (also set `CUSTOM_SCREEN_RESOLUTION_X` and `CUSTOM_SCREEN_RESOLUTION_Y` under `[Ja2 Settings]`, minimum `640×480`).
+- **Mercs per Squad (`Profiles/<Campaign>/Ja2_sp.ini` → `[JA2 Singleplayer Initial Settings]` → `SQUAD_SIZE`, also selectable on the New Game screen once resolution is raised):**
+  - `6` *(Port Default)*, `8` *(requires `>= 800×600`)*, or **`10`** *(per-squad hard ceiling; requires `>= 1024×768`)*.
+  - *Savegame warning:* Loading an `8`-merc save below `800×600` or a `10`-merc save below `1024×768` is refused by the engine.
+- **Total Active Player Mercs (`Profiles/<Campaign>/Ja2_Options.INI` → `[System Limit Settings]` → `MAX_NUMBER_PLAYER_MERCS`):**
+  - Default `24`, compiled engine hard ceiling **`32`** (`1`–`32`).
+  - *Savegame warning:* Changing `MAX_NUMBER_PLAYER_MERCS` (or enemy/militia/civilian slot limits) breaks compatibility with existing savegames — only change before starting a new campaign.
+- **Reverse Chopper Extraction vs Strategic / NG+ Limits:**
+  - **Tactical Chopper Extraction** (`Options → Chopper` inside an outdoor tactical sector) boards up to **`6` mercs** per helicopter run (`NUM_PER_HELI_RUN = 6` in `src/Tactical/Merc Entering.cpp`), matching the classic 6-seat chopper run.
+  - **Strategic Map Extraction** (`Options → Chopper` from the Strategic Map) and **Victory / `--ngplus-export` Carry-Over** transfer **all active player mercs** (up to your configured `MAX_NUMBER_PLAYER_MERCS`, hard cap `32`).
 
 ## Hardware and Platform Verification (`v1.5.2`)
 
