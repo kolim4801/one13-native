@@ -1,3 +1,4 @@
+// Modified 2026-12-09 by the JA2 Native Port contributors: scale tactical chopper extraction capacity to active ubSquadSize (6/8/10).
 // Modified 2026-12-02 by the JA2 Native Port contributors: animate tactical chopper extraction.
 // Modified 2026-12-02 by the JA2 Native Port contributors: search the full map for open-air helicopter drops.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
@@ -417,7 +418,7 @@ static struct ExtractPosition
 	INT16 height;
 	UINT16 anim;
 	UINT8 direction;
-} gExtractPositions[ NUM_PER_HELI_RUN ];
+} gExtractPositions[ MAX_MERC_IN_HELI ];
 
 
 void HandleFirstHeliDropOfGame( );
@@ -621,10 +622,15 @@ static void BeginChopperExtractNow( void )
 		SOLDIERTYPE *soldier;
 		INT32 gridNo;
 	};
-	StagedMerc staged[ NUM_PER_HELI_RUN ];
+	StagedMerc staged[ MAX_MERC_IN_HELI ];
+	INT32 maxExtract = gGameOptions.ubSquadSize;
+	if ( maxExtract < NUM_PER_HELI_RUN )
+		maxExtract = NUM_PER_HELI_RUN;
+	if ( maxExtract > MAX_MERC_IN_HELI )
+		maxExtract = MAX_MERC_IN_HELI;
 	INT32 stagedCount = 0;
 	for ( INT32 id = gTacticalStatus.Team[ gbPlayerNum ].bFirstID;
-		id <= gTacticalStatus.Team[ gbPlayerNum ].bLastID && stagedCount < NUM_PER_HELI_RUN; ++id )
+		id <= gTacticalStatus.Team[ gbPlayerNum ].bLastID && stagedCount < maxExtract; ++id )
 	{
 		SOLDIERTYPE *p = MercPtrs[ id ];
 		if ( !CanBoardExtractionChopper( p ) )

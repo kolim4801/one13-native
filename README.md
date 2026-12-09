@@ -10,7 +10,7 @@
 
 An unofficial native 64-bit **C++17 & SDL2 / GLES2** port of **JA2 v1.13** (`r7609`, upstream `1dot13/source` commit `af1f5c5e1`) and **Unfinished Business** (`ja2-ub`) for **Linux `x86_64`**, **Linux `ARM64` (`aarch64`, including Khadas VIM1S)**, **macOS Apple Silicon (`arm64`)**, **Windows `x64`**, and **handhelds (MSI Claw)** — rebuilt cleanly for modern displays, smooth controls, and zero emulator overhead.
 
-It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Revisited 1.4**, **Tactical AI Plus (`+AI`)**, and **CRT Scanlines**, and supports **27 live-verified campaigns**, **Reverse Chopper Extraction** (up to 6 mercs per tactical chopper run; all active mercs via Strategic Map or Victory NG+), **Endless New Game Plus (`20+` runs)**, and **experimental `1–6` player local co-op**.
+It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Revisited 1.4**, **Tactical AI Plus (`+AI`)**, and **CRT Scanlines**, and supports **27 live-verified campaigns**, **Reverse Chopper Extraction** (6 mercs by default at 640×480; scales automatically up to 8 or 10 mercs when squad size is raised via INI at higher resolutions; all active mercs via Strategic Map or Victory NG+), **Endless New Game Plus (`20+` runs)**, and **experimental `1–6` player local co-op**.
 
 **100% free and non-commercial**: no paid builds, no paywalls, no ads (SFI-SCLA, see `LICENSE` and `LEGAL.md`).
 
@@ -94,7 +94,7 @@ Adult content note: `--adult-content on` (uncensored German brothel scenes, San 
   - Default `24`, compiled engine hard ceiling **`32`** (`1`–`32`).
   - *Savegame warning:* Changing `MAX_NUMBER_PLAYER_MERCS` (or enemy/militia/civilian slot limits) breaks compatibility with existing savegames — only change before starting a new campaign.
 - **Reverse Chopper Extraction vs Strategic / NG+ Limits:**
-  - **Tactical Chopper Extraction** (`Options → Chopper` inside an outdoor tactical sector) boards up to **`6` mercs** per helicopter run (`NUM_PER_HELI_RUN = 6` in `src/Tactical/Merc Entering.cpp`), matching the classic 6-seat chopper run.
+  - **Tactical Chopper Extraction** (`Options → Chopper` inside an outdoor tactical sector) scales automatically to your active `SQUAD_SIZE` (`6` mercs by default at `640×480`, or up to **`8`** at `>= 800×600` and **`10`** at `>= 1024×768` in `src/Tactical/Merc Entering.cpp`).
   - **Strategic Map Extraction** (`Options → Chopper` from the Strategic Map) and **Victory / `--ngplus-export` Carry-Over** transfer **all active player mercs** (up to your configured `MAX_NUMBER_PLAYER_MERCS`, hard cap `32`).
 
 ## Hardware and Platform Verification (`v1.5.2`)
