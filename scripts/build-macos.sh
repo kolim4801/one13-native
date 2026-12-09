@@ -191,6 +191,8 @@ EOF
 
 visited="$stage/.dylib-contexts"
 : >"$visited"
+refreshed="$stage/.refreshed-libs"
+: >"$refreshed"
 bundle_imports() (
   importer=$1
   # A cycle can keep growing the runpath stack, so guard the active chain separately.
@@ -217,10 +219,19 @@ $3"
     }
     dest="$stage/lib/${dep##*/}"
     if [ -f "$dest" ]; then
-      cmp -s "$source" "$dest" || { echo "conflicting dylibs for $dest" >&2; exit 1; }
+      if /bin/test "$source" -ef "$dest"; then
+        :
+      elif [ "$reuse_engines" = 1 ] && ! grep -qxF "${dep##*/}" "$refreshed"; then
+        cp -L "$source" "$dest"
+        chmod 755 "$dest"
+        printf '%s\n' "${dep##*/}" >>"$refreshed"
+      else
+        cmp -s "$source" "$dest" || { echo "conflicting dylibs for $dest" >&2; exit 1; }
+      fi
     else
       cp -L "$source" "$dest"
       chmod 755 "$dest"
+      printf '%s\n' "${dep##*/}" >>"$refreshed"
     fi
     bundle_imports "$source" "$paths" "$active"
   done <<EOF
@@ -235,7 +246,7 @@ done
 
 # Homebrew's sdl2-compat can dlopen SDL3 without a Mach-O load command.
 for candidate in /opt/homebrew/lib/libSDL3.0.dylib /opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib /usr/local/lib/libSDL3.0.dylib; do
-  if [ -f "$candidate" ] && [ ! -f "$stage/lib/libSDL3.0.dylib" ]; then
+  if [ -f "$candidate" ] && { [ ! -f "$stage/lib/libSDL3.0.dylib" ] || [ "$reuse_engines" = 1 ]; }; then
     cp -L "$candidate" "$stage/lib/libSDL3.0.dylib"
     chmod 755 "$stage/lib/libSDL3.0.dylib"
     bundle_imports "$candidate" '' ''
@@ -244,6 +255,7 @@ for candidate in /opt/homebrew/lib/libSDL3.0.dylib /opt/homebrew/opt/sdl3/lib/li
   fi
 done
 unlink "$visited"
+unlink "$refreshed"
 
 bundle_root=$(cd "$stage" && pwd -P)
 for binary in "$stage/bin/"* "$stage/lib/"*; do
