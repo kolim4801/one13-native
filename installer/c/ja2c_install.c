@@ -12,6 +12,7 @@ const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one
                               "Contains no copyrighted game data; requires your own legal copy of Jagged Alliance 2 / UB.";
 
 #include "ja2c_install_int.h"
+#include "ja2c_zip.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,12 +28,23 @@ bool ja2c_import_classic_base(const char* game_dir, const char* manifests_dir, c
         if (err && errsz) snprintf(err, errsz, "Invalid game_dir or src_path");
         return false;
     }
+    if (err && errsz) err[0] = '\0';
 
-    if (is_gog_exe && ja2c_is_dir(src_path)) {
+    char canon_game[JA2C_MAX_PATH], canon_src[JA2C_MAX_PATH];
+    if (!ja2c_canonical_dir(game_dir, canon_game, sizeof(canon_game))) {
+        snprintf(canon_game, sizeof(canon_game), "%s", game_dir);
+    }
+    if (!is_gog_exe && ja2c_is_dir(src_path) && ja2c_canonical_dir(src_path, canon_src, sizeof(canon_src))) {
+        /* canonicalized */
+    } else {
+        snprintf(canon_src, sizeof(canon_src), "%s", src_path);
+    }
+
+    if (is_gog_exe && ja2c_is_dir(canon_src)) {
         if (err && errsz) snprintf(err, errsz, "Expected a GOG setup .exe file, selected a folder");
         return false;
     }
-    if (!is_gog_exe && strlen(src_path) >= 4 && ja2c_strcasecmp(src_path + strlen(src_path) - 4, ".exe") == 0) {
+    if (!is_gog_exe && strlen(canon_src) >= 4 && ja2c_strcasecmp(canon_src + strlen(canon_src) - 4, ".exe") == 0) {
         is_gog_exe = true;
     }
 
@@ -46,19 +58,19 @@ bool ja2c_import_classic_base(const char* game_dir, const char* manifests_dir, c
     opts.userdata = userdata;
 
     char tmp[JA2C_MAX_PATH];
-    ja2c_path_join(tmp, sizeof(tmp), game_dir, ".ja2n-classic-tmp");
-    
+    ja2c_path_join(tmp, sizeof(tmp), canon_game, ".ja2n-classic-tmp");
+
     char orig_root[JA2C_MAX_PATH];
     if (is_gog_exe) {
-        if (!ja2c_extract_gog_installer(src_path, tmp, log_cb, userdata, err, errsz)) {
+        if (!ja2c_extract_gog_installer(canon_src, tmp, log_cb, userdata, err, errsz)) {
             ja2c_remove_tree(tmp);
             return false;
         }
-        snprintf(opts.gog_installer, sizeof(opts.gog_installer), "%s", src_path);
+        snprintf(opts.gog_installer, sizeof(opts.gog_installer), "%s", canon_src);
         snprintf(orig_root, sizeof(orig_root), "%s", tmp);
     } else {
-        snprintf(opts.original, sizeof(opts.original), "%s", src_path);
-        snprintf(orig_root, sizeof(orig_root), "%s", src_path);
+        snprintf(opts.original, sizeof(opts.original), "%s", canon_src);
+        snprintf(orig_root, sizeof(orig_root), "%s", canon_src);
     }
 
     char data_root[JA2C_MAX_PATH];
@@ -80,15 +92,18 @@ bool ja2c_import_classic_base(const char* game_dir, const char* manifests_dir, c
     } else if (opts.lang_manifests_dir[0]) {
         bool has[5];
         if (!ja2c_classify_langs(data_root, opts.lang_manifests_dir, has, chosen_lang, sizeof(chosen_lang))) {
-             snprintf(chosen_lang, sizeof(chosen_lang), "en");
+            snprintf(chosen_lang, sizeof(chosen_lang), "en");
         }
     } else {
         snprintf(chosen_lang, sizeof(chosen_lang), "en");
     }
 
-    bool ok = ja2c_install_base_slfs_and_lang(&opts, data_root, chosen_lang, game_dir, err, errsz);
+    bool ok = ja2c_install_base_slfs_and_lang(&opts, data_root, chosen_lang, canon_game, err, errsz);
     if (ok) {
-        ja2c_install_imp_and_plusai(&opts, game_dir);
+        ja2c_install_imp_and_plusai(&opts, canon_game);
+        char lpath[JA2C_MAX_PATH];
+        ja2c_path_join(lpath, sizeof(lpath), canon_game, ".ja2n-launch-lang");
+        ja2c_write_file_atomic(lpath, chosen_lang, strlen(chosen_lang));
     }
     ja2c_remove_tree(tmp);
     return ok;
@@ -134,19 +149,52 @@ static void copy_support_tree(const char* pkg_root, const char* sub1, const char
     }
 }
 
+static const char* const UPDATE_USER_INIS[4] = {
+    "Data-1.13/Ja2_Options.INI",
+    "Profiles/UserProfile_JA2AR/Ja2_sp.ini",
+    "Profiles/UserProfile_JA2AR/Ja2_Settings.INI",
+    "Data-AR/Mod_Settings.ini"
+};
+
+static void restore_ini_backup(const char* game, const char* rel_name, const char* orig_path, const char* bak_path) {
+    if (!bak_path || !bak_path[0] || !ja2c_file_exists(bak_path)) return;
+    char dst[JA2C_MAX_PATH];
+    if (orig_path && orig_path[0]) snprintf(dst, sizeof(dst), "%s", orig_path);
+    else if (!ja2c_ci_find(game, rel_name, dst, sizeof(dst))) ja2c_ci_dst(game, rel_name, dst, sizeof(dst));
+    if (!dst[0]) return;
+    char existing_ci[JA2C_MAX_PATH];
+    while (ja2c_ci_find(game, rel_name, existing_ci, sizeof(existing_ci)) && strcmp(existing_ci, dst) != 0) {
+        if (remove(existing_ci) != 0) break;
+    }
+    ja2c_copy_file_atomic(bak_path, dst);
+}
+
 bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     if (!opts || !opts->prefix[0]) {
         if (err && errsz) snprintf(err, errsz, "Missing install prefix");
         return false;
     }
+    if (err && errsz) err[0] = '\0';
     if (!opts->original[0] && !opts->gog_installer[0]) {
         if (err && errsz) snprintf(err, errsz, "Specify --original <dir> or --gog-installer <exe>");
         return false;
     }
 
+    Ja2InstallOpts eff = *opts;
+    {
+        char cbuf[JA2C_MAX_PATH];
+        if (ja2c_canonical_dir(eff.prefix, cbuf, sizeof(cbuf))) snprintf(eff.prefix, sizeof(eff.prefix), "%s", cbuf);
+        if (eff.original[0] && ja2c_is_dir(eff.original) && ja2c_canonical_dir(eff.original, cbuf, sizeof(cbuf))) {
+            snprintf(eff.original, sizeof(eff.original), "%s", cbuf);
+        }
+        if (eff.ub_original[0] && ja2c_is_dir(eff.ub_original) && ja2c_canonical_dir(eff.ub_original, cbuf, sizeof(cbuf))) {
+            snprintf(eff.ub_original, sizeof(eff.ub_original), "%s", cbuf);
+        }
+    }
+
     uint64_t avail_b = 0, need_b = 0;
-    const char* mode = opts->mod_mode[0] ? opts->mod_mode : "ar14";
-    if (!ja2c_check_disk_space(opts->prefix, mode, &avail_b, &need_b)) {
+    const char* mode = eff.mod_mode[0] ? eff.mod_mode : "ar14";
+    if (!ja2c_check_disk_space(eff.prefix, mode, &avail_b, &need_b)) {
         if (err && errsz) {
             snprintf(err, errsz, "Insufficient disk space on target drive: need %.1f GB, have %.1f GB",
                      (double)need_b / (1024.0 * 1024.0 * 1024.0),
@@ -156,82 +204,125 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     }
 
     char game[JA2C_MAX_PATH], gog_tmp[JA2C_MAX_PATH];
-    ja2c_path_join(game, sizeof(game), opts->prefix, "game");
-    ja2c_path_join(gog_tmp, sizeof(gog_tmp), opts->prefix, ".ja2n-gog-tmp");
+    ja2c_path_join(game, sizeof(game), eff.prefix, "game");
+    ja2c_path_join(gog_tmp, sizeof(gog_tmp), eff.prefix, ".ja2n-gog-tmp");
     bool extracted_gog = false;
     bool ok = false;
     char update_ini_bak[JA2C_MAX_PATH] = "";
+    char update_ini_orig[JA2C_MAX_PATH] = "";
+    char user_ini_orig[4][JA2C_MAX_PATH];
+    char user_ini_bak[4][JA2C_MAX_PATH];
+    memset(user_ini_orig, 0, sizeof(user_ini_orig));
+    memset(user_ini_bak, 0, sizeof(user_ini_bak));
 
     char orig_src[JA2C_MAX_PATH], orig_root[JA2C_MAX_PATH];
-    if (opts->gog_installer[0]) {
-        prog_set(opts, 4, "Extracting GOG base installer...");
-        if (!ja2c_extract_gog_installer(opts->gog_installer, gog_tmp, opts->log_cb, opts->userdata, err, errsz)) {
+    if (eff.gog_installer[0]) {
+        prog_set(&eff, 4, "Extracting GOG base installer...");
+        extracted_gog = true;
+        if (!ja2c_extract_gog_installer(eff.gog_installer, gog_tmp, eff.log_cb, eff.userdata, err, errsz)) {
             goto cleanup;
         }
-        extracted_gog = true;
         snprintf(orig_src, sizeof(orig_src), "%s", gog_tmp);
     } else {
-        snprintf(orig_src, sizeof(orig_src), "%s", opts->original);
+        snprintf(orig_src, sizeof(orig_src), "%s", eff.original);
     }
 
     bool is_wf_dlc = false;
     if (!ja2c_find_data_root(orig_src, orig_root, sizeof(orig_root), &is_wf_dlc, err, errsz)) {
         goto cleanup;
     }
-    if (is_wf_dlc) log_msg(opts, "Wildfire install detected: using bundled Jagged Alliance 2 Classic DLC.");
+    if (is_wf_dlc) log_msg(&eff, "Wildfire install detected: using bundled Jagged Alliance 2 Classic DLC.");
 
     char edition[64] = "";
-    prog_set(opts, 8, "Verifying Jagged Alliance 2 base files...");
-    if (!ja2c_verify_base_dir(orig_root, opts->manifests_dir, opts->quick_verify, edition, sizeof(edition), err, errsz)) {
-        if (!opts->force) goto cleanup;
-        log_msg(opts, "Warning: base verification skipped due to --force.");
+    prog_set(&eff, 8, "Verifying Jagged Alliance 2 base files...");
+    if (!ja2c_verify_base_dir(orig_root, eff.manifests_dir, eff.quick_verify, edition, sizeof(edition), err, errsz)) {
+        if (!eff.force) goto cleanup;
+        if (err && errsz) err[0] = '\0';
+        log_msg(&eff, "Warning: base verification skipped due to --force.");
     }
 
     bool has_lang[5] = {0};
     char auto_lang[16] = "en", chosen_lang[16] = "en";
-    ja2c_classify_langs(orig_root, opts->lang_manifests_dir, has_lang, auto_lang, sizeof(auto_lang));
-    if (!opts->lang[0] || strcmp(opts->lang, "auto") == 0) {
+    ja2c_classify_langs(orig_root, eff.lang_manifests_dir, has_lang, auto_lang, sizeof(auto_lang));
+    if (!eff.lang[0] || strcmp(eff.lang, "auto") == 0) {
         snprintf(chosen_lang, sizeof(chosen_lang), "%s", auto_lang);
     } else {
-        snprintf(chosen_lang, sizeof(chosen_lang), "%s", opts->lang);
+        snprintf(chosen_lang, sizeof(chosen_lang), "%s", eff.lang);
         int idx = -1;
         if (strcmp(chosen_lang, "en") == 0) idx = 0;
         else if (strcmp(chosen_lang, "de") == 0) idx = 1;
         else if (strcmp(chosen_lang, "fr") == 0) idx = 2;
         else if (strcmp(chosen_lang, "pl") == 0) idx = 3;
         else if (strcmp(chosen_lang, "ru") == 0) idx = 4;
-        if (idx < 0 || (!has_lang[idx] && !opts->force)) {
+        if (idx < 0 || (!has_lang[idx] && !eff.force)) {
             if (err && errsz) snprintf(err, errsz, "Requested language '%s' is not available in %s", chosen_lang, orig_root);
             goto cleanup;
         }
     }
 
-    if (opts->dry_run) {
-        log_msg(opts, "[dry-run] Validation succeeded; no files written.");
+    if (eff.ub_gog_installer[0] && !ja2c_file_exists(eff.ub_gog_installer)) {
+        if (err && errsz) snprintf(err, errsz, "UB GOG installer not found: %s", eff.ub_gog_installer);
+        goto cleanup;
+    }
+    if (eff.ub_original[0] && !eff.ub_gog_installer[0]) {
+        char ub_data[JA2C_MAX_PATH], ub_marker[JA2C_MAX_PATH];
+        if (!ja2c_ci_find(eff.ub_original, "Data", ub_data, sizeof(ub_data)) &&
+            !ja2c_ci_find(eff.ub_original, "app/Data", ub_data, sizeof(ub_data))) {
+            snprintf(ub_data, sizeof(ub_data), "%s", eff.ub_original);
+        }
+        if (!ja2c_is_dir(ub_data) ||
+            !ja2c_ci_find(ub_data, "Campaigns/Unfinished Business/MAPS.SLF", ub_marker, sizeof(ub_marker)) ||
+            !ja2c_slf_valid(ub_marker)) {
+            if (err && errsz) snprintf(err, errsz, "Not a valid Unfinished Business folder (missing Data/Campaigns/Unfinished Business/MAPS.SLF).");
+            goto cleanup;
+        }
+    }
+
+    if (eff.dry_run) {
+        log_msg(&eff, "[dry-run] Validation succeeded; no files written.");
         ok = true;
         goto cleanup;
     }
 
-    ja2c_mkdir_p(opts->prefix);
+    ja2c_mkdir_p(eff.prefix);
     ja2c_mkdir_p(game);
 
     Ja2Catalog cat;
     Ja2HashSet hashes;
     memset(&cat, 0, sizeof(cat));
     memset(&hashes, 0, sizeof(hashes));
-    bool has_cat = opts->manifests_dir[0] && ja2c_catalog_load(&cat, opts->manifests_dir, err, errsz);
-    if (opts->manifests_dir[0]) ja2c_load_base_hashes(opts->manifests_dir, &hashes);
+    bool has_cat = eff.manifests_dir[0] && ja2c_catalog_load(&cat, eff.manifests_dir, err, errsz);
+    if (eff.manifests_dir[0]) ja2c_load_base_hashes(eff.manifests_dir, &hashes);
 
     Ja2SearchDirs sdirs;
-    ja2c_default_mod_search_dirs(&sdirs, opts->mods_dir, opts->pkg_root, opts->prefix);
+    ja2c_default_mod_search_dirs(&sdirs, eff.mods_dir, eff.pkg_root, eff.prefix);
     char cache_dir[JA2C_MAX_PATH];
-    ja2c_path_join(cache_dir, sizeof(cache_dir), opts->prefix, "mods-cache");
+    ja2c_path_join(cache_dir, sizeof(cache_dir), eff.prefix, "mods-cache");
 
-    if (opts->update_mode) {
-        char cur_ini[JA2C_MAX_PATH];
-        if (ja2c_ci_find(game, "Ja2.ini", cur_ini, sizeof(cur_ini))) {
+    if (strcmp(mode, "base") != 0 && !has_cat) {
+        if (err && errsz && !err[0]) snprintf(err, errsz, "Mod catalog missing; cannot install mods");
+        ja2c_free_hash_set(&hashes);
+        goto cleanup;
+    }
+
+    if (eff.update_mode) {
+        if (ja2c_ci_find(game, "Ja2.ini", update_ini_orig, sizeof(update_ini_orig))) {
             ja2c_path_join(update_ini_bak, sizeof(update_ini_bak), game, ".ja2n-update-ja2ini.bak");
-            if (!ja2c_copy_file_atomic(cur_ini, update_ini_bak)) update_ini_bak[0] = '\0';
+            if (!ja2c_copy_file_atomic(update_ini_orig, update_ini_bak)) {
+                update_ini_bak[0] = '\0';
+                update_ini_orig[0] = '\0';
+            }
+        }
+        for (int ui = 0; ui < 4; ++ui) {
+            if (ja2c_ci_find(game, UPDATE_USER_INIS[ui], user_ini_orig[ui], sizeof(user_ini_orig[ui]))) {
+                char bname[64];
+                snprintf(bname, sizeof(bname), ".ja2n-update-user-%d.bak", ui);
+                ja2c_path_join(user_ini_bak[ui], sizeof(user_ini_bak[ui]), game, bname);
+                if (!ja2c_copy_file_atomic(user_ini_orig[ui], user_ini_bak[ui])) {
+                    user_ini_bak[ui][0] = '\0';
+                    user_ini_orig[ui][0] = '\0';
+                }
+            }
         }
     }
 
@@ -245,11 +336,11 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             const Ja2Component* c = ja2c_find_component(&cat, "sci-7609-ar");
             if (c) sel[sel_n++] = c;
         } else if (strcmp(mode, "custom") == 0) {
-            for (size_t i = 0; i < opts->custom_mod_count && sel_n < 64; ++i) {
-                const Ja2Component* c = ja2c_find_component(&cat, opts->custom_mods[i]);
-                if (!c) c = ja2c_find_component_by_campaign(&cat, opts->custom_mods[i]);
+            for (size_t i = 0; i < eff.custom_mod_count && sel_n < 64; ++i) {
+                const Ja2Component* c = ja2c_find_component(&cat, eff.custom_mods[i]);
+                if (!c) c = ja2c_find_component_by_campaign(&cat, eff.custom_mods[i]);
                 if (!c) {
-                    if (err && errsz) snprintf(err, errsz, "Unknown mod id: %s", opts->custom_mods[i]);
+                    if (err && errsz) snprintf(err, errsz, "Unknown mod id: %s", eff.custom_mods[i]);
                     ja2c_free_hash_set(&hashes);
                     ja2c_catalog_free(&cat);
                     goto cleanup;
@@ -261,15 +352,17 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             int pct = 12 + (int)((53 * (i + 1)) / (sel_n ? sel_n : 1));
             char stmsg[256];
             snprintf(stmsg, sizeof(stmsg), "Installing mod (%zu/%zu): %s", i + 1, sel_n, sel[i]->name);
-            prog_set(opts, pct, stmsg);
-            log_msg(opts, stmsg);
-            if (!ja2c_install_mod_component(sel[i], game, &sdirs, cache_dir, opts->offline_only,
-                                            &hashes, NULL, NULL, opts->log_cb, opts->userdata, err, errsz)) {
+            prog_set(&eff, pct, stmsg);
+            log_msg(&eff, stmsg);
+            char rsha_buf[65] = "";
+            if (!ja2c_install_mod_component_sha(sel[i], game, &sdirs, cache_dir, eff.offline_only,
+                                                &hashes, NULL, NULL, eff.log_cb, eff.userdata,
+                                                rsha_buf, sizeof(rsha_buf), err, errsz)) {
                 ja2c_free_hash_set(&hashes);
                 ja2c_catalog_free(&cat);
                 goto cleanup;
             }
-            const char* rsha = sel[i]->download_sha256[0] ? sel[i]->download_sha256 : sel[i]->sha256;
+            const char* rsha = rsha_buf[0] ? rsha_buf : (sel[i]->download_sha256[0] ? sel[i]->download_sha256 : sel[i]->sha256);
             for (size_t j = 0; j < cat.camp_count; ++j) {
                 if (strcmp(cat.campaigns[j].component_id, sel[i]->id) == 0) {
                     ja2c_record_installed_mod(game, cat.campaigns[j].id, rsha);
@@ -280,80 +373,81 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     ja2c_free_hash_set(&hashes);
     if (has_cat) ja2c_catalog_free(&cat);
 
-    if (update_ini_bak[0] && ja2c_file_exists(update_ini_bak)) {
-        char cur_ini[JA2C_MAX_PATH];
-        if (!ja2c_ci_find(game, "Ja2.ini", cur_ini, sizeof(cur_ini))) {
-            ja2c_ci_dst(game, "Ja2.ini", cur_ini, sizeof(cur_ini));
-        }
-        ja2c_copy_file_atomic(update_ini_bak, cur_ini);
-        remove(update_ini_bak);
-        update_ini_bak[0] = '\0';
+    if (update_ini_bak[0]) restore_ini_backup(game, "Ja2.ini", update_ini_orig, update_ini_bak);
+    for (int ui = 0; ui < 4; ++ui) {
+        if (user_ini_bak[ui][0]) restore_ini_backup(game, UPDATE_USER_INIS[ui], user_ini_orig[ui], user_ini_bak[ui]);
     }
 
-    if (opts->original_title) {
-        static const char* const title_files[6] = {
-            "Data-AR/Loadscreens/JA2LOGO.png",
-            "Data-AR/Loadscreens/JA2LOGO.sti",
-            "Data-AR/Loadscreens/JA2LOGO.pcx",
-            "Data-AR/Loadscreens/MAINMENUBACKGROUND.png",
-            "Data-AR/Loadscreens/MAINMENUBACKGROUND.sti",
-            "Data-AR/Loadscreens/SPLASH.sti"
+    if (eff.original_title) {
+        static const char* const title_dirs[3] = {
+            "Data-AR/Loadscreens", "Data/Loadscreens", "Data-1.13/Loadscreens"
         };
-        for (int ti = 0; ti < 6; ++ti) {
-            char tf[JA2C_MAX_PATH];
-            if (ja2c_ci_find(game, title_files[ti], tf, sizeof(tf))) {
-                log_msg(opts, "Removing mod title override (--original-title).");
-                remove(tf);
+        static const char* const title_names[6] = {
+            "JA2LOGO.png", "JA2LOGO.sti", "JA2LOGO.pcx",
+            "MAINMENUBACKGROUND.png", "MAINMENUBACKGROUND.sti", "SPLASH.sti"
+        };
+        for (int di = 0; di < 3; ++di) {
+            for (int ti = 0; ti < 6; ++ti) {
+                char rel[128], tf[JA2C_MAX_PATH];
+                snprintf(rel, sizeof(rel), "%s/%s", title_dirs[di], title_names[ti]);
+                if (ja2c_ci_find(game, rel, tf, sizeof(tf))) {
+                    log_msg(&eff, "Removing mod title override (--original-title).");
+                    remove(tf);
+                }
             }
         }
     }
 
-    prog_set(opts, 70, "Installing base game archives & language files...");
-    if (!ja2c_install_base_slfs_and_lang(opts, orig_root, chosen_lang, game, err, errsz)) goto cleanup;
+    prog_set(&eff, 70, "Installing base game archives & language files...");
+    if (!ja2c_install_base_slfs_and_lang(&eff, orig_root, chosen_lang, game, err, errsz)) goto cleanup;
 
-    prog_set(opts, 80, "Installing I.M.P. portraits, +AI tactical & optional UB...");
-    ja2c_install_imp_and_plusai(opts, game);
-    if (!ja2c_install_ub_base(opts, game, err, errsz)) goto cleanup;
+    prog_set(&eff, 80, "Installing I.M.P. portraits, +AI tactical & optional UB...");
+    ja2c_install_imp_and_plusai(&eff, game);
+    if (!ja2c_install_ub_base(&eff, game, err, errsz)) goto cleanup;
 
-    prog_set(opts, 86, "Applying INI presets & native settings...");
+    prog_set(&eff, 86, "Applying INI presets & native settings...");
     Ja2PresetRule extra[3];
     memset(extra, 0, sizeof(extra));
     snprintf(extra[0].rel_file, sizeof(extra[0].rel_file), "Ja2.ini");
     snprintf(extra[0].section, sizeof(extra[0].section), "Native");
     snprintf(extra[0].key, sizeof(extra[0].key), "input");
-    snprintf(extra[0].value, sizeof(extra[0].value), "%s", opts->input[0] ? opts->input : "pad,touch,mouse,keyboard");
+    snprintf(extra[0].value, sizeof(extra[0].value), "%s", eff.input[0] ? eff.input : "pad,touch,mouse,keyboard");
     snprintf(extra[1].rel_file, sizeof(extra[1].rel_file), "Ja2.ini");
     snprintf(extra[1].section, sizeof(extra[1].section), "Native");
     snprintf(extra[1].key, sizeof(extra[1].key), "coop");
-    snprintf(extra[1].value, sizeof(extra[1].value), "%s", opts->coop ? "1" : "0");
+    snprintf(extra[1].value, sizeof(extra[1].value), "%s", eff.coop ? "1" : "0");
     snprintf(extra[2].rel_file, sizeof(extra[2].rel_file), "Ja2.ini");
     snprintf(extra[2].section, sizeof(extra[2].section), "Native");
     snprintf(extra[2].key, sizeof(extra[2].key), "adult_content");
-    snprintf(extra[2].value, sizeof(extra[2].value), "%s", opts->adult_content ? "1" : "0");
-    ja2c_ini_apply_preset(game, strcmp(mode, "base") == 0 ? NULL : opts->preset_path,
-                          extra, 3, opts->update_mode, false, NULL);
+    snprintf(extra[2].value, sizeof(extra[2].value), "%s", eff.adult_content ? "1" : "0");
+    ja2c_ini_apply_preset(game, strcmp(mode, "base") == 0 ? NULL : eff.preset_path,
+                          extra, 3, eff.update_mode, false, NULL);
 
-    prog_set(opts, 92, "Copying binaries, manifests & credits...");
+    prog_set(&eff, 92, "Copying binaries, manifests & credits...");
     char dst_bin[JA2C_MAX_PATH], dst_lib[JA2C_MAX_PATH], dst_inst[JA2C_MAX_PATH];
     char dst_man[JA2C_MAX_PATH], dst_lman[JA2C_MAX_PATH], dst_pre[JA2C_MAX_PATH];
-    ja2c_path_join(dst_bin, sizeof(dst_bin), opts->prefix, "bin");
-    ja2c_path_join(dst_lib, sizeof(dst_lib), opts->prefix, "lib");
-    ja2c_path_join(dst_inst, sizeof(dst_inst), opts->prefix, "installer");
+    ja2c_path_join(dst_bin, sizeof(dst_bin), eff.prefix, "bin");
+    ja2c_path_join(dst_lib, sizeof(dst_lib), eff.prefix, "lib");
+    ja2c_path_join(dst_inst, sizeof(dst_inst), eff.prefix, "installer");
     ja2c_path_join(dst_man, sizeof(dst_man), dst_inst, "manifests");
-    ja2c_path_join(dst_lman, sizeof(dst_lman), opts->prefix, "manifests/lang");
+    ja2c_path_join(dst_lman, sizeof(dst_lman), eff.prefix, "manifests/lang");
     ja2c_path_join(dst_pre, sizeof(dst_pre), dst_inst, "preset");
 
-    if (opts->bin_dir[0] && ja2c_is_dir(opts->bin_dir)) {
-        ja2c_mkdir_p(dst_bin);
-        ja2c_copy_tree_filtered(opts->bin_dir, dst_bin, false, false, false, false, NULL);
+    if (eff.bin_dir[0] && ja2c_is_dir(eff.bin_dir)) {
+        if (!ja2c_mkdir_p(dst_bin) || !ja2c_copy_tree_filtered(eff.bin_dir, dst_bin, false, false, false, false, NULL)) {
+            if (err && errsz) snprintf(err, errsz, "Failed copying binaries to %s", dst_bin);
+            goto cleanup;
+        }
         ja2c_walk_dir(dst_bin, chmod_bins_cb, NULL);
     }
     {
         char src_lib[JA2C_MAX_PATH];
         ja2c_path_join(src_lib, sizeof(src_lib), opts->pkg_root, "lib");
         if (ja2c_is_dir(src_lib)) {
-            ja2c_mkdir_p(dst_lib);
-            ja2c_copy_lib_tree(src_lib, dst_lib);
+            if (!ja2c_mkdir_p(dst_lib) || !ja2c_copy_lib_tree(src_lib, dst_lib)) {
+                if (err && errsz) snprintf(err, errsz, "Failed copying shared libraries to %s", dst_lib);
+                goto cleanup;
+            }
         }
     }
     copy_support_tree(opts->pkg_root, "installer/manifests", "manifests", dst_man);
@@ -373,16 +467,19 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     char cred_src[JA2C_MAX_PATH], cred_d1[JA2C_MAX_PATH], cred_d2[JA2C_MAX_PATH];
     ja2c_path_join(cred_src, sizeof(cred_src), opts->pkg_root, "CREDITS.md");
     if (ja2c_file_exists(cred_src)) {
-        ja2c_path_join(cred_d1, sizeof(cred_d1), opts->prefix, "CREDITS.md");
+        ja2c_path_join(cred_d1, sizeof(cred_d1), eff.prefix, "CREDITS.md");
         ja2c_path_join(cred_d2, sizeof(cred_d2), game, "CREDITS.md");
         ja2c_copy_file_atomic(cred_src, cred_d1);
         ja2c_copy_file_atomic(cred_src, cred_d2);
     }
 
     char rec_path[JA2C_MAX_PATH], lang_path[JA2C_MAX_PATH];
-    ja2c_path_join(rec_path, sizeof(rec_path), opts->prefix, ".ja2n-install.json");
+    ja2c_path_join(rec_path, sizeof(rec_path), eff.prefix, ".ja2n-install.json");
     ja2c_path_join(lang_path, sizeof(lang_path), game, ".ja2n-launch-lang");
-    ja2c_write_file_atomic(lang_path, chosen_lang, strlen(chosen_lang));
+    if (!ja2c_write_file_atomic(lang_path, chosen_lang, strlen(chosen_lang))) {
+        if (err && errsz) snprintf(err, errsz, "Failed writing %s", lang_path);
+        goto cleanup;
+    }
 
     Ja2StrBuf rsb;
     ja2c_sb_init(&rsb);
@@ -393,13 +490,17 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     ja2c_sb_append(&rsb, ",\n  \"mod_mode\": ");
     ja2_json_escape(&rsb, mode);
     ja2c_sb_append(&rsb, "\n}\n");
-    ja2c_write_file_atomic(rec_path, rsb.data ? rsb.data : "", rsb.len);
+    bool wrote_rec = ja2c_write_file_atomic(rec_path, rsb.data ? rsb.data : "", rsb.len);
     ja2c_sb_free(&rsb);
+    if (!wrote_rec) {
+        if (err && errsz) snprintf(err, errsz, "Failed writing %s", rec_path);
+        goto cleanup;
+    }
 
-    prog_set(opts, 96, "Creating launchers & shortcuts...");
-    ja2c_write_platform_shortcuts(opts, chosen_lang, err, errsz);
+    prog_set(&eff, 96, "Creating launchers & shortcuts...");
+    if (!ja2c_write_platform_shortcuts(&eff, chosen_lang, err, errsz)) goto cleanup;
 
-    if (!opts->no_selftest) {
+    if (!eff.no_selftest) {
         char bin_test[JA2C_MAX_PATH], bname[64];
 #if defined(_WIN32)
         snprintf(bname, sizeof(bname), "ja2-%s.exe", chosen_lang);
@@ -411,16 +512,25 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             int ec = 0;
             const char* argv[] = {bin_test, "--version", NULL};
             if (ja2c_run_process(argv, game, NULL, NULL, 0, &ec) != 0 || ec != 0) {
-                log_msg(opts, "Warning: installed binary --version check returned non-zero.");
+                log_msg(&eff, "Warning: installed binary --version check returned non-zero.");
             }
         }
     }
 
-    prog_set(opts, 100, "Installation complete!");
+    prog_set(&eff, 100, "Installation complete!");
     ok = true;
 
 cleanup:
+    if (!ok) {
+        if (update_ini_bak[0]) restore_ini_backup(game, "Ja2.ini", update_ini_orig, update_ini_bak);
+        for (int ui = 0; ui < 4; ++ui) {
+            if (user_ini_bak[ui][0]) restore_ini_backup(game, UPDATE_USER_INIS[ui], user_ini_orig[ui], user_ini_bak[ui]);
+        }
+    }
     if (update_ini_bak[0]) remove(update_ini_bak);
+    for (int ui = 0; ui < 4; ++ui) {
+        if (user_ini_bak[ui][0]) remove(user_ini_bak[ui]);
+    }
     if (extracted_gog) ja2c_remove_tree(gog_tmp);
     return ok;
 }

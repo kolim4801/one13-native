@@ -24,7 +24,7 @@ static void join_str_or_arr(const Ja2Json* obj, const char* key, char* dst, size
                     written += 2;
                 }
             }
-            if (val->items[i]->type == JA2J_STR) {
+            if (val->items[i] && val->items[i]->type == JA2J_STR && val->items[i]->sval) {
                 size_t l = strlen(val->items[i]->sval);
                 if (written + l < dst_sz) {
                     strcat(dst, val->items[i]->sval);
@@ -52,6 +52,11 @@ bool ja2c_catalog_load(Ja2Catalog* cat, const char* manifests_dir, char* err, si
 
     cat->comp_count = comp_arr->len;
     cat->components = calloc(cat->comp_count, sizeof(Ja2Component));
+    if (cat->comp_count > 0 && !cat->components) {
+        ja2_json_free(comp_root);
+        snprintf(err, errsz, "Out of memory allocating components array");
+        return false;
+    }
     for (size_t i = 0; i < cat->comp_count; ++i) {
         const Ja2Json* c = comp_arr->items[i];
         Ja2Component* comp = &cat->components[i];
@@ -76,14 +81,56 @@ bool ja2c_catalog_load(Ja2Catalog* cat, const char* manifests_dir, char* err, si
         const Ja2Json* layers = ja2_json_get(c, "layers");
         if (layers && layers->type == JA2J_ARR) {
             comp->layer_count = layers->len > 16 ? 16 : layers->len;
-            for (size_t j = 0; j < comp->layer_count; ++j) snprintf(comp->layers[j], sizeof(comp->layers[j]), "%s", layers->items[j]->sval);
+            for (size_t j = 0; j < comp->layer_count; ++j) {
+                if (layers->items[j] && layers->items[j]->type == JA2J_STR && layers->items[j]->sval) {
+                    snprintf(comp->layers[j], sizeof(comp->layers[j]), "%s", layers->items[j]->sval);
+                }
+            }
         }
         const Ja2Json* opt_layers = ja2_json_get(c, "optional_layers");
         if (opt_layers && opt_layers->type == JA2J_ARR) {
             comp->opt_layer_count = opt_layers->len > 8 ? 8 : opt_layers->len;
-            for (size_t j = 0; j < comp->opt_layer_count; ++j) snprintf(comp->optional_layers[j], sizeof(comp->optional_layers[j]), "%s", opt_layers->items[j]->sval);
+            for (size_t j = 0; j < comp->opt_layer_count; ++j) {
+                if (opt_layers->items[j] && opt_layers->items[j]->type == JA2J_STR && opt_layers->items[j]->sval) {
+                    snprintf(comp->optional_layers[j], sizeof(comp->optional_layers[j]), "%s", opt_layers->items[j]->sval);
+                }
+            }
         }
         snprintf(comp->archive_subpath, sizeof(comp->archive_subpath), "%s", ja2_json_str(c, "archive_subpath", ""));
+        snprintf(comp->target_dir, sizeof(comp->target_dir), "%s", ja2_json_str(c, "target_dir", ""));
+        const Ja2Json* esubs = ja2_json_get(c, "extra_subpaths");
+        if (esubs && esubs->type == JA2J_ARR) {
+            size_t lim = esubs->len > 16 ? 16 : esubs->len;
+            for (size_t j = 0; j < lim; ++j) {
+                const Ja2Json* it = esubs->items[j];
+                const char* esrc = NULL;
+                const char* edst = NULL;
+                if (it && it->type == JA2J_STR && it->sval && it->sval[0]) {
+                    esrc = it->sval;
+                } else if (it && it->type == JA2J_OBJ) {
+                    esrc = ja2_json_str(it, "src", "");
+                    edst = ja2_json_str(it, "dst", "");
+                }
+                if (esrc && esrc[0]) {
+                    size_t k = comp->extra_subpath_count++;
+                    snprintf(comp->extra_src[k], sizeof(comp->extra_src[k]), "%s", esrc);
+                    for (char* p = comp->extra_src[k]; *p; ++p) if (*p == '\\') *p = '/';
+                    if (edst && edst[0]) snprintf(comp->extra_dst[k], sizeof(comp->extra_dst[k]), "%s", edst);
+                    else snprintf(comp->extra_dst[k], sizeof(comp->extra_dst[k]), "%s", ja2c_basename(comp->extra_src[k]));
+                }
+            }
+        }
+        const Ja2Json* efiles = ja2_json_get(c, "extra_files");
+        if (efiles && efiles->type == JA2J_ARR) {
+            size_t lim = efiles->len > 8 ? 8 : efiles->len;
+            for (size_t j = 0; j < lim; ++j) {
+                if (efiles->items[j] && efiles->items[j]->type == JA2J_STR && efiles->items[j]->sval && efiles->items[j]->sval[0]) {
+                    size_t k = comp->extra_file_count++;
+                    snprintf(comp->extra_files[k], sizeof(comp->extra_files[k]), "%s", efiles->items[j]->sval);
+                    for (char* p = comp->extra_files[k]; *p; ++p) if (*p == '\\') *p = '/';
+                }
+            }
+        }
     }
     ja2_json_free(comp_root);
 
@@ -103,6 +150,11 @@ bool ja2c_catalog_load(Ja2Catalog* cat, const char* manifests_dir, char* err, si
 
     cat->camp_count = camp_arr->len;
     cat->campaigns = calloc(cat->camp_count, sizeof(Ja2CampaignMeta));
+    if (cat->camp_count > 0 && !cat->campaigns) {
+        ja2c_catalog_free(cat);
+        snprintf(err, errsz, "Out of memory allocating campaigns array");
+        return false;
+    }
     for (size_t i = 0; i < cat->camp_count; ++i) {
         const Ja2Json* c = camp_arr->items[i];
         Ja2CampaignMeta* camp = &cat->campaigns[i];
@@ -118,19 +170,31 @@ bool ja2c_catalog_load(Ja2Catalog* cat, const char* manifests_dir, char* err, si
         const Ja2Json* reqs = ja2_json_get(c, "requires_base");
         if (reqs && reqs->type == JA2J_ARR) {
             camp->requires_base_count = reqs->len > 4 ? 4 : reqs->len;
-            for (size_t j = 0; j < camp->requires_base_count; ++j) snprintf(camp->requires_base[j], sizeof(camp->requires_base[j]), "%s", reqs->items[j]->sval);
+            for (size_t j = 0; j < camp->requires_base_count; ++j) {
+                if (reqs->items[j] && reqs->items[j]->type == JA2J_STR && reqs->items[j]->sval) {
+                    snprintf(camp->requires_base[j], sizeof(camp->requires_base[j]), "%s", reqs->items[j]->sval);
+                }
+            }
         }
         // mod_layers
         const Ja2Json* mlayers = ja2_json_get(c, "mod_layers");
         if (mlayers && mlayers->type == JA2J_ARR) {
             camp->mod_layer_count = mlayers->len > 16 ? 16 : mlayers->len;
-            for (size_t j = 0; j < camp->mod_layer_count; ++j) snprintf(camp->mod_layers[j], sizeof(camp->mod_layers[j]), "%s", mlayers->items[j]->sval);
+            for (size_t j = 0; j < camp->mod_layer_count; ++j) {
+                if (mlayers->items[j] && mlayers->items[j]->type == JA2J_STR && mlayers->items[j]->sval) {
+                    snprintf(camp->mod_layers[j], sizeof(camp->mod_layers[j]), "%s", mlayers->items[j]->sval);
+                }
+            }
         }
         // opt_layers
         const Ja2Json* olayers = ja2_json_get(c, "optional_layers");
         if (olayers && olayers->type == JA2J_ARR) {
             camp->opt_layer_count = olayers->len > 8 ? 8 : olayers->len;
-            for (size_t j = 0; j < camp->opt_layer_count; ++j) snprintf(camp->optional_layers[j], sizeof(camp->optional_layers[j]), "%s", olayers->items[j]->sval);
+            for (size_t j = 0; j < camp->opt_layer_count; ++j) {
+                if (olayers->items[j] && olayers->items[j]->type == JA2J_STR && olayers->items[j]->sval) {
+                    snprintf(camp->optional_layers[j], sizeof(camp->optional_layers[j]), "%s", olayers->items[j]->sval);
+                }
+            }
         }
         snprintf(camp->profile_dir, sizeof(camp->profile_dir), "%s", ja2_json_str(c, "profile_dir", ""));
         snprintf(camp->vfs_config, sizeof(camp->vfs_config), "%s", ja2_json_str(c, "vfs_config", ""));
@@ -145,8 +209,26 @@ bool ja2c_catalog_load(Ja2Catalog* cat, const char* manifests_dir, char* err, si
         if (ub_opts && ub_opts->type == JA2J_OBJ) {
             camp->ub_opt_count = ub_opts->len > 8 ? 8 : ub_opts->len;
             for (size_t j = 0; j < camp->ub_opt_count; ++j) {
-                snprintf(camp->ub_opt_keys[j], sizeof(camp->ub_opt_keys[j]), "%s", ub_opts->keys[j]);
-                const Ja2Json* ov = ub_opts->items[j]; const char* sval = (ov->type == JA2J_BOOL) ? (ov->bval ? "TRUE" : "FALSE") : (ov->sval ? ov->sval : ""); snprintf(camp->ub_opt_vals[j], sizeof(camp->ub_opt_vals[j]), "%s", sval);
+                const char* uk = (ub_opts->keys && ub_opts->keys[j]) ? ub_opts->keys[j] : "";
+                snprintf(camp->ub_opt_keys[j], sizeof(camp->ub_opt_keys[j]), "%s", uk);
+                const Ja2Json* ov = ub_opts->items ? ub_opts->items[j] : NULL;
+                const char* sval = !ov ? "" : ((ov->type == JA2J_BOOL) ? (ov->bval ? "TRUE" : "FALSE") : (ov->sval ? ov->sval : ""));
+                snprintf(camp->ub_opt_vals[j], sizeof(camp->ub_opt_vals[j]), "%s", sval);
+            }
+        }
+    }
+
+    for (size_t i = 0; i < cat->comp_count; ++i) {
+        Ja2Component* comp = &cat->components[i];
+        if (comp->archive_subpath[0] && !comp->target_dir[0]) {
+            const Ja2CampaignMeta* camp = comp->campaign_id[0] ? ja2c_find_campaign(cat, comp->campaign_id) : NULL;
+            if (camp && camp->mod_layer_count > 0 && camp->mod_layers[camp->mod_layer_count - 1][0]) {
+                snprintf(comp->target_dir, sizeof(comp->target_dir), "%s", camp->mod_layers[camp->mod_layer_count - 1]);
+            } else {
+                char norm[256];
+                snprintf(norm, sizeof(norm), "%s", comp->archive_subpath);
+                for (char* p = norm; *p; ++p) if (*p == '\\') *p = '/';
+                snprintf(comp->target_dir, sizeof(comp->target_dir), "%s", ja2c_basename(norm));
             }
         }
     }
@@ -174,6 +256,10 @@ const Ja2Component* ja2c_find_component_by_campaign(const Ja2Catalog* cat, const
     if (!cat || !campaign_id) return NULL;
     for (size_t i = 0; i < cat->comp_count; ++i) {
         if (strcmp(cat->components[i].campaign_id, campaign_id) == 0) return &cat->components[i];
+    }
+    const Ja2CampaignMeta* camp = ja2c_find_campaign(cat, campaign_id);
+    if (camp && camp->component_id[0]) {
+        return ja2c_find_component(cat, camp->component_id);
     }
     return NULL;
 }

@@ -73,6 +73,8 @@ bool ja2c_symlink_atomic(const char* target, const char* linkpath);
 bool ja2c_remove_tree(const char* path);
 /** Resolve a path to an absolute, normalized directory path. */
 bool ja2c_canonical_dir(const char* path, char* dst, size_t size);
+/** Resolve a file path to an absolute path by canonicalizing its parent directory. */
+bool ja2c_canonical_file(const char* path, char* dst, size_t size);
 /** Get available disk space in bytes for the given path. */
 uint64_t ja2c_disk_free_bytes(const char* path);
 /** Find a file case-insensitively in a directory. Returns true if found. */

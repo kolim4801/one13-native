@@ -48,7 +48,18 @@ void ja2c_parent_dir(char* dst, size_t size, const char* path) {
     char tmp[JA2C_MAX_PATH];
     snprintf(tmp, sizeof(tmp), "%s", path ? path : "");
     size_t len = strlen(tmp);
-    while (len > 1 && (tmp[len - 1] == '/' || tmp[len - 1] == '\\')) tmp[--len] = '\0';
+    while (len > 1 && (tmp[len - 1] == '/' || tmp[len - 1] == '\\')) {
+        if (len == 3 && tmp[1] == ':') break;
+        tmp[--len] = '\0';
+    }
+    if (len == 2 && tmp[1] == ':') {
+        snprintf(dst, size, "%s", tmp);
+        return;
+    }
+    if (len == 3 && tmp[1] == ':' && (tmp[2] == '/' || tmp[2] == '\\')) {
+        snprintf(dst, size, "%s", tmp);
+        return;
+    }
     char* s1 = strrchr(tmp, '/');
     char* s2 = strrchr(tmp, '\\');
     char* sep = (s1 && s2) ? (s1 > s2 ? s1 : s2) : (s1 ? s1 : s2);
@@ -106,19 +117,23 @@ bool ja2c_is_dir(const char* path) {
 }
 
 static bool mkdir_one(const char* p) {
-    if (ja2c_is_dir(p)) return true;
 #ifdef _WIN32
-    return _mkdir(p) == 0 || errno == EEXIST || ja2c_is_dir(p);
+    if (_mkdir(p) == 0) return true;
+    DWORD a = GetFileAttributesA(p);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_REPARSE_POINT) && (a & FILE_ATTRIBUTE_DIRECTORY);
 #else
-    return mkdir(p, 0755) == 0 || errno == EEXIST || ja2c_is_dir(p);
+    if (mkdir(p, 0755) == 0) return true;
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
 #endif
 }
 
 bool ja2c_mkdir_p(const char* path) {
     if (!path || !*path) return false;
     char tmp[JA2C_MAX_PATH];
-    snprintf(tmp, sizeof(tmp), "%s", path);
-    size_t len = strlen(tmp);
+    int n = snprintf(tmp, sizeof(tmp), "%s", path);
+    if (n < 0 || (size_t)n >= sizeof(tmp)) return false;
+    size_t len = (size_t)n;
     while (len > 1 && (tmp[len - 1] == '/' || tmp[len - 1] == '\\')) {
         if (len == 3 && tmp[1] == ':') break;
         tmp[--len] = '\0';
@@ -178,7 +193,7 @@ static bool atomic_replace(const char* tmp, const char* dst) {
 #endif
 }
 
-static void make_tmp_path(char* tmp, size_t sz, const char* path) {
+static bool make_tmp_path(char* tmp, size_t sz, const char* path) {
 #ifdef _WIN32
     int pid = _getpid();
 #else
@@ -186,7 +201,8 @@ static void make_tmp_path(char* tmp, size_t sz, const char* path) {
 #endif
     static _Atomic unsigned long long tmp_seq = 0;
     unsigned long long seq = atomic_fetch_add_explicit(&tmp_seq, 1ULL, memory_order_relaxed);
-    snprintf(tmp, sz, "%s.ja2n-tmp.%d.%llu", path ? path : "", pid, seq);
+    int n = snprintf(tmp, sz, "%s.ja2n-tmp.%d.%llu", path ? path : "", pid, seq);
+    return n > 0 && (size_t)n < sz;
 }
 
 bool ja2c_write_file_atomic(const char* path, const void* data, size_t len) {
@@ -194,7 +210,7 @@ bool ja2c_write_file_atomic(const char* path, const void* data, size_t len) {
     char parent[JA2C_MAX_PATH], tmp[JA2C_MAX_PATH];
     ja2c_parent_dir(parent, sizeof(parent), path);
     if (!ja2c_mkdir_p(parent)) return false;
-    make_tmp_path(tmp, sizeof(tmp), path);
+    if (!make_tmp_path(tmp, sizeof(tmp), path)) return false;
     FILE* f = fopen(tmp, "wb");
     if (!f) return false;
     bool ok = (len == 0) || (fwrite(data, 1, len, f) == len);
@@ -210,7 +226,7 @@ bool ja2c_copy_file_atomic(const char* src, const char* dst) {
     if (!ja2c_mkdir_p(parent)) return false;
     FILE* in = fopen(src, "rb");
     if (!in) return false;
-    make_tmp_path(tmp, sizeof(tmp), dst);
+    if (!make_tmp_path(tmp, sizeof(tmp), dst)) { fclose(in); return false; }
     FILE* out = fopen(tmp, "wb");
     if (!out) { fclose(in); return false; }
     unsigned char buf[65536];
@@ -227,13 +243,15 @@ bool ja2c_copy_file_atomic(const char* src, const char* dst) {
 }
 
 bool ja2c_symlink_atomic(const char* target, const char* linkpath) {
+    if (!target || !*target || !linkpath || !*linkpath) return false;
 #ifdef _WIN32
     return ja2c_copy_file_atomic(target, linkpath);
 #else
     char parent[JA2C_MAX_PATH], tmp[JA2C_MAX_PATH];
     ja2c_parent_dir(parent, sizeof(parent), linkpath);
+    if (parent[0] == '\0') return false;
     if (!ja2c_mkdir_p(parent)) return false;
-    make_tmp_path(tmp, sizeof(tmp), linkpath);
+    if (!make_tmp_path(tmp, sizeof(tmp), linkpath)) return false;
     unlink(tmp);
     if (symlink(target, tmp) != 0) return false;
     return atomic_replace(tmp, linkpath);
@@ -244,7 +262,10 @@ bool ja2c_remove_tree(const char* path) {
     if (!path || !*path) return true;
 #ifdef _WIN32
     DWORD attr = GetFileAttributesA(path);
-    if (attr == INVALID_FILE_ATTRIBUTES) return true;
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        DWORD err = GetLastError();
+        return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
+    }
     if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
         if (attr & FILE_ATTRIBUTE_READONLY) SetFileAttributesA(path, attr & ~FILE_ATTRIBUTE_READONLY);
         if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
@@ -253,36 +274,68 @@ bool ja2c_remove_tree(const char* path) {
         return DeleteFileA(path) != 0;
     }
     char pattern[JA2C_MAX_PATH];
+    if (strlen(path) + 2 >= JA2C_MAX_PATH) return false;
     ja2c_path_join(pattern, sizeof(pattern), path, "*");
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pattern, &fd);
+    bool ok = true;
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+            const char* name = fd.cFileName;
+            if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+            if (strlen(path) + 1 + strlen(name) >= JA2C_MAX_PATH) { ok = false; continue; }
             char child[JA2C_MAX_PATH];
-            ja2c_path_join(child, sizeof(child), path, fd.cFileName);
-            ja2c_remove_tree(child);
+            ja2c_path_join(child, sizeof(child), path, name);
+            if (!ja2c_remove_tree(child)) ok = false;
         } while (FindNextFileA(h, &fd));
+        DWORD err = GetLastError();
         FindClose(h);
+        if (err != ERROR_NO_MORE_FILES) return false;
+    } else {
+        if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) return false;
     }
-    return RemoveDirectoryA(path) != 0;
+    if (attr & FILE_ATTRIBUTE_READONLY) SetFileAttributesA(path, attr & ~FILE_ATTRIBUTE_READONLY);
+    return ok && RemoveDirectoryA(path) != 0;
 #else
     struct stat st;
-    if (lstat(path, &st) != 0) return true;
+    if (lstat(path, &st) != 0) return errno == ENOENT;
     if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
         return unlink(path) == 0;
     }
     DIR* d = opendir(path);
-    if (d) {
-        struct dirent* e;
-        while ((e = readdir(d)) != NULL) {
-            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-            char child[JA2C_MAX_PATH];
-            ja2c_path_join(child, sizeof(child), path, e->d_name);
-            ja2c_remove_tree(child);
-        }
-        closedir(d);
+    if (!d) return false;
+    struct dirent* e;
+    bool ok = true;
+    while ((e = readdir(d)) != NULL) {
+        const char* name = e->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        if (strlen(path) + 1 + strlen(name) >= JA2C_MAX_PATH) { ok = false; continue; }
+        char child[JA2C_MAX_PATH];
+        ja2c_path_join(child, sizeof(child), path, name);
+        if (!ja2c_remove_tree(child)) ok = false;
     }
-    return rmdir(path) == 0;
+    closedir(d);
+    return ok && rmdir(path) == 0;
 #endif
+}
+
+bool ja2c_canonical_file(const char* path, char* dst, size_t size) {
+    if (!path || !*path || !dst || size == 0) return false;
+    dst[0] = '\0';
+    if (strlen(path) >= JA2C_MAX_PATH) return false;
+    const char* bn = ja2c_basename(path);
+    if (!bn[0] || strcmp(bn, ".") == 0 || strcmp(bn, "..") == 0) return false;
+    char par[JA2C_MAX_PATH], cpar[JA2C_MAX_PATH];
+    ja2c_parent_dir(par, sizeof(par), path);
+    if (!ja2c_canonical_dir(par, cpar, sizeof(cpar))) return false;
+    size_t clen = strlen(cpar);
+    while (clen > 1 && (cpar[clen - 1] == '/' || cpar[clen - 1] == '\\')) --clen;
+    int n = (clen == 1 && (cpar[0] == '/' || cpar[0] == '\\'))
+        ? snprintf(dst, size, "/%s", bn)
+        : snprintf(dst, size, "%.*s/%s", (int)clen, cpar, bn);
+    if (n < 0 || (size_t)n >= size) {
+        dst[0] = '\0';
+        return false;
+    }
+    return dst[0] != '\0';
 }

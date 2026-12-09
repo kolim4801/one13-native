@@ -68,6 +68,10 @@ bool ja2c_slf_extract_entry(const char* slf_path, const char* wanted_rel,
 /* Extract IMP face assets (200..219.sti) into destination BigFaces/SmallFaces */
 int ja2c_slf_extract_imp_faces(const char* faces_slf_path, const char* dst_impfaces_dir);
 
+/* Decode first subimage (or image) of a Sir-Tech STCI (.sti) buffer into ARGB8888 pixels. */
+bool ja2c_sti_decode_first(const uint8_t* data, size_t len, uint32_t bg_argb,
+                           uint32_t** out_argb, int* out_w, int* out_h);
+
 #ifdef __cplusplus
 }
 #endif

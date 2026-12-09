@@ -221,6 +221,33 @@ static bool is_id_char_str(const char* s, size_t n) {
     return true;
 }
 
+static bool is_safe_app_name(const char* s) {
+    if (!s || !s[0] || strcmp(s, ".") == 0 || strcmp(s, "..") == 0 || strlen(s) >= 64 || strstr(s, "..")) return false;
+    for (size_t i = 0; s[i]; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == ':') return false;
+    }
+    return true;
+}
+
+static void append_mods_dir(char* dst, size_t dstsz, const char* dir_buf) {
+    if (!dst || !dstsz || !dir_buf || !dir_buf[0]) return;
+    if (!dst[0]) { snprintf(dst, dstsz, "%s", dir_buf); return; }
+    const char* p = dst;
+    size_t dlen = strlen(dir_buf);
+    while (*p) {
+        const char* nl = strchr(p, '\n');
+        size_t plen = nl ? (size_t)(nl - p) : strlen(p);
+        if (plen == dlen && strncmp(p, dir_buf, plen) == 0) return;
+        p = nl ? (nl + 1) : (p + plen);
+    }
+    size_t cur = strlen(dst);
+    if (cur + 1 + dlen < dstsz) {
+        dst[cur] = '\n';
+        memcpy(dst + cur + 1, dir_buf, dlen + 1);
+    }
+}
+
 static int parse_on_off(int argc, char** argv, int* idx, bool* out_val) {
     if (*idx + 1 < argc && (ja2c_strcasecmp(argv[*idx + 1], "on") == 0 || ja2c_strcasecmp(argv[*idx + 1], "off") == 0)) {
         *out_val = (ja2c_strcasecmp(argv[++(*idx)], "on") == 0);
@@ -309,10 +336,13 @@ int main(int argc, char** argv) {
             opts.no_selftest = true;
         } else if (strcmp(a, "--all-mods") == 0) {
             snprintf(opts.mod_mode, sizeof(opts.mod_mode), "all");
+            opts.custom_mod_count = 0;
         } else if (strcmp(a, "--ar") == 0) {
             snprintf(opts.mod_mode, sizeof(opts.mod_mode), "ar14");
+            opts.custom_mod_count = 0;
         } else if (strcmp(a, "--base-only") == 0 || strcmp(a, "--no-mods") == 0) {
             snprintf(opts.mod_mode, sizeof(opts.mod_mode), "base");
+            opts.custom_mod_count = 0;
         } else if (strcmp(a, "--coop") == 0) {
             if (parse_on_off(argc, argv, &i, &opts.coop) != 0) return 2;
         } else if (strcmp(a, "--adult-content") == 0) {
@@ -328,11 +358,18 @@ int main(int argc, char** argv) {
             else if (strcmp(a, "--ub-original") == 0 || strcmp(a, "--ub-base") == 0) snprintf(opts.ub_original, sizeof(opts.ub_original), "%s", v);
             else if (strcmp(a, "--ub-gog-installer") == 0) snprintf(opts.ub_gog_installer, sizeof(opts.ub_gog_installer), "%s", v);
             else if (strcmp(a, "--prefix") == 0) { snprintf(opts.prefix, sizeof(opts.prefix), "%s", v); prefix_set = true; }
-            else if (strcmp(a, "--name") == 0) { snprintf(opts.name, sizeof(opts.name), "%s", v); name_set = true; }
+            else if (strcmp(a, "--name") == 0) {
+                if (!is_safe_app_name(v)) {
+                    fprintf(stderr, "error: invalid --name '%s'\n", v);
+                    return 2;
+                }
+                snprintf(opts.name, sizeof(opts.name), "%s", v);
+                name_set = true;
+            }
             else if (strcmp(a, "--bindir") == 0) snprintf(opts.bindir, sizeof(opts.bindir), "%s", v);
             else if (strcmp(a, "--appdir") == 0) snprintf(opts.appdir, sizeof(opts.appdir), "%s", v);
             else if (strcmp(a, "--lang") == 0) snprintf(opts.lang, sizeof(opts.lang), "%s", v);
-            else if (strcmp(a, "--mods-dir") == 0) snprintf(opts.mods_dir, sizeof(opts.mods_dir), "%s", v);
+            else if (strcmp(a, "--mods-dir") == 0) append_mods_dir(opts.mods_dir, sizeof(opts.mods_dir), v);
             else if (strcmp(a, "--preset") == 0) snprintf(opts.preset_path, sizeof(opts.preset_path), "%s", v);
             else if (strcmp(a, "--manifests") == 0) snprintf(opts.manifests_dir, sizeof(opts.manifests_dir), "%s", v);
             else if (strcmp(a, "--lang-manifests") == 0) snprintf(opts.lang_manifests_dir, sizeof(opts.lang_manifests_dir), "%s", v);
@@ -352,16 +389,24 @@ int main(int argc, char** argv) {
                 const char* id_str = "sci-7609-ar";
                 char id_buf[64] = "";
                 const char* path_str = v;
-                if (eq && (strcmp(a, "--campaign-mod") == 0 || is_id_char_str(v, (size_t)(eq - v)))) {
+                if (eq) {
+                    if (eq == v || !is_id_char_str(v, (size_t)(eq - v)) || !eq[1] ||
+                        (!ja2c_file_exists(eq + 1) && !ja2c_is_dir(eq + 1))) {
+                        fprintf(stderr, "error: invalid %s specification '%s'\n", a, v);
+                        return 2;
+                    }
                     size_t n = (size_t)(eq - v);
                     if (n >= sizeof(id_buf)) n = sizeof(id_buf) - 1;
                     memcpy(id_buf, v, n);
                     id_buf[n] = '\0';
                     id_str = id_buf;
                     path_str = eq + 1;
-                } else if (!eq && is_id_char_str(v, strlen(v)) && !ja2c_file_exists(v) && !ja2c_is_dir(v)) {
+                } else if (is_id_char_str(v, strlen(v))) {
                     id_str = v;
                     path_str = NULL;
+                } else {
+                    fprintf(stderr, "error: invalid %s specification '%s'\n", a, v);
+                    return 2;
                 }
                 bool dup = false;
                 for (size_t ci = 0; ci < opts.custom_mod_count; ++ci) {
@@ -374,8 +419,10 @@ int main(int argc, char** argv) {
                     snprintf(opts.custom_mods[opts.custom_mod_count++], 64, "%s", id_str);
                 }
                 if (path_str && path_str[0]) {
-                    if (ja2c_is_dir(path_str)) snprintf(opts.mods_dir, sizeof(opts.mods_dir), "%s", path_str);
-                    else if (ja2c_file_exists(path_str)) ja2c_parent_dir(opts.mods_dir, sizeof(opts.mods_dir), path_str);
+                    char dir_buf[JA2C_MAX_PATH] = "";
+                    if (ja2c_is_dir(path_str)) snprintf(dir_buf, sizeof(dir_buf), "%s", path_str);
+                    else if (ja2c_file_exists(path_str)) ja2c_parent_dir(dir_buf, sizeof(dir_buf), path_str);
+                    if (dir_buf[0]) append_mods_dir(opts.mods_dir, sizeof(opts.mods_dir), dir_buf);
                 }
             } else {
                 fprintf(stderr, "error: unknown option '%s'\n", a);
@@ -425,11 +472,13 @@ int main(int argc, char** argv) {
         Ja2Catalog cat;
         if (ja2c_catalog_load(&cat, opts.manifests_dir, err, sizeof(err))) {
             snprintf(opts.mod_mode, sizeof(opts.mod_mode), "custom");
+            opts.custom_mod_count = 0;
             for (size_t ci = 0; ci < cat.comp_count && opts.custom_mod_count < 32; ++ci) {
                 bool skip = false;
                 for (size_t wi = 0; wi < without_n; ++wi) {
                     if (strcmp(cat.components[ci].id, without_ids[wi]) == 0 ||
-                        strcmp(cat.components[ci].campaign_id, without_ids[wi]) == 0) { skip = true; break; }
+                        strcmp(cat.components[ci].campaign_id, without_ids[wi]) == 0 ||
+                        ja2c_find_component_by_campaign(&cat, without_ids[wi]) == &cat.components[ci]) { skip = true; break; }
                 }
                 if (!skip) snprintf(opts.custom_mods[opts.custom_mod_count++], 64, "%s", cat.components[ci].id);
             }

@@ -67,7 +67,14 @@ static bool grow_out(uint8_t** out, size_t* cap, size_t needed) {
     if (needed > 512u * 1024u * 1024u) return false;
     if (needed <= *cap) return true;
     size_t new_cap = *cap > 0 ? *cap * 2 : 4096;
-    while (new_cap < needed) new_cap *= 2;
+    while (new_cap < needed) {
+        if (new_cap > SIZE_MAX / 2) {
+            new_cap = needed;
+            break;
+        }
+        new_cap *= 2;
+    }
+    if (new_cap > 512u * 1024u * 1024u) new_cap = 512u * 1024u * 1024u;
     uint8_t* n = realloc(*out, new_cap);
     if (!n) return false;
     *out = n;
@@ -99,9 +106,16 @@ static int decode_huffman(const Ja2Huffman* h, Ja2BitStream* bs) {
 bool ja2c_inflate_raw(const uint8_t* src, size_t src_len, uint8_t** out_buf,
                       size_t expected_len, char* err, size_t errsz) {
     *out_buf = NULL;
+    if (expected_len > 512u * 1024u * 1024u) {
+        if (err && errsz > 0) snprintf(err, errsz, "Invalid expected length");
+        return false;
+    }
     size_t cap = expected_len > 0 ? expected_len : 4096;
     uint8_t* out = (uint8_t*)malloc(cap);
-    if (!out) return false;
+    if (!out) {
+        if (err && errsz > 0) snprintf(err, errsz, "Out of memory");
+        return false;
+    }
     size_t pos = 0;
 
     Ja2BitStream bs = {src, src_len, 0, 0, 0};
@@ -150,7 +164,7 @@ bool ja2c_inflate_raw(const uint8_t* src, size_t src_len, uint8_t** out_buf,
                 uint32_t hclen = read_bits(&bs, 4);
                 if (hlit == (uint32_t)-1 || hdist == (uint32_t)-1 || hclen == (uint32_t)-1) goto err_out;
                 hlit += 257; hdist += 1; hclen += 4;
-                if (hlit > 286 || hdist > 30 || hclen > 19) goto err_out;
+                if (hlit > 286 || hdist > 32 || hclen > 19) goto err_out;
                 uint8_t clens[19] = {0};
                 static const uint8_t cl_order[] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
                 for (uint32_t i=0; i<hclen; ++i) {

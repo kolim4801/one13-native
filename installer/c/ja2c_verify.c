@@ -30,19 +30,27 @@ bool ja2c_classify_langs(const char* orig_root, const char* lang_manifests_dir, 
     for (int i = 1; i < 5; ++i) {
         if (ja2c_ci_find(orig_root, slfs[i], mpath, sizeof(mpath))) {
             has_lang[i] = true;
-        } else {
+        } else if (lang_manifests_dir && lang_manifests_dir[0]) {
             char man_path[JA2C_MAX_PATH];
             snprintf(man_path, sizeof(man_path), "%s/%s.sha256", lang_manifests_dir, codes[i]);
-            size_t len;
+            size_t len = 0;
             char* content = ja2c_read_file(man_path, &len);
             if (content) {
-                char* line = strtok(content, "\r\n");
                 char marker[JA2C_MAX_PATH] = {0};
                 char marker_sha256[65] = {0};
-                while (line) {
-                    if (strncmp(line, "marker=", 7) == 0) strncpy(marker, line + 7, sizeof(marker) - 1);
-                    else if (strncmp(line, "marker_sha256=", 14) == 0) strncpy(marker_sha256, line + 14, sizeof(marker_sha256) - 1);
-                    line = strtok(NULL, "\r\n");
+                const char* ptr = content;
+                while (*ptr) {
+                    const char* ls = ptr;
+                    while (*ptr && *ptr != '\r' && *ptr != '\n') ptr++;
+                    size_t ll = (size_t)(ptr - ls);
+                    if (ll > 7 && strncmp(ls, "marker=", 7) == 0) {
+                        size_t cl = ll - 7; if (cl >= sizeof(marker)) cl = sizeof(marker) - 1;
+                        memcpy(marker, ls + 7, cl); marker[cl] = '\0';
+                    } else if (ll > 14 && strncmp(ls, "marker_sha256=", 14) == 0) {
+                        size_t cl = ll - 14; if (cl >= sizeof(marker_sha256)) cl = sizeof(marker_sha256) - 1;
+                        memcpy(marker_sha256, ls + 14, cl); marker_sha256[cl] = '\0';
+                    }
+                    while (*ptr == '\r' || *ptr == '\n') ptr++;
                 }
                 free(content);
                 if (marker[0] && ja2c_ci_find(orig_root, marker, mpath, sizeof(mpath))) {
@@ -135,11 +143,15 @@ bool ja2c_verify_base_dir(const char* orig_root, const char* manifests_dir, bool
         }
         return false;
     }
-    if (ja2c_ci_find(orig_root, "Data/Faces.slf", f_slf, sizeof(f_slf)) && 
+    bool has_d = ja2c_ci_find(orig_root, "Data/Data.slf", d_slf, sizeof(d_slf));
+    bool has_t = ja2c_ci_find(orig_root, "Data/Tilesets.slf", t_slf, sizeof(t_slf));
+    if (ja2c_ci_find(orig_root, "Data/Faces.slf", f_slf, sizeof(f_slf)) &&
         ja2c_ci_find(orig_root, "Data/Maps.slf", m_slf, sizeof(m_slf)) &&
-        (ja2c_ci_find(orig_root, "Data/Data.slf", d_slf, sizeof(d_slf)) || ja2c_ci_find(orig_root, "Data/Tilesets.slf", t_slf, sizeof(t_slf))) &&
+        (has_d || has_t) &&
         ja2c_slf_valid(f_slf) &&
-        ja2c_slf_valid(m_slf)) {
+        ja2c_slf_valid(m_slf) &&
+        (!has_d || ja2c_slf_valid(d_slf)) &&
+        (!has_t || ja2c_slf_valid(t_slf))) {
         snprintf(edition_out, edsz, "retail-slf");
         return true;
     }
@@ -149,20 +161,29 @@ bool ja2c_verify_base_dir(const char* orig_root, const char* manifests_dir, bool
 
 bool ja2c_extract_gog_installer(const char* exe_path, const char* dest_dir, Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
     if (log_cb) log_cb("Extracting GOG installer with innoextract...", userdata);
-    if (!ja2c_mkdir_p(dest_dir)) return false;
-    char tool[JA2C_MAX_PATH];
-    ja2c_exe_dir(tool, sizeof(tool));
-    strncat(tool, "/innoextract", sizeof(tool) - strlen(tool) - 1);
+    ja2c_remove_tree(dest_dir);
+    if (!ja2c_mkdir_p(dest_dir)) {
+        if (err && errsz > 0) snprintf(err, errsz, "Failed creating temp extract dir: %s", dest_dir ? dest_dir : "");
+        return false;
+    }
+    char tool[JA2C_MAX_PATH] = "";
+    if (ja2c_exe_dir(tool, sizeof(tool)) && tool[0]) {
+        strncat(tool, "/innoextract", sizeof(tool) - strlen(tool) - 1);
 #if defined(_WIN32)
-    strncat(tool, ".exe", sizeof(tool) - strlen(tool) - 1);
+        strncat(tool, ".exe", sizeof(tool) - strlen(tool) - 1);
 #endif
-    if (!ja2c_file_exists(tool)) snprintf(tool, sizeof(tool), "innoextract");
-    
+    }
+    if (!tool[0] || !ja2c_file_exists(tool)) snprintf(tool, sizeof(tool), "innoextract");
+
     int ec = 0;
     const char* argv[] = {tool, "--gog", "--silent", "--output-dir", dest_dir, exe_path, NULL};
     int rc = ja2c_run_process(argv, NULL, NULL, NULL, 0, &ec);
     if (rc == 0 && ec == 0) return true;
-    if (err && errsz > 0) snprintf(err, errsz, "Extraction failed. Please install innoextract (apt install innoextract / brew install innoextract).");
+    ja2c_remove_tree(dest_dir);
+    if (err && errsz > 0) {
+        if (rc != 0 || ec == 127) snprintf(err, errsz, "Extraction failed. Please install innoextract (apt install innoextract / brew install innoextract).");
+        else snprintf(err, errsz, "GOG extraction failed (innoextract exit %d - incomplete or corrupt installer files).", ec);
+    }
     return false;
 }
 

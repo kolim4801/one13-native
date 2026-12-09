@@ -29,7 +29,8 @@ static void add_mount(VfsMount* mounts, size_t* count, size_t cap, const char* p
 
 static bool slf_mount_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* ud) {
     (void)size;
-    if (is_dir || is_symlink) return true;
+    if (is_dir) return true;
+    if (is_symlink && ja2c_file_size(full_path) == 0) return true;
     if (strchr(rel_path, '/') != NULL || strchr(rel_path, '\\') != NULL) return true;
     size_t len = strlen(rel_path);
     if (len < 4 || ja2c_strcasecmp(rel_path + len - 4, ".slf") != 0) return true;

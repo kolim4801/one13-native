@@ -99,7 +99,7 @@ static void probe_bindir(const char* game_dir, char* out, size_t outsz) {
 
 static int run_select(const char* game_dir, const char* bin_dir, const Ja2Catalog* cat,
                       const char* lang, const char* variant, const char* artillery,
-                      const char* ngplus, bool dry_run, char* err, size_t errsz) {
+                      const char* ngplus, bool pad_mapper, bool dry_run, char* err, size_t errsz) {
     Ja2CampaignState st;
     if (!ja2c_scan_campaigns(game_dir, bin_dir, lang, variant, cat, &st)) {
         snprintf(err, errsz, "Failed scanning campaigns");
@@ -160,7 +160,7 @@ static int run_select(const char* game_dir, const char* bin_dir, const Ja2Catalo
         }
     }
     return ja2c_launch_campaign(game_dir, bin_dir, avail[chosen]->id, cat, lang, variant,
-                                artillery, chosen_ngp, false, dry_run, err, errsz);
+                                artillery, chosen_ngp, pad_mapper, dry_run, err, errsz);
 }
 
 int main(int argc, char** argv) {
@@ -220,7 +220,16 @@ int main(int argc, char** argv) {
     }
 
     if (!ja2c_canonical_dir(game_raw, game_dir, sizeof(game_dir))) snprintf(game_dir, sizeof(game_dir), "%s", game_raw);
-    if (!bin_dir[0]) probe_bindir(game_dir, bin_dir, sizeof(bin_dir));
+    if (!bin_dir[0]) {
+        probe_bindir(game_dir, bin_dir, sizeof(bin_dir));
+    } else {
+        char bc[JA2C_MAX_PATH];
+        if (ja2c_canonical_dir(bin_dir, bc, sizeof(bc))) snprintf(bin_dir, sizeof(bin_dir), "%s", bc);
+    }
+    if (ngplus[0]) {
+        char nc[JA2C_MAX_PATH];
+        if (ja2c_canonical_file(ngplus, nc, sizeof(nc))) snprintf(ngplus, sizeof(ngplus), "%s", nc);
+    }
     if (!manifests_dir[0]) probe_manifests(game_dir, manifests_dir, sizeof(manifests_dir));
 
     if (!lang[0]) {
@@ -312,8 +321,19 @@ int main(int argc, char** argv) {
     } else if (act == ACT_PLAY) {
         rc = ja2c_launch_campaign(game_dir, bin_dir, action_id, &cat, lang, variant, artillery, ngplus, pad_mapper, dry_run, err, sizeof(err));
         if (rc != 0 && err[0]) fprintf(stderr, "ja2n-campaign: %s\n", err);
+    } else if (act == ACT_NONE && pad_mapper) {
+        Ja2CampaignState st;
+        ja2c_scan_campaigns(game_dir, bin_dir, lang, variant, &cat, &st);
+        const char* cid = NULL;
+        for (size_t i = 0; i < st.count; ++i) {
+            if (st.campaigns[i].installed) { cid = st.campaigns[i].id; break; }
+        }
+        if (!cid && st.count > 0) cid = st.campaigns[0].id;
+        if (!cid) cid = "ja2-classic";
+        rc = ja2c_launch_campaign(game_dir, bin_dir, cid, &cat, lang, variant, artillery, ngplus, true, dry_run, err, sizeof(err));
+        if (rc != 0 && err[0]) fprintf(stderr, "ja2n-campaign: %s\n", err);
     } else {
-        rc = run_select(game_dir, bin_dir, &cat, lang, variant, artillery, ngplus, dry_run, err, sizeof(err));
+        rc = run_select(game_dir, bin_dir, &cat, lang, variant, artillery, ngplus, pad_mapper, dry_run, err, sizeof(err));
         if (rc != 0 && err[0]) fprintf(stderr, "ja2n-campaign: %s\n", err);
     }
 

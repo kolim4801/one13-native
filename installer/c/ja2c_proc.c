@@ -10,12 +10,14 @@
 #include <string.h>
 #else
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+extern char** environ;
 #endif
 
 #ifdef _WIN32
@@ -60,6 +62,81 @@ static void ja2c_proc_append_quoted(Ja2StrBuf *sb, const char *arg) {
 }
 #endif
 
+#ifndef _WIN32
+static char* proc_strdup_n(const char* s, size_t n) {
+    char* p = (char*)malloc(n + 1);
+    if (p) { memcpy(p, s, n); p[n] = '\0'; }
+    return p;
+}
+
+static void free_posix_envp(char** envp) {
+    if (!envp) return;
+    for (size_t i = 0; envp[i]; ++i) free(envp[i]);
+    free(envp);
+}
+
+static char** build_posix_envp(const char* const env_kv[]) {
+    size_t env_n = 0, kv_n = 0;
+    if (environ) while (environ[env_n]) env_n++;
+    while (env_kv && env_kv[kv_n]) kv_n++;
+    char** out = (char**)calloc(env_n + kv_n + 1, sizeof(char*));
+    if (!out) return NULL;
+    size_t idx = 0;
+    for (size_t i = 0; i < env_n; ++i) {
+        const char* cur = environ[i];
+        const char* eq = strchr(cur, '=');
+        bool override = false;
+        if (eq) {
+            size_t klen = (size_t)(eq - cur);
+            for (size_t j = 0; j < kv_n; ++j) {
+                const char* keq = strchr(env_kv[j], '=');
+                if (keq && (size_t)(keq - env_kv[j]) == klen && strncmp(cur, env_kv[j], klen) == 0) {
+                    override = true;
+                    break;
+                }
+            }
+        }
+        if (!override) {
+            out[idx] = proc_strdup_n(cur, strlen(cur));
+            if (!out[idx]) { free_posix_envp(out); return NULL; }
+            idx++;
+        }
+    }
+    for (size_t j = 0; j < kv_n; ++j) {
+        out[idx] = proc_strdup_n(env_kv[j], strlen(env_kv[j]));
+        if (!out[idx]) { free_posix_envp(out); return NULL; }
+        idx++;
+    }
+    return out;
+}
+
+static char* resolve_posix_exe(const char* prog) {
+    if (!prog || !prog[0]) return NULL;
+    if (strchr(prog, '/') != NULL) return proc_strdup_n(prog, strlen(prog));
+    const char* path_env = getenv("PATH");
+    if (!path_env || !path_env[0]) path_env = "/bin:/usr/bin";
+    size_t plen = strlen(prog);
+    const char* p = path_env;
+    while (*p) {
+        const char* colon = strchr(p, ':');
+        size_t dlen = colon ? (size_t)(colon - p) : strlen(p);
+        const char* dir = (dlen > 0) ? p : ".";
+        size_t eff_len = (dlen > 0) ? dlen : 1;
+        char* cand = (char*)malloc(eff_len + 1 + plen + 1);
+        if (!cand) return NULL;
+        memcpy(cand, dir, eff_len);
+        cand[eff_len] = '/';
+        memcpy(cand + eff_len + 1, prog, plen);
+        cand[eff_len + 1 + plen] = '\0';
+        if (access(cand, X_OK) == 0) return cand;
+        free(cand);
+        if (!colon) break;
+        p = colon + 1;
+    }
+    return proc_strdup_n(prog, plen);
+}
+#endif
+
 int ja2c_run_process(const char* const argv[], const char* cwd, const char* const env_kv[], char* out_buf, size_t out_cap, int* exit_code) {
     if (!argv || !argv[0]) {
         if (exit_code) *exit_code = -1;
@@ -67,14 +144,28 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
     }
 
 #ifndef _WIN32
+    char* exec_path = resolve_posix_exe(argv[0]);
+    char** built_envp = env_kv ? build_posix_envp(env_kv) : NULL;
+    if (!exec_path || (env_kv && !built_envp)) {
+        free(exec_path);
+        free_posix_envp(built_envp);
+        if (exit_code) *exit_code = -1;
+        return -1;
+    }
+    char** child_envp = built_envp ? built_envp : environ;
+
     int pfd[2] = {-1, -1};
     int use_pipe = (out_buf && out_cap > 0);
     if (use_pipe) {
         out_buf[0] = '\0';
         if (pipe(pfd) != 0) {
+            free(exec_path);
+            free_posix_envp(built_envp);
             if (exit_code) *exit_code = -1;
             return -1;
         }
+        fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+        fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
     }
 
     pid_t pid = fork();
@@ -83,6 +174,8 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
             close(pfd[0]);
             close(pfd[1]);
         }
+        free(exec_path);
+        free_posix_envp(built_envp);
         if (exit_code) *exit_code = -1;
         return -1;
     }
@@ -91,31 +184,20 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
         if (cwd && *cwd && chdir(cwd) != 0) {
             _exit(127);
         }
-        if (env_kv) {
-            for (size_t i = 0; env_kv[i] != NULL; ++i) {
-                const char *kv = env_kv[i];
-                const char *eq = strchr(kv, '=');
-                if (eq) {
-                    size_t klen = (size_t)(eq - kv);
-                    char *k = (char*)malloc(klen + 1);
-                    if (k) {
-                        memcpy(k, kv, klen);
-                        k[klen] = '\0';
-                        setenv(k, eq + 1, 1);
-                        free(k);
-                    }
-                }
-            }
-        }
         if (use_pipe) {
-            close(pfd[0]);
-            dup2(pfd[1], STDOUT_FILENO);
-            dup2(pfd[1], STDERR_FILENO);
-            close(pfd[1]);
+            if (pfd[0] > STDERR_FILENO) close(pfd[0]);
+            if (pfd[1] != STDOUT_FILENO) dup2(pfd[1], STDOUT_FILENO);
+            if (pfd[1] != STDERR_FILENO) dup2(pfd[1], STDERR_FILENO);
+            fcntl(STDOUT_FILENO, F_SETFD, 0);
+            fcntl(STDERR_FILENO, F_SETFD, 0);
+            if (pfd[1] > STDERR_FILENO) close(pfd[1]);
         }
-        execvp(argv[0], (char* const*)(uintptr_t)argv);
+        execve(exec_path, (char* const*)(uintptr_t)argv, child_envp);
         _exit(127);
     }
+
+    free(exec_path);
+    free_posix_envp(built_envp);
 
     if (use_pipe) {
         close(pfd[1]);
@@ -169,10 +251,11 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
     char *env_block = NULL;
     if (env_kv != NULL) {
         char *sys_env = GetEnvironmentStringsA();
+        if (!sys_env) { ja2c_sb_free(&sb); if (exit_code) *exit_code = -1; return -1; }
         size_t capacity = 4096;
         size_t len = 0;
         env_block = (char*)malloc(capacity);
-        if (env_block && sys_env) {
+        if (!env_block) { FreeEnvironmentStringsA(sys_env); ja2c_sb_free(&sb); if (exit_code) *exit_code = -1; return -1; }
             const char *curr = sys_env;
             while (*curr != '\0' && env_block != NULL) {
                 size_t elen = strlen(curr);
@@ -193,7 +276,8 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
                     }
                 }
                 if (!replace) {
-                    while (len + elen + 1 >= capacity) {
+                    while (len + elen + 2 > capacity) {
+                        if (capacity > SIZE_MAX / 2) { free(env_block); env_block = NULL; break; }
                         capacity *= 2;
                         char *tmp = (char*)realloc(env_block, capacity);
                         if (!tmp) {
@@ -214,7 +298,8 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
             if (env_block) {
                 for (size_t i = 0; env_kv[i] != NULL; ++i) {
                     size_t elen = strlen(env_kv[i]);
-                    while (len + elen + 1 >= capacity) {
+                    while (len + elen + 2 > capacity) {
+                        if (capacity > SIZE_MAX / 2) { free(env_block); env_block = NULL; break; }
                         capacity *= 2;
                         char *tmp = (char*)realloc(env_block, capacity);
                         if (!tmp) {
@@ -229,14 +314,9 @@ int ja2c_run_process(const char* const argv[], const char* cwd, const char* cons
                     len += elen + 1;
                 }
             }
-            if (env_block) {
-                if (len + 1 > capacity) {
-                    char *tmp = (char*)realloc(env_block, len + 1);
-                    if (tmp) env_block = tmp;
-                }
-                if (env_block) env_block[len] = '\0';
-            }
-        }
+        if (!env_block) { ja2c_sb_free(&sb); if (exit_code) *exit_code = -1; return -1; }
+        if (len == 0) { env_block[0] = '\0'; env_block[1] = '\0'; }
+        else { env_block[len] = '\0'; }
     }
 
     HANDLE hRead = NULL, hWrite = NULL;

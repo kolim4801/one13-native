@@ -102,6 +102,10 @@ static bool find_pkg_cb(const char* rel_path, const char* full_path, bool is_dir
 
 static bool fetch_online_payload_if_needed(SetupGuiState* st, char* err, size_t errsz) {
     if (has_bundled_engine(&st->opts)) return true;
+    if (st->opts.offline_only) {
+        snprintf(err, errsz, "Offline mode (--offline): bundled engine missing and network downloads disabled");
+        return false;
+    }
     const char* rel_base = getenv("JA2N_RELEASE_BASE_URL");
     if (!rel_base || !rel_base[0]) rel_base = "https://goodoldgames.dev/media";
     const char* fname = NULL;
@@ -193,9 +197,24 @@ static bool fetch_online_payload_if_needed(SetupGuiState* st, char* err, size_t 
     }
     ja2c_path_join(st->opts.bin_dir, sizeof(st->opts.bin_dir), st->opts.pkg_root, "bin");
     ja2c_path_join(st->opts.manifests_dir, sizeof(st->opts.manifests_dir), st->opts.pkg_root, "installer/manifests");
+    if (!ja2c_is_dir(st->opts.manifests_dir)) ja2c_path_join(st->opts.manifests_dir, sizeof(st->opts.manifests_dir), st->opts.pkg_root, "manifests");
     ja2c_path_join(st->opts.lang_manifests_dir, sizeof(st->opts.lang_manifests_dir), st->opts.pkg_root, "manifests/lang");
+    if (!ja2c_is_dir(st->opts.lang_manifests_dir)) ja2c_path_join(st->opts.lang_manifests_dir, sizeof(st->opts.lang_manifests_dir), st->opts.pkg_root, "installer/manifests/lang");
     ja2c_path_join(st->opts.preset_path, sizeof(st->opts.preset_path), st->opts.pkg_root, "installer/preset/default.ini-patch");
+    if (!ja2c_file_exists(st->opts.preset_path)) ja2c_path_join(st->opts.preset_path, sizeof(st->opts.preset_path), st->opts.pkg_root, "preset/default.ini-patch");
     return true;
+}
+
+static void cleanup_setup_temp_files(SetupGuiState* st) {
+    char tmp[JA2C_MAX_PATH], game_path[JA2C_MAX_PATH];
+    ja2c_path_join(tmp, sizeof(tmp), st->opts.prefix, ".ja2n-online-pkg"); ja2c_remove_tree(tmp);
+    ja2c_path_join(tmp, sizeof(tmp), st->opts.prefix, "mods-cache"); ja2c_remove_tree(tmp);
+    ja2c_path_join(tmp, sizeof(tmp), st->opts.prefix, ".ja2n-gog-tmp"); ja2c_remove_tree(tmp);
+    ja2c_path_join(game_path, sizeof(game_path), st->opts.prefix, "game");
+    ja2c_path_join(tmp, sizeof(tmp), game_path, ".ja2n-dl"); ja2c_remove_tree(tmp);
+    ja2c_path_join(tmp, sizeof(tmp), game_path, ".ja2n-mods-cache"); ja2c_remove_tree(tmp);
+    ja2c_path_join(tmp, sizeof(tmp), game_path, ".ja2n-ub-tmp"); ja2c_remove_tree(tmp);
+    ja2c_path_join(tmp, sizeof(tmp), game_path, ".ja2n-classic-tmp"); ja2c_remove_tree(tmp);
 }
 
 static int install_thread_fn(void* data) {
@@ -203,18 +222,9 @@ static int install_thread_fn(void* data) {
     char err[512] = "";
     bool ok = fetch_online_payload_if_needed(st, err, sizeof(err));
     if (ok) ok = ja2c_run_install(&st->opts, err, sizeof(err));
-    
     if (ok) {
         gui_log_cb("Cleaning up temporary installer files...", st);
-        char tmp[JA2C_MAX_PATH];
-        ja2c_path_join(tmp, sizeof(tmp), st->opts.prefix, ".ja2n-online-pkg"); ja2c_remove_tree(tmp);
-        ja2c_path_join(tmp, sizeof(tmp), st->opts.prefix, "mods-cache"); ja2c_remove_tree(tmp);
-        ja2c_path_join(tmp, sizeof(tmp), st->opts.prefix, ".ja2n-gog-tmp"); ja2c_remove_tree(tmp);
-        char game_path[JA2C_MAX_PATH]; ja2c_path_join(game_path, sizeof(game_path), st->opts.prefix, "game");
-        ja2c_path_join(tmp, sizeof(tmp), game_path, ".ja2n-dl"); ja2c_remove_tree(tmp);
-        ja2c_path_join(tmp, sizeof(tmp), game_path, ".ja2n-mods-cache"); ja2c_remove_tree(tmp);
-        ja2c_path_join(tmp, sizeof(tmp), game_path, ".ja2n-ub-tmp"); ja2c_remove_tree(tmp);
-        ja2c_path_join(tmp, sizeof(tmp), game_path, ".ja2n-classic-tmp"); ja2c_remove_tree(tmp);
+        cleanup_setup_temp_files(st);
     }
 
     SDL_LockMutex(st->mtx);
@@ -235,7 +245,11 @@ static void start_install_worker(SetupGuiState* st) {
     snprintf(st->prog_stage, sizeof(st->prog_stage), "Starting installation...");
     st->log_count = 0;
     st->worker_started = true;
+#if SDL_VERSION_ATLEAST(2, 0, 9)
+    st->worker = SDL_CreateThreadWithStackSize(install_thread_fn, "ja2_install", 2 * 1024 * 1024, st);
+#else
     st->worker = SDL_CreateThread(install_thread_fn, "ja2_install", st);
+#endif
     if (!st->worker) {
         SDL_LockMutex(st->mtx);
         st->worker_started = false;
@@ -329,10 +343,11 @@ static void render_step0(SDL_Renderer* r, SetupGuiState* st) {
     ja2ui_draw_text(r, 48, 164, "License & Non-Commercial Notice (SFI-SCLA):", 1, JA2UI_GOLD);
     const char* p = JA2C_DISCLAIMER;
     int y = 188;
-    while (*p && y < 430) {
-        size_t len = strlen(p);
-        size_t take = len <= 82 ? len : 82;
-        if (take < len) {
+    while (*p && y < 382) {
+        const char* nl = strchr(p, '\n');
+        size_t seg = nl ? (size_t)(nl - p) : strlen(p);
+        size_t take = seg <= 82 ? seg : 82;
+        if (take < seg) {
             size_t b = take;
             while (b > 20 && p[b] != ' ') b--;
             if (p[b] == ' ') take = b;
@@ -342,7 +357,8 @@ static void render_step0(SDL_Renderer* r, SetupGuiState* st) {
         ja2ui_draw_text(r, 48, y, ln, 1, JA2UI_INK);
         y += 18;
         p += take;
-        while (*p == ' ') p++;
+        if (*p == '\n') p++;
+        else while (*p == ' ') p++;
     }
     ja2ui_draw_text(r, 48, 392, "Includes 27 campaigns, Local Co-op, restored brothel opt-in & +AI Tactical.", 1, JA2UI_GREEN);
     ja2ui_draw_text(r, 48, 412, "Click 'View Credits' for full engine & all 25 mod author attributions.", 1, JA2UI_MUTED);
@@ -363,7 +379,7 @@ static void render_step1(SDL_Renderer* r, const SetupGuiState* st) {
         if (i == 0) {
             ja2ui_draw_text(r, 390, ys[0], src_val[0] ? "[SET]" : "[MISSING - Required]", 1, src_val[0] ? JA2UI_GREEN : JA2UI_RED);
         } else if (i == 1) {
-            ja2ui_draw_text(r, 430, ys[1], ub_val[0] ? "[SET]" : "[NOT SET - UB Optional]", 1, ub_val[0] ? JA2UI_GREEN : JA2UI_GOLD);
+            ja2ui_draw_text(r, 448, ys[1], ub_val[0] ? "[SET]" : "[NOT SET - UB Optional]", 1, ub_val[0] ? JA2UI_GREEN : JA2UI_GOLD);
             ja2ui_draw_button(r, (SDL_Rect){770, 220, 54, 20}, "Clear", false, true, false);
         }
         ja2ui_fill_rect(r, 36, ys[i] + 18, 560, 32, JA2UI_CARD);
@@ -457,13 +473,30 @@ static void render_step4(SDL_Renderer* r, const SetupGuiState* st) {
 }
 
 static void handle_text_input(SetupGuiState* st, const char* txt) {
+    if (!txt || !txt[0]) return;
     char* dst = NULL; size_t dsz = 0;
-    if (st->active_field == 0) { st->opts.gog_installer[0] = '\0'; dst = st->opts.original; dsz = sizeof(st->opts.original); }
-    else if (st->active_field == 1) { st->opts.ub_gog_installer[0] = '\0'; dst = st->opts.ub_original; dsz = sizeof(st->opts.ub_original); }
-    else if (st->active_field == 2) { dst = st->opts.prefix; dsz = sizeof(st->opts.prefix); }
+    if (st->active_field == 0) {
+        if (st->opts.gog_installer[0]) { dst = st->opts.gog_installer; dsz = sizeof(st->opts.gog_installer); }
+        else { dst = st->opts.original; dsz = sizeof(st->opts.original); }
+    } else if (st->active_field == 1) {
+        if (st->opts.ub_gog_installer[0]) { dst = st->opts.ub_gog_installer; dsz = sizeof(st->opts.ub_gog_installer); }
+        else { dst = st->opts.ub_original; dsz = sizeof(st->opts.ub_original); }
+    } else if (st->active_field == 2) { dst = st->opts.prefix; dsz = sizeof(st->opts.prefix); }
     if (!dst) return;
     size_t cur = strlen(dst), add = strlen(txt);
-    if (cur + add < dsz - 1) strcat(dst, txt);
+    if (cur + add < dsz) snprintf(dst + cur, dsz - cur, "%s", txt);
+}
+
+static void open_dir_or_parent_browser(Ja2FileBrowser* b, const char* path, bool pick_dir, int target_field) {
+    char seed[JA2C_MAX_PATH] = "";
+    if (path && path[0]) {
+        if (ja2c_is_dir(path)) snprintf(seed, sizeof(seed), "%s", path);
+        else {
+            ja2c_parent_dir(seed, sizeof(seed), path);
+            if (!ja2c_is_dir(seed)) seed[0] = '\0';
+        }
+    }
+    ja2ui_browser_open(b, seed, pick_dir, target_field);
 }
 
 static void handle_backspace(SetupGuiState* st) {
@@ -472,6 +505,25 @@ static void handle_backspace(SetupGuiState* st) {
     else if (st->active_field == 1) dst = st->opts.ub_gog_installer[0] ? st->opts.ub_gog_installer : st->opts.ub_original;
     else if (st->active_field == 2) dst = st->opts.prefix;
     if (dst) { size_t n = strlen(dst); if (n > 0) dst[n - 1] = '\0'; }
+}
+
+static void normalize_step1_pair(char* orig_buf, size_t orig_sz, char* gog_buf, size_t gog_sz) {
+    size_t lo = strlen(orig_buf);
+    if (lo >= 4 && ja2c_strcasecmp(orig_buf + lo - 4, ".exe") == 0 && !ja2c_is_dir(orig_buf)) {
+        snprintf(gog_buf, gog_sz, "%s", orig_buf);
+        orig_buf[0] = '\0';
+    } else if (gog_buf[0]) {
+        size_t lg = strlen(gog_buf);
+        if (!(lg >= 4 && ja2c_strcasecmp(gog_buf + lg - 4, ".exe") == 0 && !ja2c_is_dir(gog_buf))) {
+            snprintf(orig_buf, orig_sz, "%s", gog_buf);
+            gog_buf[0] = '\0';
+        }
+    }
+}
+
+static void normalize_step1_paths(SetupGuiState* st) {
+    normalize_step1_pair(st->opts.original, sizeof(st->opts.original), st->opts.gog_installer, sizeof(st->opts.gog_installer));
+    normalize_step1_pair(st->opts.ub_original, sizeof(st->opts.ub_original), st->opts.ub_gog_installer, sizeof(st->opts.ub_gog_installer));
 }
 
 static void handle_click(SetupGuiState* st, int mx, int my) {
@@ -492,24 +544,15 @@ static void handle_click(SetupGuiState* st, int mx, int my) {
             st->opts.ub_original[0] = '\0';
             st->opts.ub_gog_installer[0] = '\0';
         }
-        else if (ja2ui_hit_box(mx, my, 606, ys[0] + 18, 104, 32)) ja2ui_browser_open(&st->browser, st->opts.original, true, 0);
-        else if (ja2ui_hit_box(mx, my, 718, ys[0] + 18, 106, 32)) ja2ui_browser_open(&st->browser, st->opts.gog_installer, false, 1);
-        else if (ja2ui_hit_box(mx, my, 606, ys[1] + 18, 104, 32)) ja2ui_browser_open(&st->browser, st->opts.ub_original, true, 2);
-        else if (ja2ui_hit_box(mx, my, 718, ys[1] + 18, 106, 32)) ja2ui_browser_open(&st->browser, st->opts.ub_gog_installer, false, 3);
-        else if (ja2ui_hit_box(mx, my, 606, ys[2] + 18, 218, 32)) ja2ui_browser_open(&st->browser, st->opts.prefix, true, 4);
+        else if (ja2ui_hit_box(mx, my, 606, ys[0] + 18, 104, 32)) open_dir_or_parent_browser(&st->browser, st->opts.original, true, 0);
+        else if (ja2ui_hit_box(mx, my, 718, ys[0] + 18, 106, 32)) open_dir_or_parent_browser(&st->browser, st->opts.gog_installer, false, 1);
+        else if (ja2ui_hit_box(mx, my, 606, ys[1] + 18, 104, 32)) open_dir_or_parent_browser(&st->browser, st->opts.ub_original, true, 2);
+        else if (ja2ui_hit_box(mx, my, 718, ys[1] + 18, 106, 32)) open_dir_or_parent_browser(&st->browser, st->opts.ub_gog_installer, false, 3);
+        else if (ja2ui_hit_box(mx, my, 606, ys[2] + 18, 218, 32)) open_dir_or_parent_browser(&st->browser, st->opts.prefix, true, 4);
         else if (ja2ui_hit_box(mx, my, 496, 500, 100, 34)) st->step = 0;
         else if (ja2ui_hit_box(mx, my, 606, 500, 100, 34)) st->quit_req = true;
         else if (ja2ui_hit_box(mx, my, 716, 500, 108, 34)) {
-            size_t len0 = strlen(st->opts.original);
-            if (len0 >= 4 && ja2c_strcasecmp(st->opts.original + len0 - 4, ".exe") == 0) {
-                snprintf(st->opts.gog_installer, sizeof(st->opts.gog_installer), "%s", st->opts.original);
-                st->opts.original[0] = '\0';
-            }
-            size_t len1 = strlen(st->opts.ub_original);
-            if (len1 >= 4 && ja2c_strcasecmp(st->opts.ub_original + len1 - 4, ".exe") == 0) {
-                snprintf(st->opts.ub_gog_installer, sizeof(st->opts.ub_gog_installer), "%s", st->opts.ub_original);
-                st->opts.ub_original[0] = '\0';
-            }
+            normalize_step1_paths(st);
             if (st->opts.original[0] || st->opts.gog_installer[0]) {
                 st->step = 2;
             }
@@ -606,7 +649,8 @@ int main(int argc, char** argv) {
         char err[512] = "";
         bool ok = fetch_online_payload_if_needed(&st, err, sizeof(err));
         if (ok) ok = ja2c_run_install(&st.opts, err, sizeof(err));
-        if (!ok) fprintf(stderr, "ja2-setup-gui: %s\n", err[0] ? err : "auto-install failed");
+        if (ok) cleanup_setup_temp_files(&st);
+        else fprintf(stderr, "ja2-setup-gui: %s\n", err[0] ? err : "auto-install failed");
         free(st.full_credits);
         if (st.has_cat) ja2c_catalog_free(&st.cat);
         SDL_DestroyMutex(st.mtx);
@@ -637,7 +681,11 @@ int main(int argc, char** argv) {
         ja2c_default_mod_search_dirs(&st.probe_dirs, st.opts.mods_dir, st.opts.pkg_root, st.opts.prefix);
         st.offline_checking = true;
         SDL_AtomicSet(&st.probe_cancel, 0);
+#if SDL_VERSION_ATLEAST(2, 0, 9)
+        st.probe_thread = SDL_CreateThreadWithStackSize(offline_probe_thread_fn, "ja2_probe", 2 * 1024 * 1024, &st);
+#else
         st.probe_thread = SDL_CreateThread(offline_probe_thread_fn, "ja2_probe", &st);
+#endif
         if (!st.probe_thread) st.offline_checking = false;
     }
 
@@ -672,16 +720,7 @@ int main(int argc, char** argv) {
                     if (st.step == 0) {
                         st.step = 1;
                     } else if (st.step == 1) {
-                        size_t len0 = strlen(st.opts.original);
-                        if (len0 >= 4 && ja2c_strcasecmp(st.opts.original + len0 - 4, ".exe") == 0) {
-                            snprintf(st.opts.gog_installer, sizeof(st.opts.gog_installer), "%s", st.opts.original);
-                            st.opts.original[0] = '\0';
-                        }
-                        size_t len1 = strlen(st.opts.ub_original);
-                        if (len1 >= 4 && ja2c_strcasecmp(st.opts.ub_original + len1 - 4, ".exe") == 0) {
-                            snprintf(st.opts.ub_gog_installer, sizeof(st.opts.ub_gog_installer), "%s", st.opts.ub_original);
-                            st.opts.ub_original[0] = '\0';
-                        }
+                        normalize_step1_paths(&st);
                         if (st.opts.original[0] || st.opts.gog_installer[0]) {
                             st.step = 2;
                         }
@@ -694,7 +733,11 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (st.worker_started && st.install_done) {
+        bool done_now = false;
+        SDL_LockMutex(st.mtx);
+        done_now = st.install_done;
+        SDL_UnlockMutex(st.mtx);
+        if (st.worker_started && done_now) {
             if (st.worker) { SDL_WaitThread(st.worker, NULL); st.worker = NULL; }
             st.worker_started = false;
             st.step = 4;

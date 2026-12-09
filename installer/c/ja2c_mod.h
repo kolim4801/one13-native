@@ -34,7 +34,13 @@ typedef struct {
     size_t layer_count;
     char optional_layers[8][64];
     size_t opt_layer_count;
-    char archive_subpath[64];
+    char archive_subpath[256];
+    char target_dir[64];
+    char extra_src[16][256];
+    char extra_dst[16][64];
+    size_t extra_subpath_count;
+    char extra_files[8][256];
+    size_t extra_file_count;
 } Ja2Component;
 
 typedef struct {
@@ -97,6 +103,7 @@ bool ja2c_has_offline_all_mods(const Ja2Catalog* cat, const Ja2SearchDirs* dirs)
 bool ja2c_download_verified(const char* url, const char* dst_path, uint64_t expected_size, const char* expected_sha256, Ja2HttpProgressCb cb, void* userdata, char* err, size_t errsz);
 
 bool ja2c_install_mod_component(const Ja2Component* comp, const char* game_dir, const Ja2SearchDirs* dirs, const char* cache_dir, bool offline_only, const Ja2HashSet* base_hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb, Ja2LogCb log_cb, void* userdata, char* err, size_t errsz);
+bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_dir, const Ja2SearchDirs* dirs, const char* cache_dir, bool offline_only, const Ja2HashSet* base_hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb, Ja2LogCb log_cb, void* userdata, char* out_sha, size_t out_sha_sz, char* err, size_t errsz);
 
 bool ja2c_record_installed_mod(const char* game_dir, const char* campaign_id, const char* sha256_hex);
 bool ja2c_is_mod_recorded(const char* game_dir, const char* campaign_id, char* out_sha, size_t outsz);

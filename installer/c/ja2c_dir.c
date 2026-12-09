@@ -31,6 +31,16 @@ static bool copy_str(char* dst, size_t sz, const char* s) {
     return n >= 0 && (size_t)n < sz;
 }
 
+static bool join_checked(char* dst, size_t sz, const char* a, const char* b) {
+    if (!a || !*a) return copy_str(dst, sz, b);
+    if (!b || !*b) return copy_str(dst, sz, a);
+    size_t alen = strlen(a);
+    while (alen > 0 && (a[alen - 1] == '/' || a[alen - 1] == '\\')) alen--;
+    while (*b == '/' || *b == '\\') b++;
+    int n = snprintf(dst, sz, "%.*s/%s", (int)alen, a, b);
+    return n >= 0 && (size_t)n < sz;
+}
+
 static char* next_seg(char** p) {
     char* s = *p;
     if (!s) return NULL;
@@ -66,6 +76,7 @@ bool ja2c_canonical_dir(const char* path, char* dst, size_t size) {
 
     char resolved[PATH_MAX];
     while (!realpath(cur, resolved)) {
+        if (errno != ENOENT) return false;
         size_t len = strlen(cur);
         while (len > 1 && (cur[len - 1] == '/' || cur[len - 1] == '\\')) {
             cur[--len] = '\0';
@@ -80,12 +91,8 @@ bool ja2c_canonical_dir(const char* path, char* dst, size_t size) {
         }
 
         char next_tail[JA2C_MAX_PATH];
-        if (tail[0]) {
-            ja2c_path_join(next_tail, sizeof(next_tail), base, tail);
-        } else {
-            copy_str(next_tail, sizeof(next_tail), base);
-        }
-        copy_str(tail, sizeof(tail), next_tail);
+        if (!join_checked(next_tail, sizeof(next_tail), base, tail)) return false;
+        if (!copy_str(tail, sizeof(tail), next_tail)) return false;
 
         if (!sep) {
             copy_str(cur, sizeof(cur), ".");
@@ -103,7 +110,7 @@ bool ja2c_canonical_dir(const char* path, char* dst, size_t size) {
 
     if (tail[0]) {
         char combined[JA2C_MAX_PATH];
-        ja2c_path_join(combined, sizeof(combined), resolved, tail);
+        if (!join_checked(combined, sizeof(combined), resolved, tail)) return false;
         return copy_str(dst, size, combined);
     }
     return copy_str(dst, size, resolved);
@@ -138,6 +145,13 @@ uint64_t ja2c_disk_free_bytes(const char* path) {
 
 static bool ci_match_single(const char* dir, const char* seg, char* matched, size_t matched_size) {
     if (strcmp(seg, ".") == 0 || strcmp(seg, "..") == 0) {
+#ifdef _WIN32
+        DWORD attr = GetFileAttributesA(dir);
+        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) return false;
+#else
+        struct stat st;
+        if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return false;
+#endif
         return copy_str(matched, matched_size, seg);
     }
 
@@ -209,7 +223,10 @@ bool ja2c_ci_find(const char* dir, const char* name, char* dst, size_t size) {
             return false;
         }
         char next_cur[JA2C_MAX_PATH];
-        ja2c_path_join(next_cur, sizeof(next_cur), cur, matched);
+        if (!join_checked(next_cur, sizeof(next_cur), cur, matched)) {
+            dst[0] = '\0';
+            return false;
+        }
         if (!copy_str(cur, sizeof(cur), next_cur)) {
             dst[0] = '\0';
             return false;
@@ -248,11 +265,20 @@ void ja2c_ci_dst(const char* base, const char* rel, char* dst, size_t size) {
             }
         }
         char next_cur[JA2C_MAX_PATH];
-        ja2c_path_join(next_cur, sizeof(next_cur), cur, part);
-        if (!copy_str(cur, sizeof(cur), next_cur)) return;
+        if (!join_checked(next_cur, sizeof(next_cur), cur, part)) {
+            dst[0] = '\0';
+            return;
+        }
+        if (!copy_str(cur, sizeof(cur), next_cur)) {
+            dst[0] = '\0';
+            return;
+        }
     }
 
-    copy_str(dst, size, cur);
+    if (!copy_str(dst, size, cur)) {
+        dst[0] = '\0';
+        return;
+    }
 }
 
 bool ja2c_exe_dir(char* dst, size_t size) {
@@ -266,6 +292,10 @@ bool ja2c_exe_dir(char* dst, size_t size) {
 #elif defined(__APPLE__)
     uint32_t bufsize = (uint32_t)sizeof(path);
     if (_NSGetExecutablePath(path, &bufsize) != 0) return false;
+    char resolved[PATH_MAX];
+    if (realpath(path, resolved)) ja2c_parent_dir(dst, size, resolved);
+    else ja2c_parent_dir(dst, size, path);
+    return dst[0] != '\0';
 #else
     ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
     if (len <= 0 || (size_t)len >= sizeof(path)) return false;
@@ -330,11 +360,7 @@ static int cmp_str_ptr(const void* a, const void* b) {
 
 static bool walk_recursive(const char* root, const char* rel_dir, Ja2WalkCb cb, void* userdata) {
     char full_dir[JA2C_MAX_PATH];
-    if (rel_dir[0]) {
-        ja2c_path_join(full_dir, sizeof(full_dir), root, rel_dir);
-    } else {
-        copy_str(full_dir, sizeof(full_dir), root);
-    }
+    if (!join_checked(full_dir, sizeof(full_dir), root, rel_dir)) return false;
 
     char** names = NULL;
     size_t count = 0;
@@ -342,7 +368,7 @@ static bool walk_recursive(const char* root, const char* rel_dir, Ja2WalkCb cb, 
 
 #ifdef _WIN32
     char pattern[JA2C_MAX_PATH];
-    ja2c_path_join(pattern, sizeof(pattern), full_dir, "*");
+    if (!join_checked(pattern, sizeof(pattern), full_dir, "*")) return false;
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -413,7 +439,7 @@ static bool walk_recursive(const char* root, const char* rel_dir, Ja2WalkCb cb, 
     bool ok = true;
     for (size_t i = 0; i < count && ok; i++) {
         char child_full[JA2C_MAX_PATH];
-        ja2c_path_join(child_full, sizeof(child_full), full_dir, names[i]);
+        if (!join_checked(child_full, sizeof(child_full), full_dir, names[i])) { ok = false; break; }
 
         char child_rel[JA2C_MAX_PATH];
         if (rel_dir[0]) {
@@ -438,7 +464,7 @@ static bool walk_recursive(const char* root, const char* rel_dir, Ja2WalkCb cb, 
             is_symlink = (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
             is_dir = !is_symlink && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
             if (!is_dir && !is_symlink) fsize = ja2c_file_size(child_full);
-        }
+        } else { ok = false; break; }
 #else
         struct stat st;
         if (lstat(child_full, &st) == 0) {
@@ -447,7 +473,7 @@ static bool walk_recursive(const char* root, const char* rel_dir, Ja2WalkCb cb, 
                 is_dir = S_ISDIR(st.st_mode);
                 if (!is_dir && S_ISREG(st.st_mode)) fsize = (uint64_t)st.st_size;
             }
-        }
+        } else { ok = false; break; }
 #endif
         if (!cb(child_rel, child_full, is_dir, is_symlink, fsize, userdata)) {
             ok = false;

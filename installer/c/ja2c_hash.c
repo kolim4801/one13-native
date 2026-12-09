@@ -7,10 +7,14 @@
 #include <string.h>
 
 static void sb_reserve(Ja2StrBuf* sb, size_t add) {
+    if (add > SIZE_MAX - sb->len - 1) abort();
     size_t need = sb->len + add + 1;
     if (need <= sb->cap) return;
     size_t new_cap = sb->cap ? sb->cap * 2 : 64;
-    while (new_cap < need) new_cap *= 2;
+    while (new_cap < need) {
+        if (new_cap > SIZE_MAX / 2) { new_cap = need; break; }
+        new_cap *= 2;
+    }
     char* p = (char*)realloc(sb->data, new_cap);
     if (!p) abort();
     sb->data = p;

@@ -22,7 +22,7 @@
 static void list_entries(const char* dir, void (*cb)(const char* name, bool is_dir, void* ud), void* ud) {
     char search_path[JA2C_MAX_PATH];
     snprintf(search_path, sizeof(search_path), "%s\\*", dir);
-    WIN32_FIND_DATA fd;
+    WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(search_path, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     do {
@@ -123,6 +123,9 @@ static bool has_classic_slfs(const char* dir) {
     return f1 && f4 && (f2 || f3);
 }
 
+static bool is_ub(const char* path);
+static bool is_port_install_dir(const char* p);
+
 typedef struct { char path[JA2C_MAX_PATH]; int depth; bool is_wildfire_branch; } QItem;
 
 typedef struct {
@@ -135,11 +138,12 @@ typedef struct {
 
 static void find_data_root_cb(const char* name, bool is_dir, void* ud) {
     FindDataRootCtx* ctx = (FindDataRootCtx*)ud;
-    if (strncmp(name, "Data", 4) == 0) return;
+    if (ja2c_strncasecmp(name, "Data", 4) == 0) return;
     
     char sub[JA2C_MAX_PATH];
     ja2c_path_join(sub, sizeof(sub), ctx->parent_path, name);
     if (!is_dir || ja2c_is_symlink(sub)) return;
+    if (is_port_install_dir(sub)) return;
     
     if (*ctx->tail < 256) {
         snprintf(ctx->queue[*ctx->tail].path, JA2C_MAX_PATH, "%s", sub);
@@ -153,9 +157,11 @@ bool ja2c_find_data_root(const char* top_dir, char* out_root, size_t outsz, bool
     if (!top_dir || !top_dir[0]) return false;
     *out_is_wildfire_dlc = false;
     
-    QItem queue[256];
+    QItem* queue = (QItem*)calloc(256, sizeof(QItem));
+    if (!queue) return false;
     int head = 0, tail = 0;
     bool saw_wf6 = false;
+    bool saw_ub = false;
     
     snprintf(queue[tail].path, JA2C_MAX_PATH, "%s", top_dir);
     queue[tail].depth = 0;
@@ -164,6 +170,7 @@ bool ja2c_find_data_root(const char* top_dir, char* out_root, size_t outsz, bool
     
     while (head < tail) {
         QItem cur = queue[head++];
+        if (is_port_install_dir(cur.path)) continue;
         if (cur.depth >= 4) continue;
         
         char tmp[JA2C_MAX_PATH];
@@ -173,11 +180,14 @@ bool ja2c_find_data_root(const char* top_dir, char* out_root, size_t outsz, bool
             cur.is_wildfire_branch = true;
         } else if (has_classic_slfs(cur.path)) {
             snprintf(out_root, outsz, "%s", cur.path);
-            if (cur.is_wildfire_branch || saw_wf6) {
+            if (cur.is_wildfire_branch) {
                  *out_is_wildfire_dlc = true;
             }
+            free(queue);
             return true;
         }
+        
+        if (is_ub(cur.path)) saw_ub = true;
         
         FindDataRootCtx ctx = { queue, &tail, cur.path, cur.is_wildfire_branch, cur.depth };
         list_entries(cur.path, find_data_root_cb, &ctx);
@@ -185,8 +195,10 @@ bool ja2c_find_data_root(const char* top_dir, char* out_root, size_t outsz, bool
     
     if (err && errsz > 0) {
         if (saw_wf6) snprintf(err, errsz, "Found Jagged Alliance 2: Wildfire without its Classic DLC. Install the bundled \"Jagged Alliance 2 Classic\" DLC or select its installer.");
+        else if (saw_ub && !saw_wf6) snprintf(err, errsz, "Selected folder is Unfinished Business, not Classic JA2. Set Classic in Row 1 and UB in Row 2.");
         else snprintf(err, errsz, "No JA2 Data/*.slf folder found under %s", top_dir);
     }
+    free(queue);
     return false;
 }
 
@@ -233,7 +245,7 @@ static void check_detect_candidate(Ja2DetectedSources* out, const char* p) {
     char root[JA2C_MAX_PATH], err[256];
     bool is_wf = false;
     if (ja2c_find_data_root(p, root, sizeof(root), &is_wf, err, sizeof(err))) {
-        push_unique(out->classic_paths, &out->classic_count, 8, root);
+        if (!is_port_install_dir(root)) push_unique(out->classic_paths, &out->classic_count, 8, root);
     }
 }
 
@@ -284,6 +296,7 @@ static void gog_detect_cb(const char* name, bool is_dir, void* ud) {
                           !ja2c_strcasestr(name, "wildfire") && !ja2c_strcasestr(name, "unfinished");
         
         bool is_ub_gog = ja2c_strncasecmp(name, "setup_", 6) == 0 &&
+                         (ja2c_strcasestr(name, "ja2") || ja2c_strcasestr(name, "jagged_alliance")) &&
                          (ja2c_strcasestr(name, "unfinished_business") || ja2c_strcasestr(name, "unfinished")) &&
                          !ja2c_strcasestr(name, "wildfire");
                           

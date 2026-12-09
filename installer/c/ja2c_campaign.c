@@ -19,8 +19,8 @@
 #include <string.h>
 
 static bool has_files_cb(const char* rel, const char* full, bool is_dir, bool is_sym, uint64_t sz, void* ud) {
-    (void)rel; (void)full; (void)sz;
-    if (!is_dir && !is_sym) { *(bool*)ud = true; return false; }
+    (void)rel; (void)sz;
+    if (!is_dir && (!is_sym || ja2c_file_size(full) > 0)) { *(bool*)ud = true; return false; }
     return true;
 }
 
@@ -77,6 +77,7 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
                          const Ja2Catalog* cat, const char* lang, const char* variant,
                          const char* plus_ai_artillery, const char* ngplus_path,
                          bool pad_mapper, bool dry_run, char* err, size_t errsz) {
+    if (err && errsz) err[0] = '\0';
     if (!game_dir || !campaign_id || !cat) return 1;
     const Ja2CampaignMeta* camp = ja2c_find_campaign(cat, campaign_id);
     if (!camp) {
@@ -96,9 +97,13 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
     }
 
     if (dry_run) {
-        printf("%s --campaign-id %s%s%s\n", bin, campaign_id,
-               ngplus_path && ngplus_path[0] ? " --ngplus-import " : "",
-               ngplus_path && ngplus_path[0] ? ngplus_path : "");
+        if (pad_mapper) {
+            printf("%s --pad-mapper\n", bin);
+        } else {
+            printf("%s --campaign-id %s%s%s\n", bin, campaign_id,
+                   ngplus_path && ngplus_path[0] ? " --ngplus-import " : "",
+                   ngplus_path && ngplus_path[0] ? ngplus_path : "");
+        }
         return 0;
     }
 
@@ -153,7 +158,7 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
         prefs.first_run_done = true;
         ja2c_save_launcher_prefs(game_dir, &prefs);
     }
-    if (had_ini && ja2c_file_exists(bak_ini)) {
+    if (!pad_mapper && had_ini && ja2c_file_exists(bak_ini)) {
         remove(bak_ini);
         had_ini = false;
     }
@@ -204,10 +209,12 @@ static bool install_comp_and_record(const Ja2Catalog* cat, const Ja2Component* c
                                     const Ja2HashSet* hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb,
                                     Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
     (void)manifests_dir;
-    if (!ja2c_install_mod_component(comp, game_dir, sdirs, NULL, offline_only, hashes, dl_cb, ex_cb, log_cb, userdata, err, errsz)) {
+    char rsha_buf[65] = "";
+    if (!ja2c_install_mod_component_sha(comp, game_dir, sdirs, NULL, offline_only, hashes, dl_cb, ex_cb, log_cb, userdata,
+                                        rsha_buf, sizeof(rsha_buf), err, errsz)) {
         return false;
     }
-    const char* sha = comp->download_sha256[0] ? comp->download_sha256 : comp->sha256;
+    const char* sha = rsha_buf[0] ? rsha_buf : (comp->download_sha256[0] ? comp->download_sha256 : comp->sha256);
     for (size_t i = 0; i < cat->camp_count; ++i) {
         if (strcmp(cat->campaigns[i].component_id, comp->id) == 0) {
             ja2c_record_installed_mod(game_dir, cat->campaigns[i].id, sha);
@@ -220,6 +227,7 @@ bool ja2c_install_single_campaign_mod(const char* game_dir, const char* manifest
                                       const char* mods_dir, bool offline_only, Ja2HttpProgressCb dl_cb,
                                       Ja2ZipExtractCb ex_cb, Ja2LogCb log_cb, void* userdata,
                                       char* err, size_t errsz) {
+    if (err && errsz) err[0] = '\0';
     Ja2Catalog cat;
     if (!ja2c_catalog_load(&cat, manifests_dir, err, errsz)) return false;
     const Ja2CampaignMeta* cm = ja2c_find_campaign(&cat, campaign_id);
@@ -277,7 +285,33 @@ bool ja2c_install_single_campaign_mod(const char* game_dir, const char* manifest
     ja2c_parent_dir(prefix_dir, sizeof(prefix_dir), game_dir);
     ja2c_default_mod_search_dirs(&sdirs, mods_dir, manifests_dir, prefix_dir[0] ? prefix_dir : game_dir);
 
-    bool ok = install_comp_and_record(&cat, comp, game_dir, manifests_dir, &sdirs, offline_only, &hashes, dl_cb, ex_cb, log_cb, userdata, err, errsz);
+    bool ok = true;
+    if (cm && cm->mod_layer_count > 0) {
+        const Ja2Component* deps[16];
+        size_t dep_n = 0;
+        for (size_t m = 0; m < cm->mod_layer_count && dep_n < 16; ++m) {
+            char ldir[JA2C_MAX_PATH];
+            if (ja2c_ci_find(game_dir, cm->mod_layers[m], ldir, sizeof(ldir)) && dir_has_files(ldir)) continue;
+            for (size_t k = 0; k < cat.comp_count && dep_n < 16; ++k) {
+                const Ja2Component* cand = &cat.components[k];
+                if (cand == comp) continue;
+                bool owns = false;
+                for (size_t l = 0; l < cand->layer_count; ++l) {
+                    if (ja2c_strcasecmp(cand->layers[l], cm->mod_layers[m]) == 0) { owns = true; break; }
+                }
+                if (!owns) continue;
+                bool seen = false;
+                for (size_t d = 0; d < dep_n; ++d) { if (deps[d] == cand) { seen = true; break; } }
+                if (!seen) deps[dep_n++] = cand;
+            }
+        }
+        for (size_t d = 0; d < dep_n && ok; ++d) {
+            if (!install_comp_and_record(&cat, deps[d], game_dir, manifests_dir, &sdirs, offline_only, &hashes, dl_cb, ex_cb, log_cb, userdata, err, errsz)) {
+                ok = false;
+            }
+        }
+    }
+    if (ok) ok = install_comp_and_record(&cat, comp, game_dir, manifests_dir, &sdirs, offline_only, &hashes, dl_cb, ex_cb, log_cb, userdata, err, errsz);
     prune_mod_temp_dirs(game_dir);
     ja2c_free_hash_set(&hashes);
     ja2c_catalog_free(&cat);
@@ -288,6 +322,7 @@ bool ja2c_install_all_mods(const char* game_dir, const char* manifests_dir, cons
                            bool offline_only, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb,
                            Ja2LogCb log_cb, void* userdata, int* installed_count,
                            char* err, size_t errsz) {
+    if (err && errsz) err[0] = '\0';
     if (installed_count) *installed_count = 0;
     Ja2Catalog cat;
     if (!ja2c_catalog_load(&cat, manifests_dir, err, errsz)) return false;

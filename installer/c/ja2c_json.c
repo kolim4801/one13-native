@@ -1,6 +1,8 @@
 #include "ja2c_json.h"
 #include <ctype.h>
+#include <errno.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +11,7 @@ typedef struct {
     const char* p;
     char* err;
     size_t errsz;
+    int depth;
 } Parser;
 
 static void set_err(Parser* ctx, const char* msg) {
@@ -35,14 +38,20 @@ static int append_item(Ja2Json* parent, char* key, Ja2Json* child) {
     if (!parent || !child) return 0;
     if (parent->len >= parent->cap) {
         size_t ncap = parent->cap ? parent->cap * 2 : 8;
+        if (ncap > SIZE_MAX / sizeof(Ja2Json*)) return 0;
+        if (ncap > SIZE_MAX / sizeof(char*)) return 0;
         Ja2Json** nitems = (Ja2Json**)realloc(parent->items, ncap * sizeof(Ja2Json*));
         if (!nitems) return 0;
-        parent->items = nitems;
         if (parent->type == JA2J_OBJ) {
             char** nkeys = (char**)realloc(parent->keys, ncap * sizeof(char*));
-            if (!nkeys) return 0;
+            if (!nkeys) {
+                /* If nitems allocation changed memory block, sync items pointer, but do not set cap yet */
+                parent->items = nitems;
+                return 0;
+            }
             parent->keys = nkeys;
         }
+        parent->items = nitems;
         parent->cap = ncap;
     }
     if (parent->type == JA2J_OBJ) {
@@ -53,21 +62,29 @@ static int append_item(Ja2Json* parent, char* key, Ja2Json* child) {
     return 1;
 }
 
-static void append_buf(char** buf, size_t* len, size_t* cap, const char* bytes, size_t count) {
+static bool append_buf(char** buf, size_t* len, size_t* cap, const char* bytes, size_t count) {
+    if (count > SIZE_MAX - *len - 1) return false;
     if (*len + count + 1 > *cap) {
         size_t ncap = *cap ? *cap * 2 : 32;
-        while (*len + count + 1 > ncap) ncap *= 2;
+        while (*len + count + 1 > ncap) {
+            if (ncap > SIZE_MAX / 2) {
+                ncap = *len + count + 1;
+                break;
+            }
+            ncap *= 2;
+        }
         char* nbuf = (char*)realloc(*buf, ncap);
-        if (!nbuf) return;
+        if (!nbuf) return false;
         *buf = nbuf;
         *cap = ncap;
     }
     memcpy(*buf + *len, bytes, count);
     *len += count;
     (*buf)[*len] = '\0';
+    return true;
 }
 
-static void append_utf8(char** buf, size_t* len, size_t* cap, uint32_t cp) {
+static bool append_utf8(char** buf, size_t* len, size_t* cap, uint32_t cp) {
     char b[4];
     size_t n = 0;
     if (cp <= 0x7F) {
@@ -92,7 +109,7 @@ static void append_utf8(char** buf, size_t* len, size_t* cap, uint32_t cp) {
         b[0] = '?';
         n = 1;
     }
-    append_buf(buf, len, cap, b, n);
+    return append_buf(buf, len, cap, b, n);
 }
 
 static int parse_hex4(const char* p, uint32_t* out) {
@@ -117,7 +134,9 @@ static char* parse_raw_string(Parser* ctx) {
     ctx->p++;
     size_t len = 0, cap = 0;
     char* buf = NULL;
-    append_buf(&buf, &len, &cap, "", 0);
+    if (!append_buf(&buf, &len, &cap, "", 0)) {
+        return NULL;
+    }
 
     while (*ctx->p) {
         char c = *ctx->p++;
@@ -131,15 +150,16 @@ static char* parse_raw_string(Parser* ctx) {
                 return NULL;
             }
             char esc = *ctx->p++;
+            bool ok = true;
             switch (esc) {
-                case '"': append_buf(&buf, &len, &cap, "\"", 1); break;
-                case '\\': append_buf(&buf, &len, &cap, "\\", 1); break;
-                case '/': append_buf(&buf, &len, &cap, "/", 1); break;
-                case 'b': append_buf(&buf, &len, &cap, "\b", 1); break;
-                case 'f': append_buf(&buf, &len, &cap, "\f", 1); break;
-                case 'n': append_buf(&buf, &len, &cap, "\n", 1); break;
-                case 'r': append_buf(&buf, &len, &cap, "\r", 1); break;
-                case 't': append_buf(&buf, &len, &cap, "\t", 1); break;
+                case '"': ok = append_buf(&buf, &len, &cap, "\"", 1); break;
+                case '\\': ok = append_buf(&buf, &len, &cap, "\\", 1); break;
+                case '/': ok = append_buf(&buf, &len, &cap, "/", 1); break;
+                case 'b': ok = append_buf(&buf, &len, &cap, "\b", 1); break;
+                case 'f': ok = append_buf(&buf, &len, &cap, "\f", 1); break;
+                case 'n': ok = append_buf(&buf, &len, &cap, "\n", 1); break;
+                case 'r': ok = append_buf(&buf, &len, &cap, "\r", 1); break;
+                case 't': ok = append_buf(&buf, &len, &cap, "\t", 1); break;
                 case 'u': {
                     uint32_t u1 = 0;
                     if (!parse_hex4(ctx->p, &u1)) {
@@ -148,18 +168,32 @@ static char* parse_raw_string(Parser* ctx) {
                         return NULL;
                     }
                     ctx->p += 4;
+                    if (u1 >= 0xDC00 && u1 <= 0xDFFF) {
+                        set_err(ctx, "Invalid UTF-16 surrogate");
+                        free(buf);
+                        return NULL;
+                    }
                     if (u1 >= 0xD800 && u1 <= 0xDBFF) {
                         if (ctx->p[0] == '\\' && ctx->p[1] == 'u') {
                             uint32_t u2 = 0;
                             if (parse_hex4(ctx->p + 2, &u2) && u2 >= 0xDC00 && u2 <= 0xDFFF) {
                                 ctx->p += 6;
                                 uint32_t cp = 0x10000 + (((u1 & 0x3FF) << 10) | (u2 & 0x3FF));
-                                append_utf8(&buf, &len, &cap, cp);
+                                if (!append_utf8(&buf, &len, &cap, cp)) {
+                                    free(buf);
+                                    return NULL;
+                                }
                                 break;
                             }
                         }
+                        set_err(ctx, "Invalid UTF-16 surrogate");
+                        free(buf);
+                        return NULL;
                     }
-                    append_utf8(&buf, &len, &cap, u1);
+                    if (!append_utf8(&buf, &len, &cap, u1)) {
+                        free(buf);
+                        return NULL;
+                    }
                     break;
                 }
                 default:
@@ -167,8 +201,15 @@ static char* parse_raw_string(Parser* ctx) {
                     free(buf);
                     return NULL;
             }
+            if (!ok) {
+                free(buf);
+                return NULL;
+            }
         } else {
-            append_buf(&buf, &len, &cap, &c, 1);
+            if (!append_buf(&buf, &len, &cap, &c, 1)) {
+                free(buf);
+                return NULL;
+            }
         }
     }
     set_err(ctx, "Unterminated string");
@@ -179,28 +220,41 @@ static char* parse_raw_string(Parser* ctx) {
 static Ja2Json* parse_value(Parser* ctx);
 
 static Ja2Json* parse_array(Parser* ctx) {
+    if (ctx->depth >= 128) {
+        set_err(ctx, "JSON nesting too deep");
+        return NULL;
+    }
+    ctx->depth++;
+
     ctx->p++; // skip '['
     Ja2Json* arr = node_alloc(JA2J_ARR);
-    if (!arr) return NULL;
+    if (!arr) {
+        ctx->depth--;
+        return NULL;
+    }
     skip_ws(ctx);
     if (*ctx->p == ']') {
         ctx->p++;
+        ctx->depth--;
         return arr;
     }
     while (*ctx->p) {
         Ja2Json* val = parse_value(ctx);
         if (!val) {
             ja2_json_free(arr);
+            ctx->depth--;
             return NULL;
         }
         if (!append_item(arr, NULL, val)) {
             ja2_json_free(val);
             ja2_json_free(arr);
+            ctx->depth--;
             return NULL;
         }
         skip_ws(ctx);
         if (*ctx->p == ']') {
             ctx->p++;
+            ctx->depth--;
             return arr;
         }
         if (*ctx->p == ',') {
@@ -209,32 +263,46 @@ static Ja2Json* parse_array(Parser* ctx) {
         } else {
             set_err(ctx, "Expected ',' or ']' in array");
             ja2_json_free(arr);
+            ctx->depth--;
             return NULL;
         }
     }
     set_err(ctx, "Unterminated array");
     ja2_json_free(arr);
+    ctx->depth--;
     return NULL;
 }
 
 static Ja2Json* parse_object(Parser* ctx) {
+    if (ctx->depth >= 128) {
+        set_err(ctx, "JSON nesting too deep");
+        return NULL;
+    }
+    ctx->depth++;
+
     ctx->p++; // skip '{'
     Ja2Json* obj = node_alloc(JA2J_OBJ);
-    if (!obj) return NULL;
+    if (!obj) {
+        ctx->depth--;
+        return NULL;
+    }
     skip_ws(ctx);
     if (*ctx->p == '}') {
         ctx->p++;
+        ctx->depth--;
         return obj;
     }
     while (*ctx->p) {
         if (*ctx->p != '"') {
             set_err(ctx, "Expected string key in object");
             ja2_json_free(obj);
+            ctx->depth--;
             return NULL;
         }
         char* key = parse_raw_string(ctx);
         if (!key) {
             ja2_json_free(obj);
+            ctx->depth--;
             return NULL;
         }
         skip_ws(ctx);
@@ -242,6 +310,7 @@ static Ja2Json* parse_object(Parser* ctx) {
             set_err(ctx, "Expected ':' after object key");
             free(key);
             ja2_json_free(obj);
+            ctx->depth--;
             return NULL;
         }
         ctx->p++;
@@ -250,17 +319,20 @@ static Ja2Json* parse_object(Parser* ctx) {
         if (!val) {
             free(key);
             ja2_json_free(obj);
+            ctx->depth--;
             return NULL;
         }
         if (!append_item(obj, key, val)) {
             free(key);
             ja2_json_free(val);
             ja2_json_free(obj);
+            ctx->depth--;
             return NULL;
         }
         skip_ws(ctx);
         if (*ctx->p == '}') {
             ctx->p++;
+            ctx->depth--;
             return obj;
         }
         if (*ctx->p == ',') {
@@ -269,11 +341,13 @@ static Ja2Json* parse_object(Parser* ctx) {
         } else {
             set_err(ctx, "Expected ',' or '}' in object");
             ja2_json_free(obj);
+            ctx->depth--;
             return NULL;
         }
     }
     set_err(ctx, "Unterminated object");
     ja2_json_free(obj);
+    ctx->depth--;
     return NULL;
 }
 
@@ -310,19 +384,87 @@ static Ja2Json* parse_value(Parser* ctx) {
         return node_alloc(JA2J_NULL);
     }
     if (*ctx->p == '-' || (*ctx->p >= '0' && *ctx->p <= '9')) {
-        char* endp = NULL;
-        double d = strtod(ctx->p, &endp);
-        int64_t i = (int64_t)strtoll(ctx->p, NULL, 10);
-        if (endp == ctx->p) {
+        const char* start = ctx->p;
+        const char* p = start;
+        bool is_pure_int = true;
+        if (*p == '-') {
+            p++;
+        }
+        if (*p == '0') {
+            p++;
+            if (*p >= '0' && *p <= '9') {
+                set_err(ctx, "Invalid number format");
+                return NULL;
+            }
+        } else if (*p >= '1' && *p <= '9') {
+            p++;
+            while (*p >= '0' && *p <= '9') p++;
+        } else {
             set_err(ctx, "Invalid number format");
             return NULL;
         }
-        ctx->p = endp;
-        Ja2Json* node = node_alloc(JA2J_NUM);
-        if (node) {
-            node->nval = d;
-            node->ival = i;
+        if (*p == '.') {
+            is_pure_int = false;
+            p++;
+            if (!(*p >= '0' && *p <= '9')) {
+                set_err(ctx, "Invalid number format");
+                return NULL;
+            }
+            while (*p >= '0' && *p <= '9') p++;
         }
+        if (*p == 'e' || *p == 'E') {
+            is_pure_int = false;
+            p++;
+            if (*p == '+' || *p == '-') p++;
+            if (!(*p >= '0' && *p <= '9')) {
+                set_err(ctx, "Invalid number format");
+                return NULL;
+            }
+            while (*p >= '0' && *p <= '9') p++;
+        }
+        const char* num_end = p;
+        size_t tok_len = (size_t)(num_end - start);
+        char stack_buf[128];
+        char* num_buf = stack_buf;
+        if (tok_len >= sizeof(stack_buf)) {
+            num_buf = (char*)malloc(tok_len + 1);
+            if (!num_buf) return NULL;
+        }
+        memcpy(num_buf, start, tok_len);
+        num_buf[tok_len] = '\0';
+
+        errno = 0;
+        char* endp = NULL;
+        double d = strtod(num_buf, &endp);
+        if (endp != num_buf + tok_len || errno == ERANGE || !isfinite(d)) {
+            if (num_buf != stack_buf) free(num_buf);
+            set_err(ctx, "Invalid number format");
+            return NULL;
+        }
+
+        Ja2Json* node = node_alloc(JA2J_NUM);
+        if (!node) {
+            if (num_buf != stack_buf) free(num_buf);
+            return NULL;
+        }
+        node->is_neg = (start[0] == '-');
+        node->nval = d;
+
+        if (is_pure_int) {
+            node->ival = (int64_t)strtoll(num_buf, NULL, 10);
+            node->uval = (uint64_t)strtoull(num_buf, NULL, 10);
+        } else {
+            if (d >= 0.0 && d < 18446744073709551616.0 && d == floor(d)) {
+                node->uval = (uint64_t)d;
+                node->ival = (int64_t)node->uval;
+            } else if (d >= -9223372036854775808.0 && d < 9223372036854775808.0 && d == floor(d)) {
+                node->ival = (int64_t)d;
+                node->uval = (uint64_t)node->ival;
+            }
+        }
+
+        if (num_buf != stack_buf) free(num_buf);
+        ctx->p = num_end;
         return node;
     }
     set_err(ctx, "Unexpected token");
@@ -353,7 +495,7 @@ Ja2Json* ja2_json_parse(const char* text, char* err, size_t errsz) {
         if (err && errsz > 0) snprintf(err, errsz, "Null input string");
         return NULL;
     }
-    Parser ctx = { text, err, errsz };
+    Parser ctx = { text, err, errsz, 0 };
     Ja2Json* root = parse_value(&ctx);
     if (!root) return NULL;
     skip_ws(&ctx);
@@ -366,12 +508,18 @@ Ja2Json* ja2_json_parse(const char* text, char* err, size_t errsz) {
 }
 
 Ja2Json* ja2_json_parse_file(const char* path, char* err, size_t errsz) {
+    if (err && errsz > 0) err[0] = '\0';
     size_t sz = 0;
     char* text = ja2c_read_file(path, &sz);
     if (!text) {
         if (err && errsz > 0) {
             snprintf(err, errsz, "Cannot read file: %s", path ? path : "");
         }
+        return NULL;
+    }
+    if (sz > 0 && memchr(text, '\0', sz) != NULL) {
+        set_err(&(Parser){ text, err, errsz, 0 }, "Embedded null character in JSON file");
+        free(text);
         return NULL;
     }
     Ja2Json* json = ja2_json_parse(text, err, errsz);
@@ -409,7 +557,7 @@ int64_t ja2_json_i64(const Ja2Json* obj, const char* key, int64_t defval) {
 
 uint64_t ja2_json_u64(const Ja2Json* obj, const char* key, uint64_t defval) {
     const Ja2Json* item = ja2_json_get(obj, key);
-    if (item && item->type == JA2J_NUM) return (uint64_t)item->ival;
+    if (item && item->type == JA2J_NUM && !item->is_neg && item->nval >= 0.0 && (item->uval > 0 || item->nval == 0.0)) return item->uval;
     return defval;
 }
 

@@ -24,6 +24,8 @@ typedef struct {
     bool only_if_missing;
     bool link_files;
     int* out_copied;
+    bool failed;
+    char failed_rel[JA2C_MAX_PATH];
 } CopyCtx;
 
 static bool copy_walk_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* user_data) {
@@ -52,6 +54,10 @@ static bool copy_walk_cb(const char* rel_path, const char* full_path, bool is_di
 
     if (copy_or_link_file_ci(ctx->src_root, ctx->dst_root, rel_path, ctx->link_files) == 0) {
         if (ctx->out_copied) (*ctx->out_copied)++;
+    } else {
+        ctx->failed = true;
+        snprintf(ctx->failed_rel, sizeof(ctx->failed_rel), "%s", rel_path);
+        return false;
     }
     return true;
 }
@@ -59,8 +65,9 @@ static bool copy_walk_cb(const char* rel_path, const char* full_path, bool is_di
 bool ja2c_copy_tree_filtered(const char* src_dir, const char* dst_dir, bool skip_exes, bool skip_data_slfs, bool only_if_missing, bool link_files, int* out_copied) {
     if (out_copied) *out_copied = 0;
     if (!src_dir || !src_dir[0] || !dst_dir || !dst_dir[0]) return false;
-    CopyCtx ctx = { src_dir, dst_dir, skip_exes, skip_data_slfs, only_if_missing, link_files, out_copied };
-    return ja2c_walk_dir(src_dir, copy_walk_cb, &ctx);
+    CopyCtx ctx = { src_dir, dst_dir, skip_exes, skip_data_slfs, only_if_missing, link_files, out_copied, false, {0} };
+    bool ok = ja2c_walk_dir(src_dir, copy_walk_cb, &ctx);
+    return ok && !ctx.failed;
 }
 
 static bool copy_lib_walk_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* user_data) {
@@ -86,21 +93,25 @@ static bool copy_lib_walk_cb(const char* rel_path, const char* full_path, bool i
         ja2c_parent_dir(rpar, sizeof(rpar), rel_path);
         if (!rpar[0] || strcmp(rpar, ".") == 0) snprintf(par, sizeof(par), "%s", ctx->dst_root);
         else ja2c_ci_dst(ctx->dst_root, rpar, par, sizeof(par));
-        if (!ja2c_mkdir_p(par)) return true;
+        if (!ja2c_mkdir_p(par)) { ctx->failed = true; return false; }
         ja2c_path_join(dst, sizeof(dst), par, ja2c_basename(rel_path));
-        ja2c_symlink_atomic(target, dst);
+        if (!ja2c_symlink_atomic(target, dst)) { ctx->failed = true; return false; }
 #else
         (void)rel_path; (void)full_path; (void)ctx;
 #endif
         return true;
     }
-    copy_or_link_file_ci(ctx->src_root, ctx->dst_root, rel_path, false);
+    if (copy_or_link_file_ci(ctx->src_root, ctx->dst_root, rel_path, false) != 0) {
+        ctx->failed = true;
+        return false;
+    }
     return true;
 }
 
 bool ja2c_copy_lib_tree(const char* src_dir, const char* dst_dir) {
-    CopyCtx ctx = { src_dir, dst_dir, false, false, false, false, NULL };
-    return ja2c_walk_dir(src_dir, copy_lib_walk_cb, &ctx);
+    CopyCtx ctx = { src_dir, dst_dir, false, false, false, false, NULL, false, {0} };
+    bool ok = ja2c_walk_dir(src_dir, copy_lib_walk_cb, &ctx);
+    return ok && !ctx.failed;
 }
 
 static int copy_or_link_file_ci(const char* src_root, const char* dst_root, const char* rel, bool link_file) {
@@ -110,6 +121,19 @@ static int copy_or_link_file_ci(const char* src_root, const char* dst_root, cons
     }
     
     if (!ja2c_file_exists(src) || ja2c_is_dir(src)) return -1;
+
+    char src_canon[JA2C_MAX_PATH];
+    if (link_file) {
+        char spar[JA2C_MAX_PATH], spar_canon[JA2C_MAX_PATH];
+        ja2c_parent_dir(spar, sizeof(spar), src);
+        if (ja2c_canonical_dir(spar, spar_canon, sizeof(spar_canon))) {
+            ja2c_path_join(src_canon, sizeof(src_canon), spar_canon, ja2c_basename(src));
+        } else if (ja2c_canonical_dir(src, src_canon, sizeof(src_canon))) {
+            /* already got it */
+        } else {
+            snprintf(src_canon, sizeof(src_canon), "%s", src);
+        }
+    }
     
     ja2c_parent_dir(rpar, sizeof(rpar), rel);
     if (!rpar[0] || strcmp(rpar, ".") == 0) {
@@ -125,10 +149,11 @@ static int copy_or_link_file_ci(const char* src_root, const char* dst_root, cons
 
     bool ok = false;
 #if defined(_WIN32)
-    if (has_twin) remove(twin);
-    ok = link_file ? ja2c_symlink_atomic(src, dst) : ja2c_copy_file_atomic(src, dst);
+    (void)has_twin;
+    (void)twin;
+    ok = link_file ? ja2c_symlink_atomic(src_canon, dst) : ja2c_copy_file_atomic(src, dst);
 #else
-    ok = link_file ? ja2c_symlink_atomic(src, dst) : ja2c_copy_file_atomic(src, dst);
+    ok = link_file ? ja2c_symlink_atomic(src_canon, dst) : ja2c_copy_file_atomic(src, dst);
     if (ok && has_twin) {
         struct stat st_twin, st_dst;
         if (lstat(twin, &st_twin) == 0 && lstat(dst, &st_dst) == 0) {
@@ -196,31 +221,54 @@ bool ja2c_install_base_slfs_and_lang(const Ja2InstallOpts* opts, const char* ori
         size_t len = 0;
         char* content = ja2c_read_file(manifest_path, &len);
         if (content) {
-            char* line = strtok(content, "\n");
-            while (line) {
-                if (line[0] != '#' && line[0] != '\0' && 
-                    !strstr(line, "lang=") && !strstr(line, "name=") && !strstr(line, "marker")) {
-                    char hash[65], rel[JA2C_MAX_PATH];
-                    if (sscanf(line, "%64s %1023s", hash, rel) == 2) {
-                        const char* dot = strrchr(rel, '.');
-                        if (dot && (ja2c_strcasecmp(dot, ".exe") == 0 || ja2c_strcasecmp(dot, ".dll") == 0)) {
-                             line = strtok(NULL, "\n"); continue;
+            char* p = content;
+            if (len >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) {
+                p += 3;
+            }
+            char* line_start = p;
+            while (line_start < content + len) {
+                char* line_end = strchr(line_start, '\n');
+                if (!line_end) line_end = content + len;
+                *line_end = '\0';
+                
+                char* line = line_start;
+                while (*line == ' ' || *line == '\t' || *line == '\r') line++;
+                
+                if (line[0] != '#' && line[0] != '\0' &&
+                    strncmp(line, "lang=", 5) != 0 && strncmp(line, "name=", 5) != 0 &&
+                    strncmp(line, "marker=", 7) != 0 && strncmp(line, "marker_sha256=", 14) != 0) {
+
+                    char hash[65];
+                    if (strlen(line) > 65 && line[64] == ' ') {
+                        memcpy(hash, line, 64);
+                        hash[64] = '\0';
+                        char* rel = line + 65;
+                        while (*rel == ' ' || *rel == '\t') rel++;
+                        char* back = line_end - 1;
+                        while (back >= rel && (*back == ' ' || *back == '\t' || *back == '\r')) {
+                            *back = '\0';
+                            back--;
                         }
 
-                        char src_path[JA2C_MAX_PATH];
-                        if (ja2c_ci_find(orig_root, rel, src_path, sizeof(src_path))) {
-                            char file_hash[65];
-                            if (ja2c_sha256_file(src_path, file_hash) && ja2c_strcasecmp(hash, file_hash) == 0) {
-                                if (copy_or_link_file_ci(orig_root, game_dir, rel, opts->link_base) != 0) {
-                                    free(content);
-                                    if (err && errsz) snprintf(err, errsz, "Failed to copy language file: %s", rel);
-                                    return false;
+                        if (rel[0] != '\0' && rel[0] != '/' && rel[0] != ':' && !strstr(rel, "..")) {
+                            const char* dot = strrchr(rel, '.');
+                            if (!(dot && (ja2c_strcasecmp(dot, ".exe") == 0 || ja2c_strcasecmp(dot, ".dll") == 0))) {
+                                char src_path[JA2C_MAX_PATH];
+                                if (ja2c_ci_find(orig_root, rel, src_path, sizeof(src_path))) {
+                                    char file_hash[65];
+                                    if (ja2c_sha256_file(src_path, file_hash) && ja2c_strcasecmp(hash, file_hash) == 0) {
+                                        if (copy_or_link_file_ci(orig_root, game_dir, rel, opts->link_base) != 0) {
+                                            if (err && errsz) snprintf(err, errsz, "Failed to copy language file: %s", rel);
+                                            free(content);
+                                            return false;
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                line = strtok(NULL, "\n");
+                line_start = line_end + 1;
             }
             free(content);
         }
@@ -246,10 +294,10 @@ bool ja2c_install_base_slfs_and_lang(const Ja2InstallOpts* opts, const char* ori
             char slf_name[64];
             snprintf(slf_name, sizeof(slf_name), "%s.slf", lang_map);
             if (ja2c_ci_find(dst_data, slf_name, slf_path, sizeof(slf_path))) {
-                ja2c_path_join(txt_dir, sizeof(txt_dir), dst_data, lang_upper);
+                ja2c_ci_dst(dst_data, lang_upper, txt_dir, sizeof(txt_dir));
                 char mpn[64];
                 snprintf(mpn, sizeof(mpn), "TITLETEXT_MP_%s.STI", lang_upper);
-                ja2c_path_join(target_txt, sizeof(target_txt), txt_dir, mpn);
+                ja2c_ci_dst(txt_dir, mpn, target_txt, sizeof(target_txt));
 
                 char existing_path[JA2C_MAX_PATH];
                 if (!ja2c_ci_find(txt_dir, mpn, existing_path, sizeof(existing_path))) {
@@ -271,7 +319,10 @@ bool ja2c_install_base_slfs_and_lang(const Ja2InstallOpts* opts, const char* ori
     char dst_data[JA2C_MAX_PATH];
     ja2c_ci_dst(game_dir, "Data", dst_data, sizeof(dst_data));
     int loose_cnt = 0;
-    ja2c_copy_tree_filtered(orig_data, dst_data, true, true, true, opts->link_base, &loose_cnt);
+    if (!ja2c_copy_tree_filtered(orig_data, dst_data, true, true, true, opts->link_base, &loose_cnt)) {
+        if (err && errsz && !err[0]) snprintf(err, errsz, "Failed copying loose base files");
+        return false;
+    }
 
     return true;
 }

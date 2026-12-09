@@ -23,6 +23,8 @@ struct Ja2Json {
     bool bval;
     double nval;
     int64_t ival;
+    uint64_t uval;
+    bool is_neg;
     char* sval;
     char** keys;
     Ja2Json** items;

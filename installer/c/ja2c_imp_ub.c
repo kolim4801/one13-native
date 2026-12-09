@@ -100,7 +100,7 @@ void ja2c_install_imp_and_plusai(const Ja2InstallOpts* opts, const char* game_di
             char tdir[JA2C_MAX_PATH], xdst[JA2C_MAX_PATH];
             ja2c_ci_dst(ldir, "TableData", tdir, sizeof(tdir));
             ja2c_mkdir_p(tdir);
-            ja2c_path_join(xdst, sizeof(xdst), tdir, "IMPPortraits.xml");
+            ja2c_ci_dst(tdir, "IMPPortraits.xml", xdst, sizeof(xdst));
             ja2c_write_file_atomic(xdst, sb.data ? sb.data : "", sb.len);
         }
         ja2c_sb_free(&sb);
@@ -170,7 +170,8 @@ bool ja2c_install_ub_base(const Ja2InstallOpts* opts, const char* game_dir, char
             return false;
         }
     } else {
-        if (!ja2c_ci_find(opts->ub_original, "Data", ub_data, sizeof(ub_data))) {
+        if (!ja2c_ci_find(opts->ub_original, "Data", ub_data, sizeof(ub_data)) &&
+            !ja2c_ci_find(opts->ub_original, "app/Data", ub_data, sizeof(ub_data))) {
             snprintf(ub_data, sizeof(ub_data), "%s", opts->ub_original);
         }
     }
@@ -179,6 +180,10 @@ bool ja2c_install_ub_base(const Ja2InstallOpts* opts, const char* game_dir, char
         if (from_gog) ja2c_remove_tree(tmp_dir);
         if (err && errsz) snprintf(err, errsz, "Unfinished Business Data folder not found.");
         return false;
+    }
+    {
+        char canon_ub[JA2C_MAX_PATH];
+        if (ja2c_canonical_dir(ub_data, canon_ub, sizeof(canon_ub))) snprintf(ub_data, sizeof(ub_data), "%s", canon_ub);
     }
 
     char ub_marker[JA2C_MAX_PATH];
@@ -213,14 +218,10 @@ bool ja2c_install_ub_base(const Ja2InstallOpts* opts, const char* game_dir, char
                 ja2c_file_size(src) != fsz ||
                 (!opts->quick_verify && fsha[0] && (!ja2c_sha256_file(src, got) || ja2c_strcasecmp(got, fsha) != 0))) {
                 gog_mismatch = true;
-                if (from_gog) {
-                    if (err && errsz) snprintf(err, errsz, "UB GOG file mismatch: %s", rel);
-                    ok = false;
-                    break;
-                }
+                break;
             }
         }
-        if (ok && gog_mismatch) {
+        if (ok && gog_mismatch && !opts->force) {
             for (size_t i = 0; i < files->len; ++i) {
                 const char* fpath = ja2_json_str(files->items[i], "path", "");
                 const char* rel = (ja2c_strncasecmp(fpath, "Data/", 5) == 0) ? (fpath + 5) : fpath;
@@ -228,7 +229,7 @@ bool ja2c_install_ub_base(const Ja2InstallOpts* opts, const char* game_dir, char
                 if (rlen >= 4 && ja2c_strcasecmp(rel + rlen - 4, ".slf") == 0) {
                     char src[JA2C_MAX_PATH];
                     if (!ja2c_ci_find(ub_data, rel, src, sizeof(src)) || !ja2c_slf_valid(src)) {
-                        if (err && errsz) snprintf(err, errsz, "UB retail SLF invalid: %s", rel);
+                        if (err && errsz) snprintf(err, errsz, "UB SLF invalid: %s", rel);
                         ok = false;
                         break;
                     }
@@ -236,25 +237,37 @@ bool ja2c_install_ub_base(const Ja2InstallOpts* opts, const char* game_dir, char
             }
         }
         if (ok) {
-            char dst_ub[JA2C_MAX_PATH];
+            char dst_ub[JA2C_MAX_PATH], dst_tmp[JA2C_MAX_PATH];
             ja2c_ci_dst(game_dir, "Data-UB-GOG", dst_ub, sizeof(dst_ub));
-            ja2c_mkdir_p(dst_ub);
+            ja2c_path_join(dst_tmp, sizeof(dst_tmp), game_dir, ".ja2n-Data-UB-GOG.tmp");
+            ja2c_remove_tree(dst_tmp);
+            if (!ja2c_mkdir_p(dst_tmp)) {
+                if (err && errsz) snprintf(err, errsz, "Failed creating UB staging dir");
+                ok = false;
+            }
             bool link_files = opts->link_base && !from_gog;
-            for (size_t i = 0; i < files->len; ++i) {
+            for (size_t i = 0; ok && i < files->len; ++i) {
                 const char* fpath = ja2_json_str(files->items[i], "path", "");
                 const char* rel = (ja2c_strncasecmp(fpath, "Data/", 5) == 0) ? (fpath + 5) : fpath;
                 char src[JA2C_MAX_PATH], dst[JA2C_MAX_PATH], par[JA2C_MAX_PATH];
                 if (!ja2c_ci_find(ub_data, rel, src, sizeof(src))) continue;
-                ja2c_ci_dst(dst_ub, rel, dst, sizeof(dst));
+                ja2c_ci_dst(dst_tmp, rel, dst, sizeof(dst));
                 ja2c_parent_dir(par, sizeof(par), dst);
                 if (par[0]) ja2c_mkdir_p(par);
                 bool copied = link_files ? ja2c_symlink_atomic(src, dst) : ja2c_copy_file_atomic(src, dst);
                 if (!copied) {
                     if (err && errsz) snprintf(err, errsz, "Failed copying UB file: %s", rel);
                     ok = false;
-                    break;
                 }
             }
+            if (ok) {
+                ja2c_remove_tree(dst_ub);
+                if (rename(dst_tmp, dst_ub) != 0) {
+                    if (err && errsz) snprintf(err, errsz, "Failed activating Data-UB-GOG");
+                    ok = false;
+                }
+            }
+            if (!ok) ja2c_remove_tree(dst_tmp);
         }
     }
 
