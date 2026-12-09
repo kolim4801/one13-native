@@ -501,10 +501,38 @@ static void draw_tiny_str(uint32_t* pix, int pw, int ph, int x0, int y0, const c
     for (int i = 0; s[i]; ++i) if (s[i] != ' ') draw_tiny_glyph4x5(pix, pw, ph, x0 + i * 5, y0, s[i], col);
 }
 
+enum { JA2_PREVIEW_W = 96, JA2_PREVIEW_H = 43 };
+
+static SDL_Rect fit_aspect_centered(SDL_Rect bounds, int sw, int sh) {
+    if (bounds.w <= 0 || bounds.h <= 0 || sw <= 0 || sh <= 0) return bounds;
+    int dw = bounds.w, dh = bounds.h;
+    if ((int64_t)bounds.w * sh > (int64_t)bounds.h * sw) {
+        dw = (int)(((int64_t)bounds.h * sw + sh / 2) / sh);
+        if (dw < 1) dw = 1;
+        if (dw > bounds.w) dw = bounds.w;
+    } else {
+        dh = (int)(((int64_t)bounds.w * sh + sw / 2) / sw);
+        if (dh < 1) dh = 1;
+        if (dh > bounds.h) dh = bounds.h;
+    }
+    return (SDL_Rect){bounds.x + (bounds.w - dw) / 2, bounds.y + (bounds.h - dh) / 2, dw, dh};
+}
+
+static SDL_Rect fit_integer_centered(SDL_Rect bounds, int sw, int sh, int* out_scale) {
+    int sx = (sw > 0) ? (bounds.w / sw) : 1;
+    int sy = (sh > 0) ? (bounds.h / sh) : 1;
+    int sc = (sx < sy) ? sx : sy;
+    if (sc < 1) sc = 1;
+    if (out_scale) *out_scale = sc;
+    int dw = sw * sc, dh = sh * sc;
+    if (dw > bounds.w || dh > bounds.h) return fit_aspect_centered(bounds, sw, sh);
+    return (SDL_Rect){bounds.x + (bounds.w - dw) / 2, bounds.y + (bounds.h - dh) / 2, dw, dh};
+}
+
 static void build_preview_textures(CampGui* g, SDL_Renderer* r) {
     if (g->tex_linear) { SDL_DestroyTexture(g->tex_linear); g->tex_linear = NULL; }
     if (g->tex_nearest) { SDL_DestroyTexture(g->tex_nearest); g->tex_nearest = NULL; }
-    enum { PW = 96, PH = 43 };
+    enum { PW = JA2_PREVIEW_W, PH = JA2_PREVIEW_H };
     uint32_t port[48 * 43];
     load_grunty_portrait(g->opt.game_dir, g->opt.manifests_dir, port, &g->preview_has_grunty);
 
@@ -563,12 +591,12 @@ static void render_display_sample(SDL_Renderer* r, const CampGui* g, SDL_Rect bo
     SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
     SDL_RenderFillRect(r, &box);
     SDL_Rect inner = {box.x + 2, box.y + 2, box.w - 4, box.h - 4};
-    SDL_Rect fill_rc = {inner.x + (inner.w - 222) / 2, inner.y + (inner.h - 86) / 2, 222, 86};
+    SDL_Rect fill_rc = fit_aspect_centered(inner, JA2_PREVIEW_W, JA2_PREVIEW_H);
     SDL_Rect frame_rc = fill_rc;
     if (strcmp(g->prefs.display_mode, "linear") == 0) SDL_RenderCopy(r, g->tex_linear, NULL, &fill_rc);
     else if (strcmp(g->prefs.display_mode, "sharp") == 0) SDL_RenderCopy(r, g->tex_nearest, NULL, &fill_rc);
     else if (strcmp(g->prefs.display_mode, "integer") == 0) {
-        frame_rc = (SDL_Rect){inner.x + (inner.w - 192) / 2, inner.y + (inner.h - 86) / 2, 192, 86};
+        frame_rc = fit_integer_centered(inner, JA2_PREVIEW_W, JA2_PREVIEW_H, NULL);
         SDL_RenderCopy(r, g->tex_nearest, NULL, &frame_rc);
     } else if (strcmp(g->prefs.display_mode, "crt") == 0) {
         SDL_RenderCopy(r, g->tex_linear, NULL, &fill_rc);
@@ -589,22 +617,27 @@ static void render_preview_zoom_modal(SDL_Renderer* r, const CampGui* g) {
     ja2ui_fill_rect(r, 70, 106, 820, 444, JA2UI_BG);
     ja2ui_draw_rect(r, 70, 106, 820, 444, JA2UI_GOLD);
 
+    SDL_Rect vp = {94, 164, 772, 292};
+    SDL_Rect vp_in = {vp.x + 2, vp.y + 2, vp.w - 4, vp.h - 4};
+    int int_scale = 1;
+    SDL_Rect int_rc = fit_integer_centered(vp_in, JA2_PREVIEW_W, JA2_PREVIEW_H, &int_scale);
+    char int_lbl[48];
+    snprintf(int_lbl, sizeof(int_lbl), "Integer Sharp (%dx)", int_scale);
     const char* d_mode = (strcmp(g->prefs.display_mode, "linear") == 0) ? "Linear Smooth"
         : ((strcmp(g->prefs.display_mode, "sharp") == 0) ? "Sharp Pixel"
-        : ((strcmp(g->prefs.display_mode, "integer") == 0) ? "Integer Sharp (5x)"
+        : ((strcmp(g->prefs.display_mode, "integer") == 0) ? int_lbl
         : ((strcmp(g->prefs.display_mode, "crt") == 0) ? "CRT Scanlines" : "Custom")));
     char hdr[160];
     snprintf(hdr, sizeof(hdr), "%s - %s", g->preview_has_grunty ? "Grunty 06.STI" : "Merc Sample", d_mode);
     ja2ui_draw_text_clip(r, 94, 122, hdr, 2, JA2UI_GOLD, 45);
     ja2ui_draw_text(r, 94, 144, "Use Left/Right or buttons below to compare modes. Esc / Close to return.", 1, JA2UI_MUTED);
 
-    SDL_Rect vp = {94, 164, 772, 292};
     ja2ui_fill_rect(r, vp.x, vp.y, vp.w, vp.h, (SDL_Color){0, 0, 0, 255});
-    SDL_Rect dst = {vp.x + (vp.w - 600) / 2, vp.y + (vp.h - 268) / 2, 600, 268};
+    SDL_Rect dst = fit_aspect_centered(vp_in, JA2_PREVIEW_W, JA2_PREVIEW_H);
     if (strcmp(g->prefs.display_mode, "linear") == 0) SDL_RenderCopy(r, g->tex_linear, NULL, &dst);
     else if (strcmp(g->prefs.display_mode, "sharp") == 0) SDL_RenderCopy(r, g->tex_nearest, NULL, &dst);
     else if (strcmp(g->prefs.display_mode, "integer") == 0) {
-        dst = (SDL_Rect){vp.x + (vp.w - 480) / 2, vp.y + (vp.h - 215) / 2, 480, 215};
+        dst = int_rc;
         SDL_RenderCopy(r, g->tex_nearest, NULL, &dst);
     } else if (strcmp(g->prefs.display_mode, "crt") == 0) {
         SDL_RenderCopy(r, g->tex_linear, NULL, &dst);
@@ -747,7 +780,7 @@ static void render_gui(SDL_Renderer* r, CampGui* g) {
 
     ja2ui_fill_rect(r, 36, 426, 888, 108, JA2UI_CARD);
     ja2ui_draw_rect(r, 36, 426, 888, 108, JA2UI_DIM);
-    render_display_sample(r, g, (SDL_Rect){46, 434, 228, 92});
+    render_display_sample(r, g, (SDL_Rect){44, 430, 232, 100});
 
     const char* d_mode = (strcmp(g->prefs.display_mode, "linear") == 0) ? "Linear Smooth" : ((strcmp(g->prefs.display_mode, "sharp") == 0) ? "Sharp Pixel" : ((strcmp(g->prefs.display_mode, "integer") == 0) ? "Integer Sharp" : ((strcmp(g->prefs.display_mode, "crt") == 0) ? "CRT Scanlines" : "Custom")));
     char disp_h[128]; snprintf(disp_h, sizeof(disp_h), "Display Mode Sample (Shift+F11 in-game): %s", d_mode);
@@ -759,10 +792,10 @@ static void render_gui(SDL_Renderer* r, CampGui* g) {
     ja2ui_draw_button(r, (SDL_Rect){764,456,150,28}, "CRT Scanlines", strcmp(g->prefs.display_mode, "crt") == 0, true, false);
 
     const char *d1 = "", *d2 = "";
-    if (strcmp(g->prefs.display_mode, "linear") == 0) { d1 = "Smoothly filters textures when scaling."; d2 = "Good for modern resolutions. Click preview [Z] for 6x zoom."; }
-    else if (strcmp(g->prefs.display_mode, "sharp") == 0) { d1 = "Preserves pixel sharpness."; d2 = "Best for standard pixel art. Click preview [Z] for 6x zoom."; }
-    else if (strcmp(g->prefs.display_mode, "integer") == 0) { d1 = "Uses exact integer scaling (zero shimmer)."; d2 = "Best for high-res displays. Click preview [Z] for 5x zoom."; }
-    else if (strcmp(g->prefs.display_mode, "crt") == 0) { d1 = "Simulates vintage CRT scanlines."; d2 = "Retro aesthetic with filter. Click preview [Z] for 6x zoom."; }
+    if (strcmp(g->prefs.display_mode, "linear") == 0) { d1 = "Smoothly filters textures when scaling."; d2 = "Good for modern resolutions. Click preview [Z] to zoom."; }
+    else if (strcmp(g->prefs.display_mode, "sharp") == 0) { d1 = "Preserves pixel sharpness."; d2 = "Best for standard pixel art. Click preview [Z] to zoom."; }
+    else if (strcmp(g->prefs.display_mode, "integer") == 0) { d1 = "Uses exact integer scaling (zero shimmer)."; d2 = "Best for high-res displays. Click preview [Z] for 6x zoom."; }
+    else if (strcmp(g->prefs.display_mode, "crt") == 0) { d1 = "Simulates vintage CRT scanlines."; d2 = "Retro aesthetic with filter. Click preview [Z] to zoom."; }
     ja2ui_draw_text(r, 286, 493, d1, 1, JA2UI_MUTED);
     ja2ui_draw_text(r, 286, 510, d2, 1, JA2UI_MUTED);
 
@@ -1124,7 +1157,7 @@ static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char*
                         else if (ja2ui_hit_box(mx, my, 536, 12, 108, 28)) open_base_modal(g);
                         else if (ja2ui_hit_box(mx, my, 652, 8, 272, 28)) toggle_engine(g);
                         else if (ja2ui_hit_box(mx, my, 652, 42, 272, 28) && g->state.carryover_count > 0) g->carryover_idx = (g->carryover_idx + 1) % (g->state.carryover_count + 1);
-                        else if (ja2ui_hit_box(mx, my, 46, 434, 228, 92)) g->preview_modal_open = true;
+                        else if (ja2ui_hit_box(mx, my, 44, 430, 232, 100)) g->preview_modal_open = true;
                         else if (ja2ui_hit_box(mx, my, 286, 456, 136, 28)) set_display_mode(g, "linear"); else if (ja2ui_hit_box(mx, my, 432, 456, 150, 28)) set_display_mode(g, "sharp"); else if (ja2ui_hit_box(mx, my, 592, 456, 162, 28)) set_display_mode(g, "integer"); else if (ja2ui_hit_box(mx, my, 764, 456, 150, 28)) set_display_mode(g, "crt");
                         else if (ja2ui_hit_box(mx, my, 36, 544, 214, 28)) cycle_artillery(g); else if (ja2ui_hit_box(mx, my, 258, 544, 186, 28)) toggle_bool_pref(g, &g->prefs.mute_unfocused); else if (ja2ui_hit_box(mx, my, 452, 544, 186, 28)) toggle_bool_pref(g, &g->prefs.sector_autosave); else if (ja2ui_hit_box(mx, my, 646, 544, 118, 28)) toggle_bool_pref(g, &g->prefs.rumble); else if (ja2ui_hit_box(mx, my, 772, 544, 152, 28) && !g->worker_busy) { out = ACT_REMAP; done = true; }
                         else if (!ready && ja2ui_hit_box(mx, my, 36, 584, 174, 36)) open_base_modal(g);

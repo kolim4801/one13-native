@@ -672,6 +672,38 @@ ZOOM_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-di
   --script "dump;click:120,470;dump;key:esc;dump;click:826,584" 2>&1)
 check "Grunty 06.STI loads over 33FACE/06.STI, gives 4 unique BMPs, and zoom modal opens/closes" \
   '[ "$UNIQ_GRUNTY" = "4" ] && echo "$ZOOM_OUT" | grep -q "grunty=1" && echo "$ZOOM_OUT" | grep -q "zoom=1" && echo "$ZOOM_OUT" | grep -q "zoom=0"'
+ASPECT_OK=$(python3 - "$t" <<'PY'
+import struct, sys
+t = sys.argv[1]
+exp = {'linear': (214, 96), 'sharp': (214, 96), 'crt': (214, 96), 'integer': (192, 86)}
+for mode, want in exp.items():
+    with open(f'{t}/gdisp_{mode}.bmp', 'rb') as f:
+        b = f.read()
+    off = struct.unpack_from('<I', b, 10)[0]
+    w, h_raw = struct.unpack_from('<ii', b, 18)
+    bpp = struct.unpack_from('<H', b, 28)[0]
+    bypp = bpp // 8
+    h = abs(h_raw)
+    stride = ((w * bypp + 3) // 4) * 4
+    minx, miny, maxx, maxy = 9999, 9999, -1, -1
+    for y in range(432, 528):
+        row = off + ((h - 1 - y) if h_raw > 0 else y) * stride
+        for x in range(46, 274):
+            p = row + x * bypp
+            if b[p] > 4 or b[p + 1] > 4 or b[p + 2] > 4:
+                if x < minx: minx = x
+                if x > maxx: maxx = x
+                if y < miny: miny = y
+                if y > maxy: maxy = y
+    got = (maxx - minx + 1, maxy - miny + 1)
+    if got != want:
+        print(f'MISMATCH {mode}: got={got} want={want}')
+        sys.exit(1)
+print('ASPECT_OK')
+PY
+)
+check "Grunty inline display preview preserves aspect ratio in all 4 modes (214x96 fit, 192x86 2x)" \
+  '[ "$ASPECT_OK" = "ASPECT_OK" ]'
 
 # --link symlinks are included in VFS mounts
 run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
