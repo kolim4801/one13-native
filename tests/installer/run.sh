@@ -584,5 +584,34 @@ NONREP_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-
 check "non-replaying --script toggles engine once without replaying back" \
   'echo "$NONREP_OUT" | grep -q "DUMP .*engine=classic"'
 
+rm -rf "$t/crt_def" && mkdir -p "$t/crt_def/bin"
+cp -a "$t/pf2/game" "$t/crt_def/game"
+for b in ja2 ja2-ai ja2-ub ja2-ub-ai; do
+  printf '#!/bin/sh\nexit 0\n' > "$t/crt_def/bin/$b"
+  chmod 0755 "$t/crt_def/bin/$b"
+done
+rm -f "$t/crt_def/game/.ja2n-launcher.ini" "$t/crt_def/game/Profiles/Shared/campaign_handoff.ini"
+printf '[Ja2 Settings]\nSCREEN_RESOLUTION = 0\n' > "$t/crt_def/game/Ja2.ini"
+CRT_DEF_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/crt_def/game" --bin-dir "$t/crt_def/bin" --manifests "$t/manifests2" \
+  --script "dump;click:826,584" 2>&1)
+SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --auto-launch --game-dir "$t/crt_def/game" --bin-dir "$t/crt_def/bin" --manifests "$t/manifests2" \
+  --script "click:566,584" >/dev/null 2>&1
+
+check "fresh default display mode is crt and launch persists crt=1 to ini" \
+  'echo "$CRT_DEF_OUT" | grep -q "display=crt" && grep -q "display_mode = crt" "$t/crt_def/game/.ja2n-launcher.ini" && grep -q "crt = 1" "$t/crt_def/game/Ja2.ini" && grep -q "filter = linear" "$t/crt_def/game/Ja2.ini" && grep -q "integer_scale = 0" "$t/crt_def/game/Ja2.ini"'
+
+rm -f "$t/crt_def/game/.ja2n-launcher.ini"
+printf '[Ja2 Settings]\nSCREEN_RESOLUTION = 0\n\n[Native]\ncrt = 0\nfilter = nearest\n' > "$t/crt_def/game/Ja2.ini"
+SHARP_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/crt_def/game" --bin-dir "$t/crt_def/bin" --manifests "$t/manifests2" \
+  --script "dump;click:826,584" 2>&1)
+
+rm -f "$t/crt_def/game/.ja2n-launcher.ini"
+printf '[Ja2 Settings]\nSCREEN_RESOLUTION = 0\n\n[Native]\ncrt = 0\nfilter = linear\n' > "$t/crt_def/game/Ja2.ini"
+LINEAR_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/crt_def/game" --bin-dir "$t/crt_def/bin" --manifests "$t/manifests2" \
+  --script "dump;click:826,584" 2>&1)
+
+check "native ini fallback respects crt=0 sharp and linear overrides" \
+  'echo "$SHARP_OUT" | grep -q "display=sharp" && echo "$LINEAR_OUT" | grep -q "display=linear"'
+
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

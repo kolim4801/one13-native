@@ -11,7 +11,9 @@
    },
    "Native": {
     "scale": "fit",
-    "filter": "linear"
+    "filter": "linear",
+    "integer_scale": "0",
+    "crt": "1"
    }
   },
   "Ja2_sp.ini": {

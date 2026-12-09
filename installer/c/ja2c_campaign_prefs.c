@@ -28,7 +28,7 @@ void ja2c_load_launcher_prefs(const char* game_dir, Ja2LauncherPrefs* prefs) {
     prefs->sector_autosave = true;
     prefs->rumble = true;
     prefs->first_run_done = false;
-    snprintf(prefs->display_mode, sizeof(prefs->display_mode), "linear");
+    snprintf(prefs->display_mode, sizeof(prefs->display_mode), "crt");
     snprintf(prefs->last_engine, sizeof(prefs->last_engine), "plus-ai");
     if (!game_dir || !game_dir[0]) return;
 
@@ -37,9 +37,15 @@ void ja2c_load_launcher_prefs(const char* game_dir, Ja2LauncherPrefs* prefs) {
         if (ja2c_ini_get(ja2_ini, "Native", "mute_unfocused", val, sizeof(val))) prefs->mute_unfocused = parse_bool_str(val, prefs->mute_unfocused);
         if (ja2c_ini_get(ja2_ini, "Native", "sector_autosave", val, sizeof(val))) prefs->sector_autosave = parse_bool_str(val, prefs->sector_autosave);
         if (ja2c_ini_get(ja2_ini, "Native", "rumble", val, sizeof(val))) prefs->rumble = parse_bool_str(val, prefs->rumble);
-        if (ja2c_ini_get(ja2_ini, "Native", "crt", val, sizeof(val)) && parse_bool_str(val, false)) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "crt");
-        else if (ja2c_ini_get(ja2_ini, "Native", "integer_scale", val, sizeof(val)) && parse_bool_str(val, false)) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "integer");
-        else if (ja2c_ini_get(ja2_ini, "Native", "filter", val, sizeof(val)) && ja2c_strcasecmp(val, "nearest") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "sharp");
+        if (ja2c_ini_get(ja2_ini, "Native", "crt", val, sizeof(val))) {
+            if (parse_bool_str(val, false)) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "crt");
+            else if (ja2c_ini_get(ja2_ini, "Native", "integer_scale", val, sizeof(val)) && parse_bool_str(val, false)) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "integer");
+            else if (ja2c_ini_get(ja2_ini, "Native", "filter", val, sizeof(val)) && ja2c_strcasecmp(val, "nearest") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "sharp");
+            else snprintf(prefs->display_mode, sizeof(prefs->display_mode), "linear");
+        } else {
+            if (ja2c_ini_get(ja2_ini, "Native", "integer_scale", val, sizeof(val)) && parse_bool_str(val, false)) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "integer");
+            else if (ja2c_ini_get(ja2_ini, "Native", "filter", val, sizeof(val)) && ja2c_strcasecmp(val, "nearest") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "sharp");
+        }
     }
 
     ja2c_path_join(l_ini, sizeof(l_ini), game_dir, ".ja2n-launcher.ini");
@@ -81,7 +87,7 @@ bool ja2c_save_launcher_prefs(const char* game_dir, const Ja2LauncherPrefs* pref
     ok &= ja2c_ini_set(l_ini, "Launcher", "mute_unfocused", prefs->mute_unfocused ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "sector_autosave", prefs->sector_autosave ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "rumble", prefs->rumble ? "1" : "0");
-    ok &= ja2c_ini_set(l_ini, "Launcher", "display_mode", prefs->display_mode[0] ? prefs->display_mode : "linear");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "display_mode", prefs->display_mode[0] ? prefs->display_mode : "crt");
     ok &= ja2c_ini_set(l_ini, "Launcher", "first_run_done", prefs->first_run_done ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "classic_source", prefs->classic_source);
     ok &= ja2c_ini_set(l_ini, "Launcher", "classic_source_is_gog", prefs->classic_source_is_gog ? "1" : "0");
@@ -95,7 +101,7 @@ bool ja2c_sync_native_ini_prefs(const char* game_dir, const Ja2LauncherPrefs* pr
     if (!game_dir || !prefs) return false;
     char ja2_ini[JA2C_MAX_PATH];
     if (!ja2c_ci_find(game_dir, "Ja2.ini", ja2_ini, sizeof(ja2_ini))) ja2c_ci_dst(game_dir, "Ja2.ini", ja2_ini, sizeof(ja2_ini));
-    const char* mode = prefs->display_mode[0] ? prefs->display_mode : "linear";
+    const char* mode = prefs->display_mode[0] ? prefs->display_mode : "crt";
     bool ok = true;
     ok &= ja2c_ini_set(ja2_ini, "Native", "mute_unfocused", prefs->mute_unfocused ? "1" : "0");
     ok &= ja2c_ini_set(ja2_ini, "Native", "sector_autosave", prefs->sector_autosave ? "1" : "0");

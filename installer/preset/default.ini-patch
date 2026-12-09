@@ -33,3 +33,5 @@ Profiles/UserProfile_JA2AR/Ja2_Settings.INI [JA2 Game Settings] TOPTION_SPACE_SE
 Profiles/UserProfile_JA2AR/Ja2_Settings.INI [JA2 Game Settings] TOPTION_USE_AUTO_SAVE = TRUE
 Ja2.ini [Native] scale = fit
 Ja2.ini [Native] filter = linear
+Ja2.ini [Native] integer_scale = 0
+Ja2.ini [Native] crt = 1
