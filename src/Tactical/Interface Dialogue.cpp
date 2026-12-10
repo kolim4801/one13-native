@@ -1,4 +1,7 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 conversation approach data and the GIVE_ITEM object pointer are uintptr_t.
+// Modified 2026-12-10 by the JA2 Native Port contributors: Require a pointer-sized approach argument in both AI engines.
+
+#include <type_traits>
 
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -181,6 +184,9 @@ void DoneTalkingButtonClickCallback(GUI_BUTTON *btn, INT32 reason );
 void CalculatePopupTextPosition( INT16 sWidth, INT16 sHeight );
 void CalculatePopupTextOrientation( INT16 sWidth, INT16 sHeight );
 void HandleNPCTrigger( );
+static_assert(std::is_same<decltype(&Converse), void (*)(UINT8, UINT8, INT8, uintptr_t)>::value,
+              "Converse must preserve NPC item pointers in both AI engines");
+
 BOOLEAN InternalInitiateConversation( SOLDIERTYPE *pDestSoldier, SOLDIERTYPE *pSrcSoldier, INT8 bApproach, uintptr_t uiApproachData );
 
 

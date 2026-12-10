@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.3 (2026-12-10)
+
+- Fixed a crash in Tactical AI Plus when handing Enrico’s letter to Fatima or giving other items to NPCs. Item pointers now keep their full width through NPC dialogue on 64-bit builds.
+- Fixed a separate Bloody Grounds crash on entering the first sector. The terrain renderer can use its generated shading when the on-disk cache is unavailable.
+
 ## 1.5.2 (2026-12-09)
 - **10-Round C11 Launcher & Installer Audit.** Hardened worker thread snapshots, atomic monotonic temporary paths (`make_tmp_path`), subprocess `EINTR`/Win32 `realloc` bounds, HTTP redirect & DEFLATE Huffman tree checks, ZIP64 local header verification, INI long-line handling, VFS heap allocation, `-Wall -Wextra -Werror` format-truncation fixes, ASan+UBSan verification, and expanded regression tests in `tests/installer/run.sh`.
 - **Missing Original Game Warnings & Individual Base Targets.** Added prominent header `JA2:OK`/`JA2:MISS` and `UB:OK`/`UB:MISS` badges, clickable footer alert banner, and an upgraded Base Games modal (`Base [B]`) supporting separate saved Classic JA2, Unfinished Business, and Local Mods paths in `.ja2n-launcher.ini` plus Classic ↔ UB cross-validation.

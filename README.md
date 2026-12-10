@@ -14,9 +14,9 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 
 **100% free and non-commercial**: no paid builds, no paywalls, no ads (SFI-SCLA, see `LICENSE` and `LEGAL.md`).
 
-## Official Links (`v1.5.2`)
+## Official Links (`v1.5.3`)
 
-- **Website, Guides & Downloads (`v1.5.2`)**: https://goodoldgames.dev/page/jagged-alliance-2 *(all 14 verified packages for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`)*
+- **Website, Guides & Downloads (`v1.5.3`)**: https://goodoldgames.dev/page/jagged-alliance-2 *(all 14 verified packages for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`)*
 - **Good Old Games Dev Portal**: https://goodoldgames.dev
 - **Latest `v1.5.2` Devlog**: https://goodoldgames.dev/post/devlog-ja2-v152-c11-launcher-display-modes-27-campaigns
 - **Video Showcase & Short**: [YouTube Release Showcase](https://youtu.be/_lCEqh4F81Q) · [9:16 YouTube Short](https://youtube.com/shorts/urdxbVgszVg)

@@ -1,4 +1,7 @@
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
+// Modified 2026-12-10 by the JA2 Native Port contributors: Preserve item pointers through NPC dialogue.
+#include <cinttypes>
+
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
 #include "Interface Items.h"
@@ -1979,7 +1982,7 @@ void ResetOncePerConvoRecordsForAllNPCsInLoadedSector( void )
 }
 
 
-void ReturnItemToPlayerIfNecessary( UINT8 ubMerc, INT8 bApproach, UINT32 uiApproachData, NPCQuoteInfo * pQuotePtr )
+void ReturnItemToPlayerIfNecessary( UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachData, NPCQuoteInfo * pQuotePtr )
 {
 	OBJECTTYPE  *		pObj;
 	SOLDIERTYPE *		pSoldier;
@@ -2004,7 +2007,7 @@ void ReturnItemToPlayerIfNecessary( UINT8 ubMerc, INT8 bApproach, UINT32 uiAppro
 	}
 }
 
-void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, UINT32 uiApproachData )
+void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachData )
 {
 	NPCQuoteInfo		QuoteInfo;
 	NPCQuoteInfo		*pQuotePtr = &(QuoteInfo);
@@ -2017,7 +2020,7 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, UINT32 uiApproachData 
 	SOLDIERTYPE			*pNPC;
 	BOOLEAN				fAttemptingToGiveItem;
 
-	DebugQuestInfo(String("Converse: merc %s <%d> to NPC %s <%d> %s %d data %d", GetProfileNameS(ubMerc).c_str(), ubMerc, GetProfileNameS(ubNPC).c_str(), ubNPC, ApproachStr8[bApproach], bApproach, uiApproachData));
+	DebugQuestInfo(String("Converse: merc %s <%d> to NPC %s <%d> %s %d data %" PRIuPTR, GetProfileNameS(ubMerc).c_str(), ubMerc, GetProfileNameS(ubNPC).c_str(), ubNPC, ApproachStr8[bApproach], bApproach, uiApproachData));
 
 	// we have to record whether an item is being given in order to determine whether,
 	// in the case where the approach is overridden, we need to return the item to the

@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+// Modified 2026-12-10 by the JA2 Native Port contributors: Keep generated tile shading usable when its cache cannot be opened.
 #include "builddefines.h"
 
 #ifdef PRECOMPILEDHEADERS
@@ -180,6 +181,10 @@ BOOLEAN LoadShadeTable( HVOBJECT pObj, UINT32 uiTileTypeIndex )
 		return FALSE;
 	}
 	hfile = FileOpen( ShadeFileName, FILE_ACCESS_READ, FALSE );
+	if( !hfile )
+	{
+		return FALSE;
+	}
 
 	//MISSING:	Compare time stamps.
 
@@ -228,8 +233,7 @@ BOOLEAN SaveShadeTable( HVOBJECT pObj, UINT32 uiTileTypeIndex )
 	hfile = FileOpen( ShadeFileName, FILE_ACCESS_WRITE | FILE_CREATE_ALWAYS, FALSE );
 	if( !hfile )
 	{
-		FileClose( hfile );
-		AssertMsg( 0, String( "Can't create %s", ShadeFileName ) );
+		// The shades are already generated. A cache miss only affects the next load.
 		return FALSE;
 	}
 	for( i = 0; i < 16; i++ )

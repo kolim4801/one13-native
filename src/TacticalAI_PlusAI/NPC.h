@@ -1,4 +1,5 @@
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
+// Modified 2026-12-10 by the JA2 Native Port contributors: Preserve item pointers through NPC dialogue.
 #ifndef NPC_H
 #define NPC_H
 
@@ -191,7 +192,7 @@ extern void SetQuoteRecordAsUsed( UINT8 ubNPC, UINT8 ubRecord );
 
 // uiApproachData is used for approach things like giving items, etc.
 extern UINT8 CalcDesireToTalk( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach );
-extern void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, UINT32 uiApproachData );
+extern void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachData );
 
 extern BOOLEAN NPCOkToGiveItem( UINT8 ubNPC, UINT8 ubMerc, UINT16 usItem );
 extern void NPCReachedDestination( SOLDIERTYPE * pNPC, BOOLEAN fAlreadyThere );
