@@ -1,4 +1,7 @@
-// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log. Modified 2026-12-12: preserve NPC insertion positions on large maps.
+#ifdef JA2_NATIVE
+#include "campaign_profiles.h"
+#endif
 #ifdef PRECOMPILEDHEADERS
 #include "Tactical All.h"
 #else
@@ -48,6 +51,7 @@
 #include "SaveLoadScreen.h"
 #include "Rotting Corpses.h"
 #endif
+#include "Profile Insertion.h"
 
 #include "connect.h"
 #include "Map Edgepoints.h"
@@ -648,6 +652,13 @@ BOOLEAN AddPlacementToWorld( SOLDIERINITNODE *curr, GROUP *pGroup = NULL )
 
 		if( ubProfile != NO_PROFILE && !gfEditMode )
 		{
+#ifdef JA2_NATIVE
+			// An extracted or previously hired Skitz already represents this character.
+			if ( ubProfile == urbanChaosSkitzProfile && UrbanChaosHasSkitzAliases() &&
+				(IsMercOnTeam(agencySkitzProfile) ||
+				 gMercProfiles[agencySkitzProfile].bMercStatus == MERC_IS_DEAD) )
+				return FALSE;
+#endif
 			if( gMercProfiles[ ubProfile ].sSectorX != gWorldSectorX ||
 				gMercProfiles[ ubProfile ].sSectorY != gWorldSectorY ||
 				gMercProfiles[ ubProfile ].bSectorZ != gbWorldSectorZ ||
@@ -2346,8 +2357,7 @@ void AddProfilesUsingProfileInsertionData()
 		}
 		if ( pSoldier )
 		{ //Now, insert the soldier.
-			pSoldier->ubStrategicInsertionCode = gMercProfiles[ i ].ubStrategicInsertionCode;
-			pSoldier->usStrategicInsertionData = gMercProfiles[ i ].usStrategicInsertionData;
+			GetProfileInsertion( gMercProfiles[ i ], pSoldier->ubStrategicInsertionCode, pSoldier->usStrategicInsertionData );
 			UpdateMercInSector( pSoldier, gWorldSectorX, gWorldSectorY, gbWorldSectorZ );
 			// CJC: Note well that unless an error occurs, UpdateMercInSector calls
 			// AddSoldierToSector

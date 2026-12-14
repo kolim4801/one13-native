@@ -1,3 +1,4 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: expose a read-only tactical shot preview.
 // Modified 2026-12-03 by the JA2 Native Port contributors: wire sevenfm Plus AI tactical state.
 // Modified 2026-10-30 by the JA2 Native Port contributors: portability fixes for GCC/Linux, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #include "connect.h"
@@ -4503,6 +4504,41 @@ UINT8 SoldierToSoldierBodyPartChanceToGetThrough( SOLDIERTYPE * pStartSoldier, S
 	// is the AI calculating cover to a location where he might not be any more
 	pStartSoldier->ubCTGTTargetID = pEndSoldier->ubID;
 	return( ChanceToGetThrough( pStartSoldier, (FLOAT) CenterX( pEndSoldier->sGridNo ), (FLOAT) CenterY( pEndSoldier->sGridNo ), dEndZPos ) );
+}
+
+int TacticalTorsoShotPassage( SOLDIERTYPE *actor, SOLDIERTYPE *target )
+{
+	if ( !actor || !target || actor->sGridNo == target->sGridNo ||
+		TileIsOutOfBounds(actor->sGridNo) || TileIsOutOfBounds(target->sGridNo) )
+		return -1;
+
+	OBJECTTYPE *hand = &actor->inv[HANDPOS];
+	if ( !hand->exists() || actor->GetUsedWeapon(hand) != hand ||
+		Item[hand->usItem].usItemClass != IC_GUN || EXPLOSIVE_GUN(hand->usItem) ||
+		AmmoTypes[(*hand)[0]->data.gun.ubGunAmmoType].numberOfBullets != 1 )
+		return -1;
+
+	// Use the original fake-bullet trace with the same hand and torso aim as the action strip.
+	// Keep the attack context and the AI's temporary trace results intact.
+	const auto attackingHand = actor->ubAttackingHand;
+	const auto attackingWeapon = actor->usAttackingWeapon;
+	const auto traceTarget = actor->ubCTGTTargetID;
+	const auto underFire = gUnderFire;
+#ifdef JA2_PLUS_AI
+	const auto lastBulletSpot = gsLastBulletSpot;
+#endif
+	gUnderFire.Disable();
+	actor->ubAttackingHand = HANDPOS;
+	actor->usAttackingWeapon = hand->usItem;
+	const int passage = SoldierToSoldierBodyPartChanceToGetThrough(actor, target, AIM_SHOT_TORSO);
+	actor->ubAttackingHand = attackingHand;
+	actor->usAttackingWeapon = attackingWeapon;
+	actor->ubCTGTTargetID = traceTarget;
+	gUnderFire = underFire;
+#ifdef JA2_PLUS_AI
+	gsLastBulletSpot = lastBulletSpot;
+#endif
+	return passage <= 100 ? passage : -1;
 }
 
 UINT8 SoldierToLocationChanceToGetThrough( SOLDIERTYPE * pStartSoldier, INT32 sGridNo, INT8 bLevel, INT8 bCubeLevel, UINT8 ubTargetID )

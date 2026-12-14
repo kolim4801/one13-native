@@ -21,7 +21,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.5.2"
+#define JA2N_VERSION "1.6.0"
 #endif
 
 static void cli_log(const char* msg, void* userdata) {
@@ -51,7 +51,7 @@ static void print_usage(void) {
         "  --lang CODE             en|de|fr|pl|ru|auto (default: auto)\n"
         "  --all-mods              Install all 25 verified mods / 27 campaigns (default)\n"
         "  --ar                    Install Arulco Revisited 1.4 only\n"
-        "  --base-only, --no-mods  Install base JA2 v1.13 engine only\n"
+        "  --base-only, --no-mods  Install JA2 v1.13 Vanilla and its shared data\n"
         "  --mod ID[=PATH]         Install specific mod component (repeatable)\n"
         "  --without ID            Exclude a component when installing all mods\n"
         "  --mods-dir DIR          Offline/local mod archive directory\n"

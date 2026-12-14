@@ -14,20 +14,85 @@
 
 static bool parse_bool_str(const char* s, bool defval) {
     if (!s || !s[0]) return defval;
-    if (ja2c_strcasecmp(s, "1") == 0 || ja2c_strcasecmp(s, "true") == 0 || ja2c_strcasecmp(s, "yes") == 0) return true;
-    if (ja2c_strcasecmp(s, "0") == 0 || ja2c_strcasecmp(s, "false") == 0 || ja2c_strcasecmp(s, "no") == 0) return false;
+    if (ja2c_strcasecmp(s, "1") == 0 || ja2c_strcasecmp(s, "true") == 0 || ja2c_strcasecmp(s, "yes") == 0 || ja2c_strcasecmp(s, "on") == 0) return true;
+    if (ja2c_strcasecmp(s, "0") == 0 || ja2c_strcasecmp(s, "false") == 0 || ja2c_strcasecmp(s, "no") == 0 || ja2c_strcasecmp(s, "off") == 0) return false;
     return defval;
+}
+
+static bool read_ini_bool(const char* path, const char* section, const char* key, bool* value) {
+    char text[64];
+    if (!ja2c_ini_get(path, section, key, text, sizeof(text))) return false;
+    text[strcspn(text, ";#")] = '\0';
+    const char* setting = ja2c_trim_inplace(text);
+    if (parse_bool_str(setting, false) != parse_bool_str(setting, true)) return false;
+    *value = parse_bool_str(setting, false);
+    return true;
+}
+
+static int read_ngplus_money(const char* path, int fallback) {
+    char text[64];
+    if (!ja2c_ini_get(path, "Native", "ngplus_money", text, sizeof(text))) return fallback;
+    text[strcspn(text, ";#")] = '\0';
+    const char* setting = ja2c_trim_inplace(text);
+    char* end;
+    const long percent = strtol(setting, &end, 10);
+    if (end == setting || percent < 0 || percent > 100) return fallback;
+    if (*end == '%') ++end;
+    return *end == '\0' ? (int)percent : fallback;
+}
+
+bool ja2c_select_launcher_filter(Ja2LauncherPrefs* prefs, const char* mode) {
+    if (!prefs || !mode) return false;
+    const bool old_crt = ja2c_strcasecmp(mode, "crt") == 0;
+    const bool integer = ja2c_strcasecmp(mode, "integer") == 0;
+    const bool xbr = ja2c_strcasecmp(mode, "xbr") == 0;
+    const bool sharp = integer || ja2c_strcasecmp(mode, "sharp") == 0;
+    if (!xbr && !sharp && !old_crt && ja2c_strcasecmp(mode, "linear") != 0) return false;
+    snprintf(prefs->display_mode, sizeof(prefs->display_mode), "%s", xbr ? "xbr" : sharp ? "sharp" : "linear");
+    prefs->integer_scale = integer;
+    if (!xbr) prefs->legacy_xbr_crt_fallback = false;
+    if (old_crt || integer) prefs->crt_scanlines = old_crt;
+    return true;
+}
+
+static void load_native_display(const char* path, Ja2LauncherPrefs* prefs) {
+    const char* section = "Native";
+    bool xbr = false, integer = false, legacy_crt = false, scanlines = false;
+    char filter[64] = "";
+    const bool has_xbr = read_ini_bool(path, section, "xbr_lv2_noblend", &xbr);
+    const bool has_integer = read_ini_bool(path, section, "integer_scale", &integer);
+    const bool has_legacy_crt = read_ini_bool(path, section, "crt", &legacy_crt);
+    const bool has_scanlines = read_ini_bool(path, section, "crt_scanlines", &scanlines);
+    bool has_filter = ja2c_ini_get(path, section, "filter", filter, sizeof(filter));
+    filter[strcspn(filter, ";#")] = '\0';
+    const char* setting = ja2c_trim_inplace(filter);
+    const bool nearest = ja2c_strcasecmp(setting, "nearest") == 0;
+    has_filter &= nearest || ja2c_strcasecmp(setting, "linear") == 0;
+    if (has_xbr || has_integer || has_filter || has_legacy_crt) {
+        const bool old_crt_mode = !has_scanlines && !xbr && legacy_crt;
+        const char* mode = xbr ? "xbr" : old_crt_mode ? "linear" : (integer || nearest) ? "sharp" : "linear";
+        snprintf(prefs->display_mode, sizeof(prefs->display_mode), "%s", mode);
+        prefs->integer_scale = integer && !xbr && !old_crt_mode;
+        prefs->crt_scanlines = has_scanlines ? scanlines : legacy_crt && !xbr;
+        prefs->legacy_xbr_crt_fallback = xbr && !has_scanlines && legacy_crt;
+    } else if (has_scanlines) {
+        prefs->crt_scanlines = scanlines;
+        prefs->legacy_xbr_crt_fallback = false;
+    }
+    read_ini_bool(path, section, "arcade_curve", &prefs->arcade_curve);
 }
 
 void ja2c_load_launcher_prefs(const char* game_dir, Ja2LauncherPrefs* prefs) {
     if (!prefs) return;
     memset(prefs, 0, sizeof(*prefs));
     snprintf(prefs->plus_ai_artillery, sizeof(prefs->plus_ai_artillery), "balanced");
-    prefs->mute_unfocused = false;
     prefs->sector_autosave = true;
     prefs->rumble = true;
     prefs->first_run_done = false;
-    snprintf(prefs->display_mode, sizeof(prefs->display_mode), "crt");
+    prefs->ngplus_enabled = true;
+    prefs->ngplus_money = 10;
+    prefs->crt_scanlines = true;
+    snprintf(prefs->display_mode, sizeof(prefs->display_mode), "linear");
     snprintf(prefs->last_engine, sizeof(prefs->last_engine), "plus-ai");
     if (!game_dir || !game_dir[0]) return;
 
@@ -42,16 +107,19 @@ void ja2c_load_launcher_prefs(const char* game_dir, Ja2LauncherPrefs* prefs) {
         if (ja2c_ini_get(l_ini, "Launcher", "plus_ai_artillery", val, sizeof(val)) && ja2c_strcasecmp(val, "full") == 0) {
             snprintf(prefs->plus_ai_artillery, sizeof(prefs->plus_ai_artillery), "full");
         }
-        if (ja2c_ini_get(l_ini, "Launcher", "mute_unfocused", val, sizeof(val))) prefs->mute_unfocused = parse_bool_str(val, prefs->mute_unfocused);
         if (ja2c_ini_get(l_ini, "Launcher", "sector_autosave", val, sizeof(val))) prefs->sector_autosave = parse_bool_str(val, prefs->sector_autosave);
         if (ja2c_ini_get(l_ini, "Launcher", "rumble", val, sizeof(val))) prefs->rumble = parse_bool_str(val, prefs->rumble);
-        if (ja2c_ini_get(l_ini, "Launcher", "display_mode", val, sizeof(val))) {
-            if (ja2c_strcasecmp(val, "linear") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "linear");
-            else if (ja2c_strcasecmp(val, "sharp") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "sharp");
-            else if (ja2c_strcasecmp(val, "integer") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "integer");
-            else if (ja2c_strcasecmp(val, "crt") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "crt");
+        if (ja2c_ini_get(l_ini, "Launcher", "display_mode", val, sizeof(val)) &&
+            ja2c_select_launcher_filter(prefs, val)) {
+            prefs->crt_scanlines = ja2c_strcasecmp(val, "crt") == 0;
+            prefs->legacy_xbr_crt_fallback = ja2c_strcasecmp(val, "xbr") == 0;
         }
+        if (read_ini_bool(l_ini, "Launcher", "crt_scanlines", &prefs->crt_scanlines))
+            prefs->legacy_xbr_crt_fallback = false;
+        read_ini_bool(l_ini, "Launcher", "arcade_curve", &prefs->arcade_curve);
+        read_ini_bool(l_ini, "Launcher", "integer_scale", &prefs->integer_scale);
         if (ja2c_ini_get(l_ini, "Launcher", "first_run_done", val, sizeof(val))) prefs->first_run_done = parse_bool_str(val, prefs->first_run_done);
+        read_ini_bool(l_ini, "Launcher", "ngplus_enabled", &prefs->ngplus_enabled);
         if (ja2c_ini_get(l_ini, "Launcher", "classic_source", pval, sizeof(pval))) snprintf(prefs->classic_source, sizeof(prefs->classic_source), "%s", pval);
         if (ja2c_ini_get(l_ini, "Launcher", "classic_source_is_gog", val, sizeof(val))) prefs->classic_source_is_gog = parse_bool_str(val, prefs->classic_source_is_gog);
         if (ja2c_ini_get(l_ini, "Launcher", "ub_source", pval, sizeof(pval))) snprintf(prefs->ub_source, sizeof(prefs->ub_source), "%s", pval);
@@ -60,20 +128,13 @@ void ja2c_load_launcher_prefs(const char* game_dir, Ja2LauncherPrefs* prefs) {
     }
 
     if (ja2c_ci_find(game_dir, "Ja2.ini", ja2_ini, sizeof(ja2_ini))) {
-        if (ja2c_ini_get(ja2_ini, "Native", "mute_unfocused", val, sizeof(val))) prefs->mute_unfocused = parse_bool_str(val, prefs->mute_unfocused);
         if (ja2c_ini_get(ja2_ini, "Native", "sector_autosave", val, sizeof(val))) prefs->sector_autosave = parse_bool_str(val, prefs->sector_autosave);
         if (ja2c_ini_get(ja2_ini, "Native", "rumble", val, sizeof(val))) prefs->rumble = parse_bool_str(val, prefs->rumble);
-        if (ja2c_ini_get(ja2_ini, "Native", "crt", val, sizeof(val))) {
-            if (parse_bool_str(val, false)) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "crt");
-            else if (ja2c_ini_get(ja2_ini, "Native", "integer_scale", val, sizeof(val)) && parse_bool_str(val, false)) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "integer");
-            else if (ja2c_ini_get(ja2_ini, "Native", "filter", val, sizeof(val)) && ja2c_strcasecmp(val, "nearest") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "sharp");
-            else snprintf(prefs->display_mode, sizeof(prefs->display_mode), "linear");
-        } else {
-            if (ja2c_ini_get(ja2_ini, "Native", "integer_scale", val, sizeof(val)) && parse_bool_str(val, false)) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "integer");
-            else if (ja2c_ini_get(ja2_ini, "Native", "filter", val, sizeof(val))) {
-                if (ja2c_strcasecmp(val, "nearest") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "sharp");
-                else if (ja2c_strcasecmp(val, "linear") == 0) snprintf(prefs->display_mode, sizeof(prefs->display_mode), "linear");
-            }
+        load_native_display(ja2_ini, prefs);
+        prefs->ngplus_money = read_ngplus_money(ja2_ini, prefs->ngplus_money);
+        if (ja2c_ini_get(ja2_ini, "Native", "ngplus_dead", val, sizeof(val))) {
+            val[strcspn(val, ";#")] = '\0';
+            prefs->ngplus_revive = strcmp(ja2c_trim_inplace(val), "revive") == 0;
         }
     }
 }
@@ -86,11 +147,15 @@ bool ja2c_save_launcher_prefs(const char* game_dir, const Ja2LauncherPrefs* pref
     ok &= ja2c_ini_set(l_ini, "Launcher", "last_campaign", prefs->last_campaign);
     ok &= ja2c_ini_set(l_ini, "Launcher", "last_engine", (!prefs->last_engine[0] || strcmp(prefs->last_engine, "auto") == 0) ? "plus-ai" : prefs->last_engine);
     ok &= ja2c_ini_set(l_ini, "Launcher", "plus_ai_artillery", prefs->plus_ai_artillery[0] ? prefs->plus_ai_artillery : "balanced");
-    ok &= ja2c_ini_set(l_ini, "Launcher", "mute_unfocused", prefs->mute_unfocused ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "sector_autosave", prefs->sector_autosave ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "rumble", prefs->rumble ? "1" : "0");
-    ok &= ja2c_ini_set(l_ini, "Launcher", "display_mode", prefs->display_mode[0] ? prefs->display_mode : "crt");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "display_mode", prefs->display_mode[0] ? prefs->display_mode : "linear");
+    if (!prefs->legacy_xbr_crt_fallback)
+        ok &= ja2c_ini_set(l_ini, "Launcher", "crt_scanlines", prefs->crt_scanlines ? "1" : "0");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "arcade_curve", prefs->arcade_curve ? "1" : "0");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "integer_scale", prefs->integer_scale ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "first_run_done", prefs->first_run_done ? "1" : "0");
+    ok &= ja2c_ini_set(l_ini, "Launcher", "ngplus_enabled", prefs->ngplus_enabled ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "classic_source", prefs->classic_source);
     ok &= ja2c_ini_set(l_ini, "Launcher", "classic_source_is_gog", prefs->classic_source_is_gog ? "1" : "0");
     ok &= ja2c_ini_set(l_ini, "Launcher", "ub_source", prefs->ub_source);
@@ -99,19 +164,48 @@ bool ja2c_save_launcher_prefs(const char* game_dir, const Ja2LauncherPrefs* pref
     return ok;
 }
 
+enum { DISPLAY_KEYS = 6 };
+
+static size_t native_display_entries(const Ja2LauncherPrefs* prefs, const char** keys, const char** values) {
+    const bool xbr = strcmp(prefs->display_mode, "xbr") == 0;
+    const bool legacy_fallback = xbr && prefs->legacy_xbr_crt_fallback;
+    keys[0] = "filter";          values[0] = strcmp(prefs->display_mode, "sharp") == 0 ? "nearest" : "linear";
+    keys[1] = "integer_scale";   values[1] = prefs->integer_scale ? "1" : "0";
+    keys[2] = "xbr_lv2_noblend"; values[2] = xbr ? "1" : "0";
+    keys[3] = "crt";             values[3] = prefs->crt_scanlines || legacy_fallback ? "1" : "0";
+    keys[4] = "arcade_curve";    values[4] = prefs->arcade_curve ? "1" : "0";
+    keys[5] = "crt_scanlines";   values[5] = prefs->crt_scanlines ? "1" : "0";
+    return legacy_fallback ? DISPLAY_KEYS - 1 : DISPLAY_KEYS;
+}
+
 bool ja2c_sync_native_ini_prefs(const char* game_dir, const Ja2LauncherPrefs* prefs) {
     if (!game_dir || !prefs) return false;
-    char ja2_ini[JA2C_MAX_PATH];
-    if (!ja2c_ci_find(game_dir, "Ja2.ini", ja2_ini, sizeof(ja2_ini))) ja2c_ci_dst(game_dir, "Ja2.ini", ja2_ini, sizeof(ja2_ini));
-    const char* mode = prefs->display_mode[0] ? prefs->display_mode : "crt";
-    bool ok = true;
-    ok &= ja2c_ini_set(ja2_ini, "Native", "mute_unfocused", prefs->mute_unfocused ? "1" : "0");
-    ok &= ja2c_ini_set(ja2_ini, "Native", "sector_autosave", prefs->sector_autosave ? "1" : "0");
-    ok &= ja2c_ini_set(ja2_ini, "Native", "rumble", prefs->rumble ? "1" : "0");
-    ok &= ja2c_ini_set(ja2_ini, "Native", "filter", (strcmp(mode, "sharp") == 0 || strcmp(mode, "integer") == 0) ? "nearest" : "linear");
-    ok &= ja2c_ini_set(ja2_ini, "Native", "integer_scale", strcmp(mode, "integer") == 0 ? "1" : "0");
-    ok &= ja2c_ini_set(ja2_ini, "Native", "crt", strcmp(mode, "crt") == 0 ? "1" : "0");
-    return ok;
+    char path[JA2C_MAX_PATH];
+    ja2c_ci_dst(game_dir, "Ja2.ini", path, sizeof(path));
+    char money[16];
+    snprintf(money, sizeof(money), "%d", prefs->ngplus_money);
+    const char* sections[DISPLAY_KEYS + 4];
+    const char* keys[DISPLAY_KEYS + 4] = {"sector_autosave", "rumble", "ngplus_money", "ngplus_dead"};
+    const char* values[DISPLAY_KEYS + 4] = {prefs->sector_autosave ? "1" : "0", prefs->rumble ? "1" : "0",
+                                          money, prefs->ngplus_revive ? "revive" : "stay"};
+    const size_t count = 4 + native_display_entries(prefs, keys + 4, values + 4);
+    for (size_t i = 0; i < count; ++i) sections[i] = "Native";
+    return ja2c_ini_set_entries_in_sections(path, sections, keys, values, count);
+}
+
+bool ja2c_set_launcher_xbr_preset(const char* game_dir, const Ja2LauncherPrefs* prefs) {
+    if (!game_dir || !prefs) return false;
+    Ja2LauncherPrefs chosen = *prefs;
+    ja2c_select_launcher_filter(&chosen, "xbr");
+    char path[JA2C_MAX_PATH], resolution[16];
+    ja2c_ci_dst(game_dir, "Ja2.ini", path, sizeof(path));
+    snprintf(resolution, sizeof(resolution), "%d", ja2c_recommend_resolution(true, 6)->id);
+    const char* sections[DISPLAY_KEYS + 1] = {"Ja2 Settings"};
+    const char* keys[DISPLAY_KEYS + 1] = {"SCREEN_RESOLUTION"};
+    const char* values[DISPLAY_KEYS + 1] = {resolution};
+    const size_t count = 1 + native_display_entries(&chosen, keys + 1, values + 1);
+    for (size_t i = 1; i < count; ++i) sections[i] = "Native";
+    return ja2c_ini_set_entries_in_sections(path, sections, keys, values, count);
 }
 
 static bool probe_stem_binary(const char* bin_dir, const char* stem, const char* lang, char* out_bin, size_t outsz) {
@@ -170,24 +264,29 @@ static bool dir_has_files(const char* path) {
     return has;
 }
 
-static bool ngp_walk_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* ud) {
-    (void)size;
-    if (is_dir || is_symlink) return true;
-    Ja2CampaignState* st = (Ja2CampaignState*)ud;
-    if (st->carryover_count >= 64) return false;
-    size_t len = strlen(rel_path);
-    if (len >= 4 && ja2c_strcasecmp(rel_path + len - 4, ".ngp") == 0 && ja2c_strcasestr(rel_path, "SavedGames")) {
-        Ja2CarryoverInfo* c = &st->carryovers[st->carryover_count++];
-        snprintf(c->kind, sizeof(c->kind), "save");
-        snprintf(c->label, sizeof(c->label), "Save: %s", ja2c_basename(rel_path));
-        snprintf(c->path, sizeof(c->path), "%s", full_path);
+static void scan_chopper_carryover(const char* game_dir, Ja2CampaignState* state) {
+    char handoff[JA2C_MAX_PATH], path[JA2C_MAX_PATH] = "", source[32] = "";
+    if (ja2c_ci_find(game_dir, "Profiles/Shared/campaign_handoff.ini", handoff, sizeof(handoff))) {
+        ja2c_ini_get(handoff, "Handoff", "chopper_export_path", path, sizeof(path));
+        if (!path[0] && ja2c_ini_get(handoff, "Handoff", "source", source, sizeof(source)) &&
+            strcmp(source, "chopper_extract") == 0) {
+            if (!ja2c_ini_get(handoff, "Handoff", "export_path", path, sizeof(path)) || !path[0])
+                ja2c_ini_get(handoff, "Handoff", "ngplus_file", path, sizeof(path));
+        }
     }
-    return true;
+    if (!ja2c_file_size(path)) {
+        if (!ja2c_ci_find(game_dir, "Profiles/Shared/ngplus_extract.txt", path, sizeof(path)) ||
+            !ja2c_file_size(path)) return;
+    }
+    if (!ja2c_canonical_file(path, state->ngplus_file, sizeof(state->ngplus_file))) return;
+    Ja2CarryoverInfo* carryover = &state->carryovers[state->carryover_count++];
+    snprintf(carryover->kind, sizeof(carryover->kind), "chopper");
+    snprintf(carryover->label, sizeof(carryover->label), "Chopper Extract");
+    snprintf(carryover->path, sizeof(carryover->path), "%s", state->ngplus_file);
 }
 
-typedef struct { int count; char folder[64]; } SaveCntCtx;
+typedef struct { int count; int resolution_slots; char folder[64]; } SaveCntCtx;
 static bool save_cnt_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* ud) {
-    (void)full_path; (void)size;
     if (is_dir || is_symlink) return true;
     SaveCntCtx* ctx = (SaveCntCtx*)ud;
     size_t flen = strlen(ctx->folder);
@@ -195,6 +294,10 @@ static bool save_cnt_cb(const char* rel_path, const char* full_path, bool is_dir
         size_t len = strlen(rel_path);
         if (len >= 4 && (ja2c_strcasecmp(rel_path + len - 4, ".sav") == 0 || ja2c_strcasecmp(rel_path + len - 4, ".dat") == 0)) {
             ctx->count++;
+            if (ctx->resolution_slots < 10) {
+                int slots = ja2c_save_resolution_slots(full_path, size);
+                if (slots > ctx->resolution_slots) ctx->resolution_slots = slots;
+            }
         }
     }
     return true;
@@ -262,11 +365,18 @@ bool ja2c_scan_campaigns(const char* game_dir, const char* bin_dir, const char* 
             snprintf(state->recommendation, sizeof(state->recommendation), "%s", m->id);
             cs->recommended = true;
         }
-        if (m->profile_dir[0]) {
+        cs->resolution_slots = 6;
+        {
             char ppath[JA2C_MAX_PATH], p_rel[160];
-            snprintf(p_rel, sizeof(p_rel), "%s%s", m->profile_dir, plus_ai ? "_AI" : "");
+            snprintf(p_rel, sizeof(p_rel), "%s%s", m->profile_dir[0] ? m->profile_dir : "Profiles/UserProfile_113", plus_ai ? "_AI" : "");
             if (ja2c_ci_find(game_dir, p_rel, ppath, sizeof(ppath))) {
-                SaveCntCtx sctx = {0, ""};
+                SaveCntCtx sctx = {.resolution_slots = 6};
+                char profile_ini[JA2C_MAX_PATH], squad_size[32];
+                if (ja2c_ci_find(ppath, "Ja2_sp.ini", profile_ini, sizeof(profile_ini)) &&
+                    ja2c_ini_get(profile_ini, "JA2 Singleplayer Initial Settings", "SQUAD_SIZE", squad_size, sizeof(squad_size))) {
+                    int slots = atoi(squad_size);
+                    if (slots == 8 || slots == 10) sctx.resolution_slots = slots;
+                }
                 if (!lang || !lang[0] || ja2c_strcasecmp(lang, "en") == 0) {
                     snprintf(sctx.folder, sizeof(sctx.folder), "SavedGames");
                 } else {
@@ -274,6 +384,7 @@ bool ja2c_scan_campaigns(const char* game_dir, const char* bin_dir, const char* 
                 }
                 ja2c_walk_dir(ppath, save_cnt_cb, &sctx);
                 cs->save_count = sctx.count;
+                cs->resolution_slots = sctx.resolution_slots;
             }
         }
     }
@@ -286,19 +397,6 @@ bool ja2c_scan_campaigns(const char* game_dir, const char* bin_dir, const char* 
     }
     snprintf(state->recommendation_label, sizeof(state->recommendation_label), "RECOMMENDED");
 
-    static const char* const special[3] = { "Profiles/Shared/ngplus_extract.txt", "Profiles/Shared/ngplus_victory.txt", "ngplus.txt" };
-    static const char* const s_labels[3] = { "Chopper Extract", "Campaign Victory", "Carried Squad (ngplus.txt)" };
-    for (int i = 0; i < 3 && state->carryover_count < 64; ++i) {
-        char sp[JA2C_MAX_PATH];
-        if (ja2c_ci_find(game_dir, special[i], sp, sizeof(sp))) {
-            Ja2CarryoverInfo* c = &state->carryovers[state->carryover_count++];
-            snprintf(c->kind, sizeof(c->kind), "%s", i == 0 ? "chopper" : i == 1 ? "victory" : "default");
-            snprintf(c->label, sizeof(c->label), "%s", s_labels[i]);
-            snprintf(c->path, sizeof(c->path), "%s", sp);
-            if (!state->ngplus_file[0]) snprintf(state->ngplus_file, sizeof(state->ngplus_file), "%s", sp);
-        }
-    }
-    char prof_root[JA2C_MAX_PATH];
-    if (ja2c_ci_find(game_dir, "Profiles", prof_root, sizeof(prof_root))) ja2c_walk_dir(prof_root, ngp_walk_cb, state);
+    scan_chopper_carryover(game_dir, state);
     return true;
 }

@@ -4,6 +4,7 @@
 #include "screenids.h"
 #include "coop.h"
 #include "pad.h"
+#include "pad_mapper.h"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -145,11 +146,20 @@ int main() {
 
   // Zero-config built-in co-op hand-over (BUG #1, #2, #3): Guide and RB+Start cycle holder,
   // fire toast, and queue tactical selection of the new holder's merc.
-  // Note: virtual controllers share a GUID, so `third` restores P1's disconnected slot and
-  // `fourth` later restores P2's disconnected slot while exercising the full co-op flows.
+  // Virtual controllers share a GUID. Reconnecting pads confirm their slot before they can emit input.
   const VirtualPad third = attach();
   pump(keys);
-  check(press(third, SDL_CONTROLLER_BUTTON_DPAD_UP).empty(), "reconnected P1 must still be locked out while P2 holds");
+  check(press(third, SDL_CONTROLLER_BUTTON_DPAD_UP).empty() && !arbiter->player_of(third.id),
+        "unconfirmed P1 must not emit gameplay input or take a slot");
+  ja2n_pad_mapper_open(0, 0);
+  check(press(third, SDL_CONTROLLER_BUTTON_A).empty(), "the first press identifies the device");
+  Ja2nPadMapperView view;
+  check(ja2n_pad_mapper_view(view) && view.reconnect_slots == 1u && view.reconnect_player == 1,
+        "PAD must show only P1 as available on the returning controller");
+  check(press(second, SDL_CONTROLLER_BUTTON_A).empty() && !arbiter->player_of(third.id),
+        "a different controller must not confirm the requested slot");
+  check(press(third, SDL_CONTROLLER_BUTTON_A).empty(), "confirmed P1 does not emit a gameplay action");
+  ja2n_pad_mapper_close();
   check(ja2n_coop_holder() == 2 && arbiter->player_of(third.id) == 1, "third pad restores P1 while P2 holds");
   ja2n_coop_merc_selected(51); // P2 claims merc 51 while holding
   ja2n_coop_take_pending_select(); // drain any prior pending select
@@ -178,6 +188,11 @@ int main() {
   // Selecting merc 54 owned by restored P2 triggers toast on holder change.
   const VirtualPad fourth = attach();
   pump(keys);
+  ja2n_pad_mapper_open(0, 0);
+  press(fourth, SDL_CONTROLLER_BUTTON_A);
+  check(ja2n_pad_mapper_view(view) && view.reconnect_slots == 2u, "only P2 is available");
+  press(fourth, SDL_CONTROLLER_BUTTON_A);
+  ja2n_pad_mapper_close();
   check(press(fourth, SDL_CONTROLLER_BUTTON_DPAD_UP).empty(), "restored P2 locked out while P1 holds");
   check(arbiter->player_of(fourth.id) == 2 && ja2n_coop_holder() == 1, "fourth pad restores P2 while P1 holds");
   check(press(third, SDL_CONTROLLER_BUTTON_GUIDE).empty(), "P1 -> P2");
@@ -194,10 +209,33 @@ int main() {
   check(ja2n_coop_holder() == 2, "selecting another connected player's merc hands over control");
   check(g_toasts.size() == 1 && g_toasts[0] == 2, "merc-select handover must toast new holder (BUG #3)");
 
+  detach(third);
+  detach(fourth);
+  pump(keys);
+  const VirtualPad returning_p1 = attach();
+  const VirtualPad returning_p2 = attach();
+  pump(keys);
+  check(arbiter->connected() == 0, "plugging in identical pads must leave both slots open");
+  ja2n_pad_mapper_open(0, 0);
+  press(returning_p2, SDL_CONTROLLER_BUTTON_START);
+  press(returning_p2, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+  check(ja2n_pad_mapper_view(view) && view.reconnect_slots == 3u && view.reconnect_player == 2,
+        "P2 can select their own slot ahead of P1");
+  press(returning_p2, SDL_CONTROLLER_BUTTON_A);
+  press(returning_p1, SDL_CONTROLLER_BUTTON_A);
+  check(ja2n_pad_mapper_view(view) && view.reconnect_slots == 1u && view.reconnect_player == 1,
+        "the remaining slot also needs confirmation");
+  press(returning_p1, SDL_CONTROLLER_BUTTON_A);
+  ja2n_pad_mapper_close();
+  check(arbiter->player_of(returning_p1.id) == 1 && arbiter->player_of(returning_p2.id) == 2 &&
+        arbiter->owner(52) == 1 && arbiter->owner(54) == 2, "neither reconnect order nor press order swaps merc owners");
+
   SDL_JoystickClose(first.joystick);
   SDL_JoystickClose(second.joystick);
   SDL_JoystickClose(third.joystick);
   SDL_JoystickClose(fourth.joystick);
+  SDL_JoystickClose(returning_p1.joystick);
+  SDL_JoystickClose(returning_p2.joystick);
   SDL_Quit();
   return EXIT_SUCCESS;
 }

@@ -212,6 +212,67 @@ bool ja2c_install_mod_component(const Ja2Component* comp, const char* game_dir, 
     return ja2c_install_mod_component_sha(comp, game_dir, dirs, cache_dir, offline_only, base_hashes, dl_cb, ex_cb, log_cb, userdata, NULL, 0, err, errsz);
 }
 
+bool ja2c_install_staged_hud_scenery(const Ja2Component* component, const char* game_dir,
+                                    const Ja2SearchDirs* dirs, const Ja2HashSet* base_hashes,
+                                    Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
+    char archive_path[JA2C_MAX_PATH];
+    if (!component || !ja2c_find_local_mod(component->archive, dirs, 0, NULL,
+                                         archive_path, sizeof(archive_path))) return true;
+    if (component->size == 0 || strlen(component->sha256) != 64 || component->download_archive[0] ||
+        component->download_url[0] || component->download_size || component->download_sha256[0]) {
+        if (err && errsz) snprintf(err, errsz, "HUD scenery archive needs a local size and SHA-256 pin");
+        return false;
+    }
+    if (log_cb) log_cb("Installing shared HUD scenery...", userdata);
+    return ja2c_install_mod_component(component, game_dir, dirs, NULL, true, base_hashes,
+                                      NULL, NULL, log_cb, userdata, err, errsz);
+}
+
+bool ja2c_install_staged_legion2_languages(const Ja2Component* component, const char* game_dir,
+                                         const Ja2SearchDirs* dirs, const Ja2HashSet* base_hashes,
+                                         Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
+    const char* layer = "Data-Legion2-Language";
+    char found[JA2C_MAX_PATH], archive[JA2C_MAX_PATH];
+    if (!component ||
+        !ja2c_ci_find(game_dir, "Data-Legion2/scripts/GameInit.lua", found, sizeof(found)) ||
+        !ja2c_file_exists(found) ||
+        ja2c_ci_find(game_dir, layer, found, sizeof(found)) ||
+        !ja2c_find_local_mod(component->archive, dirs, 0, NULL, archive, sizeof(archive))) return true;
+    if (!component->size || strlen(component->sha256) != 64 || component->download_archive[0]) {
+        if (err && errsz) snprintf(err, errsz, "Legion 2 language archive needs a local size and SHA-256 pin");
+        return false;
+    }
+
+    char stage[JA2C_MAX_PATH], source[JA2C_MAX_PATH], dest[JA2C_MAX_PATH];
+    if (snprintf(stage, sizeof(stage), "%s/.ja2n-legion2-lang.XXXXXX", game_dir) >= (int)sizeof(stage) ||
+        !ja2c_mkdtemp(stage)) {
+        if (err && errsz) snprintf(err, errsz, "Cannot stage Legion 2 language data");
+        return false;
+    }
+    if (log_cb) log_cb("Installing original Legion 2 language data...", userdata);
+    bool ok = ja2c_install_mod_component(component, stage, dirs, NULL, true, base_hashes,
+                                         NULL, NULL, log_cb, userdata, err, errsz);
+    if (ok) {
+        const char* const languages[] = {"English", "German", "Polish", "Russian"};
+        ja2c_path_join(source, sizeof(source), stage, layer);
+        for (size_t i = 0; i < sizeof(languages) / sizeof(*languages) && ok; ++i) {
+            char relative[64];
+            snprintf(relative, sizeof(relative), "%s/NPCData/060.EDT", languages[i]);
+            ok = ja2c_ci_find(source, relative, found, sizeof(found)) && ja2c_file_size(found) > 0;
+            snprintf(relative, sizeof(relative), "%s/NPCData/101.EDT", languages[i]);
+            ok = ok && ja2c_ci_find(source, relative, found, sizeof(found)) && ja2c_file_size(found) > 0;
+        }
+        if (!ok && err && errsz) snprintf(err, errsz, "Legion 2 language archive is missing original dialogue data");
+    }
+    if (ok && !ja2c_ci_find(game_dir, layer, found, sizeof(found))) {
+        ja2c_path_join(dest, sizeof(dest), game_dir, layer);
+        ok = rename(source, dest) == 0 || ja2c_ci_find(game_dir, layer, found, sizeof(found));
+        if (!ok && err && errsz) snprintf(err, errsz, "Cannot activate Legion 2 language data");
+    }
+    ja2c_remove_tree(stage);
+    return ok;
+}
+
 bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_dir, const Ja2SearchDirs* dirs, const char* cache_dir, bool offline_only, const Ja2HashSet* base_hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb, Ja2LogCb log_cb, void* userdata, char* out_sha, size_t out_sha_sz, char* err, size_t errsz) {
     const char* arch = comp->download_archive[0] ? comp->download_archive : comp->archive;
     const char* url = comp->download_url;

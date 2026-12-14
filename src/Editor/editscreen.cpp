@@ -1,3 +1,4 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: dispatch explicit AIMNAS H13 generation after editor initialization.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Editor All.h"
@@ -6,6 +7,10 @@
 #endif
 
 #ifdef JA2EDITOR
+
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+#include "aimnas_sector_recipe.h"
+#endif
 
 #ifndef PRECOMPILEDHEADERS
 	#include "sgp.h"
@@ -462,8 +467,13 @@ BOOLEAN EditModeInit( void )
 	}
 	else
 	{
-		OutputDebugString( "Creating summary window...\n" );
-		CreateSummaryWindow();
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+		if (!ja2n_aimnas_recipe_requested())
+#endif
+		{
+			OutputDebugString( "Creating summary window...\n" );
+			CreateSummaryWindow();
+		}
 		gfNeedToInitGame = TRUE;
 	}
 
@@ -4537,6 +4547,14 @@ UINT32	EditScreenHandle( void )
 	if ( fEditModeFirstTime )
 	{
 		EditModeInit( );
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+		if (ja2n_aimnas_recipe_requested())
+		{
+			ja2n_run_aimnas_recipe();
+			gfProgramIsRunning = FALSE;
+			return EDIT_SCREEN;
+		}
+#endif
 	}
 
 	if ( InOverheadMap( ) && !gfSummaryWindowActive )

@@ -230,6 +230,47 @@ def ignore_symlinks(directory, names):
     return ignored
 
 
+def copy_richards_story(src, out, binary):
+    if binary is None or not binary.is_dir() or binary.is_symlink():
+        return
+    profiles = find_child(binary, 'Prof21m.dat')
+    if profiles is None or not profiles.is_file() or profiles.is_symlink():
+        return
+
+    size = 716
+    data = profiles.read_bytes()
+    if len(data) != 170 * size:
+        return
+    records = []
+    assets = []
+    for profile, nickname in ((136, 'Jack'), (137, 'Brenda')):
+        record = data[profile * size:(profile + 1) * size]
+        expected = (nickname + '\0').encode('utf-16-le')
+        if not record[60:].startswith(expected):
+            return
+        records.append(record)
+        for directory, name in (
+            ('NPCData', f'{profile:03d}.NPC'),
+            ('NPCData', f'{profile:03d}.EDT'),
+            ('Faces', f'{profile}.sti'),
+            ('Faces', f'b{profile}.sti'),
+        ):
+            folder = find_child(src, directory)
+            if folder is None or not folder.is_dir() or folder.is_symlink():
+                return
+            asset = find_child(folder, name)
+            if asset is None or not asset.is_file() or asset.is_symlink():
+                return
+            if name.endswith('.NPC') and asset.stat().st_size != 50 * 32:
+                return
+            assets.append((asset, out / directory / name))
+
+    for asset, target in assets:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(asset, target)
+    (out / 'binarydata' / 'MetaviraStoryProfiles.dat').write_bytes(b''.join(records))
+
+
 def copy_assets(src, out, maps):
     copy_files(maps, out / 'Maps')
     for name in MEDIA_DIRS:
@@ -246,6 +287,7 @@ def copy_assets(src, out, maps):
         copy_files((path for path in binary.iterdir()
                     if path.is_file() and not path.is_symlink()
                     and path.suffix.casefold() == '.edt'), out / 'binarydata')
+    copy_richards_story(src, out, binary)
 
 
 def convert(src, out, force):

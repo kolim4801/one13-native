@@ -42,8 +42,6 @@ extern BOOLEAN IsVehicle(SOLDIERTYPE *pSoldier);
 
 extern SECTOR_EXT_DATA	SectorExternalData[256][4];
 
-#define FOOD_BAD_THRESHOLD							0.5f		// must be > 0 !!!!!
-
 #define FOOD_MORALE_DRINK_TO_FOOD_RATIO				1.0f
 #define FOOD_FACILITY_WATER_FACTOR					3.0f		// in a facility that serves food, only the food value is specified in the xml. drink value is food value multiplied by this
 

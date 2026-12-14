@@ -1,0 +1,9 @@
+# role side token x y width height
+landscape left strategy-tent 33 2 126 188
+landscape right strategy-tent 33 194 126 188
+landscape left strategy-town 225 2 126 188
+landscape right strategy-town 225 194 126 188
+landscape left strategy-cave 417 2 126 188
+landscape right strategy-cave 417 194 126 188
+landscape left strategy-hq 609 2 126 188
+landscape right strategy-hq 609 194 126 188

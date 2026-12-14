@@ -27,11 +27,29 @@
 #include "pad_overlay.h"
 #include "touch.h"
 #include "gles_present.h"
+#include "xbr_gl.h"
 #include "coop.h"
 #include "ja2_sdl_audio.h"
 #include "ja2n_lang.h"  // ja2n_native_ini: [Native] scale=/filter= (H-2)
 #include "scale_ini.h"
 #include "screenids.h"
+#include "strategy_actions_game.h"
+#include "tactical_actions_game.h"
+#include "side_fields.h"
+#include <atomic>
+#if defined(__APPLE__)
+extern bool ja2_tactical_actions_pointer(Ja2TacticalPointer, int, int, uintptr_t, bool) __attribute__((weak_import));
+extern void ja2_tactical_actions_cancel_pointer() __attribute__((weak_import));
+extern bool ja2_strategy_touch_pointer(Ja2TacticalPointer, int, int, uintptr_t, bool) __attribute__((weak_import));
+extern "C" bool ja2_side_fields_frame(const Ja2SideLayout *, Ja2SideFrame *) __attribute__((weak_import));
+extern "C" bool ja2_side_fields_pointer(Ja2SidePointerEvent, Ja2SidePoint, uintptr_t, bool) __attribute__((weak_import));
+#elif defined(__ELF__)
+extern bool ja2_tactical_actions_pointer(Ja2TacticalPointer, int, int, uintptr_t, bool) __attribute__((weak));
+extern void ja2_tactical_actions_cancel_pointer() __attribute__((weak));
+extern bool ja2_strategy_touch_pointer(Ja2TacticalPointer, int, int, uintptr_t, bool) __attribute__((weak));
+extern "C" bool ja2_side_fields_frame(const Ja2SideLayout *, Ja2SideFrame *) __attribute__((weak));
+extern "C" bool ja2_side_fields_pointer(Ja2SidePointerEvent, Ja2SidePoint, uintptr_t, bool) __attribute__((weak));
+#endif
 // T-1 wait:screen reads the game's current screen (weak: test binaries without gameloop.cpp)
 #ifdef __ELF__
 extern unsigned int guiCurrentScreen __attribute__((weak));
@@ -92,7 +110,24 @@ SDL_Texture *g_tex = nullptr;
 // Direct GLES2 presenter (gles_present.cpp, P-1/P-7): RGB565 texture, no CPU conversion. When true there is no
 // SDL_Renderer (g_ren == nullptr) and real mouse events are mapped window -> logical here (SDL does it for g_ren).
 bool g_gl = false, g_stretch = false, g_linear = true, g_integer_scale = false, g_crt = false;
-int g_visual = 0; // Linear, Sharp Pixel, Integer Sharp, CRT Scanlines
+bool g_side_fields = false, g_side_visible = false;
+bool g_fit_strategy_canvas = false;
+bool uses_side_layout() { return g_side_fields || g_fit_strategy_canvas; }
+bool g_strategy_view = false;
+std::atomic<unsigned> g_presented_strategy_actions{0};
+bool g_modular_display = false;
+bool g_side_host_cursor = false;
+bool g_side_cancel_pending = false;
+Ja2SidePresses g_side_mouse{};
+Ja2SideFrame g_side_frame{};
+bool g_side_frame_ok = false;
+Ja2SideLayout g_side_frame_layout{};
+SDL_Texture *g_side_textures[2]{};
+bool g_side_sdl_uploaded = false;
+unsigned g_side_sdl_generation = 0;
+std::string g_side_sdl_readback;
+enum VisualMode { VisualLinear, VisualSharp, VisualInteger, VisualCrt, VisualXbr, VisualCount };
+int g_visual = VisualLinear;
 int g_tex_w = 0, g_tex_h = 0, g_init_w = 640, g_init_h = 480;
 // Streaming texture format (B-D20 / P-7): RGB565 to upload the game's back buffer directly (no CPU
 // conversion) when the renderer supports it natively; otherwise a 32-bit format with a per-upload
@@ -286,7 +321,7 @@ bool upload(const uint16_t *px, int w, int h, int dx, int dy, int dw, int dh, vo
       g_tex = SDL_CreateTexture(g_ren, g_tex_fmt, SDL_TEXTUREACCESS_STREAMING, w, h);
     }
     if (!g_tex) { fprintf(stderr, "[ja2n] SDL_CreateTexture %dx%d failed: %s\n", w, h, SDL_GetError()); g_tex_w = g_tex_h = 0; return false; }
-    g_tex_w = w; g_tex_h = h; if (!g_stretch) SDL_RenderSetLogicalSize(g_ren, w, h);
+    g_tex_w = w; g_tex_h = h; if (!g_stretch && !uses_side_layout()) SDL_RenderSetLogicalSize(g_ren, w, h);
     fprintf(stderr, "[ja2n] texture %s%s %dx%d\n", SDL_GetPixelFormatName(g_tex_fmt), g_tex_convert ? " (converted)" : " (direct)", w, h);
     dx = dy = 0; dw = w; dh = h; // full upload on (re)create
   }
@@ -425,8 +460,119 @@ void logical_size(int *lw, int *lh) {
   *lw = w > 0 ? w : g_init_w;
   *lh = h > 0 ? h : g_init_h;
 }
+bool monitor_curved() { return g_gl && gp_monitor_curve_active(); }
+bool explicit_pointer_view() { return uses_side_layout() || monitor_curved(); }
+bool cropped_strategy_view() { return g_strategy_view && !g_stretch && !ja2n_pad_mapper_active(); }
+
+Ja2SideLayout side_layout() {
+  int ww = 0, wh = 0, ow = 0, oh = 0, lw = 0, lh = 0;
+  SDL_GetWindowSize(g_win, &ww, &wh);
+  if (g_gl) SDL_GL_GetDrawableSize(g_win, &ow, &oh);
+  else if (g_ren) SDL_GetRendererOutputSize(g_ren, &ow, &oh);
+  logical_size(&lw, &lh);
+  auto result = ja2_side_layout(ww, wh, ow, oh, lw, lh, !g_stretch, g_integer_scale, g_side_fields);
+  if (result.game.w && cropped_strategy_view()) ja2_side_fit_strategy(&result, g_integer_scale, g_side_fields);
+  if (monitor_curved()) result.monitor_curve = JA2_MONITOR_CURVE;
+  return result;
+}
+SDL_Rect sdl_rect(const Ja2SideRect &r) { return {r.x, r.y, r.w, r.h}; }
+const Ja2SideFrame *side_frame(const Ja2SideLayout &layout) {
+  if (!ja2_side_fields_frame) return nullptr;
+  const bool shown = layout.left.w && !ja2n_pad_mapper_active();
+  if (!shown && !g_side_frame_ok) return nullptr;
+  CRITICAL_SECTION *cs = ja2n_game_loop_cs();
+  if (TryEnterCriticalSection(cs)) {
+    if (g_side_cancel_pending && ja2_side_fields_pointer) {
+      ja2_side_fields_pointer(JA2_SIDE_CANCEL, {}, 0, false);
+      g_side_cancel_pending = false;
+    }
+    const Ja2SideLayout desired = shown ? layout : Ja2SideLayout{};
+    g_side_frame_ok = ja2_side_fields_frame(&desired, &g_side_frame);
+    g_side_frame_layout = desired;
+    LeaveCriticalSection(cs);
+  }
+  return shown && g_side_frame_ok && layout.left.w == g_side_frame_layout.left.w
+      && layout.right.w == g_side_frame_layout.right.w && layout.left.h == g_side_frame_layout.left.h
+      ? &g_side_frame : nullptr;
+}
+bool side_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uintptr_t device, bool visible) {
+  if (!ja2_side_fields_pointer) return false;
+  CRITICAL_SECTION *cs = ja2n_game_loop_cs();
+  if (!TryEnterCriticalSection(cs)) {
+    if (phase == JA2_SIDE_UP || phase == JA2_SIDE_CANCEL) g_side_cancel_pending = true;
+    return false;
+  }
+  if (g_side_cancel_pending) {
+    ja2_side_fields_pointer(JA2_SIDE_CANCEL, {}, 0, false);
+    g_side_cancel_pending = false;
+  }
+  const bool consumed = ja2_side_fields_pointer(phase, point, device, visible);
+  LeaveCriticalSection(cs);
+  if (consumed) g_present_pending = true;
+  return consumed;
+}
+bool strategy_touch(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed) {
+  if (!ja2_strategy_touch_pointer) return false;
+  static bool cancel_pending = false;
+  CRITICAL_SECTION *cs = ja2n_game_loop_cs();
+  if (!TryEnterCriticalSection(cs)) {
+    if (phase == JA2_TACTICAL_UP) cancel_pending = true;
+    return false;
+  }
+  if (cancel_pending) {
+    ja2_strategy_touch_pointer(JA2_TACTICAL_UP, 0, 0, device, false);
+    cancel_pending = false;
+  }
+  const bool consumed = ja2_strategy_touch_pointer(phase, x, y, device, allowed);
+  LeaveCriticalSection(cs);
+  return consumed;
+}
+
+bool side_hit_ready(const Ja2SideLayout &layout) {
+  const auto &last = g_side_frame_layout.right;
+  return g_side_visible && last.x == layout.right.x && last.y == layout.right.y
+      && last.w == layout.right.w && last.h == layout.right.h;
+}
+void show_side_cursor(bool show) {
+  if (show == g_side_host_cursor) return;
+  g_side_host_cursor = show;
+  SDL_ShowCursor(show ? SDL_ENABLE : SDL_DISABLE);
+  g_present_pending = true;
+}
+void destroy_side_textures() {
+  for (auto &texture : g_side_textures) {
+    if (texture) SDL_DestroyTexture(texture);
+    texture = nullptr;
+  }
+  g_side_sdl_uploaded = false;
+}
+bool render_sdl_fields(const Ja2SideLayout &layout, const Ja2SideFrame *frame) {
+  if (!frame) return false;
+  const Ja2SideRect rect[2] = {layout.left, layout.right};
+  if (!g_side_sdl_uploaded || g_side_sdl_generation != frame->generation) {
+    for (unsigned i = 0; i < 2; ++i) {
+      int width = 0, height = 0;
+      if (g_side_textures[i]) SDL_QueryTexture(g_side_textures[i], nullptr, nullptr, &width, &height);
+      if (rect[i].w != width || rect[i].h != height) {
+        if (g_side_textures[i]) SDL_DestroyTexture(g_side_textures[i]);
+        g_side_textures[i] = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STATIC, rect[i].w, rect[i].h);
+      }
+      if (!g_side_textures[i] || SDL_UpdateTexture(g_side_textures[i], nullptr, frame->pixels[i], rect[i].w * 2) != 0) {
+        destroy_side_textures();
+        return false;
+      }
+    }
+    g_side_sdl_generation = frame->generation;
+    g_side_sdl_uploaded = true;
+  }
+  for (unsigned i = 0; i < 2; ++i) {
+    const SDL_Rect box = sdl_rect(rect[i]);
+    SDL_RenderCopy(g_ren, g_side_textures[i], nullptr, &box);
+  }
+  return true;
+}
 void apply_visual(bool filter_changed) {
-  if (g_gl) gp_set_visual(g_linear, g_stretch, g_integer_scale, g_crt);
+  if (g_gl) gp_set_visual(g_linear, g_stretch, g_integer_scale, g_crt, g_visual == VisualXbr);
   else if (g_ren) {
     int lw, lh; logical_size(&lw, &lh);
     if (filter_changed) {
@@ -436,8 +582,9 @@ void apply_visual(bool filter_changed) {
       if (g_cur_tex) SDL_DestroyTexture(g_cur_tex);
       g_cur_tex = nullptr; g_cur_tex_w = g_cur_tex_h = 0; g_cur_prev.clear();
     }
-    SDL_RenderSetLogicalSize(g_ren, g_stretch ? 0 : lw, g_stretch ? 0 : lh);
-    SDL_RenderSetIntegerScale(g_ren, (!g_stretch && g_integer_scale) ? SDL_TRUE : SDL_FALSE);
+    const bool native_layout = g_stretch || uses_side_layout();
+    SDL_RenderSetLogicalSize(g_ren, native_layout ? 0 : lw, native_layout ? 0 : lh);
+    SDL_RenderSetIntegerScale(g_ren, !native_layout && g_integer_scale ? SDL_TRUE : SDL_FALSE);
   }
   g_presented_gen = ~0u; g_present_pending = true;
 }
@@ -478,31 +625,64 @@ int coop_mark_rects(SDL_Rect *r, uint16_t *c, int max, int lw, int lh) {
   }
   return m;
 }
+void publish_side_visibility(bool visible, const Ja2SideFrame *frame) {
+  g_side_visible = visible;
+  g_presented_strategy_actions.store(visible && frame ? frame->strategy_actions : 0, std::memory_order_relaxed);
+  if (!visible) show_side_cursor(false);
+}
 void render() {
+  if (uses_side_layout() && JA2N_WEAK_REF(guiCurrentScreen)) {
+    int lw, lh; logical_size(&lw, &lh);
+    CRITICAL_SECTION *cs = ja2n_game_loop_cs();
+    if (TryEnterCriticalSection(cs)) {
+      // The message box paints over the last game frame, so keep that frame's view.
+      if (guiCurrentScreen != MSG_BOX_SCREEN)
+        g_strategy_view = guiCurrentScreen == MAP_SCREEN && ja2_side_fits_strategy_canvas(lw, lh);
+      LeaveCriticalSection(cs);
+    }
+  }
+  const Ja2SideLayout placement = uses_side_layout() ? side_layout() : Ja2SideLayout{};
   const POINT cursor = cursor_pos();
+  const Ja2SideRect source = placement.source;
+  const bool cropped = source.x || source.y;
+  const Ja2SideFrame *fields = side_frame(placement);
   if (g_gl) {
     int lw = 640, lh = 480; logical_size(&lw, &lh);
-    SDL_Rect ring{lw - 16, 6, 10, 10}, fill{lw - 14, 8, 6, 6};
+    const int right = cropped ? source.x + source.w : lw, top = cropped ? source.y : 0;
+    SDL_Rect ring{right - 16, top + 6, 10, 10}, fill{right - 14, top + 8, 6, 6};
     bool badge = (g_badge_phase = badge_phase(SDL_GetTicks())) == 1;
     if (badge && !g_badge_logged) { g_badge_logged = true; fprintf(stderr, "[ja2n] coop: badge %04x ring %04x shown\n", g_badge_fill, g_badge_ring); }
     SDL_Rect tr[4]; int trn = touch_ring_rects(tr); // I-4 long-press ring
     SDL_Rect mr[kCoopMarks]; uint16_t mc[kCoopMarks]; // CO-10-Rest owner marks + toast
     int mrn = coop_mark_rects(mr, mc, kCoopMarks, lw, lh);
     sync_pad_overlay(lw, lh);
-    gp_render(g_cur_visible, cursor.x - g_cur_hx, cursor.y - g_cur_hy, badge, ring, g_badge_ring, fill, g_badge_fill, trn, tr, 0xFFFF, mrn, mr, mc);
+    publish_side_visibility(gp_side_fields(placement, fields), fields);
+    gp_render(placement, g_cur_visible && !g_side_host_cursor, cursor.x - g_cur_hx, cursor.y - g_cur_hy,
+              badge, ring, g_badge_ring, fill, g_badge_fill, trn, tr, 0xFFFF, mrn, mr, mc);
     return;
   }
   // P-1: the game texture is opaque; when it fills the whole output (window aspect = game aspect, or stretched)
   // the clear is a wasted full-window fill on CPU renderers, so skip it.
   int ow = 0, oh = 0;
   bool have_out = SDL_GetRendererOutputSize(g_ren, &ow, &oh) == 0 && ow > 0 && oh > 0;
-  bool cover = g_tex && g_tex_w > 0 && (g_stretch || (!SDL_RenderGetIntegerScale(g_ren) &&
-    have_out && (long)ow * g_tex_h == (long)oh * g_tex_w));
+  const bool explicit_view = uses_side_layout() && placement.game.w;
+  bool cover = g_tex && g_tex_w > 0 && (g_stretch || (explicit_view
+    ? placement.game.w == ow && placement.game.h == oh
+    : !SDL_RenderGetIntegerScale(g_ren) && have_out && (long)ow * g_tex_h == (long)oh * g_tex_w));
   if (!cover) SDL_RenderClear(g_ren);
-  if (g_tex) SDL_RenderCopy(g_ren, g_tex, nullptr, nullptr);
+  publish_side_visibility(render_sdl_fields(placement, fields), fields);
+  const SDL_Rect view = sdl_rect(placement.game);
+  // Use the same full-texture transform as GLES. SDL's software scaled blit
+  // can sample the wrong extent when both a source rect and clip rect are set.
+  const SDL_Rect destination = cropped
+      ? sdl_rect(ja2_side_output_rect(&placement, {0, 0, placement.game_w, placement.game_h}))
+      : view;
+  if (explicit_view) SDL_RenderSetClipRect(g_ren, &view);
+  if (g_tex) SDL_RenderCopy(g_ren, g_tex, nullptr, explicit_view ? &destination : nullptr);
   int lw = 640, lh = 480; logical_size(&lw, &lh);
   sync_pad_overlay(lw, lh);
   auto out_rect = [&](const SDL_Rect &r) -> SDL_Rect {
+    if (explicit_view) return sdl_rect(ja2_side_output_rect(&placement, {r.x, r.y, r.w, r.h}));
     if (!g_stretch || !have_out) return r;
     int x0 = (int)((long long)r.x * ow / lw), y0 = (int)((long long)r.y * oh / lh);
     int x1 = (int)((long long)(r.x + r.w) * ow / lw), y1 = (int)((long long)(r.y + r.h) * oh / lh);
@@ -518,7 +698,9 @@ void render() {
     SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
   }
   if ((g_badge_phase = badge_phase(SDL_GetTicks())) == 1) {
-    SDL_Rect frame = out_rect({lw - 17, 5, 12, 12}), ring = out_rect({lw - 16, 6, 10, 10}), fill = out_rect({lw - 14, 8, 6, 6});
+    const int right = cropped ? source.x + source.w : lw, top = cropped ? source.y : 0;
+    SDL_Rect frame = out_rect({right - 17, top + 5, 12, 12}), ring = out_rect({right - 16, top + 6, 10, 10}),
+             fill = out_rect({right - 14, top + 8, 6, 6});
     set_565(ja2n::coop::kShadow565); SDL_RenderFillRect(g_ren, &frame);
     set_565(g_badge_ring); SDL_RenderFillRect(g_ren, &ring); set_565(g_badge_fill); SDL_RenderFillRect(g_ren, &fill);
     SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
@@ -534,13 +716,21 @@ void render() {
     SDL_Rect dst = out_rect({g_ovl_x, g_ovl_y, g_ovl_w, g_ovl_h});
     SDL_RenderCopy(g_ren, g_ovl_tex, nullptr, &dst);
   }
-  if (g_cur_visible && g_cur_tex) {
+  if (g_cur_visible && g_cur_tex && !g_side_host_cursor) {
     SDL_Rect src{0, 0, g_cur_w, g_cur_h};
     SDL_Rect dst = out_rect({cursor.x - g_cur_hx, cursor.y - g_cur_hy, g_cur_w, g_cur_h});
     SDL_RenderCopy(g_ren, g_cur_tex, &src, &dst);
   }
   { SDL_Rect tr[4]; int trn = touch_ring_rects(tr); // I-4 long-press ring
     if (trn) { set_565(0xFFFF); for (int i = 0; i < trn; ++i) { SDL_Rect dr = out_rect(tr[i]); SDL_RenderFillRect(g_ren, &dr); } SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255); } }
+  if (explicit_view) SDL_RenderSetClipRect(g_ren, nullptr);
+  if (!g_side_sdl_readback.empty() && have_out) {
+    SDL_Surface *output = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 32, SDL_PIXELFORMAT_ARGB8888);
+    if (output && SDL_RenderReadPixels(g_ren, nullptr, output->format->format, output->pixels, output->pitch) == 0)
+      SDL_SaveBMP(output, g_side_sdl_readback.c_str());
+    if (output) SDL_FreeSurface(output);
+    g_side_sdl_readback.clear();
+  }
   SDL_RenderPresent(g_ren);
 }
 void close_blip_device() {
@@ -741,13 +931,24 @@ void parse_script(const char *spec) {
     size_t c2 = it.find(':', c1 + 1); std::string act = it.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1);
     std::string arg = c2 == std::string::npos ? "" : it.substr(c2 + 1);
     SDL_Event e{};
-    if (act == "click" || act == "rclick" || act == "move") {
+    if (act == "click" || act == "rclick" || act == "move" || act == "window-click") {
       int x = 0, y = 0, hold = 80; if (sscanf(arg.c_str(), "%d,%d,%d", &x, &y, &hold) < 2) { fprintf(stderr, "[ja2n] JA2N_INPUT: bad '%s'\n", it.c_str()); continue; }
-      e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; g_script.push_back({t, e});
+      const Uint32 window = act == "window-click" ? SDL_GetWindowID(g_win) : 0;
+      e.type = SDL_MOUSEMOTION; e.motion.windowID = window; e.motion.x = x; e.motion.y = y; g_script.push_back({t, e});
       if (act == "move") continue;
-      SDL_Event b{}; b.type = SDL_MOUSEBUTTONDOWN; b.button.button = act == "click" ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
+      SDL_Event b{}; b.type = SDL_MOUSEBUTTONDOWN; b.button.windowID = window;
+      b.button.button = act == "rclick" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
       b.button.state = SDL_PRESSED; b.button.x = x; b.button.y = y; b.button.clicks = 1; g_script.push_back({t + 20, b});
       b.type = SDL_MOUSEBUTTONUP; b.button.state = SDL_RELEASED; g_script.push_back({t + 20 + (Uint32)hold, b});
+    } else if (act == "touch-tap") {
+      float x = 0, y = 0;
+      if (sscanf(arg.c_str(), "%f,%f", &x, &y) != 2 || !(x >= 0 && x < 1 && y >= 0 && y < 1))
+        continue;
+      e.type = SDL_FINGERDOWN; e.tfinger.windowID = SDL_GetWindowID(g_win);
+      e.tfinger.x = x; e.tfinger.y = y; e.tfinger.touchId = -7; e.tfinger.fingerId = 1;
+      g_script.push_back({t, e});
+      e.type = SDL_FINGERUP;
+      g_script.push_back({t + 80, e});
     } else if (act == "key" || act == "kdown" || act == "kup") {	// kdown/kup: hold a modifier (e.g. "Left Alt") around other keys
       SDL_Keycode k = SDL_GetKeyFromName(arg.c_str()); if (k == SDLK_UNKNOWN) { fprintf(stderr, "[ja2n] JA2N_INPUT: unknown key '%s'\n", arg.c_str()); continue; }
       e.type = SDL_KEYDOWN; e.key.state = SDL_PRESSED; e.key.keysym.sym = k; e.key.keysym.scancode = SDL_GetScancodeFromKey(k);
@@ -843,6 +1044,7 @@ void run_script(Uint32 t) {
       fprintf(stderr, "[ja2n] JA2N_INPUT t=%u %s%u %d=%d\n", t, e.user.code == 2 ? "axis" : "pad", e.user.windowID, (int)(intptr_t)e.user.data1, (int)(intptr_t)e.user.data2);
       ja2n_vpad_set(e.user.code == 2, (int)(intptr_t)e.user.data1, (int)(intptr_t)e.user.data2, (int)e.user.windowID); continue; }
     if (e.type == SDL_MOUSEBUTTONDOWN) fprintf(stderr, "[ja2n] JA2N_INPUT t=%u click %d,%d\n", t, e.button.x, e.button.y);
+    if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERUP) e.tfinger.timestamp = SDL_GetTicks();
     if (e.type == SDL_KEYDOWN) fprintf(stderr, "[ja2n] JA2N_INPUT t=%u key %s\n", t, SDL_GetKeyName(e.key.keysym.sym));
     if (e.type == SDL_TEXTINPUT) fprintf(stderr, "[ja2n] JA2N_INPUT t=%u text \"%s\"\n", t, e.text.text);
     SDL_PushEvent(&e);
@@ -916,6 +1118,12 @@ void present(bool force) {
     ja2_ddraw_read_primary(save_shot, &shot); ++g_shot_next;
     if (g_gl) { std::string gp = path; size_t d = gp.rfind(".bmp"); gp.insert(d == std::string::npos ? gp.size() : d, "-gl");
       gp_read_back(gp.c_str()); g_present_pending = true; } // the GPU frame of the next present, next to the CPU shot
+    else if (uses_side_layout()) {
+      g_side_sdl_readback = path;
+      const size_t ext = g_side_sdl_readback.rfind(".bmp");
+      g_side_sdl_readback.insert(ext == std::string::npos ? g_side_sdl_readback.size() : ext, "-out");
+      g_present_pending = true;
+    }
   }
   if (g_exit_ms && now - g_t0 >= g_exit_ms) { g_exit_ms = 0; fprintf(stderr, "[ja2n] JA2N_EXIT_AFTER_MS reached\n"); PostQuitMessage(0); }
 }
@@ -926,6 +1134,14 @@ void pump() {
                      // thread-safe, so the audio callback only mixes from the voice rings)
   if (g_script_next < g_script.size()) run_script(script_now(SDL_GetTicks()));
   SDL_Event e; bool moved = false;
+  static SDL_TouchID tactical_touch_device = 0;
+  static SDL_FingerID tactical_touch_finger = 0;
+  static bool tactical_touch_captured = false;
+  static SDL_TouchID side_touch_device = 0;
+  static SDL_FingerID side_touch_finger = 0;
+  static bool side_touch_captured = false;
+  constexpr uintptr_t touch_pointer = JA2_TACTICAL_TOUCH_POINTER, mouse_pointer = 2, pad_pointer = 3;
+  const auto tactical_pointer = ja2_tactical_actions_pointer;
   // [Native] input= (D-033, I-3): real device events of disabled classes are dropped; synthetic ones (pad, script:
   // windowID 0) always pass. Mouse events from touch carry SDL_TOUCH_MOUSEID and count as touch.
   static const bool in_kbd = ja2n_input_enabled("keyboard"), in_mouse = ja2n_input_enabled("mouse"), in_touch = ja2n_input_enabled("touch");
@@ -935,10 +1151,31 @@ void pump() {
     logical_size(&lw, &lh);
     if (!g_gl && g_ren && !g_stretch) isc = SDL_RenderGetIntegerScale(g_ren) != 0;
     if (g_win) SDL_GetWindowSize(g_win, &ww, &wh);
-    ja2n_touch_sizes(ww, wh, lw, lh, isc, g_stretch);
+    ja2n_touch_sizes(ww, wh, lw, lh, isc, g_stretch || explicit_pointer_view());
   }
   while (SDL_PollEvent(&e)) {
-    if (g_gl) { // real window events are in window units; synthetic ones (windowID 0: script, pad) are logical already
+    const bool mapped_view = explicit_pointer_view();
+    const bool sized_view = g_side_visible || monitor_curved() || cropped_strategy_view();
+    Ja2SideRegion side_region = JA2_SIDE_GAME;
+    Ja2SidePoint side_point{};
+    bool side_ready = false;
+    if (mapped_view && e.type == SDL_MOUSEMOTION && e.motion.windowID) {
+      const auto layout = side_layout();
+      const auto point = ja2_side_at_window(&layout, e.motion.x, e.motion.y);
+      side_region = point.region;
+      side_point = point;
+      side_ready = side_hit_ready(layout);
+      e.motion.x = static_cast<int>(point.game_x);
+      e.motion.y = static_cast<int>(point.game_y);
+    } else if (mapped_view && (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.windowID) {
+      const auto layout = side_layout();
+      const auto point = ja2_side_at_window(&layout, e.button.x, e.button.y);
+      side_region = point.region;
+      side_point = point;
+      side_ready = side_hit_ready(layout);
+      e.button.x = static_cast<int>(point.game_x);
+      e.button.y = static_cast<int>(point.game_y);
+    } else if (g_gl) { // real window events are in window units; synthetic ones (windowID 0: script, pad) are logical already
       if (e.type == SDL_MOUSEMOTION && e.motion.windowID) gp_window_to_logical(e.motion.x, e.motion.y, &e.motion.x, &e.motion.y);
       else if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.windowID) gp_window_to_logical(e.button.x, e.button.y, &e.button.x, &e.button.y);
     } else if (g_stretch && g_win) {
@@ -982,10 +1219,16 @@ void pump() {
         bool shift = (SDL_GetModState() & KMOD_SHIFT) != 0 || g_vk[VK_SHIFT];
         bool ctrl = (SDL_GetModState() & KMOD_CTRL) != 0 || g_vk[VK_CONTROL];
         if (e.key.keysym.sym == SDLK_F11 && shift) {
-          g_visual = (g_visual + 1) % 4;
-          g_linear = g_visual == 0 || g_visual == 3; g_integer_scale = g_visual == 2; g_crt = g_visual == 3;
+          if (g_modular_display)
+            g_visual = (g_visual == VisualXbr) ? VisualLinear : g_linear ? VisualSharp : VisualXbr;
+          else
+            g_visual = (g_visual + 1) % VisualCount;
+          if (g_visual == VisualXbr && (!g_gl || !gp_prepare_xbr())) g_visual = VisualLinear;
+          g_linear = g_visual == VisualLinear || g_visual == VisualCrt;
+          g_integer_scale = g_visual == VisualInteger;
+          if (!g_modular_display) g_crt = g_visual == VisualCrt;
           apply_visual(true);
-          static const char *modes[] = {"Linear", "Sharp Pixel", "Integer Sharp", "CRT Scanlines"};
+          static const char *modes[] = {"Linear", "Sharp Pixel", "Integer Sharp", "CRT Scanlines", "xBR Lv2 No Blend"};
           fprintf(stderr, "[ja2n] visual: %s\n", modes[g_visual]);
           ja2n_pad_overlay_toast(modes[g_visual]); present(true); break;
         }
@@ -1014,17 +1257,45 @@ void pump() {
       }
       break; }
     case SDL_MOUSEMOTION:
+      if (mapped_view) {
+        show_side_cursor(g_side_visible && (side_region == JA2_SIDE_LEFT || side_region == JA2_SIDE_RIGHT));
+        if (e.motion.windowID && (g_side_visible || g_side_mouse.separate)
+            && side_pointer(JA2_SIDE_MOVE, side_point, mouse_pointer, side_ready && !mapper)) break;
+      }
+      if (sized_view && side_region != JA2_SIDE_GAME && !g_side_mouse.game) break;
+      if (cropped_strategy_view() && !e.motion.windowID) {
+        int lw, lh; logical_size(&lw, &lh);
+        const auto bounds = ja2_side_strategy_canvas(lw, lh);
+        e.motion.x = std::min(std::max(e.motion.x, bounds.x), bounds.x + bounds.w - 1);
+        e.motion.y = std::min(std::max(e.motion.y, bounds.y), bounds.y + bounds.h - 1);
+      }
       update_cursor(e.motion.x, e.motion.y);
+      if (tactical_pointer) {
+        tactical_pointer(JA2_TACTICAL_MOVE, e.motion.x, e.motion.y, mouse_pointer, !mapper && (!sized_view || side_region == JA2_SIDE_GAME));
+        tactical_pointer(JA2_TACTICAL_MOVE, e.motion.x, e.motion.y, pad_pointer, !mapper);
+      }
       if (!mapper) mouse_hook(WM_MOUSEMOVE, 0);
       moved = true; break;
     case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
       bool down = e.type == SDL_MOUSEBUTTONDOWN;
+      if ((mapped_view || g_side_mouse.separate || g_side_mouse.game) && e.button.windowID) {
+        const bool consumed = e.button.button == SDL_BUTTON_LEFT &&
+          side_pointer(down ? JA2_SIDE_DOWN : JA2_SIDE_UP, side_point, mouse_pointer, side_ready && !mapper);
+        const bool deliver = ja2_side_mouse_deliver(&g_side_mouse, e.button.button, down, sized_view, side_region);
+        if (consumed || !deliver) break;
+      }
       if (e.button.which == SDL_TOUCH_MOUSEID - 1) { // Synthetic controller click from pad.cpp.
         const POINT cursor = cursor_pos();
         e.button.x = cursor.x;
         e.button.y = cursor.y;
       } else {
         update_cursor(e.button.x, e.button.y);
+      }
+      if (e.button.button == SDL_BUTTON_LEFT && tactical_pointer &&
+          tactical_pointer(down ? JA2_TACTICAL_DOWN : JA2_TACTICAL_UP, e.button.x, e.button.y,
+                           e.button.which == SDL_TOUCH_MOUSEID - 1 ? pad_pointer : mouse_pointer,
+                           !mapper && (!sized_view || side_region == JA2_SIDE_GAME))) {
+        moved = true; break;
       }
       UINT m = 0, vk = 0; DWORD data = 0;
       switch (e.button.button) {
@@ -1046,6 +1317,12 @@ void pump() {
       mouse_hook(m, data); break; }
     case SDL_MOUSEWHEEL: {
       if (mapper) break;
+      if (sized_view && e.wheel.windowID) {
+        int x = 0, y = 0;
+        SDL_GetMouseState(&x, &y);
+        const auto layout = side_layout();
+        if (ja2_side_at_window(&layout, x, y).region != JA2_SIDE_GAME) break;
+      }
       int y = e.wheel.y; if (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) y = -y;
       for (; y > 0; --y) mouse_hook(WM_MOUSEWHEEL, (DWORD)(WHEEL_DELTA << 16));
       for (; y < 0; ++y) mouse_hook(WM_MOUSEWHEEL, static_cast<DWORD>(-WHEEL_DELTA) << 16);
@@ -1053,6 +1330,13 @@ void pump() {
     case SDL_WINDOWEVENT:
       if (e.window.windowID != SDL_GetWindowID(g_win)) break;
       if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        if (ja2_tactical_actions_cancel_pointer) ja2_tactical_actions_cancel_pointer();
+        if (tactical_touch_captured) strategy_touch(JA2_TACTICAL_UP, 0, 0, touch_pointer, false);
+        tactical_touch_captured = false;
+        if (uses_side_layout()) side_pointer(JA2_SIDE_CANCEL, {}, 0, false);
+        show_side_cursor(false);
+        side_touch_captured = false;
+        g_side_mouse = {};
         g_win_focused = false;
         update_focus_mute();
         std::fill_n(mapper_keys, SDL_NUM_SCANCODES, false);
@@ -1091,10 +1375,55 @@ void pump() {
       if (g_tex) { SDL_DestroyTexture(g_tex); g_tex = nullptr; g_tex_w = g_tex_h = 0; }
       if (g_cur_tex) { SDL_DestroyTexture(g_cur_tex); g_cur_tex = nullptr; g_cur_tex_w = g_cur_tex_h = 0; }
       reset_pad_overlay();
+      destroy_side_textures();
       present(true);
       break;
-    case SDL_FINGERDOWN: case SDL_FINGERMOTION: case SDL_FINGERUP:
-      ja2n_touch_event(e); break; // I-4/G6 gesture state machine (pushes the mouse events itself)
+    case SDL_FINGERDOWN: case SDL_FINGERMOTION: case SDL_FINGERUP: {
+      if (mapped_view) {
+        const auto layout = side_layout();
+        const auto point = ja2_side_at_normalized(&layout, e.tfinger.x, e.tfinger.y);
+        side_region = point.region;
+        const bool down = e.type == SDL_FINGERDOWN, up = e.type == SDL_FINGERUP;
+        const bool same = side_touch_captured && e.tfinger.touchId == side_touch_device && e.tfinger.fingerId == side_touch_finger;
+        if (same || (down && !side_touch_captured && (side_region == JA2_SIDE_LEFT || side_region == JA2_SIDE_RIGHT))) {
+          const auto phase = down ? JA2_SIDE_DOWN : up ? JA2_SIDE_UP : JA2_SIDE_MOVE;
+          const bool consumed = side_pointer(phase, point, touch_pointer, side_hit_ready(layout) && !mapper);
+          if (same || consumed) {
+            side_touch_captured = !up;
+            side_touch_device = e.tfinger.touchId;
+            side_touch_finger = e.tfinger.fingerId;
+            break;
+          }
+        }
+        if (!layout.game.w) break;
+        if (sized_view && side_region != JA2_SIDE_GAME && e.type == SDL_FINGERDOWN) break;
+        // The touch gesture engine still consumes normalized input, now normalized within the 4:3 view.
+        e.tfinger.x = static_cast<float>(point.game_x / layout.game_w);
+        e.tfinger.y = static_cast<float>(point.game_y / layout.game_h);
+      }
+      if (tactical_touch_captured || e.type == SDL_FINGERDOWN) {
+        const bool same = e.tfinger.touchId == tactical_touch_device && e.tfinger.fingerId == tactical_touch_finger;
+        if (tactical_touch_captured && !same) break;
+        int lw = 640, lh = 480, ww = 0, wh = 0;
+        logical_size(&lw, &lh); SDL_GetWindowSize(g_win, &ww, &wh);
+        const bool integer = !g_gl && g_ren && !g_stretch && SDL_RenderGetIntegerScale(g_ren);
+        float x = 0, y = 0;
+        const bool mapped = ja2n_touch_map_point(e.tfinger.x, e.tfinger.y, ww, wh, lw, lh, integer, &x, &y, g_stretch || mapped_view);
+        const auto phase = e.type == SDL_FINGERDOWN ? JA2_TACTICAL_DOWN :
+                           e.type == SDL_FINGERUP ? JA2_TACTICAL_UP : JA2_TACTICAL_MOVE;
+        const bool allowed = mapped && !mapper && (!sized_view || side_region == JA2_SIDE_GAME);
+        const bool strategy = JA2N_WEAK_REF(guiCurrentScreen) && guiCurrentScreen == MAP_SCREEN;
+        if (((strategy || tactical_touch_captured) &&
+                strategy_touch(phase, static_cast<int>(x), static_cast<int>(y), touch_pointer, allowed)) ||
+            (tactical_pointer && tactical_pointer(phase, static_cast<int>(x), static_cast<int>(y), touch_pointer, allowed))) {
+          tactical_touch_captured = phase != JA2_TACTICAL_UP;
+          tactical_touch_device = e.tfinger.touchId;
+          tactical_touch_finger = e.tfinger.fingerId;
+          break;
+        }
+      }
+      ja2n_touch_event(e); break;
+    }
     default: ja2n_pad_event(e); break;
     }
   }
@@ -1106,7 +1435,7 @@ void pump() {
     ja2n_pad_update(cursor.x, cursor.y, lw, lh);
     // I-4/G6: AFTER the poll loop - a FINGERUP queued before the deadline must beat the long-press timer;
     // cur_x/cur_y anchor the pan's relative pointer at the game cursor (pad-update pattern)
-    ja2n_touch_update(ww, wh, lw, lh, isc, cursor.x, cursor.y, SDL_GetTicks(), g_stretch); }
+    ja2n_touch_update(ww, wh, lw, lh, isc, cursor.x, cursor.y, SDL_GetTicks(), g_stretch || explicit_pointer_view()); }
   if (moved) present_cursor(); // cursor follows the mouse without waiting for a game frame
   present(false);
   if (g_badge_until && have_frame()) { // CO-10 badge blink: redraw on each phase change, once more to clear it
@@ -1191,6 +1520,14 @@ bool take(MSG *out, UINT a, UINT b, bool remove) {
 }
 } // namespace
 
+unsigned ja2_side_presented_strategy_actions(void) {
+  return g_presented_strategy_actions.load(std::memory_order_relaxed);
+}
+
+bool ja2_side_fits_strategy_canvas(int game_w, int game_h) {
+  return uses_side_layout() && ja2_side_strategy_canvas(game_w, game_h).w < game_w;
+}
+
 extern "C" void ja2n_fatal_dialog(const char *what) {
   if (!what || !*what) return;
   const char *gates[] = {"JA2N_EXIT_AFTER_MS", "JA2N_INPUT", "JA2N_SCREENSHOT", "JA2N_NO_ERROR_DIALOG", "CI"};
@@ -1225,10 +1562,9 @@ HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR title, DWORD, int, int, int w, int h,
   // which permanently freezes absolute pointer motion across all screens once triggered.
   SDL_SetHint("SDL_VIDEO_WAYLAND_EMULATE_MOUSE_WARP", "0");
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) { fprintf(stderr, "[ja2n] SDL_Init: %s\n", SDL_GetError()); return nullptr; }
-  const char *me = getenv("JA2N_MUTE_UNFOCUSED");
-  const std::string mv = (me && *me) ? std::string(me) : ja2n_native_ini("mute_unfocused", "0");
-  ja2n_audio_set_mute_unfocused_config(mv == "1" || !SDL_strcasecmp(mv.c_str(), "on") ||
-                                     !SDL_strcasecmp(mv.c_str(), "true") || !SDL_strcasecmp(mv.c_str(), "yes"));
+  bool mute_unfocused = false;
+  ja2n_parse_bool(getenv("JA2N_MUTE_UNFOCUSED"), &mute_unfocused);
+  ja2n_audio_set_mute_unfocused_config(mute_unfocused);
   g_audio_init_tick = SDL_GetTicks();
   g_audio_reopen_at = 0;
   g_audio_reopen_pending = false;
@@ -1257,31 +1593,81 @@ HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR title, DWORD, int, int, int w, int h,
   bool test_win = had_scale_env || getenv("JA2N_SCREENSHOT") || getenv("JA2N_EXIT_AFTER_MS");
   bool fullscreen = ja2n_want_fullscreen(getenv("JA2N_FULLSCREEN"), ja2n_native_ini("fullscreen").c_str(), test_win);
   g_stretch = ja2n_want_stretch(getenv("JA2N_STRETCH"), ja2n_native_ini("stretch").c_str());
+  g_side_fields = w * 3 == h * 4 && !g_stretch &&
+      ja2n_want_crt(getenv("JA2N_SIDE_FIELDS"), ja2n_native_ini("side_fields").c_str());
+  g_fit_strategy_canvas = ja2_side_strategy_canvas(w, h).w < w;
+  g_strategy_view = false;
+  g_side_visible = g_side_frame_ok = false;
+  g_presented_strategy_actions.store(0, std::memory_order_relaxed);
+  g_side_host_cursor = false;
+  g_side_cancel_pending = false;
+  g_side_mouse = {};
   g_integer_scale = ja2n_want_integer_scale(getenv("JA2N_INTEGER_SCALE"), ja2n_native_ini("integer_scale").c_str());
-  g_crt = ja2n_want_crt(getenv("JA2N_CRT"), ja2n_native_ini("crt").c_str());
-  g_visual = g_crt ? 3 : g_integer_scale ? 2 : g_linear ? 0 : 1;
+  const auto scanlines = ja2n_native_ini("crt_scanlines");
+  bool modular_crt = false;
+  g_modular_display = ja2n_parse_bool(scanlines.c_str(), &modular_crt);
+  g_crt = ja2n_want_crt(getenv("JA2N_CRT"), g_modular_display ? scanlines.c_str() :
+                       ja2n_native_ini("crt").c_str());
+  const bool wants_xbr = ja2n_want_crt(getenv("JA2N_XBR_LV2_NOBLEND"), ja2n_native_ini("xbr_lv2_noblend").c_str());
+  const bool wants_curve = ja2n_want_crt(getenv("JA2N_ARCADE_CURVE"), ja2n_native_ini("arcade_curve").c_str());
+  g_visual = g_crt && !g_modular_display ? VisualCrt : g_integer_scale ? VisualInteger : g_linear ? VisualLinear : VisualSharp;
   const char *wtitle = title && *title ? title : "Jagged Alliance 2";
   const Uint32 wflags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+  int window_w = w * scale;
+  int window_h = h * scale;
+  // Create the fullscreen drawable at its output size before opening the GL context.
+  if (fullscreen && dm.w > 0 && dm.h > 0) {
+    window_w = dm.w;
+    window_h = dm.h;
+  } else if (g_side_fields && dm.w > 0) {
+    const int wide = static_cast<int>(static_cast<long long>(h) * scale * 16 / 9);
+    window_w = std::max(window_w, std::min(wide, dm.w));
+  }
   // Present path (P-1/P-7): JA2N_PRESENT=gles (default) tries the direct GLES2 presenter (RGB565 texture, GPU
   // scale, no CPU conversion); "sdl" or a forced JA2N_RENDER_DRIVER (unless JA2N_PRESENT=gles) uses the
   // SDL_Renderer chain below. If no GLES2 context can be made the window is re-created without
   // SDL_WINDOW_OPENGL and the SDL chain (down to software) runs.
   const char *pres = getenv("JA2N_PRESENT"), *drv_env = getenv("JA2N_RENDER_DRIVER");
   bool try_gl = pres && *pres ? !strcmp(pres, "gles") : !(drv_env && *drv_env);
+#if defined(__APPLE__) || defined(_WIN32)
+  try_gl = try_gl && (wants_xbr || wants_curve); // otherwise keep Metal/Direct3D
+#endif
   if (try_gl) {
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    g_win = SDL_CreateWindow(wtitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w * scale, h * scale, wflags | SDL_WINDOW_OPENGL);
-    if (g_win && gp_init(g_win, w, h, g_linear, true, g_stretch, g_integer_scale, g_crt)) g_gl = true;
-    else {
-      if (!g_win) fprintf(stderr, "[ja2n] gles2-direct: no GL window (%s)\n", SDL_GetError());
-      fprintf(stderr, "[ja2n] gles2-direct unavailable, using the SDL renderer\n");
+    auto open_direct = [&](bool xbr_context) {
+      ja2n_xbr_context_attributes(xbr_context);
+      g_win = SDL_CreateWindow(wtitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, window_w, window_h, wflags | SDL_WINDOW_OPENGL);
+      if (g_win && gp_init(g_win, w, h, g_linear, true, g_stretch, g_integer_scale, g_crt)) return true;
       if (g_win) SDL_DestroyWindow(g_win);
-      g_win = nullptr; SDL_GL_ResetAttributes();
+      g_win = nullptr;
+      SDL_GL_ResetAttributes();
+      return false;
+    };
+    g_gl = open_direct(wants_xbr);
+#if !defined(__APPLE__) && !defined(_WIN32)
+    if (!g_gl && wants_xbr) g_gl = open_direct(false);
+#endif
+    if (wants_xbr && g_gl && gp_prepare_xbr()) {
+      g_visual = VisualXbr;
+      g_linear = g_integer_scale = false;
+      if (!g_modular_display) g_crt = false;
+      apply_visual(false);
+      fprintf(stderr, "[ja2n] visual: xBR Lv2 No Blend\n");
     }
+#if defined(__APPLE__) || defined(_WIN32)
+    else if (g_gl && !wants_curve) {
+      gp_shutdown();
+      SDL_DestroyWindow(g_win);
+      g_win = nullptr;
+      g_gl = false;
+      SDL_GL_ResetAttributes();
+    }
+#endif
+    if (!g_gl) fprintf(stderr, "[ja2n] direct GL unavailable, using the SDL renderer\n");
   }
-  if (!g_win) g_win = SDL_CreateWindow(wtitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w * scale, h * scale, wflags);
+  if (g_gl) gp_set_monitor_curve(wants_curve);
+  else if (wants_curve) fprintf(stderr, "[ja2n] arcade curve unavailable, using a flat display\n");
+  if (wants_xbr && g_visual != VisualXbr) fprintf(stderr, "[ja2n] xBR Lv2 No Blend unavailable, using the configured fallback\n");
+  if (!g_win) g_win = SDL_CreateWindow(wtitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, window_w, window_h, wflags);
   if (!g_win) { fprintf(stderr, "[ja2n] SDL_CreateWindow: %s\n", SDL_GetError()); return nullptr; }
   const Uint32 win_flags = SDL_GetWindowFlags(g_win);
   g_win_focused = (win_flags & SDL_WINDOW_INPUT_FOCUS) != 0;
@@ -1313,7 +1699,7 @@ HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR title, DWORD, int, int, int w, int h,
     fprintf(stderr, "[ja2n] renderer %s (%s), texture %s%s, scale %s\n", ri.name ? ri.name : "?",
             (ri.flags & SDL_RENDERER_ACCELERATED) ? "accelerated" : "software",
             SDL_GetPixelFormatName(g_tex_fmt), g_tex_convert ? " (converted)" : " (direct)", scale_q);
-    if (!g_stretch) {
+    if (!g_stretch && !uses_side_layout()) {
       SDL_RenderSetLogicalSize(g_ren, w, h);
       SDL_RenderSetIntegerScale(g_ren, g_integer_scale ? SDL_TRUE : SDL_FALSE);
     }
@@ -1338,6 +1724,7 @@ HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR title, DWORD, int, int, int w, int h,
 }
 BOOL DestroyWindow(HWND h) {
   if (!g_win) return TRUE_W;
+  destroy_side_textures();
   if (g_wndproc) g_wndproc(h ? h : g_hwnd, WM_DESTROY, 0, 0); // sent synchronously, as on Win32
   close_blip_device();
   g_audio_reopen_pending = false;
@@ -1412,7 +1799,10 @@ BOOL SetCursorPos(int x, int y) {
       return TRUE_W;
     }
     int wx, wy;
-    if (g_gl) gp_logical_to_window(x, y, &wx, &wy);
+    if (explicit_pointer_view()) {
+      const auto layout = side_layout();
+      if (!ja2_side_to_window(&layout, x + 0.5, y + 0.5, &wx, &wy)) return TRUE_W;
+    } else if (g_gl) gp_logical_to_window(x, y, &wx, &wy);
     else if (g_ren && g_stretch) {
       int lw = 640, lh = 480, ww = 0, wh = 0;
       logical_size(&lw, &lh); SDL_GetWindowSize(g_win, &ww, &wh);

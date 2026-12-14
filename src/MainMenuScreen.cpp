@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: open PAD for controller slot confirmation.
 // Modified 2026-12-07 by the JA2 Native Port contributors: Tactical AI Plus (+AI) indicator on main menu under JA2_PLUS_AI.
 // Modified 2026-11-19 by the JA2 Native Port contributors: route the launcher controller action to Options.
 // Modified 2026-10-30 by the JA2 Native Port contributors: JA2N_AUTOLOAD=<slot> test hook loads a save slot from the main menu (P-1 scripted tests)
@@ -124,7 +125,7 @@ UINT32	MainMenuScreenHandle( )
 	UINT32 uiTime;
 
 #ifdef JA2_NATIVE
-	const bool openPadMapper = ja2n_pad_mapper_at_startup;
+	const bool openPadMapper = ja2n_pad_mapper_at_startup || ja2n_pad_mapper_reconnect_requested();
 #else
 	const bool openPadMapper = false;
 #endif

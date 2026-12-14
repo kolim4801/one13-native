@@ -1,5 +1,7 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: start the forum feed after an actual new game.
 // Modified 2026-12-07 by the JA2 Native Port contributors: reset sector-entry autosave state in InitNewGame.
 // Modified 2026-11-08 by the JA2 Native Port contributors: New Game Plus import hook in InitNewGame (NG-2); co-op owner reset in InitNewGame (CO-8); reset before NG+ so carried I.M.P. owners survive (CO-13)
+#include "FieldWeb.h"
 #ifdef JA2_PLUS_AI
 #include "ja2_plus_ai.h"
 #endif
@@ -782,6 +784,7 @@ fFirstTimeInMapScreen = TRUE;
 		ja2n_coop_new_game(); // CO-8: owners of a previous game do not carry over; before NG+ so carried owners survive (CO-13)
 		ja2n_ngplus_new_game(); // NG-2: New Game Plus import (I.M.P. into the first drop, dead stay dead; CO-13 owners restored)
 #endif
+		ResumeFieldWebDailyGame();
 
 		if(is_networked)
 		{

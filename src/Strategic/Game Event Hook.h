@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: schedule mine contribution deadlines.
 #ifndef __GAME_EVENT_HOOK_H
 #define __GAME_EVENT_HOOK_H
 
@@ -116,6 +117,8 @@ enum
 	EVENT_MILITIA_MOVEMENT_ORDER,				// Flugente: militia was ordered to move, at this time they should arrive
 	EVENT_PMC_EMAIL,							// Flugente: pmc will send us an introduction email
 	EVENT_PMC_REINFORCEMENT_ARRIVAL,			// Flugente: pmc hired militia arrives
+	EVENT_MINE_FUND_CONTRIBUTION,
+	EVENT_FIELD_WEB_MAIL_FOLLOWUP,		// Preserves the existing mine-mail callback ID in saves.
 
 	NUMBER_OF_EVENT_TYPES_PLUS_ONE,
 	NUMBER_OF_EVENT_TYPES						= NUMBER_OF_EVENT_TYPES_PLUS_ONE - 1

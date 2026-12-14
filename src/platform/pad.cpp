@@ -1,6 +1,7 @@
 // JA2 Native Port: game controller input (BACKLOG I-1, I-2 per-GUID controls.ini), see pad.h. Own code.
 #include "pad.h"
 #include "pad_mapper.h"
+#include "pad_profile.h"
 #include "pad_overlay.h"
 #include "coop.h"
 #ifdef __ELF__
@@ -8,6 +9,7 @@
 void ja2n_coop_feedback(int locked_player, int holder) __attribute__((weak));
 // CO-9 enemy/AI turn query (coop_game.cpp, reads the tactical status); weak for the same reason
 int ja2n_coop_ai_turn() __attribute__((weak));
+bool ja2n_coop_pairing_options(bool open, const char16_t *start) __attribute__((weak));
 // CO-10-Rest hand-over toast (sdl_win.cpp, present-time overlay like the badge): the new holder's colour as
 // a bar top-centre, so everyone sees whose turn it is. Weak for the same reason; called on a real change.
 void ja2n_coop_toast(int holder) __attribute__((weak));
@@ -15,6 +17,7 @@ void ja2n_coop_toast(int holder) __attribute__((weak));
 #else
 void ja2n_coop_feedback(int locked_player, int holder);
 int ja2n_coop_ai_turn();
+bool ja2n_coop_pairing_options(bool open, const char16_t *start);
 void ja2n_coop_toast(int holder);
 #define JA2N_HAVE_FN(fn) (true)
 #endif
@@ -169,19 +172,22 @@ static std::string section_header(const std::string &line, bool *is_header) {
   *is_header = true; size_t e = line.find(']', s);
   return e == std::string::npos ? "" : lower(trim(line.substr(s + 1, e - s - 1)));
 }
-int load_controls(const char *ini, const char *guid, Map *m, std::string *err) {
+int load_controls(const char *ini, const char *guid, Map *m, std::string *err, const char *player_profile) {
   *m = Map(); parse_map(default_map_text(), m, nullptr); // built-in defaults, then layer user sections
   std::string want = guid ? lower(guid) : "";
-  std::string def_body, guid_body; std::istringstream in(ini ? ini : ""); std::string line, cur;
+  const std::string player = player_profile ? lower(player_profile) : "";
+  std::string def_body, guid_body, player_body; std::istringstream in(ini ? ini : ""); std::string line, cur;
   while (std::getline(in, line)) {
     strip_bom(line);
     bool hdr; std::string name = section_header(line, &hdr);
     if (hdr) { cur = name; continue; }
     if (cur == "default") { def_body += line; def_body += '\n'; }
     else if (!want.empty() && cur == want) { guid_body += line; guid_body += '\n'; }
+    else if (!player.empty() && cur == player) { player_body += line; player_body += '\n'; }
   }
   int n = parse_map(def_body.c_str(), m, err);
   n += parse_map(guid_body.c_str(), m, err);
+  n += parse_map(player_body.c_str(), m, err);
   return n;
 }
 static bool is_comment(const std::string &line) {
@@ -275,8 +281,10 @@ bool read_controls_file(const std::string &path, std::string &text) {
   fclose(f);
   return ok;
 }
-int load_map_for(const char *guid, Map &map) {
-  std::string err; int n = load_controls(g_controls_ini.c_str(), guid, &map, &err);
+int load_map_for(const char *guid, Map &map, int player = 0) {
+  char key[JA2N_PAD_PROFILE_KEY_SIZE];
+  const char *profile = player && ja2n_pad_profile_key(key, guid, player) ? key : nullptr;
+  std::string err; int n = load_controls(g_controls_ini.c_str(), guid, &map, &err, profile);
   if (!err.empty()) fprintf(stderr, "[ja2n] pad: controls.ini: %s", err.c_str());
   return n;
 }
@@ -295,11 +303,13 @@ struct Pad {
   Uint32 stick_pending_ms = 0;
   Binding stick_pending_binding{};
   Uint32 last_rumble_ms = 0;
+  Uint32 last_pairing_hint = 0;
   int last_rumble_power = 0;
 };
 std::map<SDL_JoystickID, Pad> g_pads;
 SDL_Joystick *g_vpad[ja2n::coop::kMaxPlayers] = {};
 bool g_coop = false; ja2n::coop::Arbiter g_arb;
+bool g_loading = false;
 SDL_JoystickID g_cheat_owner = -1;
 
 void sync_overlay_bindings(const Map &m) {
@@ -314,18 +324,38 @@ void sync_overlay_bindings(const Map &m) {
   overlay.set_coop(g_coop, g_arb.holder());
 }
 std::atomic<int> g_pending_select{0}; // deferred tactical merc select on co-op hand-over (BUG #2)
+SDL_JoystickID g_pairing_request = -1;
 float g_px = -1, g_py = -1; Uint32 g_last = 0; int g_arrows = 0; // bit 0..3 = up, down, left, right held
 constexpr SDL_Keycode kArrowKeys[] = {SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT};
 
 struct Mapper {
   bool open = false, redraw = false, modified = false, rb = false, capture_key = false;
-  bool close_pressed = false;
+  Ja2nPadMapperHit pressed{JA2N_MAPPER_NONE, 0};
   int input = 0, x = 0, y = 0;
+  int player = 0;
+  SDL_JoystickID reconnect_pad = -1;
+  int reconnect_player = 0;
+  bool team_open = false;
+  int merc = 0, destination = 0;
+  Ja2nPadMapperTeam team;
   std::string guid;
   Map draft;
-  const char *status = "";
+  Ja2nPadMapperStatus status = Ja2nPadMapperStatus::Clear;
 };
 Mapper g_mapper;
+
+unsigned pairing_slots(const Pad &pad) {
+  return g_coop && !g_arb.player_of(pad.id) ? g_arb.reconnect_mask(pad.guid) : 0;
+}
+
+std::u16string pairing_button(const Pad &pad, const char *input) {
+  const auto label = ja2n::pad_overlay::button_label(input, pad.glyph_style);
+  return std::u16string(label.begin(), label.end()); // SDL button labels use ASCII
+}
+
+bool gameplay_pad(const Pad &pad) {
+  return !g_coop || (g_arb.pad_allowed(pad.id) && !pairing_slots(pad));
+}
 
 template <typename ReadSetting> void read_native_cfg(ReadSetting read_setting) {
   std::ifstream f(ja2_ci_path("Ja2.ini")); std::string line; bool native = false;
@@ -446,7 +476,7 @@ void release_pad(Pad &p) {
 void release_locked_pads() {
   if (!g_coop) return;
   for (auto &kv : g_pads)
-    if (!g_arb.pad_allowed(kv.first)) release_pad(kv.second);
+    if (!gameplay_pad(kv.second)) release_pad(kv.second);
 }
 
 void set_arrows(int arrows) {
@@ -476,10 +506,12 @@ void close_virtual_pads() {
 }
 
 void mapper_select(const Pad &pad) {
+  g_mapper.player = g_coop ? g_arb.player_of(pad.id) : 0;
   g_mapper.guid = pad.guid;
   g_mapper.draft = pad.map;
   g_mapper.modified = false;
-  g_mapper.status = "";
+  g_mapper.status = Ja2nPadMapperStatus::Clear;
+  g_mapper.pressed = {JA2N_MAPPER_NONE, 0};
   g_mapper.redraw = true;
 }
 
@@ -510,14 +542,18 @@ void open_pad(int index) {
   }
 #endif
   char guid[64]; SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(SDL_GameControllerGetJoystick(gc)), guid, sizeof guid);
-  int n = load_map_for(guid, p.map);
+  const int player = g_coop ? g_arb.pad_added(id, guid) : 0;
+  int n = load_map_for(guid, p.map, player);
   p.guid = guid; g_pads[id] = p;
   if (g_mapper.open) {
-    if (g_mapper.guid.empty()) mapper_select(p);
+    if ((!g_coop || player) && (g_mapper.guid.empty() ||
+        (player && g_mapper.player == player && !g_mapper.modified)))
+      mapper_select(p);
     g_mapper.redraw = true;
   }
   fprintf(stderr, "[ja2n] pad: connected %s (GUID %s, %d bindings from controls.ini)\n", SDL_GameControllerName(gc), guid, n);
-  if (g_coop) if (int pl = g_arb.pad_added(id, p.guid)) fprintf(stderr, "[ja2n] coop: pad %d restored as P%d\n", (int)id, pl);
+  if (player) fprintf(stderr, "[ja2n] coop: pad %d restored as P%d\n", (int)id, player);
+  if (pairing_slots(p)) fprintf(stderr, "[ja2n] coop: pad %d requires slot confirmation\n", (int)id);
   if (g_cheat_owner == -1 && !ja2n_pad_overlay_controller().cheat_visible()) {
     sync_overlay_bindings(p.map);
     ja2n_pad_overlay_controller().set_glyph_style(p.glyph_style);
@@ -534,18 +570,20 @@ void coop_sync_turn() {
   else fprintf(stderr, "[ja2n] coop: enemy turn over, P%d holds\n", g_arb.holder());
 }
 // Co-op gate for one press/release of pad p. Releases always pass (act() releases only what was pressed).
-bool coop_gate(const Pad &p, bool down) {
+bool coop_gate(Pad &p, bool down) {
   if (!g_coop || !down) return true;
   coop_sync_turn();
   release_locked_pads();
   int pl = g_arb.player_of(p.id);
   if (!pl) {
+    if (pairing_slots(p)) return false;
     pl = g_arb.pad_button(p.id, p.guid);
     if (!pl) {
       fprintf(stderr, "[ja2n] coop: pad %d refused (all %d player slots taken)\n", (int)p.id, ja2n::coop::kMaxPlayers);
       return false;
     }
     fprintf(stderr, "[ja2n] coop: pad %d joined as P%d (%d connected)\n", (int)p.id, pl, g_arb.connected());
+    load_map_for(p.guid.c_str(), p.map, pl);
     release_locked_pads();
     if (!g_arb.pass_through()) return false; // the joining press of a 2nd+ player only joins
   }
@@ -716,24 +754,42 @@ bool save_map_for(const char *guid, const Map &map) {
 }
 
 void mapper_apply() {
-  for (auto &kv : g_pads)
-    if (kv.second.guid == g_mapper.guid) kv.second.map = g_mapper.draft;
-  sync_overlay_bindings(g_mapper.draft);
+  for (auto &kv : g_pads) {
+    Pad &pad = kv.second;
+    if (pad.guid != g_mapper.guid || (g_mapper.player && g_arb.player_of(pad.id) != g_mapper.player))
+      continue;
+    pad.map = g_mapper.draft;
+  }
+  if (!g_coop || g_mapper.player == g_arb.holder())
+    sync_overlay_bindings(g_mapper.draft);
   g_mapper.modified = false;
 }
 
 void mapper_next_controller() {
   if (g_pads.empty()) return;
+  if (g_mapper.modified) {
+    g_mapper.status = Ja2nPadMapperStatus::SwitchUnsaved;
+    return;
+  }
+  if (g_coop) {
+    for (int step = 1; step <= ja2n::coop::kMaxPlayers; ++step) {
+      const int player = (g_mapper.player + step - 1) % ja2n::coop::kMaxPlayers + 1;
+      const auto *slot = g_arb.player(player);
+      if (!slot) continue;
+      auto next = g_pads.find(slot->instance);
+      if (next != g_pads.end()) {
+        mapper_select(next->second);
+        return;
+      }
+    }
+    return;
+  }
   // Cycle distinct GUIDs. Identical controllers share a saved profile.
   std::map<std::string, const Pad *> profiles;
   for (const auto &kv : g_pads) profiles.emplace(kv.second.guid, &kv.second);
   auto next = profiles.upper_bound(g_mapper.guid);
   if (next == profiles.end()) next = profiles.begin();
   if (next->first == g_mapper.guid) return;
-  if (g_mapper.modified) {
-    g_mapper.status = "Save or reload before switching controllers.";
-    return;
-  }
   mapper_select(*next->second);
 }
 
@@ -768,15 +824,149 @@ void mapper_change_binding(int direction) {
     : (current - choices.begin() + direction + count) % count;
   parse_binding(choices[choice], &mapper_binding());
   g_mapper.modified = true;
-  g_mapper.status = "";
+  g_mapper.status = Ja2nPadMapperStatus::Clear;
+}
+
+int mapper_row_count() {
+  return g_mapper.team_open ? static_cast<int>(g_mapper.team.mercs.size()) :
+         g_mapper.guid.empty() ? 0 : static_cast<int>(IN_COUNT);
+}
+
+int &mapper_row() { return g_mapper.team_open ? g_mapper.merc : g_mapper.input; }
+
+unsigned mapper_connected() {
+  unsigned mask = 0;
+  for (int id = 1; id <= ja2n::coop::kMaxPlayers; ++id) {
+    const auto *player = g_arb.player(id);
+    if (player && player->instance >= 0) mask |= 1u << (id - 1);
+  }
+  return mask;
+}
+
+void mapper_page(int direction) {
+  if (g_mapper.capture_key) return;
+  const int first = (mapper_row() / Ja2nPadMapperView::rows + direction) * Ja2nPadMapperView::rows;
+  if (first < 0 || first >= mapper_row_count()) return;
+  mapper_row() = first;
+  g_mapper.redraw = true;
+}
+
+void mapper_toggle_team() {
+  if (g_mapper.capture_key || !g_coop || g_mapper.team.mercs.empty()) return;
+  g_mapper.team_open = !g_mapper.team_open;
+  g_mapper.status = Ja2nPadMapperStatus::Clear;
+  g_mapper.redraw = true;
+}
+
+void mapper_start_reconnect(const Pad &pad, unsigned slots) {
+  g_mapper.reconnect_pad = pad.id;
+  g_mapper.reconnect_player = ja2n_pad_mapper_next_player(0, 1, slots);
+  g_mapper.pressed = {JA2N_MAPPER_NONE, 0};
+  g_mapper.redraw = true;
+}
+
+void mapper_cancel_reconnect() {
+  g_mapper.reconnect_pad = -1;
+  g_mapper.reconnect_player = 0;
+  g_mapper.redraw = true;
+}
+
+void mapper_reconnect_button(Pad &pad, SDL_GameControllerButton button) {
+  const unsigned slots = pairing_slots(pad);
+  if (button == SDL_CONTROLLER_BUTTON_B || !slots) {
+    mapper_cancel_reconnect();
+    return;
+  }
+  switch (button) {
+  case SDL_CONTROLLER_BUTTON_DPAD_UP: case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+    g_mapper.reconnect_player = ja2n_pad_mapper_next_player(g_mapper.reconnect_player,
+        button == SDL_CONTROLLER_BUTTON_DPAD_UP ? -1 : 1, slots);
+    g_mapper.redraw = true;
+    break;
+  case SDL_CONTROLLER_BUTTON_A: {
+    const int player = g_mapper.reconnect_player;
+    if (!g_arb.confirm_reconnect(pad.id, pad.guid, player)) break;
+    load_map_for(pad.guid.c_str(), pad.map, player);
+    if (!g_mapper.modified && !g_mapper.capture_key && !g_mapper.team_open) mapper_select(pad);
+    mapper_cancel_reconnect();
+    g_mapper.status = Ja2nPadMapperStatus::Reconnected;
+    release_locked_pads();
+    fprintf(stderr, "[ja2n] coop: pad %d confirmed as P%d\n", (int)pad.id, player);
+    break; }
+  default: break;
+  }
+}
+
+bool mapper_can_assign(int profile, bool *selected) {
+  return g_mapper.team.can_change && g_arb.connected() && !g_arb.dialog() && !g_arb.ai_turn() &&
+         g_mapper.team.can_change(profile, g_mapper.team.tactical, selected);
+}
+
+void mapper_assign(bool unassign) {
+  const int profile = g_mapper.team.mercs[g_mapper.merc].profile;
+  if (unassign && !g_arb.owner(profile)) return;
+  bool selected = false;
+  if (!mapper_can_assign(profile, &selected)) {
+    g_mapper.status = Ja2nPadMapperStatus::AssignmentBlocked;
+    return;
+  }
+  const int owner = unassign ? 0 : g_mapper.destination;
+  if ((!unassign && !owner) || !g_arb.assign_owner(profile, owner)) {
+    g_mapper.status = Ja2nPadMapperStatus::PickPlayer;
+    return;
+  }
+  g_mapper.status = unassign ? Ja2nPadMapperStatus::Unassigned : Ja2nPadMapperStatus::Assigned;
+  fprintf(stderr, "[ja2n] coop: assigned merc %d to %d in mapper\n", profile, owner);
+  if (selected && owner) {
+    const int before = g_arb.holder();
+    const int now = g_arb.merc_selected(profile);
+    if (now != before) {
+      release_locked_pads();
+      coop_toast(now);
+    }
+  }
+}
+
+void mapper_team_button(SDL_GameControllerButton button) {
+  switch (button) {
+  case SDL_CONTROLLER_BUTTON_DPAD_UP: g_mapper.merc = std::max(0, g_mapper.merc - 1); break;
+  case SDL_CONTROLLER_BUTTON_DPAD_DOWN: g_mapper.merc = std::min(mapper_row_count() - 1, g_mapper.merc + 1); break;
+  case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+  case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+    g_mapper.destination = ja2n_pad_mapper_next_player(g_mapper.destination,
+        button == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? -1 : 1, mapper_connected());
+    break;
+  case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: mapper_page(-1); break;
+  case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: mapper_page(1); break;
+  case SDL_CONTROLLER_BUTTON_A: mapper_assign(false); break;
+  case SDL_CONTROLLER_BUTTON_X: mapper_assign(true); break;
+  case SDL_CONTROLLER_BUTTON_B:
+  case SDL_CONTROLLER_BUTTON_BACK: mapper_toggle_team(); break;
+  default: break;
+  }
+}
+
+void mapper_capture_key() {
+  if (g_mapper.guid.empty()) return;
+  g_mapper.capture_key = g_mapper.redraw = true;
+  g_mapper.status = Ja2nPadMapperStatus::CaptureKey;
 }
 
 void mapper_button(SDL_GameControllerButton button) {
   g_mapper.redraw = true;
+  g_mapper.pressed = {JA2N_MAPPER_NONE, 0};
+  if (g_mapper.team_open) {
+    mapper_team_button(button);
+    return;
+  }
+  if (button == SDL_CONTROLLER_BUTTON_A) {
+    mapper_toggle_team();
+    return;
+  }
   if (button == SDL_CONTROLLER_BUTTON_B) {
     if (g_mapper.capture_key) {
       g_mapper.capture_key = false;
-      g_mapper.status = "";
+      g_mapper.status = Ja2nPadMapperStatus::Clear;
     } else ja2n_pad_mapper_close();
     return;
   }
@@ -794,27 +984,30 @@ void mapper_button(SDL_GameControllerButton button) {
   case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: g_mapper.rb = false; break;
   case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: g_mapper.rb = true; break;
   case SDL_CONTROLLER_BUTTON_BACK: mapper_next_controller(); break;
-  case SDL_CONTROLLER_BUTTON_X:
-    if (save_map_for(g_mapper.guid.c_str(), g_mapper.draft)) {
+  case SDL_CONTROLLER_BUTTON_X: {
+    char profile[JA2N_PAD_PROFILE_KEY_SIZE];
+    if (ja2n_pad_profile_key(profile, g_mapper.guid.c_str(), g_mapper.player) &&
+        save_map_for(profile, g_mapper.draft)) {
       mapper_apply();
-      g_mapper.status = "Saved to controls.ini.";
-    } else g_mapper.status = "Could not save controls.ini.";
+      g_mapper.status = Ja2nPadMapperStatus::Saved;
+    } else g_mapper.status = Ja2nPadMapperStatus::SaveFailed;
     break;
+  }
   case SDL_CONTROLLER_BUTTON_START: {
     ja2_ci_path_invalidate("");
     std::string text;
     if (read_controls_file(ja2_ci_path("controls.ini"), text)) {
       g_controls_ini = std::move(text);
-      load_map_for(g_mapper.guid.c_str(), g_mapper.draft);
+      load_map_for(g_mapper.guid.c_str(), g_mapper.draft, g_mapper.player);
       mapper_apply();
-      g_mapper.status = "Reloaded from controls.ini.";
-    } else g_mapper.status = "Could not read controls.ini.";
+      g_mapper.status = Ja2nPadMapperStatus::Reloaded;
+    } else g_mapper.status = Ja2nPadMapperStatus::ReloadFailed;
     break;
   }
   case SDL_CONTROLLER_BUTTON_Y:
     load_controls(nullptr, nullptr, &g_mapper.draft, nullptr);
     g_mapper.modified = true;
-    g_mapper.status = "Built-in defaults restored. Save to apply.";
+    g_mapper.status = Ja2nPadMapperStatus::Defaults;
     break;
   default: break;
   }
@@ -825,13 +1018,19 @@ bool ja2n_pad_save(const char *guid) {
   return save_map_for(guid, live_map_for(guid));
 }
 
-void ja2n_pad_mapper_open(int x, int y) {
+void ja2n_pad_mapper_open(int x, int y, Ja2nPadMapperTeam team) {
   g_mapper = Mapper();
   g_mapper.x = x;
   g_mapper.y = y;
+  g_mapper.team = std::move(team);
   g_mapper.open = g_mapper.redraw = true;
-  if (!g_pads.empty()) mapper_select(g_pads.begin()->second);
+  if (!g_pads.empty()) mapper_next_controller();
   for (auto &kv : g_pads) release_pad(kv.second);
+  const auto request = g_pads.find(g_pairing_request);
+  if (request != g_pads.end()) {
+    if (const unsigned slots = pairing_slots(request->second)) mapper_start_reconnect(request->second, slots);
+  }
+  g_pairing_request = -1;
   g_cheat_owner = -1;
   auto &overlay = ja2n_pad_overlay_controller();
   overlay.hide_cheat();
@@ -842,6 +1041,7 @@ void ja2n_pad_mapper_open(int x, int y) {
 
 void ja2n_pad_mapper_close() { g_mapper = Mapper(); }
 bool ja2n_pad_mapper_active() { return g_mapper.open; }
+bool ja2n_pad_mapper_reconnect_requested() { return g_pairing_request >= 0; }
 
 bool ja2n_pad_mapper_view(Ja2nPadMapperView &view) {
   if (!g_mapper.open || !g_mapper.redraw) return false;
@@ -850,20 +1050,86 @@ bool ja2n_pad_mapper_view(Ja2nPadMapperView &view) {
   view.controller.clear();
   view.status = g_mapper.status;
   view.modified = g_mapper.modified;
+  view.player = g_mapper.player;
+  view.pressed = g_mapper.pressed.action;
+  view.capture_key = g_mapper.capture_key;
   view.rb = g_mapper.rb;
-  view.selected = g_mapper.input;
-  view.total = IN_COUNT;
+  view.selected = mapper_row();
+  view.total = mapper_row_count();
   view.first = (view.selected / view.rows) * view.rows;
+  view.coop = g_coop;
+  view.holder = 0;
+  view.awaiting_join = false;
+  view.team_available = g_coop && !g_mapper.team.mercs.empty();
+  view.team_open = g_mapper.team_open;
+  view.destination = g_mapper.destination;
+  view.can_assign = view.can_unassign = false;
+  view.slots = {};
+  view.reconnect_slots = 0;
+  view.reconnect_player = 0;
+  view.reconnect_controller.clear();
+  view.awaiting_reconnect = false;
+  const auto reconnect = g_pads.find(g_mapper.reconnect_pad);
+  if (reconnect != g_pads.end()) {
+    view.reconnect_slots = pairing_slots(reconnect->second);
+    if (view.reconnect_slots) {
+      view.reconnect_player = g_mapper.reconnect_player;
+      if (const char *name = SDL_GameControllerName(reconnect->second.gc)) view.reconnect_controller = name;
+      view.reconnect_confirm = pairing_button(reconnect->second, "a");
+      view.reconnect_cancel = pairing_button(reconnect->second, "b");
+    }
+  }
+  if (g_coop) {
+    using State = Ja2nPadMapperView::SlotState;
+    for (int id = 1; id <= ja2n::coop::kMaxPlayers; ++id) {
+      const auto *player = g_arb.player(id);
+      auto &slot = view.slots[id - 1];
+      if (!player) continue;
+      slot.state = player->instance >= 0 ? State::Connected : State::Disconnected;
+      if (slot.state == State::Connected && g_arb.holder() == id)
+        view.holder = id;
+    }
+    const auto meta = g_arb.save_meta();
+    for (const auto &owner : meta.owners)
+      ++view.slots[owner.second - 1].mercs;
+    const bool free_slot = std::any_of(view.slots.begin(), view.slots.end(),
+        [](const auto &slot) { return slot.state == State::Free; });
+    for (const auto &entry : g_pads) {
+      const auto &pad = entry.second;
+      if (g_arb.player_of(pad.id)) continue;
+      if (pairing_slots(pad)) view.awaiting_reconnect = true;
+      else if (free_slot) view.awaiting_join = true;
+    }
+  }
+  if (view.reconnect_slots) return true;
+  if (view.team_open) {
+    for (int row = 0; row < view.rows && view.first + row < view.total; ++row) {
+      const auto &merc = g_mapper.team.mercs[view.first + row];
+      view.mercs[row] = {merc.name, g_arb.owner(merc.profile)};
+    }
+    const int profile = g_mapper.team.mercs[g_mapper.merc].profile;
+    bool selected = false;
+    if (mapper_can_assign(profile, &selected)) {
+      const auto *destination = g_arb.player(view.destination);
+      view.can_assign = destination && destination->instance >= 0;
+      view.can_unassign = g_arb.owner(profile) != 0;
+    }
+    return true;
+  }
   if (view.guid.empty()) {
-    view.status = g_pad_on ? "Connect an SDL controller to edit its mapping." : "Controller input is disabled.";
+    if (view.status != Ja2nPadMapperStatus::Reconnected)
+      view.status = !g_pad_on ? Ja2nPadMapperStatus::Disabled :
+                    view.awaiting_reconnect ? Ja2nPadMapperStatus::Clear :
+                    g_coop && !g_pads.empty() ? Ja2nPadMapperStatus::Join :
+                    Ja2nPadMapperStatus::Connect;
     return true;
   }
   auto device = std::find_if(g_pads.begin(), g_pads.end(),
-    [](const auto &entry) { return entry.second.guid == g_mapper.guid; });
-  view.controller = "Disconnected";
+    [](const auto &entry) { return g_mapper.player ? g_arb.player_of(entry.first) == g_mapper.player :
+                                                   entry.second.guid == g_mapper.guid; });
   if (device != g_pads.end()) {
     const char *name = SDL_GameControllerName(device->second.gc);
-    view.controller = name ? name : "Controller";
+    if (name) view.controller = name;
   }
   const auto &layer = view.rb ? g_mapper.draft.rb : g_mapper.draft.base;
   for (int row = 0; row < view.rows && view.first + row < IN_COUNT; ++row) {
@@ -875,7 +1141,15 @@ bool ja2n_pad_mapper_view(Ja2nPadMapperView &view) {
 
 void ja2n_pad_mapper_key(const SDL_KeyboardEvent &key) {
   const auto sym = key.keysym.sym;
+  if (g_mapper.reconnect_pad >= 0) {
+    if (sym == SDLK_ESCAPE) mapper_cancel_reconnect();
+    return;
+  }
   if (key.repeat && (g_mapper.capture_key || (sym != SDLK_UP && sym != SDLK_DOWN))) return;
+  if (g_mapper.pressed.action != JA2N_MAPPER_NONE) {
+    g_mapper.pressed = {JA2N_MAPPER_NONE, 0};
+    g_mapper.redraw = true;
+  }
   if (g_mapper.capture_key) {
     if (sym == SDLK_ESCAPE) {
       mapper_button(SDL_CONTROLLER_BUTTON_B);
@@ -892,9 +1166,24 @@ void ja2n_pad_mapper_key(const SDL_KeyboardEvent &key) {
       mapper_binding() = binding;
       g_mapper.modified = true;
       g_mapper.capture_key = false;
-      g_mapper.status = "";
-    } else g_mapper.status = "Unsupported key. Try another key or press Esc.";
+      g_mapper.status = Ja2nPadMapperStatus::Clear;
+    } else g_mapper.status = Ja2nPadMapperStatus::UnsupportedKey;
     g_mapper.redraw = true;
+    return;
+  }
+  if (g_mapper.team_open) {
+    switch (sym) {
+    case SDLK_UP: mapper_button(SDL_CONTROLLER_BUTTON_DPAD_UP); break;
+    case SDLK_DOWN: mapper_button(SDL_CONTROLLER_BUTTON_DPAD_DOWN); break;
+    case SDLK_LEFT: mapper_button(SDL_CONTROLLER_BUTTON_DPAD_LEFT); break;
+    case SDLK_RIGHT: mapper_button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT); break;
+    case SDLK_PAGEUP: mapper_page(-1); break;
+    case SDLK_PAGEDOWN: mapper_page(1); break;
+    case SDLK_RETURN: case SDLK_KP_ENTER: mapper_button(SDL_CONTROLLER_BUTTON_A); break;
+    case SDLK_DELETE: mapper_button(SDL_CONTROLLER_BUTTON_X); break;
+    case SDLK_t: case SDLK_ESCAPE: mapper_toggle_team(); break;
+    default: break;
+    }
     return;
   }
   switch (sym) {
@@ -908,23 +1197,84 @@ void ja2n_pad_mapper_key(const SDL_KeyboardEvent &key) {
   case SDLK_r: mapper_button(SDL_CONTROLLER_BUTTON_START); break;
   case SDLK_d: mapper_button(SDL_CONTROLLER_BUTTON_Y); break;
   case SDLK_ESCAPE: mapper_button(SDL_CONTROLLER_BUTTON_B); break;
-  case SDLK_k:
-    if (!g_mapper.guid.empty()) {
-      g_mapper.capture_key = g_mapper.redraw = true;
-      g_mapper.status = "Press a key or key combination. Esc cancels.";
-    }
-    break;
+  case SDLK_PAGEUP: mapper_page(-1); break;
+  case SDLK_PAGEDOWN: mapper_page(1); break;
+  case SDLK_k: mapper_capture_key(); break;
+  case SDLK_t: mapper_toggle_team(); break;
   default: break;
   }
 }
 
 void ja2n_pad_mapper_click(int x, int y, bool down) {
-  x -= g_mapper.x + Ja2nPadMapperView::close_x;
-  y -= g_mapper.y + Ja2nPadMapperView::close_y;
-  const bool inside = x >= 0 && x < Ja2nPadMapperView::close_w &&
-                      y >= 0 && y < Ja2nPadMapperView::close_h;
-  if (!down && inside && g_mapper.close_pressed) ja2n_pad_mapper_close();
-  g_mapper.close_pressed = down && inside;
+  const int first = (mapper_row() / Ja2nPadMapperView::rows) * Ja2nPadMapperView::rows;
+  const auto hit = ja2n_pad_mapper_hit(x - g_mapper.x, y - g_mapper.y,
+      mapper_row_count() - first, g_coop, g_coop && !g_mapper.team.mercs.empty(), g_mapper.team_open);
+  const auto pressed = g_mapper.pressed;
+  g_mapper.pressed = {JA2N_MAPPER_NONE, 0};
+  if (g_mapper.reconnect_pad >= 0) {
+    const auto pad = g_pads.find(g_mapper.reconnect_pad);
+    if (down) {
+      if (hit.action == JA2N_MAPPER_CLOSE || hit.action == JA2N_MAPPER_PLAYER) g_mapper.pressed = hit;
+      g_mapper.redraw = true;
+      return;
+    }
+    if (hit.action != pressed.action || hit.row != pressed.row) return;
+    if (hit.action == JA2N_MAPPER_CLOSE) mapper_cancel_reconnect();
+    else if (hit.action == JA2N_MAPPER_PLAYER && pad != g_pads.end() &&
+             (pairing_slots(pad->second) & (1u << hit.row))) {
+      g_mapper.reconnect_player = hit.row + 1;
+      g_mapper.redraw = true;
+    }
+    return;
+  }
+  if (down) {
+    if (hit.action == JA2N_MAPPER_CLOSE || (!g_mapper.capture_key &&
+        (hit.action == JA2N_MAPPER_TEAM || hit.action == JA2N_MAPPER_PLAYER || g_mapper.team_open)) ||
+        (!g_mapper.guid.empty() && !g_mapper.capture_key))
+      g_mapper.pressed = hit;
+    g_mapper.redraw |= pressed.action != g_mapper.pressed.action || pressed.row != g_mapper.pressed.row;
+    return;
+  }
+  if (pressed.action == JA2N_MAPPER_NONE) return;
+  g_mapper.redraw = true;
+  if (hit.action != pressed.action || hit.row != pressed.row) return;
+
+  switch (hit.action) {
+  case JA2N_MAPPER_CLOSE:
+    if (g_mapper.team_open) ja2n_pad_mapper_close();
+    else mapper_button(SDL_CONTROLLER_BUTTON_B);
+    break;
+  case JA2N_MAPPER_TEAM: mapper_toggle_team(); break;
+  case JA2N_MAPPER_ASSIGN: mapper_assign(false); break;
+  case JA2N_MAPPER_UNASSIGN: mapper_assign(true); break;
+  case JA2N_MAPPER_LAYER:
+    mapper_button(g_mapper.rb ? SDL_CONTROLLER_BUTTON_LEFTSHOULDER : SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    break;
+  case JA2N_MAPPER_CONTROLLER: mapper_button(SDL_CONTROLLER_BUTTON_BACK); break;
+  case JA2N_MAPPER_SAVE: mapper_button(SDL_CONTROLLER_BUTTON_X); break;
+  case JA2N_MAPPER_RELOAD: mapper_button(SDL_CONTROLLER_BUTTON_START); break;
+  case JA2N_MAPPER_DEFAULTS: mapper_button(SDL_CONTROLLER_BUTTON_Y); break;
+  case JA2N_MAPPER_PREV_PAGE: mapper_page(-1); break;
+  case JA2N_MAPPER_NEXT_PAGE: mapper_page(1); break;
+  case JA2N_MAPPER_PREV_VALUE: mapper_button(SDL_CONTROLLER_BUTTON_DPAD_LEFT); break;
+  case JA2N_MAPPER_NEXT_VALUE: mapper_button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT); break;
+  case JA2N_MAPPER_KEY: mapper_capture_key(); break;
+  case JA2N_MAPPER_BINDING: mapper_row() = first + hit.row; break;
+  case JA2N_MAPPER_PLAYER: {
+    const auto *player = g_arb.player(hit.row + 1);
+    if (g_mapper.team_open) {
+      if (player && player->instance >= 0) g_mapper.destination = player->id;
+      break;
+    }
+    if (!player || player->id == g_mapper.player || g_mapper.capture_key) break;
+    const auto next = g_pads.find(player->instance);
+    if (next == g_pads.end()) break;
+    if (g_mapper.modified) g_mapper.status = Ja2nPadMapperStatus::SwitchUnsaved;
+    else mapper_select(next->second);
+    break;
+  }
+  default: break;
+  }
 }
 
 bool ja2n_pad_event(const SDL_Event &e) {
@@ -932,6 +1282,8 @@ bool ja2n_pad_event(const SDL_Event &e) {
   switch (e.type) {
   case SDL_CONTROLLERDEVICEADDED: open_pad(e.cdevice.which); return true;
   case SDL_CONTROLLERDEVICEREMOVED: {
+    if (g_pairing_request == e.cdevice.which) g_pairing_request = -1;
+    if (g_mapper.reconnect_pad == e.cdevice.which) mapper_cancel_reconnect();
     for (SDL_Joystick *&joystick : g_vpad) {
       if (!joystick || SDL_JoystickInstanceID(joystick) != e.cdevice.which) continue;
       SDL_JoystickClose(joystick);
@@ -961,8 +1313,46 @@ bool ja2n_pad_event(const SDL_Event &e) {
     bool down = e.type == SDL_CONTROLLERBUTTONDOWN;
     const Uint32 ev_ms = e.cbutton.timestamp ? e.cbutton.timestamp : SDL_GetTicks();
     auto &overlay = ja2n_pad_overlay_controller();
+    const auto button = static_cast<SDL_GameControllerButton>(e.cbutton.button);
     if (g_mapper.open) {
-      if (down) mapper_button(static_cast<SDL_GameControllerButton>(e.cbutton.button));
+      if (!down) return true;
+      if (g_mapper.reconnect_pad >= 0) {
+        if (g_mapper.reconnect_pad == it->first) mapper_reconnect_button(it->second, button);
+        return true;
+      }
+      if (const unsigned slots = pairing_slots(it->second)) {
+        if (!g_mapper.capture_key) mapper_start_reconnect(it->second, slots);
+        return true;
+      }
+      if (g_coop && !g_arb.player_of(it->first)) {
+        // The joining press identifies the device; it is never interpreted as an edit or a save.
+        const int player = g_arb.pad_button(it->first, it->second.guid);
+        if (player) {
+          load_map_for(it->second.guid.c_str(), it->second.map, player);
+          fprintf(stderr, "[ja2n] coop: pad %d joined as P%d in mapper\n", (int)it->first, player);
+          if (!g_mapper.modified && !g_mapper.capture_key) mapper_select(it->second);
+          else g_mapper.redraw = true;
+        }
+        return true;
+      }
+      if (g_mapper.team_open && !g_arb.pad_allowed(it->first)) return true;
+      if (g_coop && !g_mapper.team_open && g_mapper.player != g_arb.player_of(it->first)) {
+        if (!g_mapper.modified && !g_mapper.capture_key) mapper_select(it->second);
+        return true;
+      }
+      mapper_button(button);
+      return true;
+    }
+    if (pairing_slots(it->second)) {
+      if (down && g_pairing_request < 0 && JA2N_HAVE_FN(ja2n_coop_pairing_options)) {
+        const bool open = button == SDL_CONTROLLER_BUTTON_START || !g_arb.connected();
+        if (open && !g_arb.dialog() && !g_loading && ja2n_coop_pairing_options(true, nullptr)) {
+          g_pairing_request = it->first;
+        } else if (!it->second.last_pairing_hint || ev_ms - it->second.last_pairing_hint >= 2000u) {
+          it->second.last_pairing_hint = ev_ms;
+          ja2n_coop_pairing_options(false, pairing_button(it->second, "start").c_str());
+        }
+      }
       return true;
     }
     if (e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK && !down &&
@@ -982,7 +1372,6 @@ bool ja2n_pad_event(const SDL_Event &e) {
     }
     if (e.cbutton.button < SDL_CONTROLLER_BUTTON_MAX && coop_gate(it->second, down)) {
       Pad &pad = it->second;
-      const auto button = static_cast<SDL_GameControllerButton>(e.cbutton.button);
       if (button == SDL_CONTROLLER_BUTTON_LEFTSTICK || button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
         const int sidx = button == SDL_CONTROLLER_BUTTON_RIGHTSTICK ? 1 : 0;
         pad.stick[sidx] = down;
@@ -1102,7 +1491,7 @@ void ja2n_pad_update(int cur_x, int cur_y, int w, int h) {
   if (g_cheat_owner != -1 && (!overlay.cheat_visible() || !g_pads.count(g_cheat_owner)))
     g_cheat_owner = -1;
   for (auto &kv : g_pads) {
-    if (g_coop && !g_arb.pad_allowed(kv.first)) continue;
+    if (!gameplay_pad(kv.second)) continue;
     if (g_cheat_owner != -1 && g_cheat_owner != kv.first) continue;
     const bool was_shown = kv.second.back_hold.shown;
     kv.second.back_hold.tick(now, overlay);
@@ -1117,7 +1506,7 @@ void ja2n_pad_update(int cur_x, int cur_y, int w, int h) {
   if (!vkb && (!g_pad_on || g_pads.empty())) { g_last = 0; set_arrows(0); return; }
   if (!vkb) {
     for (auto &kv : g_pads) {
-      if (g_coop && !g_arb.pad_allowed(kv.first)) continue;
+      if (!gameplay_pad(kv.second)) continue;
       if (kv.second.stick_pending && (Uint32)(now - kv.second.stick_pending_ms) >= 120u) {
         flush_pending_stick(kv.second);
         release_locked_pads();
@@ -1128,7 +1517,7 @@ void ja2n_pad_update(int cur_x, int cur_y, int w, int h) {
   if (g_px < 0 || std::fabs(g_px - cur_x) >= 1 || std::fabs(g_py - cur_y) >= 1) { g_px = (float)cur_x; g_py = (float)cur_y; } // mouse/touch moved it
   float vx = 0, vy = 0; int arrows = 0; bool slow = false;
   for (auto &kv : g_pads) {
-    if (g_coop && !g_arb.pad_allowed(kv.first)) continue; // co-op: only the holder's sticks (all pads in pass-through)
+    if (!gameplay_pad(kv.second)) continue;
     SDL_GameController *gc = kv.second.gc; slow |= kv.second.rb;
     auto ax = [&](SDL_GameControllerAxis a) { float v = SDL_GameControllerGetAxis(gc, a) / 32767.0f; return std::fabs(v) < 0.15f ? 0.0f : v; };
     float rx = ax(SDL_CONTROLLER_AXIS_RIGHTX), ry = ax(SDL_CONTROLLER_AXIS_RIGHTY);
@@ -1162,8 +1551,16 @@ void ja2n_vpad_set(bool axis, int index, int value, int pad) {
 bool ja2n_coop_enabled() { read_input_cfg(); return g_coop; }
 ja2n::coop::Arbiter *ja2n_coop_arbiter() { read_input_cfg(); return g_coop ? &g_arb : nullptr; }  // CO-12 save companion
 void ja2n_coop_rebind() {  // CO-12: pads opened before a save was loaded take their reserved slots now
-  if (g_coop) for (auto &kv : g_pads)
-    if (!g_arb.player_of(kv.first)) if (int pl = g_arb.pad_added(kv.first, kv.second.guid)) fprintf(stderr, "[ja2n] coop: pad %d restored as P%d\n", (int)kv.first, pl);
+  if (!g_coop) return;
+  g_pairing_request = -1;
+  for (auto &kv : g_pads) {
+    int player = g_arb.player_of(kv.first);
+    if (!player) player = g_arb.pad_added(kv.first, kv.second.guid);
+    release_pad(kv.second);
+    load_map_for(kv.second.guid.c_str(), kv.second.map, player);
+    if (player) fprintf(stderr, "[ja2n] coop: pad %d restored as P%d\n", (int)kv.first, player);
+    else if (pairing_slots(kv.second)) fprintf(stderr, "[ja2n] coop: pad %d requires slot confirmation\n", (int)kv.first);
+  }
 }
 int ja2n_coop_holder() { return g_arb.holder(); }
 int ja2n_coop_handover() {
@@ -1181,7 +1578,6 @@ void ja2n_coop_modal(int source, int open) {
                       open ? "opened, belongs to" : "closed", g_arb.holder());
 }
 // CO-8 merc ownership, called from the tactical select, hire/recruit and death/leave paths
-static bool g_loading = false;
 void ja2n_coop_loading(int on) { g_loading = on != 0; }  // LoadSavedGame until the owners are restored
 void ja2n_coop_merc_selected(int profile) {
   if (!g_coop || g_loading) return;  // a select made while loading must not act on the previous game's owners

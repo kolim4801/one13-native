@@ -1,4 +1,9 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 NPC approach data (object pointer) is uintptr_t, not UINT32.
+// Modified 2026-12-12 by the JA2 Native Port contributors: resolve interrogation and palace dialogue coordinates.
+#ifdef JA2_NATIVE
+#include "FieldWeb.h"
+#endif
+
 #ifdef PRECOMPILEDHEADERS
 	#include "AI All.h"
 	#include "Interface Items.h"
@@ -1063,6 +1068,7 @@ UINT8 NPCConsiderTalking( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, UINT8 ubRec
 		pNPCQuoteInfo = &(pNPCQuoteInfoArray[ ubLoop ]);
 
 		// Check if we have the item / are in right spot
+		const INT32 requiredGrid = ResolveMeanwhileScriptGrid( ubNPC, pNPCQuoteInfo->sRequiredGridNo );
 		if ( pNPCQuoteInfo->sRequiredItem > 0 )
 		{
 			if ( !ObjectExistsInSoldierProfile( ubNPC, pNPCQuoteInfo->sRequiredItem )  )
@@ -1070,9 +1076,9 @@ UINT8 NPCConsiderTalking( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, UINT8 ubRec
 				continue;
 			}
 		}		
-		else if(!TileIsOutOfBounds(pNPCQuoteInfo->sRequiredGridNo))//dnl ch46 031009
+		else if ( !TileIsOutOfBounds( requiredGrid ) )
 		{
-			if(pSoldier->sGridNo != pNPCQuoteInfo->sRequiredGridNo)
+			if ( pSoldier->sGridNo != requiredGrid )
 				continue;
 		}
 
@@ -1991,6 +1997,10 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachDa
 		return;
 	}
 
+#ifdef JA2_NATIVE
+	RecordFieldWebEncounter(ubNPC, ubMerc, bApproach);
+#endif
+
 	pNPCQuoteInfoArray = gpNPCQuoteInfoArray[ubNPC];
 	
 	//Legion jazz
@@ -2462,6 +2472,7 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachDa
 				// Movement?
 				if ( pQuotePtr->usGoToGridNo != NO_MOVE )
 				{
+					const INT32 destination = ResolveMeanwhileScriptGrid( ubNPC, pQuotePtr->usGoToGridNo );
 					pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
 
 					
@@ -2474,7 +2485,7 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachDa
 						    pSoldier->flags.bHasKeys = TRUE;
 					    }
 
-					    if (pSoldier->sGridNo == pQuotePtr->usGoToGridNo )
+					    if ( pSoldier->sGridNo == destination )
 					    {
 						    // search for quotes to trigger immediately!
 						    pSoldier->ubQuoteRecord = ubRecordNum + 1; // add 1 so that the value is guaranteed nonzero
@@ -2493,14 +2504,14 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachDa
 
 						    if (pQuotePtr->sActionData == NPC_ACTION_TELEPORT_NPC)
 						    {
-							    BumpAnyExistingMerc( pQuotePtr->usGoToGridNo );
-							    TeleportSoldier( pSoldier, pQuotePtr->usGoToGridNo, FALSE );
+							    BumpAnyExistingMerc( destination );
+							    TeleportSoldier( pSoldier, destination, FALSE );
 							    // search for quotes to trigger immediately!
 							    NPCReachedDestination( pSoldier, FALSE );
 						    }
 						    else
 						    {
-							    NPCGotoGridNo( ubNPC, pQuotePtr->usGoToGridNo, ubRecordNum );
+							    NPCGotoGridNo( ubNPC, destination, ubRecordNum );
 						    }
 					    }
                     }
@@ -2743,7 +2754,7 @@ void NPCReachedDestination( SOLDIERTYPE * pNPC, BOOLEAN fAlreadyThere )
 	// (indicated by a negative gridno in the has-item field)
 	// or an action to perform once we reached this gridno
 
-	if ( pNPC->sGridNo == pQuotePtr->usGoToGridNo )
+	if ( pNPC->sGridNo == ResolveMeanwhileScriptGrid( ubNPC, pQuotePtr->usGoToGridNo ) )
 	{
 		// check for an after-move action
 		if ( pQuotePtr->sActionData > 0)
@@ -2755,7 +2766,7 @@ void NPCReachedDestination( SOLDIERTYPE * pNPC, BOOLEAN fAlreadyThere )
 	for ( ubLoop = 0; ubLoop < NUM_NPC_QUOTE_RECORDS; ubLoop++ )
 	{
 		pQuotePtr = &(pNPCQuoteInfoArray[ubLoop]);
-		if ( pNPC->sGridNo == pQuotePtr->sRequiredGridNo )//dnl ch46 031009
+		if ( pNPC->sGridNo == ResolveMeanwhileScriptGrid( ubNPC, pQuotePtr->sRequiredGridNo ) )
 		{
 			if ( NPCConsiderQuote( ubNPC, 0, TRIGGER_NPC, ubLoop, 0, pNPCQuoteInfoArray ) )
 			{
@@ -2859,7 +2870,7 @@ void PCsNearNPC( UINT8 ubNPC )
 	for ( ubLoop = 0; ubLoop < NUM_NPC_QUOTE_RECORDS; ubLoop++ )
 	{
 		pQuotePtr = &(pNPCQuoteInfoArray[ubLoop]);
-		if ( pSoldier->sGridNo == pQuotePtr->sRequiredGridNo )//dnl ch46 031009
+		if ( pSoldier->sGridNo == ResolveMeanwhileScriptGrid( ubNPC, pQuotePtr->sRequiredGridNo ) )
 		{
 			if ( NPCConsiderQuote( ubNPC, 0, TRIGGER_NPC, ubLoop, 0, pNPCQuoteInfoArray ) )
 			{

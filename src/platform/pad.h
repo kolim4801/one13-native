@@ -29,7 +29,8 @@ std::string format_binding(const Binding &b);
 // controller. load_controls resets *m, seeds the built-in defaults, then layers the [default] section and
 // finally the [guid] section (nullptr/empty guid = just [default]); bad lines go to *err and are skipped.
 // Returns the number of user bindings applied from ini_text (0 = pure built-in/default fallback).
-int load_controls(const char *ini_text, const char *guid, Map *m, std::string *err);
+int load_controls(const char *ini_text, const char *guid, Map *m, std::string *err,
+                  const char *player_profile = nullptr);
 // Returns new ini text with the section for `guid` (nullptr/empty = [default]) replaced by format_map(m).
 // Other sections and comments (including comments inside the target section) are preserved; a missing
 // section is appended.

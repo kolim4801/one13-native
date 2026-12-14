@@ -1,3 +1,4 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: support fund credits and voluntary mine contributions.
 #ifndef __FINANCES_H
 #define __FINANCES_H
 
@@ -56,7 +57,10 @@ enum
 	PRISONER_RANSOM,		// Flugente: ransom for released prisoners
 	WHO_SUBSCRIPTION,		// Flugente: subscription do WHO data
 	PMC_CONTRACT,			// Flugente: hired militia from a PMC
-	TEXT_NUM_FINCANCES
+	TEXT_NUM_FINCANCES,
+	SUPPORT_FUND_CREDIT = 34, // Stored transaction IDs, outside the legacy translation table.
+	MINE_FUND_CONTRIBUTION = 35,
+	FIELD_CONTRACT_PAYMENT = 36
 };
 
 
@@ -66,6 +70,8 @@ typedef struct finance *FinanceUnitPtr;
 extern FinanceUnitPtr pFinanceListHead;
 //extern INT32 iCurrentBalance;
 UINT32 AddTransactionToPlayersBook(UINT8 ubCode, UINT8 ubSecondCode, UINT32 uiDate, INT32 iAmount);
+bool BookFieldContractPayment(INT32 amount);
+bool HasMineContributionTransaction(UINT8 mine, INT32 amount, UINT32 due);
 void InsertDollarSignInToString( STR16 pString );
 void InsertCommasForDollarFigure( STR16 pString );
 INT32 GetTodaysDaysIncome( void );

@@ -1,4 +1,8 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: finish boarding only at the selected vehicle.
+// Modified 2026-12-12 by the JA2 Native Port contributors: retain actual battle sector coordinates when defeat unloads the tactical map.
 // Modified 2026-12-07 by the JA2 Native Port contributors: trigger deferred sector-entry autosave after tactical walk-on completes.
+// Modified 2026-12-12 by the JA2 Native Port contributors: reject invalid roof query positions.
+// Modified 2026-12-11 by the JA2 Native Port contributors: use configured Alma escape grids and allow attack completion without a selected merc.
 // Modified 2026-12-03 by the JA2 Native Port contributors: wire sevenfm Plus AI tactical state.
 // Modified 2026-10-30 by the JA2 Native Port contributors: merc ownership hooks (CO-8); CO-8 select hook before the same-merc return
 #ifdef PRECOMPILEDHEADERS
@@ -36,6 +40,7 @@
 #include "Soldier Ani.h"
 #include "english.h"
 #include "Overhead.h"
+#include "tactical_aid_game.h"
 #include "opplist.h"
 #include "Sound Control.h"
 #include "Font Control.h"
@@ -1265,6 +1270,10 @@ BOOLEAN ExecuteOverhead( )
                             // Are we at our final destination?
                             if ( pSoldier->pathing.sFinalDestination == pSoldier->sGridNo )
                             {
+#ifdef JA2_NATIVE
+                                if ( fKeepMoving )
+                                    ja2_tactical_aid_route_arrived(pSoldier);
+#endif
                                 // Cancel path....
                                 pSoldier->pathing.usPathIndex = pSoldier->pathing.usPathDataSize = 0;
                                 // Cancel reverse
@@ -1513,7 +1522,7 @@ BOOLEAN ExecuteOverhead( )
                                     }
                                     else if ( pSoldier->aiData.ubPendingAction == MERC_ENTER_VEHICLE    )
                                     {
-                                        pSoldier->EVENT_SoldierEnterVehicle( pSoldier->aiData.sPendingActionData2, pSoldier->aiData.bPendingActionData3, pSoldier->aiData.uiPendingActionData4 );
+                                        FinishTacticalVehicleEntry( pSoldier );
                                         pSoldier->aiData.ubPendingAction = NO_PENDING_ACTION;
                                         continue;
                                     }
@@ -5070,6 +5079,9 @@ INT16 NewOKDestinationAndDirection( SOLDIERTYPE * pCurrSoldier, INT32 sGridNo, I
 //Kris:
 BOOLEAN FlatRoofAboveGridNo( INT32 iMapIndex )
 {
+    if ( !gpWorldLevelData || TileIsOutOfBounds( iMapIndex ) )
+        return FALSE;
+
     LEVELNODE *pRoof;
     UINT32 uiTileType;
     pRoof = gpWorldLevelData[ iMapIndex ].pRoofHead;
@@ -5166,7 +5178,7 @@ BOOLEAN TeamMemberNear(INT8 bTeam, INT32 sGridNo, INT32 iRange)
     return(FALSE);
 }
 
-INT32 FindAdjacentGridEx( SOLDIERTYPE *pSoldier, INT32 sGridNo, UINT8 *pubDirection, INT32 *psAdjustedGridNo, BOOLEAN fForceToPerson, BOOLEAN fDoor )
+static INT32 AdjacentGridEx( SOLDIERTYPE *pSoldier, INT32 sGridNo, UINT8 *pubDirection, INT32 *psAdjustedGridNo, BOOLEAN fForceToPerson, BOOLEAN fDoor, int preview_movement )
 {
     // psAdjustedGridNo gets the original gridno or the new one if updated
     // It will ONLY be updated IF we were over a merc, ( it's updated to their gridno )
@@ -5294,7 +5306,8 @@ INT32 FindAdjacentGridEx( SOLDIERTYPE *pSoldier, INT32 sGridNo, UINT8 *pubDirect
 
         if ( fCheckGivenGridNo )
         {
-            sDistance = PlotPath( pSoldier, sGridNo,    NO_COPYROUTE, NO_PLOT, TEMPORARY, (INT16)pSoldier->usUIMovementMode, NOT_STEALTH, FORWARD, pSoldier->bActionPoints );
+            sDistance = preview_movement >= 0 ? ja2_preview_aid_path(pSoldier, sGridNo, preview_movement) :
+                PlotPath( pSoldier, sGridNo,    NO_COPYROUTE, NO_PLOT, TEMPORARY, (INT16)pSoldier->usUIMovementMode, NOT_STEALTH, FORWARD, pSoldier->bActionPoints );
 
             if ( sDistance > 0 )
             {
@@ -5377,7 +5390,8 @@ INT32 FindAdjacentGridEx( SOLDIERTYPE *pSoldier, INT32 sGridNo, UINT8 *pubDirect
         ubDir = (UINT8)GetDirectionToGridNoFromGridNo( sSpot, sGridNo );
 
         if ( ( NewOKDestinationAndDirection( pSoldier, sSpot, ubDir, TRUE, pSoldier->pathing.bLevel ) > 0 ) &&
-                ( ( sDistance = PlotPath( pSoldier, sSpot,  NO_COPYROUTE, NO_PLOT, TEMPORARY, (INT16)pSoldier->usUIMovementMode, NOT_STEALTH, FORWARD, pSoldier->bActionPoints ) ) > 0 ) )
+                ( ( sDistance = preview_movement >= 0 ? ja2_preview_aid_path(pSoldier, sSpot, preview_movement) :
+                    PlotPath( pSoldier, sSpot,  NO_COPYROUTE, NO_PLOT, TEMPORARY, (INT16)pSoldier->usUIMovementMode, NOT_STEALTH, FORWARD, pSoldier->bActionPoints ) ) > 0 ) )
         {
             if ( sDistance < sClosest )
             {
@@ -5439,6 +5453,16 @@ INT32 FindAdjacentGridEx( SOLDIERTYPE *pSoldier, INT32 sGridNo, UINT8 *pubDirect
     }
     
 	return( NOWHERE );
+}
+
+INT32 FindAdjacentGridEx( SOLDIERTYPE *pSoldier, INT32 sGridNo, UINT8 *pubDirection, INT32 *psAdjustedGridNo, BOOLEAN fForceToPerson, BOOLEAN fDoor )
+{
+    return AdjacentGridEx(pSoldier, sGridNo, pubDirection, psAdjustedGridNo, fForceToPerson, fDoor, -1);
+}
+
+int ja2_preview_aid_adjacency(SOLDIERTYPE *actor, int patient_grid, int *adjusted, uint16_t movement)
+{
+    return AdjacentGridEx(actor, patient_grid, nullptr, adjusted, TRUE, FALSE, movement);
 }
 
 
@@ -7064,6 +7088,13 @@ BOOLEAN CheckForEndOfBattle( BOOLEAN fAnEnemyRetreated )
         return( FALSE );
     }
 
+    // Losing the last merc can unload the world as part of the end-of-battle check.
+    const INT16 battleX = gWorldSectorX;
+    const INT16 battleY = gWorldSectorY;
+    const INT8 battleZ = gbWorldSectorZ;
+    if (battleX < 1 || battleX >= MAP_WORLD_X - 1 || battleY < 1 || battleY >= MAP_WORLD_Y - 1)
+        return FALSE;
+
     // Check if the battle is won!
     if ( NumCapableEnemyInSector( ) > 0 )
     {
@@ -7090,13 +7121,13 @@ BOOLEAN CheckForEndOfBattle( BOOLEAN fAnEnemyRetreated )
 
     if ( fBattleLost || fBattleWon )
     {
-        if( !gbWorldSectorZ )
+        if( !battleZ )
         {
-            SectorInfo[ SECTOR( gWorldSectorX, gWorldSectorY) ].bLastKnownEnemies = NumEnemiesInSector( gWorldSectorX, gWorldSectorY );
+            SectorInfo[ SECTOR( battleX, battleY) ].bLastKnownEnemies = NumEnemiesInSector( battleX, battleY );
         }
 
 		// Flugente: note number of wounded for campaign stats
-		UpdateWoundedFromSectorInfo( gWorldSectorX, gWorldSectorY, gbWorldSectorZ );
+		UpdateWoundedFromSectorInfo( battleX, battleY, battleZ );
     }
 
     // We should NEVER have a battle lost and won at the same time...
@@ -7122,22 +7153,22 @@ BOOLEAN CheckForEndOfBattle( BOOLEAN fAnEnemyRetreated )
             ExitCombatMode();
         }
 
-        HandleMoraleEvent( NULL, MORALE_HEARD_BATTLE_LOST, gWorldSectorX, gWorldSectorY, gbWorldSectorZ );
-        HandleGlobalLoyaltyEvent( GLOBAL_LOYALTY_BATTLE_LOST, gWorldSectorX, gWorldSectorY, gbWorldSectorZ );
+        HandleMoraleEvent( NULL, MORALE_HEARD_BATTLE_LOST, battleX, battleY, battleZ );
+        HandleGlobalLoyaltyEvent( GLOBAL_LOYALTY_BATTLE_LOST, battleX, battleY, battleZ );
 
         // SANDRO - end quest if cleared the sector after interrogation (sector N7 by Meduna)
-        if ( gWorldSectorX == gModSettings.ubMeanwhileInterrogatePOWSectorX && gWorldSectorY == gModSettings.ubMeanwhileInterrogatePOWSectorY &&
-			gbWorldSectorZ == 0 && gubQuest[ QUEST_INTERROGATION ] == QUESTINPROGRESS )
+        if ( battleX == gModSettings.ubMeanwhileInterrogatePOWSectorX && battleY == gModSettings.ubMeanwhileInterrogatePOWSectorY &&
+			battleZ == 0 && gubQuest[ QUEST_INTERROGATION ] == QUESTINPROGRESS )
         {
             // Quest failed
-            InternalEndQuest( QUEST_INTERROGATION, gWorldSectorX, gWorldSectorY, FALSE );
+            InternalEndQuest( QUEST_INTERROGATION, battleX, battleY, FALSE );
         }
 
         // Play death music
 		#ifdef NEWMUSIC
-		GlobalSoundID  = MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalDeath[gbWorldSectorZ];
-		if ( MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalDeath[gbWorldSectorZ] != -1 )
-			SetMusicModeID( MUSIC_TACTICAL_DEATH, MusicSoundValues[ SECTOR( gWorldSectorX, gWorldSectorY ) ].SoundTacticalDeath[gbWorldSectorZ] );
+		GlobalSoundID  = MusicSoundValues[ SECTOR( battleX, battleY ) ].SoundTacticalDeath[battleZ];
+		if ( MusicSoundValues[ SECTOR( battleX, battleY ) ].SoundTacticalDeath[battleZ] != -1 )
+			SetMusicModeID( MUSIC_TACTICAL_DEATH, MusicSoundValues[ SECTOR( battleX, battleY ) ].SoundTacticalDeath[battleZ] );
 		else
 		#endif
         SetMusicMode( MUSIC_TACTICAL_DEATH );
@@ -7152,17 +7183,17 @@ BOOLEAN CheckForEndOfBattle( BOOLEAN fAnEnemyRetreated )
             // this is our first battle... and we lost it!
             SetFactTrue( FACT_FIRST_BATTLE_FOUGHT );
             SetFactFalse( FACT_FIRST_BATTLE_BEING_FOUGHT );
-            SetTheFirstBattleSector( (INT16) (gWorldSectorX + gWorldSectorY * MAP_WORLD_X) );
+            SetTheFirstBattleSector( (INT16) (battleX + battleY * MAP_WORLD_X) );
 #ifdef JA2UB
             //Ja25  no meanwhile
 #else
-            HandleFirstBattleEndingWhileInTown( gWorldSectorX, gWorldSectorY, gbWorldSectorZ, FALSE );
+            HandleFirstBattleEndingWhileInTown( battleX, battleY, battleZ, FALSE );
 #endif
         }
 
         if( NumEnemyInSectorExceptCreatures() )
         {
-            SetThisSectorAsEnemyControlled( gWorldSectorX, gWorldSectorY, gbWorldSectorZ, TRUE );
+            SetThisSectorAsEnemyControlled( battleX, battleY, battleZ, TRUE );
         }
 
         // ATE: Important! THis is delayed until music ends so we can have proper effect!
@@ -9147,7 +9178,7 @@ SOLDIERTYPE *InternalReduceAttackBusyCount( )
 
     if (gTacticalStatus.ubCurrentTeam == gbPlayerNum)
     {
-        pSoldier = MercPtrs[ gusSelectedSoldier ];
+        GetSoldier( &pSoldier, gusSelectedSoldier );
     }
     else
     {
@@ -9174,7 +9205,7 @@ SOLDIERTYPE *InternalReduceAttackBusyCount( )
                 return( NULL );
         }
 
-        pSoldier = MercPtrs[ gusSelectedSoldier ];
+        GetSoldier( &pSoldier, gusSelectedSoldier );
     }
 
     if (!pSoldier)
@@ -9913,6 +9944,10 @@ void CaptureTimerCallback( )
 
 void DoPOWPathChecks( )
 {
+    if ( gbWorldSectorZ || gWorldSectorX != gModSettings.ubInitialPOWSectorX ||
+         gWorldSectorY != gModSettings.ubInitialPOWSectorY )
+        return;
+
     INT32                       iLoop;
     SOLDIERTYPE *       pSoldier;
 
@@ -9924,25 +9959,19 @@ void DoPOWPathChecks( )
 
         if ( pSoldier->bActive && pSoldier->bInSector && pSoldier->bAssignment == ASSIGNMENT_POW )
         {
-            // check to see if POW has been freed!
-            // this will be true if a path can be made from the POW to either of 3 gridnos
-            // 10492 (hallway) or 10482 (outside), or 9381 (outside)
-            if ( FindBestPath( pSoldier, 10492, 0, WALKING, NO_COPYROUTE, PATH_THROUGH_PEOPLE ) )//dnl!!!
+            // A prisoner can rejoin a squad once there is a path out of the cell.
+            BOOLEAN canEscape = FALSE;
+            for ( const INT32 grid : gModSettings.iInitialPOWEscapeGridNo )
             {
-                // drop out of if
+                if ( !TileIsOutOfBounds( grid ) &&
+                     FindBestPath( pSoldier, grid, 0, WALKING, NO_COPYROUTE, PATH_THROUGH_PEOPLE ) )
+                {
+                    canEscape = TRUE;
+                    break;
+                }
             }
-            else if ( FindBestPath( pSoldier, 10482, 0, WALKING, NO_COPYROUTE, PATH_THROUGH_PEOPLE ) )//dnl!!!
-            {
-                // drop out of if
-            }
-            else if ( FindBestPath( pSoldier, 9381, 0, WALKING, NO_COPYROUTE, PATH_THROUGH_PEOPLE ) )//dnl!!!
-            {
-                // drop out of if
-            }
-            else
-            {
+            if ( !canEscape )
                 continue;
-            }
             // free! free!
             // put them on any available squad
             pSoldier->aiData.bNeutral = FALSE;

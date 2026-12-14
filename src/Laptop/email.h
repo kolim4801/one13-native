@@ -1,8 +1,11 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: native mailbox notices from the forum.
+// Modified 2026-12-12: add editorial retraction notices.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifndef __EMAIL_H
 #define __EMAIL_H
 
 #include "Types.h"
+#include <stdint.h>
 #include "soldier profile type.h"
 
 // defines
@@ -543,6 +546,42 @@ void RenderEmail();
 
 
 // message manipulation
+// Notice values are stored in the save. Add new ones at the end.
+enum FieldWebAdminNotice {
+    FIELD_WEB_ADMIN_WARNING,
+    FIELD_WEB_ADMIN_LOSS_WARNING,
+    FIELD_WEB_ADMIN_PROFESSIONAL,
+    FIELD_WEB_ADMIN_UNPREDICTABLE,
+    FIELD_WEB_ADMIN_RUTHLESS,
+    FIELD_WEB_ADMIN_DRASSEN_MISSED,
+    FIELD_WEB_ADMIN_DRASSEN_ACK,
+    FIELD_WEB_ADMIN_DRASSEN_CHAIR,
+    FIELD_WEB_ADMIN_DRASSEN_REBUKE,
+    FIELD_WEB_ADMIN_DRASSEN_APOLOGY,
+    FIELD_WEB_ADMIN_TRACONA_WRITTEN_CONTACT,
+    FIELD_WEB_ADMIN_SHADY_WITHDRAWAL,
+    FIELD_WEB_ADMIN_SOG_REFUSAL,
+    FIELD_WEB_ADMIN_DL_RETRACTED_RUMOR,
+    FIELD_WEB_ADMIN_DL_RETRACTED_LOSS,
+    FIELD_WEB_ADMIN_AV_REFUSAL,
+    FIELD_WEB_ADMIN_RR_INTRODUCTION,
+    FIELD_WEB_ADMIN_RR_REFUSED,
+    FIELD_WEB_ADMIN_RR_REFUSED_LOSS,
+    FIELD_WEB_ADMIN_BG_REFUSED,
+    FIELD_WEB_ADMIN_BG_REFUSED_LOSS,
+    FIELD_WEB_ADMIN_FFF_REFUSED,
+    FIELD_WEB_ADMIN_FFF_REFUSED_LOSS,
+    FIELD_WEB_ADMIN_SR_MISSED,
+    FIELD_WEB_ADMIN_SR_REFUSED,
+    FIELD_WEB_ADMIN_SR_REFUSED_LOSS,
+    FIELD_WEB_ADMIN_SA_MISSED,
+    FIELD_WEB_ADMIN_SA_REFUSED,
+    FIELD_WEB_ADMIN_CE_MISSED,
+    FIELD_WEB_ADMIN_NOTICE_COUNT
+};
+BOOLEAN AddFieldWebAdminEmail(uint64_t noticeKey, enum FieldWebAdminNotice notice);
+void AddFieldWebMineReceipt(UINT8 mine, UINT8 sector, UINT8 sender, UINT32 due, INT32 amount, UINT8 goal);
+void CompleteFieldWebMailReply(UINT32 message_id, UINT32 due);
 void AddEmailMessage(INT32 iMessageOffset, INT32 iMessageLength,STR16 pSubject, INT32 iDate, UINT8 ubSender, BOOLEAN fAlreadyRead, INT32 uiFirstData, UINT32 uiSecondData, INT32 iCurrentIMPPosition, INT16 iCurrentShipmentDestinationID, UINT8 EmailType, UINT32 EmailAIM );
 void RemoveEmailMessage(INT32 iId);
 EmailPtr GetEmailMessage(INT32 iId);
@@ -652,6 +691,10 @@ enum {
 	TYPE_EMAIL_AIM_SITE,
 	
 	TYPE_EMAIL_OTHER,
+	TYPE_EMAIL_FIELD_WEB_ADMIN,
+	TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT,
+	TYPE_EMAIL_FIELD_WEB_MINE_FOLLOWUP,
+	TYPE_EMAIL_FIELD_WEB_ORIGINAL_FOLLOWUP,
 };
 
 enum {

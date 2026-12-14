@@ -1,3 +1,4 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: declare point-based soldier selection for tactical touch actions.
 #ifndef __SOLDIER_FIND_H
 #define __SOLDIER_FIND_H
 
@@ -33,6 +34,7 @@ class SOLDIERTYPE;
 BOOLEAN FindSoldierFromMouse( UINT16 *pusSoldierIndex, UINT32 *pMercFlags );
 BOOLEAN SelectiveFindSoldierFromMouse( UINT16 *pusSoldierIndex, UINT32 *pMercFlags );
 BOOLEAN FindSoldier( INT32 sGridNo, UINT16 *pusSoldierIndex, UINT32 *pMercFlags , UINT32 uiFlags );
+BOOLEAN FindSoldierAtPoint( INT32 sGridNo, UINT16 *pusSoldierIndex, UINT32 *pMercFlags, UINT32 uiFlags, INT16 screenX, INT16 screenY );
 SOLDIERTYPE * SimpleFindSoldier( INT32 sGridNo, INT8 bLevel );
 
 BOOLEAN CycleSoldierFindStack( INT32 usMapPos );

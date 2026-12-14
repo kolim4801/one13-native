@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: resolve palace and interrogation dialogue coordinates.
 #ifndef MEANWHILE_H
 #define MEANWHILE_H
 
@@ -88,6 +89,8 @@ void HandleKillChopperMeanwhileScene( void );
 
 // handle interrogation meanwhile 
 void HandleInterrogationMeanwhileScene( void );
+INT32 ResolveMeanwhileScriptGrid( UINT8 profile, INT32 grid );
+bool IsInterrogationScriptDestination( INT32 grid );
 
 extern	MEANWHILE_DEFINITION	gCurrentMeanwhileDef;
 extern	MEANWHILE_DEFINITION	gMeanwhileDef[NUM_MEANWHILES];

@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: expose checked tactical vehicle entry and exit to the shared HUD.
 #ifndef _VEHICLES_H
 #define _VEHICLES_H
 
@@ -396,6 +397,11 @@ SOLDIERTYPE *GetDriver( INT32 iID );
 void SetVehicleName( SOLDIERTYPE *pVehicle );
 	
 BOOLEAN ExitVehicle( SOLDIERTYPE *pSoldier );
+INT16 TacticalVehicleEntryAP( SOLDIERTYPE *soldier, SOLDIERTYPE *vehicle );
+BOOLEAN RequestTacticalVehicleEntry( SOLDIERTYPE *soldier, SOLDIERTYPE *vehicle, UINT8 seat );
+void FinishTacticalVehicleEntry( SOLDIERTYPE *soldier );
+INT16 TacticalVehicleExitAP( SOLDIERTYPE *soldier );
+SOLDIERTYPE *GetVehicleSoldierPointerFromPassenger( SOLDIERTYPE *soldier );
 
 BOOLEAN ChangeVehicleSeat( SOLDIERTYPE *pVehicle, SOLDIERTYPE *pSoldier, UINT8 ubSeatIndex );
 BOOLEAN SwapVehicleSeat( SOLDIERTYPE *pVehicle, SOLDIERTYPE *pSoldier, UINT8 ubSeatIndex );

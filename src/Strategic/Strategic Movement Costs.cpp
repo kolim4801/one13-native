@@ -1,4 +1,7 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+#ifdef JA2_NATIVE
+#include "campaign_map_game.h"
+#endif
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 	#include "XML.h"
@@ -5578,6 +5581,9 @@ if ( gGameUBOptions.StrategicMovementCostsXML == TRUE )
 	InitStrategicRowP();
 	}
 #endif	
+#ifdef JA2_NATIVE
+	ja2_campaign_map_apply_travel();
+#endif
 	//WriteInStrategicMovementCosts("TABLEDATA\\~MovementCosts.xml");
 
 

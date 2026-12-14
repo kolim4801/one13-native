@@ -1,31 +1,27 @@
 // gles_present.cpp - direct GLES2 presenter, see gles_present.h. Own code.
 #ifdef JA2_SDL
 #include "gles_present.h"
+#include "xbr_gl.h"
 #if defined(__APPLE__) || defined(_WIN32)
-// macOS uses SDL2 Metal and Windows uses SDL2 Direct3D; skip Linux EGL/GLES2 direct presenter.
-bool gp_init(SDL_Window *, int, int, bool, bool, bool, bool, bool) { return false; }
-void gp_set_visual(bool, bool, bool, bool) {}
-void gp_shutdown() {}
-bool gp_has_frame() { return false; }
-bool gp_upload(const uint16_t *, int, int, int, int, int, int) { return false; }
-void gp_cursor(const uint32_t *, int, int) {}
-bool gp_overlay(const uint32_t *, int, int, int, int, bool) { return false; }
-void gp_render(bool, int, int, bool, const SDL_Rect &, uint16_t, const SDL_Rect &, uint16_t,
-               int, const SDL_Rect *, uint16_t, int, const SDL_Rect *, const uint16_t *) {}
-void gp_read_back(const char *) {}
-void gp_logical_size(int *lw, int *lh) { if (lw) *lw = 640; if (lh) *lh = 480; }
-void gp_window_to_logical(int wx, int wy, int *lx, int *ly) { if (lx) *lx = wx; if (ly) *ly = wy; }
-void gp_logical_to_window(int lx, int ly, int *wx, int *wy) { if (wx) *wx = lx; if (wy) *wy = ly; }
+#include <SDL_opengl.h>
 #else
 #include <SDL_opengles2.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
 #include <string>
 #include <vector>
+#include <array>
 
 namespace {
+struct SideTextures {
+  std::array<GLuint, 2> texture{};
+  std::array<Ja2SideRect, 2> rect{};
+  unsigned generation = 0;
+  bool visible = false, uploaded = false;
+} g_side;
 // GL entry points, loaded at run time (no -lGLESv2)
 #define GP_FUNCS(X) \
   X(void, glActiveTexture, (GLenum)) X(void, glAttachShader, (GLuint, GLuint)) X(void, glBindAttribLocation, (GLuint, GLuint, const GLchar *)) \
@@ -44,9 +40,14 @@ namespace {
   X(void, glTexParameteri, (GLenum, GLenum, GLint)) X(void, glTexSubImage2D, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *)) \
   X(void, glUniform1i, (GLint, GLint)) X(void, glUniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat)) X(void, glUseProgram, (GLuint)) \
   X(void, glVertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void *)) X(void, glViewport, (GLint, GLint, GLsizei, GLsizei))
+#define GP_FBO_FUNCS(X) \
+  X(void, glGenFramebuffers, (GLsizei, GLuint *)) X(void, glDeleteFramebuffers, (GLsizei, const GLuint *)) \
+  X(void, glBindFramebuffer, (GLenum, GLuint)) X(GLenum, glCheckFramebufferStatus, (GLenum)) \
+  X(void, glFramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint))
 struct Gl {
 #define X(ret, name, args) ret (APIENTRY *name) args;
   GP_FUNCS(X)
+  GP_FBO_FUNCS(X)
 #undef X
 } gl;
 
@@ -54,10 +55,18 @@ SDL_Window *g_win = nullptr;
 SDL_GLContext g_ctx = nullptr;
 GLuint g_prog_frame = 0, g_prog_cur = 0, g_vbo = 0, g_tex = 0, g_cur = 0;
 GLuint g_ovl = 0;
+struct OutputEffects {
+  GLuint target = 0, texture = 0;
+  int width = 0, height = 0;
+  bool requested_curve = false, active_curve = false, ready = false;
+  bool reported_unavailable = false;
+} g_effects;
+Ja2Xbr *g_xbr = nullptr;
+bool g_xbr_tried = false, g_xbr_active = false;
 int g_ovl_tw = 0, g_ovl_th = 0, g_ovl_w = 0, g_ovl_h = 0, g_ovl_x = 0, g_ovl_y = 0;
 bool g_ovl_ok = false, g_ovl_vis = false;
 GLint g_u_dst[2], g_u_src[2], g_u_tex[2];
-GLint g_u_cur_bounds, g_u_crt;
+GLint g_u_cur_bounds, g_u_crt, g_u_scan_rect;
 int g_lw = 640, g_lh = 480, g_tw = 0, g_th = 0, g_cw = 0, g_ch = 0, g_cur_tw = 0, g_cur_th = 0;
 bool g_linear = true, g_cur_ok = false, g_stretch = false, g_integer_scale = false, g_crt = false;
 std::string g_readback; // test hook: the next gp_render saves the drawable here (gp_read_back)
@@ -70,12 +79,26 @@ const char *kVs =
   "varying vec2 v_uv;\n"
   "void main() { v_uv = u_src.xy + a_p * u_src.zw; gl_Position = vec4(u_dst.xy + a_p * u_dst.zw, 0.0, 1.0); }\n";
 const char *kFsFrame = // RGB565 texture: opaque
-  "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_crt;\n"
-  "void main() { vec3 rgb = texture2D(u_tex, v_uv).rgb;\n"
-  "  if (u_crt.x > 0.0) { float s = 1.0 - u_crt.x * (0.5 - 0.5 * cos(v_uv.y * u_crt.y * 6.2831853)); rgb *= s; }\n"
-  "  gl_FragColor = vec4(rgb, 1.0); }\n";
+  "#ifdef GL_ES\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n"
+  "#else\nprecision mediump float;\n#endif\n#endif\n"
+  "varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_crt; uniform vec4 u_scan_rect;\n"
+  "void main() { vec2 sample_uv = v_uv; float screen = 1.0;\n"
+  "  if (u_crt.z > 0.0) {\n"
+  "    vec2 p = v_uv * 2.0 - 1.0;\n"
+  "    vec2 q = p * (1.0 + u_crt.z * p.yx * p.yx);\n"
+  "    sample_uv = q * 0.5 + 0.5;\n"
+  "    vec2 edge = 1.0 - abs(q);\n"
+  "    screen = smoothstep(0.0, u_crt.w, min(edge.x, edge.y));\n"
+  "  }\n"
+  "  vec3 rgb = texture2D(u_tex, sample_uv).rgb;\n"
+  "  if (u_crt.x > 0.0 && all(greaterThanEqual(sample_uv, u_scan_rect.xy)) &&\n"
+  "      all(lessThanEqual(sample_uv, u_scan_rect.xy + u_scan_rect.zw))) {\n"
+  "    float y = (sample_uv.y - u_scan_rect.y) / u_scan_rect.w;\n"
+  "    rgb *= 1.0 - u_crt.x * (0.5 - 0.5 * cos(y * u_crt.y * 6.2831853));\n"
+  "  }\n"
+  "  gl_FragColor = vec4(rgb * screen, 1.0); }\n";
 const char *kFsCursor = // ARGB8888 little-endian = bytes B,G,R,A uploaded as RGBA: swizzle back
-  "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_bounds;\n"
+  "#ifdef GL_ES\nprecision mediump float;\n#endif\nvarying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_bounds;\n"
   "void main() { gl_FragColor = texture2D(u_tex, clamp(v_uv, u_bounds.xy, u_bounds.zw)).bgra; }\n";
 
 GLuint shader(GLenum type, const char *src) {
@@ -92,7 +115,10 @@ GLuint program(const char *fs, int i) {
   GLint ok = 0; gl.glGetProgramiv(p, GL_LINK_STATUS, &ok);
   if (!ok) { fprintf(stderr, "[ja2n] gles2: program link failed\n"); gl.glDeleteProgram(p); return 0; }
   g_u_dst[i] = gl.glGetUniformLocation(p, "u_dst"); g_u_src[i] = gl.glGetUniformLocation(p, "u_src"); g_u_tex[i] = gl.glGetUniformLocation(p, "u_tex");
-  if (i == 0) g_u_crt = gl.glGetUniformLocation(p, "u_crt");
+  if (i == 0) {
+    g_u_crt = gl.glGetUniformLocation(p, "u_crt");
+    g_u_scan_rect = gl.glGetUniformLocation(p, "u_scan_rect");
+  }
   if (i == 1) g_u_cur_bounds = gl.glGetUniformLocation(p, "u_bounds");
   return p;
 }
@@ -101,30 +127,61 @@ void tex_params(bool linear) {
   gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f); gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
   gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
+void set_viewport(const Ja2SideLayout &layout) {
+  g_dw = layout.drawable_w; g_dh = layout.drawable_h;
+  g_vx = layout.game.x; g_vy = g_dh - layout.game.y - layout.game.h;
+  g_vw = layout.game.w; g_vh = layout.game.h;
+}
 void viewport() {
-  SDL_GL_GetDrawableSize(g_win, &g_dw, &g_dh); if (g_dw <= 0 || g_dh <= 0) { g_dw = g_lw; g_dh = g_lh; }
-  if (g_stretch) {
-    g_vw = g_dw; g_vh = g_dh; g_vx = 0; g_vy = 0;
-  } else {
-    int k = g_integer_scale ? std::min(g_dw / g_lw, g_dh / g_lh) : 0;
-    if (k >= 1) { g_vw = g_lw * k; g_vh = g_lh * k; }
-    else {
-      float s = std::min((float)g_dw / g_lw, (float)g_dh / g_lh); // same fit as SDL_RenderSetLogicalSize
-      g_vw = std::max(1, (int)(g_lw * s + 0.5f)); g_vh = std::max(1, (int)(g_lh * s + 0.5f));
-    }
-    g_vx = (g_dw - g_vw) / 2; g_vy = (g_dh - g_vh) / 2;
-  }
+  int width = 0, height = 0;
+  SDL_GL_GetDrawableSize(g_win, &width, &height);
+  if (width <= 0 || height <= 0) { width = g_lw; height = g_lh; }
+  set_viewport(ja2_side_layout(width, height, width, height, g_lw, g_lh, !g_stretch, g_integer_scale, false));
 }
 // logical rect -> NDC inside the viewport (logical y grows downwards)
-void dst(int i, float x, float y, float w, float h) {
-  gl.glUniform4f(g_u_dst[i], -1.f + 2.f * x / g_lw, 1.f - 2.f * (y + h) / g_lh, 2.f * w / g_lw, 2.f * h / g_lh);
+void dst(int i, Ja2SideRect source, float x, float y, float w, float h) {
+  gl.glUniform4f(g_u_dst[i], -1.f + 2.f * (x - source.x) / source.w, 1.f - 2.f * (y - source.y + h) / source.h,
+                 2.f * w / source.w, 2.f * h / source.h);
 }
 void quad(int i, float u, float v, float du, float dv) { gl.glUniform4f(g_u_src[i], u, v + dv, du, -dv); gl.glDrawArrays(GL_TRIANGLE_STRIP, 0, 4); }
-void square(const SDL_Rect &r, uint16_t c) { // badge: scissored clear in drawable pixels
-  int x0 = g_vx + (int)((long)r.x * g_vw / g_lw), x1 = g_vx + (int)((long)(r.x + r.w) * g_vw / g_lw);
-  int y0 = g_vy + g_vh - (int)((long)(r.y + r.h) * g_vh / g_lh), y1 = g_vy + g_vh - (int)((long)r.y * g_vh / g_lh);
-  gl.glScissor(x0, y0, std::max(1, x1 - x0), std::max(1, y1 - y0));
+void square(Ja2SideRect source, const SDL_Rect &r, uint16_t c) { // badge: scissored clear in drawable pixels
+  const int left = std::max(source.x, r.x), right = std::min(source.x + source.w, r.x + r.w);
+  const int top = std::max(source.y, r.y), bottom = std::min(source.y + source.h, r.y + r.h);
+  if (right <= left || bottom <= top) return;
+  const int x0 = g_vx + (int)((long)(left - source.x) * g_vw / source.w);
+  const int x1 = g_vx + (int)((long)(right - source.x) * g_vw / source.w);
+  const int y0 = g_vy + g_vh - (int)((long)(bottom - source.y) * g_vh / source.h);
+  const int y1 = g_vy + g_vh - (int)((long)(top - source.y) * g_vh / source.h);
+  gl.glScissor(x0, y0, std::min(g_vx + g_vw - x0, std::max(1, x1 - x0)),
+               std::min(g_vy + g_vh - y0, std::max(1, y1 - y0)));
   gl.glClearColor((c >> 11) / 31.f, ((c >> 5) & 63) / 63.f, (c & 31) / 31.f, 1.f); gl.glClear(GL_COLOR_BUFFER_BIT);
+}
+
+bool bind_output_effects()
+{
+  if (!gl.glGenFramebuffers || !gl.glDeleteFramebuffers || !gl.glBindFramebuffer ||
+      !gl.glCheckFramebufferStatus || !gl.glFramebufferTexture2D || g_dw <= 0 || g_dh <= 0)
+    return false;
+  if (g_effects.width != g_dw || g_effects.height != g_dh) {
+    g_effects.width = g_dw;
+    g_effects.height = g_dh;
+    g_effects.ready = false;
+    if (!g_effects.target) gl.glGenFramebuffers(1, &g_effects.target);
+    if (!g_effects.texture) gl.glGenTextures(1, &g_effects.texture);
+    if (!g_effects.target || !g_effects.texture)
+      return false;
+    gl.glBindFramebuffer(GL_FRAMEBUFFER, g_effects.target);
+    gl.glBindTexture(GL_TEXTURE_2D, g_effects.texture);
+    tex_params(true);
+    gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_dw, g_dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_effects.texture, 0);
+    g_effects.ready = gl.glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    gl.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+  if (!g_effects.ready)
+    return false;
+  gl.glBindFramebuffer(GL_FRAMEBUFFER, g_effects.target);
+  return true;
 }
 } // namespace
 
@@ -137,6 +194,11 @@ bool gp_init(SDL_Window *win, int lw, int lh, bool linear, bool vsync, bool stre
   if (!ok) fprintf(stderr, "[ja2n] gles2-direct: JA2N_TEST_GLES_FAIL set\n");
 #define X(ret, name, args) if (!(gl.name = (ret (APIENTRY *) args)SDL_GL_GetProcAddress(#name))) { fprintf(stderr, "[ja2n] gles2-direct: missing %s\n", #name); ok = false; }
   GP_FUNCS(X)
+#undef X
+#define X(ret, name, args) \
+  gl.name = (ret (APIENTRY *) args)SDL_GL_GetProcAddress(#name); \
+  if (!gl.name) gl.name = (ret (APIENTRY *) args)SDL_GL_GetProcAddress(#name "EXT");
+  GP_FBO_FUNCS(X)
 #undef X
   if (ok) {
     g_prog_frame = program(kFsFrame, 0); g_prog_cur = program(kFsCursor, 1);
@@ -154,12 +216,20 @@ bool gp_init(SDL_Window *win, int lw, int lh, bool linear, bool vsync, bool stre
   int sw = 0; if (vsync) sw = SDL_GL_SetSwapInterval(1) == 0 ? 1 : 0;
   if (!sw) SDL_GL_SetSwapInterval(0);
   const char *rn = (const char *)gl.glGetString(GL_RENDERER), *vn = (const char *)gl.glGetString(GL_VERSION);
-  fprintf(stderr, "[ja2n] renderer gles2-direct (%s; %s), texture RGB565 (direct), scale %s, vsync %s, integer_scale %s, crt %s\n",
-          rn ? rn : "?", vn ? vn : "?", linear ? "linear" : "nearest", sw ? "on" : "off",
+  fprintf(stderr, "[ja2n] renderer %s (%s; %s), texture RGB565 (direct), scale %s, vsync %s, integer_scale %s, crt %s\n",
+          vn && !strncmp(vn, "OpenGL ES", 9) ? "gles2-direct" : "opengl-direct", rn ? rn : "?", vn ? vn : "?", linear ? "linear" : "nearest", sw ? "on" : "off",
           integer_scale ? "on" : "off", crt ? "on" : "off");
   return true;
 }
-void gp_set_visual(bool linear, bool stretch, bool integer_scale, bool crt) {
+bool gp_prepare_xbr() {
+  if (g_ctx && !g_xbr_tried) {
+    g_xbr_tried = true;
+    g_xbr = ja2n_xbr_create();
+  }
+  return g_xbr != nullptr;
+}
+void gp_set_visual(bool linear, bool stretch, bool integer_scale, bool crt, bool xbr) {
+  g_xbr_active = xbr && g_xbr;
   g_linear = linear; g_stretch = stretch; g_integer_scale = integer_scale; g_crt = crt;
   if (!g_ctx) return;
   gl.glActiveTexture(GL_TEXTURE0);
@@ -167,17 +237,27 @@ void gp_set_visual(bool linear, bool stretch, bool integer_scale, bool crt) {
   if (g_cur) { gl.glBindTexture(GL_TEXTURE_2D, g_cur); tex_params(g_linear); }
   viewport();
 }
+void gp_set_monitor_curve(bool enabled) { g_effects.requested_curve = enabled; }
+bool gp_monitor_curve_active() { return g_effects.active_curve; }
+
 void gp_shutdown() {
   if (g_ctx) {
+    ja2n_xbr_destroy(g_xbr);
+    if (g_effects.target && gl.glDeleteFramebuffers) gl.glDeleteFramebuffers(1, &g_effects.target);
+    if (g_effects.texture && gl.glDeleteTextures) gl.glDeleteTextures(1, &g_effects.texture);
     if (gl.glDeleteTextures) { if (g_tex) gl.glDeleteTextures(1, &g_tex); if (g_cur) gl.glDeleteTextures(1, &g_cur); }
     if (gl.glDeleteTextures && g_ovl) gl.glDeleteTextures(1, &g_ovl);
+    if (gl.glDeleteTextures) gl.glDeleteTextures(2, g_side.texture.data());
     if (gl.glDeleteBuffers && g_vbo) gl.glDeleteBuffers(1, &g_vbo);
     if (gl.glDeleteProgram) { if (g_prog_frame) gl.glDeleteProgram(g_prog_frame); if (g_prog_cur) gl.glDeleteProgram(g_prog_cur); }
     SDL_GL_DeleteContext(g_ctx);
   }
+  g_xbr = nullptr; g_xbr_tried = g_xbr_active = false;
   g_ctx = nullptr; g_tex = g_cur = g_vbo = g_prog_frame = g_prog_cur = 0; g_tw = g_th = g_cur_tw = g_cur_th = 0; g_cur_ok = false; g_stretch = false;
   g_ovl = 0; g_ovl_tw = g_ovl_th = g_ovl_w = g_ovl_h = g_ovl_x = g_ovl_y = 0;
   g_ovl_ok = g_ovl_vis = false;
+  g_side = {};
+  g_effects = {};
 }
 bool gp_has_frame() { return g_ctx && g_tex && g_tw > 0; }
 void gp_logical_size(int *lw, int *lh) { *lw = g_lw; *lh = g_lh; }
@@ -243,40 +323,117 @@ bool gp_overlay(const uint32_t *argb, int w, int h, int x, int y, bool visible) 
   g_ovl_w = w; g_ovl_h = h;
   return true;
 }
-void gp_render(bool cur_visible, int cx, int cy, bool badge, const SDL_Rect &ring, uint16_t ring_c, const SDL_Rect &fill, uint16_t fill_c,
+bool gp_side_fields(const Ja2SideLayout &layout, const Ja2SideFrame *frame) {
+  g_side.visible = false;
+  if (!frame || !g_ctx) return false;
+  const std::array<Ja2SideRect, 2> rect{layout.left, layout.right};
+  if (!g_side.uploaded || g_side.generation != frame->generation) {
+    gl.glActiveTexture(GL_TEXTURE0);
+    if (!g_side.texture[0]) gl.glGenTextures(2, g_side.texture.data());
+    for (unsigned i = 0; i < rect.size(); ++i) {
+      gl.glBindTexture(GL_TEXTURE_2D, g_side.texture[i]);
+      tex_params(false);
+      if (!g_side.uploaded || rect[i].w != g_side.rect[i].w || rect[i].h != g_side.rect[i].h)
+        gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, rect[i].w, rect[i].h, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, frame->pixels[i]);
+      else
+        gl.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, rect[i].w, rect[i].h, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, frame->pixels[i]);
+    }
+    if (gl.glGetError() != GL_NO_ERROR) { g_side.uploaded = false; return false; }
+    g_side.uploaded = true;
+    g_side.generation = frame->generation;
+  }
+  g_side.rect = rect;
+  g_side.visible = true;
+  return true;
+}
+
+void gp_render(const Ja2SideLayout &layout, bool cur_visible, int cx, int cy, bool badge, const SDL_Rect &ring, uint16_t ring_c, const SDL_Rect &fill, uint16_t fill_c,
                int tr_n, const SDL_Rect *tr, uint16_t tr_c, int mk_n, const SDL_Rect *mk, const uint16_t *mk_c) {
   if (!g_ctx) return;
-  viewport();
+  const bool explicit_view = layout.game.w && layout.game.h;
+  if (explicit_view) set_viewport(layout);
+  else viewport();
+  const Ja2SideRect source = explicit_view ? layout.source : Ja2SideRect{0, 0, g_lw, g_lh};
+  const bool xbr_scanlines = g_xbr_active && g_crt;
+  const bool output_effects = (g_effects.requested_curve || xbr_scanlines) && bind_output_effects();
+  const bool active_curve = output_effects && g_effects.requested_curve;
+  if (active_curve != g_effects.active_curve)
+    fprintf(stderr, "[ja2n] arcade curve %s\n", active_curve ? "on" : "off");
+  if ((g_effects.requested_curve || xbr_scanlines) && !output_effects && !g_effects.reported_unavailable) {
+    fprintf(stderr, "[ja2n] direct output effects unavailable\n");
+    g_effects.reported_unavailable = true;
+  }
+  g_effects.active_curve = active_curve;
   if (g_vw != g_dw || g_vh != g_dh) { gl.glViewport(0, 0, g_dw, g_dh); gl.glClearColor(0, 0, 0, 1); gl.glClear(GL_COLOR_BUFFER_BIT); } // letterbox bars
-  gl.glViewport(g_vx, g_vy, g_vw, g_vh);
   gl.glActiveTexture(GL_TEXTURE0);
-  if (gp_has_frame()) {
-    gl.glUseProgram(g_prog_frame); gl.glUniform1i(g_u_tex[0], 0); gl.glBindTexture(GL_TEXTURE_2D, g_tex);
+  if (g_side.visible) {
+    gl.glUseProgram(g_prog_frame);
+    gl.glUniform1i(g_u_tex[0], 0);
+    gl.glUniform4f(g_u_crt, 0.f, 0.f, 0.f, 0.f);
+    for (unsigned i = 0; i < g_side.rect.size(); ++i) {
+      const auto &r = g_side.rect[i];
+      gl.glViewport(r.x, g_dh - r.y - r.h, r.w, r.h);
+      gl.glBindTexture(GL_TEXTURE_2D, g_side.texture[i]);
+      gl.glUniform4f(g_u_dst[0], -1.f, -1.f, 2.f, 2.f);
+      quad(0, 0, 0, 1, 1);
+    }
+  }
+  gl.glViewport(g_vx, g_vy, g_vw, g_vh);
+  const bool have_frame = gp_has_frame();
+  if (have_frame) gl.glBindTexture(GL_TEXTURE_2D, g_tex);
+  if (have_frame && g_xbr_active) {
+    // Keep xBR's texel offsets in the original texture by transforming the quad instead of the UVs.
+    const float transform[16] = {
+        (float)g_lw / source.w, 0, 0, 0,
+        0, (float)g_lh / source.h, 0, 0,
+        0, 0, 1, 0,
+        (float)(g_lw - 2 * source.x - source.w) / source.w,
+        (float)(2 * source.y + source.h - g_lh) / source.h, 0, 1,
+    };
+    ja2n_xbr_draw(g_xbr, g_tw, g_th, transform);
+    gl.glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
+    gl.glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+  } else if (have_frame) {
+    gl.glUseProgram(g_prog_frame); gl.glUniform1i(g_u_tex[0], 0);
     gl.glUniform4f(g_u_crt, g_crt ? 0.16f : 0.0f, (float)g_lh, 0.f, 0.f);
-    dst(0, 0, 0, (float)g_lw, (float)g_lh); quad(0, 0, 0, 1, 1);
+    gl.glUniform4f(g_u_scan_rect, 0.f, 0.f, 1.f, 1.f);
+    dst(0, source, 0, 0, (float)g_lw, (float)g_lh); quad(0, 0, 0, 1, 1);
   }
   if (badge) {
     SDL_Rect frame{ring.x - 1, ring.y - 1, ring.w + 2, ring.h + 2};
-    gl.glEnable(GL_SCISSOR_TEST); square(frame, 0x1082); square(ring, ring_c); square(fill, fill_c); gl.glDisable(GL_SCISSOR_TEST);
+    gl.glEnable(GL_SCISSOR_TEST); square(source, frame, 0x1082); square(source, ring, ring_c); square(source, fill, fill_c); gl.glDisable(GL_SCISSOR_TEST);
   }
-  if (tr_n > 0 && tr) { gl.glEnable(GL_SCISSOR_TEST); for (int i = 0; i < tr_n; ++i) square(tr[i], tr_c); gl.glDisable(GL_SCISSOR_TEST); } // I-4 touch ring
+  if (tr_n > 0 && tr) { gl.glEnable(GL_SCISSOR_TEST); for (int i = 0; i < tr_n; ++i) square(source, tr[i], tr_c); gl.glDisable(GL_SCISSOR_TEST); } // I-4 touch ring
   if (mk_n > 0 && mk && mk_c) { // CO-10-Rest co-op marks: one scissored fill per rect, colour per rect
     gl.glEnable(GL_SCISSOR_TEST);
-    for (int i = 0; i < mk_n; ++i) square(mk[i], mk_c[i]);
+    for (int i = 0; i < mk_n; ++i) square(source, mk[i], mk_c[i]);
     gl.glDisable(GL_SCISSOR_TEST);
   }
   if (g_ovl_vis && g_ovl_ok && g_ovl && g_ovl_w > 0 && g_ovl_h > 0) {
     gl.glUseProgram(g_prog_cur); gl.glUniform1i(g_u_tex[1], 0); gl.glBindTexture(GL_TEXTURE_2D, g_ovl); gl.glEnable(GL_BLEND);
     gl.glUniform4f(g_u_cur_bounds, 0, 0, 1, 1);
-    dst(1, (float)g_ovl_x, (float)g_ovl_y, (float)g_ovl_w, (float)g_ovl_h); quad(1, 0, 0, 1, 1);
+    dst(1, source, (float)g_ovl_x, (float)g_ovl_y, (float)g_ovl_w, (float)g_ovl_h); quad(1, 0, 0, 1, 1);
     gl.glDisable(GL_BLEND);
   }
   if (cur_visible && g_cur_ok && g_cur_tw > 0) {
     gl.glUseProgram(g_prog_cur); gl.glUniform1i(g_u_tex[1], 0); gl.glBindTexture(GL_TEXTURE_2D, g_cur); gl.glEnable(GL_BLEND);
     gl.glUniform4f(g_u_cur_bounds, 0.5f / g_cur_tw, 0.5f / g_cur_th,
                    (g_cw - 0.5f) / g_cur_tw, (g_ch - 0.5f) / g_cur_th);
-    dst(1, (float)cx, (float)cy, (float)g_cw, (float)g_ch); quad(1, 0, 0, (float)g_cw / g_cur_tw, (float)g_ch / g_cur_th);
+    dst(1, source, (float)cx, (float)cy, (float)g_cw, (float)g_ch); quad(1, 0, 0, (float)g_cw / g_cur_tw, (float)g_ch / g_cur_th);
     gl.glDisable(GL_BLEND);
+  }
+  if (output_effects) {
+    gl.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    gl.glViewport(0, 0, g_dw, g_dh);
+    gl.glUseProgram(g_prog_frame);
+    gl.glUniform1i(g_u_tex[0], 0);
+    gl.glUniform4f(g_u_crt, xbr_scanlines ? 0.16f : 0.f, (float)source.h,
+                   g_effects.active_curve ? JA2_MONITOR_CURVE : 0.f, 0.0040f);
+    gl.glUniform4f(g_u_scan_rect, (float)g_vx / g_dw, (float)g_vy / g_dh,
+                   (float)g_vw / g_dw, (float)g_vh / g_dh);
+    gl.glBindTexture(GL_TEXTURE_2D, g_effects.texture);
+    gl.glUniform4f(g_u_dst[0], -1.f, -1.f, 2.f, 2.f);
+    quad(0, 0, 1, 1, -1);
   }
   if (!g_readback.empty()) { // test evidence: what the GPU actually drew (letterbox, colours, cursor), before the swap
     int dw = 0, dh = 0; SDL_GL_GetDrawableSize(g_win, &dw, &dh);
@@ -305,5 +462,4 @@ void gp_logical_to_window(int lx, int ly, int *wx, int *wy) {
   double px = g_vx + ((double)lx + 0.5) * g_vw / g_lw, py = (g_dh - g_vy - g_vh) + ((double)ly + 0.5) * g_vh / g_lh;
   *wx = (int)(px * ww / g_dw); *wy = (int)(py * wh / g_dh);
 }
-#endif
 #endif

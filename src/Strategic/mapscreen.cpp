@@ -1,4 +1,18 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: match stock wide roster art to the campaign palette.
+// Modified 2026-12-12 by the JA2 Native Port contributors: keep strategic side controls available in sector inventory.
+// Modified 2026-12-12 by the JA2 Native Port contributors: keep strategic controls inside the fitted canvas.
+// Modified 2026-12-12 by the JA2 Native Port contributors: keep strategic actions in the sidebar or the map controls.
+// Modified 2026-12-12 by the JA2 Native Port contributors: align the strategic clock and mail indicator with the map footer.
+// Modified 2026-12-11 by the JA2 Native Port contributors: distinguish first UB landing, crash, and ground arrival.
+// Modified 2026-12-10 by the JA2 Native Port contributors: add strategic actions, status panels, command-post scenery and deferred laptop navigation.
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D21 guard out-of-bounds giMapMPButton reset in RemoveMPButtonsForMapScreen.; co-op mapscreen merc select (CO-8); CO-8 select hook also on re-select; CO-8 item rule on mapscreen select and slot drop
+#include "strategy_actions_game.h"
+#include "strategy_side_game.h"
+#include "tactical_actions_game.h"
+#include <algorithm>
+#include <array>
+#include <tuple>
+#include "WordWrap.h"
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 	#include "HelpScreen.h"
@@ -597,6 +611,7 @@ MOUSE_REGION gCharInfoFaceRegion;
 MOUSE_REGION gCharInfoHandRegion;
 MOUSE_REGION gMPanelRegion;
 MOUSE_REGION gMapViewRegion;
+static bool gfMapViewLeftClick;
 MOUSE_REGION gMapScreenMaskRegion;
 MOUSE_REGION gTrashCanRegion;
 
@@ -694,6 +709,7 @@ extern BOOLEAN gfMilitiaPopupCreated;
 // basic input
 void GetMapKeyboardInput( UINT32 *puiNewEvent );
 void PollLeftButtonInMapView( UINT32 *puiNewEvent );
+static void MapViewButtonCallback(MOUSE_REGION *region, INT32 reason);
 void PollRightButtonInMapView( UINT32 *puiNewEvent );
 
 // background render
@@ -4402,9 +4418,6 @@ UINT32 MapScreenInit(void)
 	// setup message box system
 	InitGlobalMessageList( );
 
-	// init palettes for big map
-	InitializePalettesForMap( );
-
 	// set up mapscreen fast help text
 	SetUpMapScreenFastHelpText( );
 
@@ -4465,6 +4478,1053 @@ UINT32 MapScreenShutdown(void)
 }
 
 
+
+static void StartMapAssignmentSelection(INT8 slot, SOLDIERTYPE *pSoldier);
+static void ToggleMapMercRest(INT8 slot);
+static void StartMapRoutePlot(INT8 slot);
+
+static const Ja2StrategyActionState kHiddenStrategyActions = {};
+static Ja2StrategyActionState gStrategyActions = kHiddenStrategyActions;
+static auto gStrategyButtons = [] {
+	std::array<INT32, JA2_STRATEGY_ACTION_COUNT> buttons;
+	buttons.fill(-1);
+	return buttons;
+}();
+static Ja2StrategyActionRect gStrategyButtonRects[JA2_STRATEGY_ACTION_COUNT];
+static INT32 giStrategyLauncher = -1;
+static Ja2StrategyActionRect gStrategyLauncherRect, gStrategyDrawerBounds, gStrategyDrawerRect;
+static int gStrategyDrawerButtonHeight;
+static MOUSE_REGION gStrategyDrawerRegion;
+static bool gfStrategyDrawerOpen = false;
+static bool gfStrategyLauncherPressed = false;
+static UINT32 guiStrategyActionUpdate = 0;
+static std::tuple<unsigned, bool, bool, bool, bool> gStrategyActionContext;
+static INT32 giStrategyAssignmentRequested = -1;
+static INT32 giStrategyAssignmentSoldier = -1;
+static Ja2StrategyCommand gStrategyPress, gStrategyTouchCommand;
+static Ja2TacticalPress gStrategyTouchPress;
+
+static const STR16 kStrategyExpand = u">>", kStrategyCollapse = u"<<";
+
+// Reuse the native names for repair and sector inventory.
+#if defined(GERMAN)
+static const STR16 kCompactActions = u"Aktionen", kMoreAssignments = u"Weitere Aufträge", kSleep = u"Schlafen", kWake = u"Aufwecken", kBackToMap = u"Zur Karte";
+static const STR16 kCannotRepair = u"Reparatur hier nicht möglich.", kCannotRest = u"Ruhewechsel nicht möglich.";
+#elif defined(FRENCH)
+static const STR16 kCompactActions = u"Actions", kMoreAssignments = u"Autres tâches", kSleep = u"Dormir", kWake = u"Réveiller", kBackToMap = u"Carte";
+static const STR16 kCannotRepair = u"Réparation impossible ici.", kCannotRest = u"Repos indisponible.";
+#elif defined(POLISH)
+static const STR16 kCompactActions = u"Akcje", kMoreAssignments = u"Inne zadania", kSleep = u"Śpij", kWake = u"Obudź", kBackToMap = u"Wróć do mapy";
+static const STR16 kCannotRepair = u"Naprawa tutaj niemożliwa.", kCannotRest = u"Odpoczynek niedostępny.";
+#elif defined(RUSSIAN)
+static const STR16 kCompactActions = u"Действия", kMoreAssignments = u"Другие задания", kSleep = u"Спать", kWake = u"Разбудить", kBackToMap = u"К карте";
+static const STR16 kCannotRepair = u"Ремонт здесь невозможен.", kCannotRest = u"Отдых недоступен.";
+#else
+static const STR16 kCompactActions = u"Actions", kMoreAssignments = u"More Assignments", kSleep = u"Sleep", kWake = u"Wake", kBackToMap = u"Back to Map";
+static const STR16 kCannotRepair = u"Repair unavailable here.", kCannotRest = u"Rest unavailable.";
+#endif
+
+#if defined(GERMAN)
+static const STR16 kConfirmRoute = u"Bestätigen", kCancelRoute = u"Route abbrechen";
+static const STR16 kRoute = u"Route planen", kPause = u"Pause", kResume = u"Fortsetzen", kSlower = u"Langsamer", kFaster = u"Schneller", kArrival = u"Ankunft";
+#elif defined(FRENCH)
+static const STR16 kConfirmRoute = u"Confirmer", kCancelRoute = u"Annuler le trajet";
+static const STR16 kRoute = u"Tracer l’itinéraire", kPause = u"Pause", kResume = u"Reprendre", kSlower = u"Ralentir", kFaster = u"Accélérer", kArrival = u"Arrivée";
+#elif defined(POLISH)
+static const STR16 kConfirmRoute = u"Potwierdź", kCancelRoute = u"Anuluj trasę";
+static const STR16 kRoute = u"Wyznacz trasę", kPause = u"Wstrzymaj", kResume = u"Wznów", kSlower = u"Wolniej", kFaster = u"Szybciej", kArrival = u"Przybycie";
+#elif defined(RUSSIAN)
+static const STR16 kConfirmRoute = u"Подтвердить", kCancelRoute = u"Отменить путь";
+static const STR16 kRoute = u"Проложить путь", kPause = u"Пауза", kResume = u"Продолжить", kSlower = u"Медленнее", kFaster = u"Быстрее", kArrival = u"Прибытие";
+#else
+static const STR16 kConfirmRoute = u"Confirm", kCancelRoute = u"Cancel route";
+static const STR16 kRoute = u"Plan route", kPause = u"Pause", kResume = u"Resume", kSlower = u"Slower", kFaster = u"Faster", kArrival = u"Arrival";
+#endif
+
+#if defined(GERMAN)
+static const CHAR16 kToolPoints[] = u"Werkzeug %u", kMedicalPoints[] = u"Verbandzeug %u";
+#elif defined(FRENCH)
+static const CHAR16 kToolPoints[] = u"Outils %u", kMedicalPoints[] = u"Soins %u";
+#elif defined(POLISH)
+static const CHAR16 kToolPoints[] = u"Narz. %u", kMedicalPoints[] = u"Opatrunki %u";
+#elif defined(RUSSIAN)
+static const CHAR16 kToolPoints[] = u"Инстр. %u", kMedicalPoints[] = u"Аптечки %u";
+#else
+static const CHAR16 kToolPoints[] = u"Tools %u", kMedicalPoints[] = u"Medical %u";
+#endif
+
+extern UINT16 ToolKitPoints(SOLDIERTYPE *);
+extern UINT16 TotalMedicalKitPoints(SOLDIERTYPE *);
+extern SOLDIERTYPE *GetRobotSoldier();
+
+static SOLDIERTYPE *GetMapActionSoldier(INT32 slot)
+{
+	if (slot < 0 || slot >= giMAXIMUM_NUMBER_OF_PLAYER_SLOTS || !gCharactersList[slot].fValid)
+		return nullptr;
+	SOLDIERTYPE *soldier = MercPtrs[gCharactersList[slot].usSolID];
+	return soldier && soldier->bActive ? soldier : nullptr;
+}
+
+Ja2HudPostLocation ja2_strategy_post_location()
+{
+	const auto on_map = [](const SOLDIERTYPE *soldier) {
+		return soldier && soldier->bActive && soldier->stats.bLife > 0 &&
+			soldier->bAssignment != IN_TRANSIT && soldier->bAssignment != ASSIGNMENT_POW &&
+			!(soldier->flags.uiStatusFlags & SOLDIER_VEHICLE) &&
+			soldier->ubWhatKindOfMercAmI != MERC_TYPE__EPC &&
+			soldier->sSectorX >= 1 && soldier->sSectorX <= 16 && soldier->sSectorY >= 1 &&
+			soldier->sSectorY <= 16 && soldier->bSectorZ >= 0 && soldier->bSectorZ <= 3;
+	};
+	const SOLDIERTYPE *selected = GetMapActionSoldier(bSelectedInfoChar);
+	const SOLDIERTYPE *fallback = on_map(selected) ? selected : nullptr;
+	const SOLDIERTYPE *imp = fallback && fallback->ubWhatKindOfMercAmI == MERC_TYPE__PLAYER_CHARACTER ?
+		fallback : nullptr;
+	bool inbound = false;
+	for (unsigned id = gTacticalStatus.Team[OUR_TEAM].bFirstID; !imp && id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+	{
+		const auto *soldier = MercPtrs[id];
+		inbound |= soldier && soldier->bActive && soldier->stats.bLife > 0 && soldier->bAssignment == IN_TRANSIT;
+		if (on_map(soldier))
+		{
+			if (soldier->ubWhatKindOfMercAmI == MERC_TYPE__PLAYER_CHARACTER)
+				imp = soldier;
+			if (!fallback)
+				fallback = soldier;
+		}
+	}
+	const auto *actor = imp ? imp : fallback;
+	if (!actor)
+	{
+		if (inbound && gTacticalStatus.fDidGameJustStart)
+		{
+#ifdef JA2UB
+			const auto post = gGameUBOptions.InGameHeli ? JA2_HUD_POST_HELICOPTER :
+				gGameUBOptions.InGameHeliCrash ? JA2_HUD_POST_HELICOPTER_CRASH : JA2_HUD_POST_GROUND;
+#else
+			const auto post = JA2_HUD_POST_HELICOPTER;
+#endif
+			return {post, 0, 0, -1, true};
+		}
+		return {JA2_HUD_POST_HQ, 0, 0, -1, false};
+	}
+	const int x = actor->sSectorX, y = actor->sSectorY, depth = actor->bSectorZ;
+	const int town = GetTownIdForSector(x, y);
+	auto post = JA2_HUD_POST_TENT;
+	if (!actor->flags.fBetweenSectors)
+	{
+		if (IsThisSectorASAMSector(x, y, 0))
+			post = JA2_HUD_POST_BUNKER;
+		else if (depth > 0)
+			post = JA2_HUD_POST_CAVE;
+		else if (town >= FIRST_TOWN && town < NUM_TOWNS)
+			post = JA2_HUD_POST_TOWN;
+	}
+	return {post, x, y, depth, false};
+}
+
+static bool CanUseMapActionAssignments(SOLDIERTYPE *soldier)
+{
+	return soldier && soldier->stats.bLife > 0 && !soldier->flags.fBetweenSectors &&
+		!(soldier->flags.uiStatusFlags & SOLDIER_VEHICLE) && soldier->bAssignment != ASSIGNMENT_DEAD &&
+		soldier->bAssignment != ASSIGNMENT_POW && soldier->bAssignment != IN_TRANSIT;
+}
+
+static bool CanUseMapRepairAction(SOLDIERTYPE *soldier)
+{
+	return CanUseMapActionAssignments(soldier) && soldier->bSectorZ == 0 && CanCharacterRepair(soldier);
+}
+
+static bool CanCloseMapSectorInventory()
+{
+	return gMPanelRegion.Cursor != EXTERN_CURSOR && !fMapInventoryItem && !gpItemPointer &&
+		!InSectorStackPopup() && !InItemStackPopup();
+}
+
+static bool CanOpenMapSectorInventory()
+{
+	return !fShowMapInventoryPool && !fMapInventoryItem && !gpItemPointer &&
+		sSelMapX >= 1 && sSelMapX <= 16 && sSelMapY >= 1 && sSelMapY <= 16 && iCurrentMapSectorZ >= 0 &&
+		IsTheCursorAllowedToHighLightThisSector(sSelMapX, sSelMapY);
+}
+
+static void OpenMapSectorInventory()
+{
+	ChangeSelectedMapSector(sSelMapX, sSelMapY, (INT8)iCurrentMapSectorZ);
+	fShowMapInventoryPool = TRUE;
+	CreateDestroyMapInventoryPoolButtons(TRUE);
+}
+
+static bool StrategyRoutePlotting()
+{
+	return bSelectedDestChar != -1 || fPlotForHelicopter;
+}
+
+static bool StrategyActionsBlocked()
+{
+	return fLockOutMapScreenInterface || gfPreBattleInterfaceActive || fLeavingMapScreen ||
+		fShowAssignmentMenu || fShownAssignmentMenu || fShowContractMenu || fShownContractMenu ||
+		fShowUpdateBox || fShowTownInfo || fShowMapScreenMovementList || gfInChangeArrivalSectorMode ||
+		IsMapScreenHelpTextUp() ||
+		fShowDescriptionFlag || InKeyRingPopup() || gfMilitiaPopupCreated || sSelectedMilitiaTown != 0;
+}
+
+bool ja2_strategy_focus_log_sector(int x, int y, int z)
+{
+	if (guiCurrentScreen != MAP_SCREEN || guiPendingScreen != NO_PENDING_SCREEN || !fInMapMode ||
+		StrategyActionsBlocked() || StrategyRoutePlotting() || fDisableMapInterfaceDueToBattle ||
+		gfPauseDueToPlayerGamePause || fShowMapInventoryPool || fShowInventoryFlag || fMapInventoryItem ||
+		gpItemPointer || x < 1 || x > 16 || y < 1 || y > 16 || z < 0 || z > 3 ||
+		!IsTheCursorAllowedToHighLightThisSector(x, y) ||
+		(z > 0 && !GetSectorFlagStatus(x, y, z, SF_ALREADY_VISITED)))
+		return false;
+
+	ChangeSelectedMapSector(x, y, (INT8)z);
+	return sSelMapX == x && sSelMapY == y && iCurrentMapSectorZ == z;
+}
+
+static void SetStrategyDrawerOpen(bool open)
+{
+	if (open == gfStrategyDrawerOpen)
+		return;
+	gfStrategyDrawerOpen = open;
+	guiStrategyActionUpdate = 0;
+	if (open)
+	{
+		const auto &rect = gStrategyDrawerRect;
+		MSYS_DefineRegion(&gStrategyDrawerRegion, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height,
+			MSYS_PRIORITY_HIGH + 1, CURSOR_NORMAL, MSYS_NO_CALLBACK, MSYS_NO_CALLBACK);
+	}
+	else
+	{
+		MSYS_RemoveRegion(&gStrategyDrawerRegion);
+		fMapPanelDirty = TRUE;
+	}
+}
+
+static void StrategyDrawerClick(GUI_BUTTON *button, INT32 reason)
+{
+	MarkAButtonDirty(button->IDNum);
+	if (reason & MSYS_CALLBACK_REASON_LBUTTON_DWN)
+		gfStrategyLauncherPressed = true;
+	if (reason & MSYS_CALLBACK_REASON_LOST_MOUSE)
+		gfStrategyLauncherPressed = false;
+	if ((reason & MSYS_CALLBACK_REASON_LBUTTON_UP) && gfStrategyLauncherPressed)
+	{
+		gfStrategyLauncherPressed = false;
+		if (!StrategyActionsBlocked() && !fShowMapInventoryPool && !fShowInventoryFlag)
+			SetStrategyDrawerOpen(!gfStrategyDrawerOpen);
+	}
+}
+
+bool ja2_strategy_request_sector_action(Ja2StrategySectorAction action, int x, int y, int z, int soldier_id)
+{
+	return guiCurrentScreen == LAPTOP_SCREEN &&
+		ja2_strategy_sector_request_submit({action, x, y, z, soldier_id});
+}
+
+static void RequestStrategyAssignment(SOLDIERTYPE *soldier, INT32 action)
+{
+	StartMapAssignmentSelection(bSelectedInfoChar, soldier);
+	giStrategyAssignmentRequested = action;
+	giStrategyAssignmentSoldier = (INT32)soldier->ubID;
+}
+
+static void DeliverLaptopSectorRequest()
+{
+	Ja2StrategySectorRequest request;
+	if (!ja2_strategy_sector_request_take(&request))
+		return;
+
+	if (guiPendingScreen != NO_PENDING_SCREEN || StrategyActionsBlocked() || StrategyRoutePlotting() || fShowMapInventoryPool ||
+		fMapInventoryItem || gpItemPointer || !IsTheCursorAllowedToHighLightThisSector(request.x, request.y) ||
+		(request.z > 0 && !GetSectorFlagStatus(request.x, request.y, request.z, SF_ALREADY_VISITED)))
+		return;
+
+	ChangeSelectedMapSector(request.x, request.y, (INT8)request.z);
+	if (sSelMapX != request.x || sSelMapY != request.y || iCurrentMapSectorZ != request.z)
+		return;
+
+	switch (request.action)
+	{
+		case JA2_STRATEGY_SECTOR_FOCUS:
+			break;
+		case JA2_STRATEGY_SECTOR_INVENTORY:
+			if (CanOpenMapSectorInventory())
+				OpenMapSectorInventory();
+			break;
+		case JA2_STRATEGY_SECTOR_HELICOPTER:
+			if (CanHelicopterFly())
+			{
+				TurnOnAirSpaceMode();
+				RequestGiveSkyriderNewDestination();
+			}
+			break;
+		case JA2_STRATEGY_SECTOR_REPAIR:
+		{
+			SOLDIERTYPE *soldier = GetMapActionSoldier(bSelectedInfoChar);
+			if (soldier && (INT32)soldier->ubID == request.soldier_id &&
+				soldier->sSectorX == request.x && soldier->sSectorY == request.y && soldier->bSectorZ == request.z &&
+				CanUseMapRepairAction(soldier))
+				RequestStrategyAssignment(soldier, JA2_STRATEGY_REPAIR);
+			break;
+		}
+	}
+}
+
+static INT32 NativeAssignmentChoice(INT32 action)
+{
+	switch (action)
+	{
+		case JA2_STRATEGY_REPAIR: return ASSIGN_MENU_REPAIR;
+		case JA2_STRATEGY_DOCTOR: return ASSIGN_MENU_DOCTOR;
+		case JA2_STRATEGY_PATIENT: return ASSIGN_MENU_PATIENT;
+		case JA2_STRATEGY_TRAIN:
+		case JA2_STRATEGY_MILITIA: return ASSIGN_MENU_TRAIN;
+		case JA2_STRATEGY_VEHICLE: return ASSIGN_MENU_VEHICLE;
+		case JA2_STRATEGY_SQUAD: return ASSIGN_MENU_ON_DUTY;
+		default: return -1;
+	}
+}
+
+static bool CanUseStrategyAssignment(INT32 action, SOLDIERTYPE *soldier)
+{
+	if (!CanUseMapActionAssignments(soldier))
+		return false;
+	const bool escorted = soldier->ubWhatKindOfMercAmI == MERC_TYPE__EPC;
+	switch (action)
+	{
+		case JA2_STRATEGY_REPAIR: return CanUseMapRepairAction(soldier);
+		case JA2_STRATEGY_DOCTOR: return !escorted && CanCharacterDoctor(soldier);
+		case JA2_STRATEGY_PATIENT: return CanCharacterPatient(soldier);
+		case JA2_STRATEGY_TRAIN: return !escorted && CanCharacterPractise(soldier);
+		case JA2_STRATEGY_MILITIA:
+			return !escorted && CanCharacterPractise(soldier) && CanCharacterTrainMilitia(soldier);
+		case JA2_STRATEGY_VEHICLE: return CanCharacterVehicle(soldier);
+		case JA2_STRATEGY_SQUAD: return CanCharacterOnDuty(soldier);
+		default: return false;
+	}
+}
+
+static const INT32 kExtraAssignments[] = {
+	JA2_STRATEGY_DOCTOR, JA2_STRATEGY_PATIENT, JA2_STRATEGY_TRAIN,
+	JA2_STRATEGY_MILITIA, JA2_STRATEGY_VEHICLE, JA2_STRATEGY_SQUAD
+};
+
+static const GROUP *NextMapStrategyArrival()
+{
+	const GROUP *next = nullptr;
+	const UINT32 now = GetWorldTotalMin();
+	for (const GROUP *group = gpGroupList; group; group = group->next)
+	{
+		if (!group->fPlayer || !group->ubGroupSize || !group->fBetweenSectors ||
+			group->uiArrivalTime < now || group->ubSectorZ > 3 ||
+			group->ubNextX < 1 || group->ubNextX > 16 || group->ubNextY < 1 || group->ubNextY > 16 ||
+			!IsTheCursorAllowedToHighLightThisSector(group->ubNextX, group->ubNextY))
+			continue;
+		if (!next || group->uiArrivalTime < next->uiArrivalTime)
+			next = group;
+	}
+	return next;
+}
+
+static int StrategyRouteDestination()
+{
+	PathStPtr path = nullptr;
+	if (fPlotForHelicopter)
+	{
+		if (VehicleIdIsValid(iHelicopterVehicleId) && CanHelicopterFly())
+			path = pVehicleList[iHelicopterVehicleId].pMercPath;
+	}
+	else if (auto *soldier = GetMapActionSoldier(bSelectedDestChar))
+		path = GetSoldierMercPathPtr(soldier);
+
+	const auto *end = MoveToEndOfPathList(path);
+	if (!end || end == path)
+		return 0;
+	return IsTheCursorAllowedToHighLightThisSector(end->uiSectorId % MAP_WORLD_X, end->uiSectorId / MAP_WORLD_X)
+		? end->uiSectorId : 0;
+}
+
+static bool CanChangeStrategyRest(SOLDIERTYPE *soldier, bool wake)
+{
+	return CanChangeSleepStatusForSoldier(soldier) && soldier->flags.fMercAsleep == wake &&
+		(wake ? CanCharacterBeAwakened(soldier, FALSE) : CanCharacterSleep(soldier, FALSE));
+}
+
+static Ja2StrategyActionState ReadStrategyActions(INT32 *selected, INT32 *restEligible, const GROUP *arrival)
+{
+	Ja2StrategyActionInputs inputs = {};
+	inputs.blocked = StrategyActionsBlocked();
+	inputs.sector_inventory_open = fShowMapInventoryPool;
+	if (inputs.blocked)
+		return ja2_strategy_action_state(inputs);
+	if (inputs.sector_inventory_open)
+	{
+		inputs.sector_inventory_can_close = CanCloseMapSectorInventory();
+		return ja2_strategy_action_state(inputs);
+	}
+
+	inputs.plotting_route = StrategyRoutePlotting();
+	if (inputs.plotting_route)
+	{
+		inputs.route_destination = StrategyRouteDestination();
+		return ja2_strategy_action_state(inputs);
+	}
+
+	inputs.sector_inventory_available = CanOpenMapSectorInventory();
+	inputs.time_compressing = IsTimeBeingCompressed();
+	if (AllowedToTimeCompress())
+	{
+		inputs.available_shortcuts = JA2_STRATEGY_ACTION_BIT(JA2_STRATEGY_PAUSE);
+		if (IsTimeCompressionOn() && giTimeCompressMode != TIME_COMPRESS_X0)
+			inputs.available_shortcuts |= JA2_STRATEGY_ACTION_BIT(JA2_STRATEGY_SLOWER);
+		if (!IsTimeCompressionOn() || giTimeCompressMode != TIME_COMPRESS_60MINS)
+			inputs.available_shortcuts |= JA2_STRATEGY_ACTION_BIT(JA2_STRATEGY_FASTER);
+	}
+	if (arrival)
+		inputs.available_shortcuts |= JA2_STRATEGY_ACTION_BIT(JA2_STRATEGY_ARRIVAL);
+	SOLDIERTYPE *soldier = GetMapActionSoldier(bSelectedInfoChar);
+	if (soldier && !fShowInventoryFlag)
+	{
+		inputs.active_asleep = soldier->flags.fMercAsleep;
+		inputs.active_can_assign = CanUseMapActionAssignments(soldier);
+		inputs.repair_tool_carried = FindToolkit(soldier) != NO_SLOT;
+		inputs.active_can_repair = inputs.repair_tool_carried && CanUseMapRepairAction(soldier);
+		for (INT32 action : kExtraAssignments)
+			if (CanUseStrategyAssignment(action, soldier))
+				inputs.available_shortcuts |= JA2_STRATEGY_ACTION_BIT(action);
+		if (CanChangeDestinationForCharSlot(bSelectedInfoChar, FALSE))
+			inputs.available_shortcuts |= JA2_STRATEGY_ACTION_BIT(JA2_STRATEGY_ROUTE);
+		const bool restTargetValid = CanChangeSleepStatusForSoldier(soldier);
+		for (INT32 slot = 0; slot < giMAXIMUM_NUMBER_OF_PLAYER_SLOTS; ++slot)
+		{
+			if (slot != bSelectedInfoChar && !IsEntryInSelectedListSet((INT8)slot))
+				continue;
+			SOLDIERTYPE *member = GetMapActionSoldier(slot);
+			if (!member)
+				continue;
+			++*selected;
+			if (restTargetValid && CanChangeStrategyRest(member, inputs.active_asleep))
+				++*restEligible;
+		}
+		inputs.active_can_rest = *restEligible > 0;
+	}
+	return ja2_strategy_action_state(inputs);
+}
+
+static STR16 StrategyActionLabel(INT32 action, const Ja2StrategyActionState &state, const GROUP *arrival = nullptr,
+	INT32 selected = 0, INT32 restEligible = 0)
+{
+	switch (action)
+	{
+		case JA2_STRATEGY_REST:
+		{
+			const STR16 text = state.wake ? kWake : kSleep;
+			if (selected <= 1)
+				return text;
+			static CHAR16 label[48];
+			swprintf(label, sizeof(label) / sizeof(label[0]), u"%s %d/%d", text, restEligible, selected);
+			return label;
+		}
+		case JA2_STRATEGY_ASSIGNMENTS: return kMoreAssignments;
+		case JA2_STRATEGY_INVENTORY: return state.close_inventory ? kBackToMap : zMarksMapScreenText[11];
+		case JA2_STRATEGY_MILITIA: return pTrainingStrings[TRAIN_MENU_TOWN];
+		case JA2_STRATEGY_ROUTE: return kRoute;
+		case JA2_STRATEGY_CANCEL_ROUTE: return kCancelRoute;
+		case JA2_STRATEGY_CONFIRM_ROUTE:
+		{
+			if (!state.route_destination)
+				return kConfirmRoute;
+			static CHAR16 label[48];
+			CHAR16 sector[8];
+			GetShortSectorString(state.route_destination % MAP_WORLD_X, state.route_destination / MAP_WORLD_X, sector);
+			swprintf(label, sizeof(label) / sizeof(label[0]), u"%s %s", kConfirmRoute, sector);
+			return label;
+		}
+		case JA2_STRATEGY_PAUSE: return state.time_compressing ? kPause : kResume;
+		case JA2_STRATEGY_SLOWER: return kSlower;
+		case JA2_STRATEGY_FASTER: return kFaster;
+		case JA2_STRATEGY_ARRIVAL:
+		{
+			if (!arrival)
+				return kArrival;
+			static CHAR16 label[48];
+			CHAR16 sector[8];
+			GetShortSectorString(arrival->ubNextX, arrival->ubNextY, sector);
+			swprintf(label, sizeof(label) / sizeof(label[0]), u"%s %s", kArrival, sector);
+			return label;
+		}
+		default: return pAssignMenuStrings[NativeAssignmentChoice(action)];
+	}
+}
+
+static bool StrategyActionVariant(INT32 action, const Ja2StrategyActionState &state)
+{
+	switch (action)
+	{
+		case JA2_STRATEGY_REST: return state.wake;
+		case JA2_STRATEGY_INVENTORY: return state.close_inventory;
+		case JA2_STRATEGY_PAUSE: return state.time_compressing;
+		case JA2_STRATEGY_CONFIRM_ROUTE:
+		case JA2_STRATEGY_CANCEL_ROUTE: return fPlotForHelicopter;
+		default: return false;
+	}
+}
+
+static Ja2StrategyCommand StrategyCommand(int action, const GROUP *arrival, const Ja2StrategyActionState &state)
+{
+	SOLDIERTYPE *soldier = GetMapActionSoldier(bSelectedInfoChar);
+	Ja2StrategyCommand command;
+	command.action = action;
+	command.target = soldier ? (INT32)soldier->ubID : -1;
+	if (action == JA2_STRATEGY_INVENTORY)
+		command.target = sSelMapX + sSelMapY * MAP_WORLD_X + iCurrentMapSectorZ * MAP_WORLD_X * MAP_WORLD_Y;
+	else if (action == JA2_STRATEGY_ARRIVAL && arrival)
+	{
+		command.target = arrival->ubGroupID;
+		command.minute = arrival->uiArrivalTime;
+		command.sector = arrival->ubNextX + arrival->ubNextY * MAP_WORLD_X + arrival->ubSectorZ * MAP_WORLD_X * MAP_WORLD_Y;
+	}
+	else if (action == JA2_STRATEGY_CONFIRM_ROUTE || action == JA2_STRATEGY_CANCEL_ROUTE)
+	{
+		const auto *plotter = GetMapActionSoldier(bSelectedDestChar);
+		command.target = fPlotForHelicopter ? iHelicopterVehicleId : (plotter ? (INT32)plotter->ubID : -1);
+		command.sector = state.route_destination;
+	}
+	command.variant = StrategyActionVariant(action, state);
+	if (action == JA2_STRATEGY_REST || action == JA2_STRATEGY_ASSIGNMENTS || NativeAssignmentChoice(action) != -1)
+	{
+		for (INT32 slot = 0; slot < giMAXIMUM_NUMBER_OF_PLAYER_SLOTS; ++slot)
+		{
+			if (slot != bSelectedInfoChar && !IsEntryInSelectedListSet((INT8)slot))
+				continue;
+			auto *member = GetMapActionSoldier(slot);
+			if (!member)
+				continue;
+			command.group.push_back(member->uiUniqueSoldierIdValue);
+			if (action == JA2_STRATEGY_REST && CanChangeStrategyRest(member, state.wake))
+				command.rest_eligible.push_back(member->uiUniqueSoldierIdValue);
+		}
+		std::sort(command.group.begin(), command.group.end());
+		std::sort(command.rest_eligible.begin(), command.rest_eligible.end());
+	}
+	return command;
+}
+
+static void ReadStrategySoldierStatus(SOLDIERTYPE *soldier, Ja2StrategySideView &result)
+{
+	if (!soldier || soldier->bAssignment < 0 || soldier->bAssignment >= NUM_ASSIGNMENTS)
+		return;
+	const auto assignment = soldier->bAssignment;
+	if (assignment != VEHICLE || VehicleIdIsValid(soldier->iVehicleId))
+		GetMapscreenMercAssignmentString(soldier, result.assignment);
+	else
+		swprintf(result.assignment, u"%s", pAssignmentStrings[VEHICLE]);
+
+	if (assignment == REPAIR)
+	{
+		const int vehicle = soldier->bVehicleUnderRepairID;
+		const SOLDIERTYPE *target = nullptr;
+		const CHAR16 *name = pRepairStrings[0];
+		if (VehicleIdIsValid(vehicle))
+		{
+			name = gNewVehicle[pVehicleList[vehicle].ubVehicleType].NewShortVehicleStrings;
+			target = GetSoldierStructureForVehicle(vehicle);
+		}
+		else if (soldier->flags.fFixingRobot)
+		{
+			name = pRepairStrings[3];
+			target = GetRobotSoldier();
+		}
+		if (target && target->stats.bLifeMax > 0)
+			swprintf(result.detail, 160, u"%s %d/%d", name, target->stats.bLife, target->stats.bLifeMax);
+		else
+		{
+			CHAR16 tools[32];
+			swprintf(tools, 32, kToolPoints, unsigned(ToolKitPoints(soldier)));
+			swprintf(result.detail, 160, u"%s / %s", name, tools);
+		}
+	}
+	else if (assignment == VEHICLE && VehicleIdIsValid(soldier->iVehicleId))
+	{
+		const int vehicle = soldier->iVehicleId;
+		swprintf(result.detail, 160, u"%d/%d", GetNumberInVehicle(vehicle),
+			gNewVehicle[pVehicleList[vehicle].ubVehicleType].iNewSeatingCapacities);
+	}
+	else if ((assignment == TRAIN_TOWN || assignment == TRAIN_MOBILE) && soldier->bSectorZ == 0 &&
+		soldier->sSectorX >= 1 && soldier->sSectorX <= 16 && soldier->sSectorY >= 1 && soldier->sSectorY <= 16)
+	{
+		const auto &sector = SectorInfo[SECTOR(soldier->sSectorX, soldier->sSectorY)];
+		swprintf(result.detail, 160, u"%d%%", assignment == TRAIN_TOWN ?
+			sector.ubMilitiaTrainingPercentDone : sector.ubMobileMilitiaTrainingPercentDone);
+	}
+	else if (assignment == DOCTOR)
+		swprintf(result.detail, 160, kMedicalPoints, unsigned(TotalMedicalKitPoints(soldier)));
+	else if (assignment == PATIENT)
+		swprintf(result.detail, 160, u"%d/%d", soldier->stats.bLife, soldier->stats.bLifeMax);
+}
+
+Ja2StrategySideView ja2_strategy_side_view()
+{
+	if (guiCurrentScreen != MAP_SCREEN || !fInMapMode || (fShowInventoryFlag && !fShowMapInventoryPool))
+		return {};
+	INT32 selected = 0, restEligible = 0;
+	const GROUP *arrival = fShowMapInventoryPool ? nullptr : NextMapStrategyArrival();
+	SOLDIERTYPE *soldier = GetMapActionSoldier(bSelectedInfoChar);
+	Ja2StrategySideView result{};
+	result.actions = ReadStrategyActions(&selected, &restEligible, arrival);
+	result.name = soldier ? soldier->GetName() : nullptr;
+	result.arrival = arrival ? (unsigned)arrival->ubNextX + (unsigned)arrival->ubNextY * MAP_WORLD_X : 0;
+	result.selected = selected;
+	result.rest_eligible = restEligible;
+	ReadStrategySoldierStatus(soldier, result);
+	return result;
+}
+
+Ja2StrategySectorView ja2_strategy_sector_view()
+{
+	Ja2StrategySectorView result{};
+	if (guiCurrentScreen != MAP_SCREEN || !fInMapMode || (fShowInventoryFlag && !fShowMapInventoryPool))
+		return result;
+	if (sSelMapX >= 1 && sSelMapX <= 16 && sSelMapY >= 1 && sSelMapY <= 16 &&
+		iCurrentMapSectorZ >= 0 && iCurrentMapSectorZ <= 3 &&
+		IsTheCursorAllowedToHighLightThisSector(sSelMapX, sSelMapY))
+	{
+		const int town = iCurrentMapSectorZ == 0 ? GetTownIdForSector(sSelMapX, sSelMapY) : BLANK_SECTOR;
+		if (town >= FIRST_TOWN && town < NUM_TOWNS)
+		{
+			if (gfHiddenTown[town])
+				swprintf(result.sector, u"%s%s %s", pMapVertIndex[sSelMapY], pMapHortIndex[sSelMapX], pTownNames[town]);
+		}
+		else
+			GetSectorIDString(sSelMapX, sSelMapY, (INT8)iCurrentMapSectorZ, result.sector, FALSE);
+		if (!result.sector[0])
+			swprintf(result.sector, u"%s%s%s", pMapVertIndex[sSelMapY],
+				pMapHortIndex[sSelMapX], pMapDepthIndex[iCurrentMapSectorZ]);
+	}
+	if (const auto *arrival = NextMapStrategyArrival())
+	{
+		swprintf(result.arrival, u"%s %s%s%s", kArrival, pMapVertIndex[arrival->ubNextY],
+			pMapHortIndex[arrival->ubNextX], pMapDepthIndex[arrival->ubSectorZ]);
+		ConvertMinTimeToETADayHourMinString(arrival->uiArrivalTime, result.eta);
+	}
+	return result;
+}
+
+const char16_t *ja2_strategy_side_label(int action, const Ja2StrategyActionState &state,
+	int selected, int rest_eligible)
+{
+	return StrategyActionLabel(action, state, action == JA2_STRATEGY_ARRIVAL ? NextMapStrategyArrival() : nullptr,
+		selected, rest_eligible);
+}
+
+Ja2StrategyCommand ja2_strategy_begin_command(int action)
+{
+	if (action < 0 || action >= JA2_STRATEGY_ACTION_COUNT)
+		return {};
+	const GROUP *arrival = action == JA2_STRATEGY_ARRIVAL ? NextMapStrategyArrival() : nullptr;
+	INT32 selected = 0, restEligible = 0;
+	const Ja2StrategyActionState live = ReadStrategyActions(&selected, &restEligible, arrival);
+	return live.enabled & JA2_STRATEGY_ACTION_BIT(action) ? StrategyCommand(action, arrival, live) : Ja2StrategyCommand{};
+}
+
+bool ja2_strategy_finish_command(const Ja2StrategyCommand &command)
+{
+	const int action = command.action;
+	if (action < 0 || action >= JA2_STRATEGY_ACTION_COUNT || guiCurrentScreen != MAP_SCREEN || !fInMapMode)
+		return false;
+	const GROUP *arrival = action == JA2_STRATEGY_ARRIVAL ? NextMapStrategyArrival() : nullptr;
+	INT32 selected = 0, restEligible = 0;
+	const Ja2StrategyActionState live = ReadStrategyActions(&selected, &restEligible, arrival);
+	const Ja2StrategyCommand current = StrategyCommand(action, arrival, live);
+	if (!(live.enabled & JA2_STRATEGY_ACTION_BIT(action)) || command.target != current.target ||
+		command.sector != current.sector || command.minute != current.minute || command.variant != current.variant ||
+		command.group != current.group || command.rest_eligible != current.rest_eligible)
+		return false;
+
+	SOLDIERTYPE *soldier = GetMapActionSoldier(bSelectedInfoChar);
+	guiStrategyActionUpdate = 0;
+	switch (action)
+	{
+		case JA2_STRATEGY_REST:
+			ToggleMapMercRest(bSelectedInfoChar);
+			break;
+		case JA2_STRATEGY_REPAIR:
+		case JA2_STRATEGY_DOCTOR:
+		case JA2_STRATEGY_PATIENT:
+		case JA2_STRATEGY_TRAIN:
+		case JA2_STRATEGY_MILITIA:
+		case JA2_STRATEGY_VEHICLE:
+		case JA2_STRATEGY_SQUAD:
+			RequestStrategyAssignment(soldier, action);
+			break;
+		case JA2_STRATEGY_ROUTE:
+			SetStrategyDrawerOpen(false);
+			StartMapRoutePlot(bSelectedInfoChar);
+			break;
+		case JA2_STRATEGY_CONFIRM_ROUTE:
+			if (!CheckIfClickOnLastSectorInPath(current.sector % MAP_WORLD_X, current.sector / MAP_WORLD_X))
+				return false;
+			DestinationPlottingCompleted();
+			// The shortcut consumed its release. The next click belongs to the map.
+			fEndPlotting = FALSE;
+			SetStrategyDrawerOpen(false);
+			break;
+		case JA2_STRATEGY_CANCEL_ROUTE:
+			AbortMovementPlottingMode();
+			SetStrategyDrawerOpen(false);
+			break;
+		case JA2_STRATEGY_PAUSE:
+			if (!CommonTimeCompressionChecks())
+				RequestToggleTimeCompression();
+			break;
+		case JA2_STRATEGY_SLOWER:
+			if (!CommonTimeCompressionChecks())
+				RequestDecreaseInTimeCompression();
+			break;
+		case JA2_STRATEGY_FASTER:
+			if (!CommonTimeCompressionChecks())
+				RequestIncreaseInTimeCompression();
+			break;
+		case JA2_STRATEGY_ARRIVAL:
+			ChangeSelectedMapSector(arrival->ubNextX, arrival->ubNextY, arrival->ubSectorZ);
+			break;
+		case JA2_STRATEGY_ASSIGNMENTS:
+			StartMapAssignmentSelection(bSelectedInfoChar, soldier);
+			break;
+		case JA2_STRATEGY_INVENTORY:
+			if (live.close_inventory)
+				CancelSectorInventoryDisplayIfOn(FALSE);
+			else
+				OpenMapSectorInventory();
+			break;
+	}
+	return true;
+}
+
+bool ja2_strategy_touch_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
+{
+	int hit = -1;
+	if (allowed && guiCurrentScreen == MAP_SCREEN && fInMapMode && !StrategyActionsBlocked())
+	{
+		for (int action = 0; action < JA2_STRATEGY_ACTION_COUNT; ++action)
+		{
+			const auto &rect = gStrategyButtonRects[action];
+			const int button = gStrategyButtons[action];
+			if (button != -1 && (ButtonList[button]->Area.uiFlags & MSYS_REGION_ENABLED) &&
+				(gStrategyActions.visible & JA2_STRATEGY_ACTION_BIT(action)) &&
+				x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height)
+			{
+				hit = action;
+				break;
+			}
+		}
+	}
+	if (!gStrategyTouchPress.captured && phase == JA2_TACTICAL_DOWN && hit >= 0)
+	{
+		gStrategyTouchCommand = ja2_strategy_begin_command(hit);
+		if (gStrategyTouchCommand.variant != StrategyActionVariant(hit, gStrategyActions))
+			gStrategyTouchCommand = {};
+	}
+	const auto was_held = gStrategyTouchPress.held;
+	const auto event = ja2_tactical_press(&gStrategyTouchPress, phase,
+		static_cast<Ja2TacticalAction>(hit + 1), device);
+	if (was_held != gStrategyTouchPress.held)
+		fMapPanelDirty = TRUE;
+	if (event.action != JA2_TACTICAL_NONE && event.action == gStrategyTouchCommand.action + 1)
+		ja2_strategy_finish_command(gStrategyTouchCommand);
+	if (phase == JA2_TACTICAL_UP && !gStrategyTouchPress.captured)
+		gStrategyTouchCommand = {};
+	return event.consumed;
+}
+
+static void StrategyActionClick(GUI_BUTTON *button, INT32 reason)
+{
+	const INT32 action = MSYS_GetBtnUserData(button, 0);
+	MarkAButtonDirty(button->IDNum);
+	if (reason & MSYS_CALLBACK_REASON_LBUTTON_DWN)
+	{
+		gStrategyPress = ja2_strategy_begin_command(action);
+		if (gStrategyPress.variant != StrategyActionVariant(action, gStrategyActions))
+			gStrategyPress = {};
+	}
+	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP)
+	{
+		if (gStrategyPress.action == action)
+			ja2_strategy_finish_command(gStrategyPress);
+		gStrategyPress = {};
+	}
+}
+
+static STR16 StrategyLauncherLabel()
+{
+	return StringPixLength(kCompactActions, BLOCKFONT2) <= gStrategyLauncherRect.width - 12 ? kCompactActions :
+		(gfStrategyDrawerOpen ? kStrategyCollapse : kStrategyExpand);
+}
+
+static void ReflowStrategyDrawer(unsigned actions)
+{
+	gStrategyPress = {};
+	const auto old = gStrategyDrawerRect;
+	MSYS_RemoveRegion(&gStrategyDrawerRegion);
+	RestoreExternBackgroundRect(old.x, old.y, old.width, old.height);
+	auto bounds = gStrategyDrawerBounds;
+	if (StrategyRoutePlotting())
+	{
+		// Keep the native travel time, cost and fuel visible while confirming.
+		const int etaTop = fPlotForHelicopter ? MAP_HELICOPTER_ETA_POPUP_Y : CLOCK_Y_START - 7;
+		bounds.height = min(bounds.height, etaTop - bounds.y);
+	}
+	gStrategyDrawerRect = ja2_strategy_pack_drawer(bounds, gStrategyDrawerButtonHeight, actions, gStrategyButtonRects);
+	const auto &rect = gStrategyDrawerRect;
+	MSYS_DefineRegion(&gStrategyDrawerRegion, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height,
+		MSYS_PRIORITY_HIGH + 1, CURSOR_NORMAL, MSYS_NO_CALLBACK, MSYS_NO_CALLBACK);
+	for (int action = 0; action < JA2_STRATEGY_ACTION_COUNT; ++action)
+	{
+		const auto &button = gStrategyButtonRects[action];
+		if (button.width && gStrategyButtons[action] != -1)
+			SetButtonPosition(gStrategyButtons[action], button.x, button.y);
+	}
+	fMapPanelDirty = TRUE;
+}
+
+static void UpdateMapStrategyActions()
+{
+	if (gStrategyButtons[0] == -1)
+		return;
+	const bool blocked = StrategyActionsBlocked();
+	const bool compact = giStrategyLauncher != -1;
+	const unsigned sidebar = ja2_side_presented_strategy_actions();
+	const auto context = std::make_tuple(sidebar, blocked, bool(fShowMapInventoryPool), bool(fShowInventoryFlag), StrategyRoutePlotting());
+	const UINT32 now = GetJA2Clock();
+	// Recheck immediately when the presented sidebar changes or a modal opens.
+	if (guiStrategyActionUpdate && now - guiStrategyActionUpdate < 200 && !fTeamPanelDirty &&
+		context == gStrategyActionContext)
+		return;
+	guiStrategyActionUpdate = now;
+	gStrategyActionContext = context;
+
+	const bool drawerAvailable = compact && !blocked && !fShowMapInventoryPool && !fShowInventoryFlag;
+	const bool readActions = !blocked && (!compact || gfStrategyDrawerOpen || (drawerAvailable && sidebar));
+	INT32 selected = 0, restEligible = 0;
+	const GROUP *arrival = readActions && gStrategyButtons[JA2_STRATEGY_ARRIVAL] != -1 ? NextMapStrategyArrival() : nullptr;
+	Ja2StrategyActionState state = readActions ? ReadStrategyActions(&selected, &restEligible, arrival) : kHiddenStrategyActions;
+	state.visible &= ~sidebar;
+	state.enabled &= state.visible;
+	if (compact)
+	{
+		const bool show = drawerAvailable && (!sidebar || state.visible);
+		const bool visible = ButtonList[giStrategyLauncher]->Area.uiFlags & MSYS_REGION_ENABLED;
+		if (!show)
+			SetStrategyDrawerOpen(false);
+		if (show && wcscmp(StrategyLauncherLabel(), ButtonList[giStrategyLauncher]->string) != 0)
+			SpecifyButtonText(giStrategyLauncher, StrategyLauncherLabel());
+		if (show && !visible)
+			ShowButton(giStrategyLauncher);
+		else if (!show && visible)
+		{
+			gfStrategyLauncherPressed = false;
+			HideButton(giStrategyLauncher);
+			const auto &rect = gStrategyLauncherRect;
+			RestoreExternBackgroundRect(rect.x, rect.y, rect.width + 1, rect.height + 1);
+		}
+		if (!gfStrategyDrawerOpen)
+			state = kHiddenStrategyActions;
+		else if (state.visible != gStrategyActions.visible)
+			ReflowStrategyDrawer(state.visible);
+	}
+	if (gStrategyPress.action >= 0 && !(state.visible & JA2_STRATEGY_ACTION_BIT(gStrategyPress.action)))
+		gStrategyPress = {};
+	SOLDIERTYPE *soldier = GetMapActionSoldier(bSelectedInfoChar);
+	for (INT32 action = 0; action < JA2_STRATEGY_ACTION_COUNT; ++action)
+	{
+		const unsigned bit = 1u << action;
+		const INT32 id = gStrategyButtons[action];
+		if (id == -1)
+			continue;
+		if ((state.visible ^ gStrategyActions.visible) & bit)
+		{
+			if (state.visible & bit)
+			{
+				ShowButton(id);
+				AllowDisabledButtonFastHelp(id, TRUE);
+			}
+			else
+			{
+				// Fast-help regions receive hit tests even after HideButton.
+				ButtonList[id]->Area.uiFlags &= ~MSYS_ALLOW_DISABLED_FASTHELP;
+				HideButton(id);
+				if (!compact)
+				{
+					const auto &rect = gStrategyButtonRects[action];
+					RestoreExternBackgroundRect(rect.x, rect.y, rect.width + 1, rect.height + 1);
+				}
+			}
+		}
+		if (!(state.visible & bit))
+			continue;
+		STR16 label = StrategyActionLabel(action, state, arrival, selected, restEligible);
+		if (wcscmp(label, ButtonList[id]->string) != 0)
+			SpecifyButtonText(id, label);
+		const bool enabled = state.enabled & bit;
+		if (enabled != bool(ButtonList[id]->uiFlags & BUTTON_ENABLED))
+		{
+			if (enabled)
+				EnableButton(id);
+			else
+				DisableButton(id);
+		}
+
+		CHAR16 help[160] = {};
+		if (action == JA2_STRATEGY_INVENTORY)
+		{
+			if (state.close_inventory)
+				wcscpy(help, pMapScreenInvenButtonHelpText[2]);
+			else if (state.enabled & bit)
+				GetSectorIDString(sSelMapX, sSelMapY, (INT8)iCurrentMapSectorZ, help, TRUE);
+		}
+		else if (action == JA2_STRATEGY_ARRIVAL && arrival)
+			ConvertMinTimeToETADayHourMinString(arrival->uiArrivalTime, help);
+		else if (soldier && action < JA2_STRATEGY_PAUSE)
+		{
+			if (action == JA2_STRATEGY_REST && selected > 1)
+				swprintf(help, u"%s (%d/%d)", soldier->GetName(), restEligible, selected);
+			else if (state.enabled & bit || action == JA2_STRATEGY_ASSIGNMENTS)
+				swprintf(help, u"%s", soldier->GetName());
+			else if (action == JA2_STRATEGY_DOCTOR && FindMedKit(soldier) == NO_SLOT)
+				swprintf(help, zMarksMapScreenText[19], soldier->GetName());
+			else if (action == JA2_STRATEGY_REPAIR || action == JA2_STRATEGY_REST)
+				swprintf(help, u"%s", action == JA2_STRATEGY_REPAIR ? kCannotRepair : kCannotRest);
+		}
+		if (!ButtonList[id]->Area.FastHelpText || wcscmp(help, ButtonList[id]->Area.FastHelpText) != 0)
+			SetButtonFastHelpText(id, help);
+	}
+	gStrategyActions = state;
+}
+
+static void RemoveMapStrategyActions()
+{
+	SetStrategyDrawerOpen(false);
+	if (giStrategyLauncher != -1)
+		RemoveButton(giStrategyLauncher);
+	giStrategyLauncher = -1;
+	gfStrategyLauncherPressed = false;
+	for (auto &id : gStrategyButtons)
+	{
+		if (id != -1)
+			RemoveButton(id);
+		id = -1;
+	}
+	gStrategyActions = kHiddenStrategyActions;
+	guiStrategyActionUpdate = 0;
+	giStrategyAssignmentRequested = -1;
+	gStrategyPress = {};
+	gStrategyTouchCommand = {};
+	gStrategyTouchPress = {};
+}
+
+static void CreateMapStrategyActions()
+{
+	for (INT32 &id : gStrategyButtons)
+		id = -1;
+	for (auto &rect : gStrategyButtonRects)
+		rect = {};
+	const STR16 labels[] = {pAssignMenuStrings[ASSIGN_MENU_REPAIR], kSleep, kWake, kMoreAssignments,
+		zMarksMapScreenText[11], kBackToMap};
+	const UINT32 font = BLOCKFONT2;
+	INT32 widest = 0;
+	for (STR16 label : labels)
+		widest = max(widest, (INT32)StringPixLength(label, font));
+	for (INT32 action = JA2_STRATEGY_DOCTOR; action < JA2_STRATEGY_ACTION_COUNT; ++action)
+		widest = max(widest, (INT32)StringPixLength(StrategyActionLabel(action, gStrategyActions), font));
+	widest = max(widest, (INT32)StringPixLength(kPause, font));
+	const bool fitCanvas = ja2_side_fits_strategy_canvas(SCREEN_WIDTH, SCREEN_HEIGHT);
+	if (fitCanvas || !ja2_strategy_action_layout(SCREEN_WIDTH, xResOffset, yResOffset + 8, widest, GetFontHeight(font), gStrategyButtonRects))
+	{
+		const INT32 firstFilter = giMapBorderButtons[MAP_BORDER_TOWN_BTN];
+		if (firstFilter == -1)
+			return;
+		const MOUSE_REGION &filter = ButtonList[firstFilter]->Area;
+		const INT32 railLeft = xResOffset + MAP_BORDER_X + 4;
+		const Ja2StrategyActionRect rail = {railLeft, filter.RegionTopLeftY,
+			filter.RegionTopLeftX - railLeft - 4, filter.RegionBottomRightY - filter.RegionTopLeftY};
+		const INT32 mapLeft = MAP_VIEW_START_X + MAP_GRID_X + 4;
+		const INT32 mapTop = MAP_VIEW_START_Y + MAP_GRID_Y + 4;
+		const Ja2StrategyActionRect map = {mapLeft, mapTop,
+			min((INT32)(SCREEN_WIDTH - xResOffset - 10), (INT32)(MAP_VIEW_START_X + MAP_GRID_X + MAP_VIEW_WIDTH - 4)) - mapLeft,
+			rail.y - mapTop - 9};
+		if (!ja2_strategy_compact_layout(rail, map, GetFontHeight(font), StringPixLength(kCompactActions, font),
+			&gStrategyLauncherRect, &gStrategyDrawerBounds, gStrategyButtonRects))
+			return;
+		gStrategyDrawerRect = gStrategyDrawerBounds;
+		gStrategyDrawerButtonHeight = gStrategyButtonRects[JA2_STRATEGY_REPAIR].height;
+		const auto &rect = gStrategyLauncherRect;
+		STR16 label = StrategyLauncherLabel();
+		giStrategyLauncher = CreateHotSpot(rect.x, rect.y, rect.width, rect.height, MSYS_PRIORITY_HIGH,
+			DEFAULT_MOVE_CALLBACK, StrategyDrawerClick);
+		if (giStrategyLauncher == -1)
+			return;
+		ButtonList[giStrategyLauncher]->uiFlags |= BUTTON_NO_TOGGLE;
+		SpecifyButtonText(giStrategyLauncher, label);
+		if (label != kCompactActions)
+			SetButtonFastHelpText(giStrategyLauncher, kCompactActions);
+		SetButtonCursor(giStrategyLauncher, CURSOR_NORMAL);
+	}
+
+	const auto priority = giStrategyLauncher == -1 ? MSYS_PRIORITY_HIGH : MSYS_PRIORITY_HIGH + 2;
+	for (INT32 action = 0; action < JA2_STRATEGY_ACTION_COUNT; ++action)
+	{
+		const auto &rect = gStrategyButtonRects[action];
+		if (!rect.width)
+			continue;
+		const INT32 id = CreateHotSpot(rect.x, rect.y, rect.width, rect.height, priority,
+			DEFAULT_MOVE_CALLBACK, StrategyActionClick);
+		if (id == -1)
+		{
+			RemoveMapStrategyActions();
+			return;
+		}
+		gStrategyButtons[action] = id;
+		MSYS_SetBtnUserData(id, 0, action);
+		SetButtonCursor(id, CURSOR_NORMAL);
+		ButtonList[id]->uiFlags |= BUTTON_NO_TOGGLE;
+		SpecifyButtonText(id, StrategyActionLabel(action, gStrategyActions));
+		DisableButton(id);
+		HideButton(id);
+	}
+}
+
+static void RenderMapStrategyButtons()
+{
+	// The map can repaint cells inside the drawer even when none of its buttons are dirty.
+	if (gfStrategyDrawerOpen && std::any_of(gStrategyButtons.begin(), gStrategyButtons.end(), [](INT32 id) {
+		return id >= 0 && (ButtonList[id]->Area.uiFlags & MSYS_REGION_ENABLED);
+	}))
+	{
+		const auto &rect = gStrategyDrawerRect;
+		ja2_tactical_hud_panel(FRAME_BUFFER, {rect.x, rect.y, rect.width, rect.height});
+		InvalidateRegion(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+		for (INT32 id : gStrategyButtons)
+			if (id >= 0 && (ButtonList[id]->Area.uiFlags & MSYS_REGION_ENABLED))
+				MarkAButtonDirty(id);
+	}
+	const auto render = [](INT32 id, const Ja2StrategyActionRect &rect, bool pressed)
+	{
+		if (id == -1)
+			return;
+		const GUI_BUTTON *button = ButtonList[id];
+		if (!(button->Area.uiFlags & MSYS_REGION_ENABLED) || !(button->uiFlags & BUTTON_DIRTY))
+			return;
+		const bool inside = button->Area.uiFlags & MSYS_MOUSE_IN_AREA;
+		const bool latched = id == giStrategyLauncher && gfStrategyDrawerOpen;
+		ja2_strategy_draw_map_button(rect, button->string, latched || (pressed && gfLeftButtonState && inside),
+			button->uiFlags & BUTTON_ENABLED, gfRenderHilights && inside);
+	};
+	render(giStrategyLauncher, gStrategyLauncherRect, gfStrategyLauncherPressed);
+	for (INT32 action = 0; action < JA2_STRATEGY_ACTION_COUNT; ++action)
+		render(gStrategyButtons[action], gStrategyButtonRects[action],
+			gStrategyPress.action == action || gStrategyTouchPress.held == action + 1);
+}
 
 UINT32 MapScreenHandle(void)
 {
@@ -4633,8 +5693,6 @@ UINT32 MapScreenHandle(void)
 				// Map Level string
 				MAP_LEVEL_STRING_X	= (SCREEN_WIDTH - 208);
 				MAP_LEVEL_STRING_Y	= (SCREEN_HEIGHT - 175);
-
-				strcpy(vs_desc.ImageFile, "INTERFACE\\b_map.pcx");
 			}
 			else if (iResolution < _1024x768)
 			{
@@ -4685,9 +5743,7 @@ UINT32 MapScreenHandle(void)
 
 				// Map Level string
 				MAP_LEVEL_STRING_X	= (SCREEN_WIDTH - 800)/ 2 + (800 - 208 - 80);
-				MAP_LEVEL_STRING_Y	= (SCREEN_WIDTH - 600)/ 2 + (600 - 175);
-
-				strcpy(vs_desc.ImageFile, "INTERFACE\\b_map_800x600.pcx");
+				MAP_LEVEL_STRING_Y	= (SCREEN_HEIGHT - 600)/ 2 + (600 - 175);
 			}
 			else
 			{
@@ -4738,19 +5794,12 @@ UINT32 MapScreenHandle(void)
 				// Map Level string
 				MAP_LEVEL_STRING_X	= (SCREEN_WIDTH - 1024)/ 2 + (1024 - 208 - 187);
 				MAP_LEVEL_STRING_Y	= (SCREEN_HEIGHT - 768)/ 2 + (768 - 175);
-
-				strcpy(vs_desc.ImageFile, "INTERFACE\\b_map_1024x768.pcx");
 			}
 
 			LoadMapBorderGraphics( );
 
-		//fInterfacePanelDirty=DIRTYLEVEL2;
-		//RenderTacticalInterface();
-		
-		// Grab the Map image
-
-		
-		CHECKF(AddVideoSurface(&vs_desc, &guiBIGMAP));
+		CHECKF(ja2_strategy_load_atlas(&guiBIGMAP, MAP_GRID_X, MAP_GRID_Y));
+		CHECKF(InitializePalettesForMap(guiBIGMAP));
 
 		vs_desc.fCreateFlags = VSURFACE_CREATE_FROMFILE | VSURFACE_SYSTEM_MEM_USAGE;
 		strcpy(vs_desc.ImageFile, "INTERFACE\\popupbackground.pcx");
@@ -4842,6 +5891,8 @@ UINT32 MapScreenHandle(void)
 			}
 		}
 		CHECKF(AddVideoObject(&VObjectDesc, &guiCHARLIST));
+		ja2_strategy_theme_stock_panel(guiCHARLIST, VObjectDesc.ImageFile,
+			is_networked ? "INTERFACE\\mpgoldpiece3.sti" : "INTERFACE\\newgoldpiece3.sti");
 
 		//VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
 		//FilenameForBPP("INTERFACE\\mapbordercorner.sti", VObjectDesc.ImageFile);
@@ -5113,8 +6164,9 @@ UINT32 MapScreenHandle(void)
 
 
 		// set up regions
+		gfMapViewLeftClick = false;
 		MSYS_DefineRegion( &gMapViewRegion, MAP_VIEW_START_X + MAP_GRID_X, MAP_VIEW_START_Y + MAP_GRID_Y,MAP_VIEW_START_X + MAP_VIEW_WIDTH+MAP_GRID_X-1, MAP_VIEW_START_Y + MAP_VIEW_HEIGHT-1 + 8, MSYS_PRIORITY_HIGH - 3,
-							MSYS_NO_CURSOR, MSYS_NO_CALLBACK, MSYS_NO_CALLBACK );
+							MSYS_NO_CURSOR, MSYS_NO_CALLBACK, MapViewButtonCallback );
 		
 		MSYS_DefineRegion( &gCharInfoHandRegion, ((INT16)( xResOffset + 4 )), ((INT16)( yResOffset + 81 )) ,((INT16)( xResOffset + 62 )), ((INT16)( yResOffset + 103 )), MSYS_PRIORITY_HIGH,
 								MSYS_NO_CURSOR, ItemRegionMvtCallback , ItemRegionBtnCallback );
@@ -5147,7 +6199,8 @@ UINT32 MapScreenHandle(void)
 		SpecifyButtonDownTextColors( giMapContractButton, CHAR_TEXT_FONT_COLOR, FONT_BLACK );
 
 		// create mouse region for pause clock
-		CreateMouseRegionForPauseOfClock( INTERFACE_CLOCK_X, INTERFACE_CLOCK_Y );
+		RemoveMouseRegionForPauseOfClock();
+		CreateMouseRegionForPauseOfClock( INTERFACE_CLOCK_X, MapScreenBottomEdge() - 24 );
 
 		// WANNE: The number of merc we can display in the list, depends on the resolution
 		if (iResolution >= _640x480 && iResolution < _800x600)
@@ -5245,6 +6298,8 @@ UINT32 MapScreenHandle(void)
 
 		}
 
+		CreateMapStrategyActions();
+
 		fOneFrame = FALSE;
 
 		if( fEnterMapDueToContract == TRUE )
@@ -5329,6 +6384,9 @@ UINT32 MapScreenHandle(void)
 				}
 			}
 		}
+		// A laptop shortcut is delivered after the normal first map frame has initialized the UI.
+		DeliverLaptopSectorRequest();
+
 		// Handle Interface
 		uiNewScreen = HandleMapUI( );
 		if ( uiNewScreen != MAP_SCREEN )
@@ -5427,6 +6485,19 @@ UINT32 MapScreenHandle(void)
 	// check which menus can be shown right now
 	DetermineWhichAssignmentMenusCanBeShown( );
 
+	// Use the same initialized menu lifecycle as a normal click, including immediate assignment teardown.
+	if (giStrategyAssignmentRequested != -1 && fShowAssignmentMenu)
+	{
+		SOLDIERTYPE *soldier = GetMapActionSoldier(bSelectedAssignChar);
+		const INT32 action = giStrategyAssignmentRequested;
+		if (soldier && (INT32)soldier->ubID == giStrategyAssignmentSoldier && CanUseStrategyAssignment(action, soldier))
+			RunStrategyAssignmentOption(NativeAssignmentChoice(action), action == JA2_STRATEGY_MILITIA);
+		giStrategyAssignmentRequested = -1;
+		DetermineWhichAssignmentMenusCanBeShown();
+	}
+	else if (!fShowAssignmentMenu && !fShownAssignmentMenu)
+		giStrategyAssignmentRequested = -1;
+
 	DetermineWhichMilitiaControlMenusCanBeShown( ); //lal
 	// determine if contract menu can be shown
 	DetermineIfContractMenuCanBeShown( );
@@ -5457,6 +6528,7 @@ UINT32 MapScreenHandle(void)
 
 	// place down background
 	BlitBackgroundToSaveBuffer( );
+	UpdateMapStrategyActions();
 
 	if( fLeavingMapScreen == TRUE )
 	{
@@ -5649,7 +6721,7 @@ UINT32 MapScreenHandle(void)
 
 	// render clock
 	// WANNE: Renders the clock in the strategy screen
-	RenderClock(INTERFACE_CLOCK_X, INTERFACE_CLOCK_Y);
+	RenderClock(INTERFACE_CLOCK_X, MapScreenBottomEdge() - 24);
 
 	#ifdef JA2TESTVERSION
 	if( !gfWorldLoaded )
@@ -5752,6 +6824,7 @@ UINT32 MapScreenHandle(void)
 	DisplayBoxes(FRAME_BUFFER);
 
 	// render buttons
+	RenderMapStrategyButtons();
 	RenderButtons( );
 
 	if( fShowMapScreenMovementList )
@@ -6053,9 +7126,16 @@ void DrawName(STR16 pName, INT16 sRowIndex, INT32 iFont)
 	INT16 usX=0;
 	INT16 usY=0;
 
-	FindFontCenterCoordinates((short)NAME_X + 1, (short)(Y_START+(sRowIndex*Y_SIZE)), (short)NAME_WIDTH, (short)Y_SIZE, pName, (long)iFont, &usX, &usY);
-	
-	DrawString( pName, (UINT16)usX, ((UINT16)(usY+(Y_OFFSET*sRowIndex+1))), iFont);
+	// Keep the centered name clear of the selection arrow, including long names.
+	constexpr INT16 nameInset = 9;
+	CHAR16 name[64];
+	swprintf(name, 64, u"%s", pName);
+	ReduceStringLength(name, NAME_WIDTH - nameInset, iFont);
+	FindFontCenterCoordinates(NAME_X + 1, Y_START + sRowIndex * Y_SIZE,
+	    NAME_WIDTH, Y_SIZE, name, iFont, &usX, &usY);
+	if (usX < NAME_X + nameInset)
+	    usX = NAME_X + nameInset;
+	DrawString(name, usX, usY + Y_OFFSET * sRowIndex + 1, iFont);
 }
 
 
@@ -6436,8 +7516,9 @@ UINT32 HandleMapUI( )
 				if( ( IsTheCursorAllowedToHighLightThisSector( sMapX, sMapY ) == TRUE ) &&
 						( SectorInfo[ ( SECTOR( sMapX, sMapY ) ) ].ubTraversability[ THROUGH_STRATEGIC_MOVE ] != GROUNDBARRIER ) )
 				{
-					// Can we get go there?	(NULL temp character path)
-					if ( GetLengthOfPath( pTempCharacterPath ) > 0 )
+					// A tap can reach a sector before the hover preview has been computed.
+					PlotATemporaryPathForCharacter(&Menptr[gCharactersList[bSelectedDestChar].usSolID], sMapX, sMapY);
+					if (pTempCharacterPath)
 					{
 						PlotPathForCharacter( &Menptr[gCharactersList[bSelectedDestChar].usSolID], sMapX, sMapY, FALSE );
 
@@ -6815,6 +7896,11 @@ void GetMapKeyboardInput( UINT32 *puiNewEvent )
 			switch( InputEvent.usParam )
 			{
 				case ESC:
+					if (gfStrategyDrawerOpen)
+					{
+						SetStrategyDrawerOpen(false);
+						break;
+					}
 					gfDontStartTransitionFromLaptop = TRUE;
 
 
@@ -8183,11 +9269,7 @@ void GetMapKeyboardInput( UINT32 *puiNewEvent )
 							CancelChangeArrivalSectorMode( );
 						}
 
-						// show sector inventory for selected sector
-						ChangeSelectedMapSector( sSelMapX, sSelMapY, ( INT8 ) iCurrentMapSectorZ );
-
-						fShowMapInventoryPool = TRUE;
-						CreateDestroyMapInventoryPoolButtons( TRUE );
+						OpenMapSectorInventory();
 					}
 					break;				
 				case 'v':
@@ -8479,6 +9561,7 @@ INT32 iCounter2 = 0;
 		AbortMovementPlottingMode( );
 	}
 
+	RemoveMapStrategyActions();
 	DestroyMouseRegionsForTeamList( );
 
 	MSYS_RemoveRegion( &gMapViewRegion );
@@ -8602,6 +9685,7 @@ INT32 iCounter2 = 0;
 		DeleteVideoObjectFromIndex(guiCHARICONS);
 		DeleteVideoObjectFromIndex(guiCROSS);
 		DeleteVideoSurfaceFromIndex(guiBIGMAP);
+		ShutDownPalettesForMap();
 	//	DeleteVideoSurfaceFromIndex(guiPOPUPTEX);
 		DeleteVideoObjectFromIndex(guiSAMICON);
 		DeleteVideoObjectFromIndex(guiMAPINV);
@@ -8829,17 +9913,25 @@ void RenderMapHighlight( INT16 sMapX, INT16 sMapY, UINT16 usLineColor, BOOLEAN f
 }
 
 
+static void MapViewButtonCallback(MOUSE_REGION *region, INT32 reason)
+{
+	// A touch tap can deliver both button edges before the map polls the held state.
+	if ((reason & MSYS_CALLBACK_REASON_LBUTTON_UP) && (region->uiFlags & MSYS_MOUSE_IN_AREA))
+		gfMapViewLeftClick = true;
+}
+
 void PollLeftButtonInMapView( UINT32 *puiNewEvent )
 {
 	static BOOLEAN	fLBBeenPressedInMapView = FALSE;
 	INT16 sMapX, sMapY;
-
+	const bool clicked = gfMapViewLeftClick;
+	gfMapViewLeftClick = false;
 
 	// if the mouse is currently over the MAP area
 	if ( gMapViewRegion.uiFlags & MSYS_MOUSE_IN_AREA )
 	{
 		// if L-button is down at the moment
-		if ( gMapViewRegion.ButtonState & MSYS_LEFT_BUTTON )
+		if (!clicked && (gMapViewRegion.ButtonState & MSYS_LEFT_BUTTON))
 		{
 			if ( !fLBBeenPressedInMapView )
 			{
@@ -8851,7 +9943,7 @@ void PollLeftButtonInMapView( UINT32 *puiNewEvent )
 		}
 		else	// L-button is NOT down at the moment
 		{
-			if ( fLBBeenPressedInMapView	)
+			if (clicked || fLBBeenPressedInMapView)
 			{
 				fLBBeenPressedInMapView = FALSE;
 				RESETCOUNTER( LMOUSECLICK_DELAY_COUNTER );
@@ -10734,6 +11826,42 @@ void TeamListInfoRegionMvtCallBack(MOUSE_REGION *pRegion, INT32 iReason )
 
 
 
+static void StartMapAssignmentSelection(INT8 slot, SOLDIERTYPE *pSoldier)
+{
+	bSelectedAssignChar = slot;
+	RebuildAssignmentsBox( );
+
+	// reset dest character
+	bSelectedDestChar = -1;
+	fPlotForHelicopter = FALSE;
+
+	// reset contract char
+	bSelectedContractChar = -1;
+	giContractHighLine = -1;
+
+	giDestHighLine = -1;
+
+	// dirty team and map regions
+	fTeamPanelDirty = TRUE;
+	fMapPanelDirty = TRUE;
+	gfRenderPBInterface = TRUE;
+
+	// if this thing can be re-assigned
+	if( !( pSoldier->flags.uiStatusFlags & SOLDIER_VEHICLE ) )
+	{
+		giAssignHighLine = slot;
+
+		fShowAssignmentMenu = TRUE;
+
+		if( ( pSoldier->stats.bLife == 0 ) || ( pSoldier->bAssignment == ASSIGNMENT_POW ) )
+		{
+			fShowRemoveMenu = TRUE;
+		}
+	}
+	else
+		giAssignHighLine = -1;
+}
+
 void TeamListAssignmentRegionBtnCallBack(MOUSE_REGION *pRegion, INT32 iReason )
 {
 	INT32 iValue = 0;
@@ -10779,45 +11907,7 @@ void TeamListAssignmentRegionBtnCallBack(MOUSE_REGION *pRegion, INT32 iReason )
 				return;
 			}
 
-			bSelectedAssignChar = ( INT8 ) iValue + FIRSTmercTOdisplay;
-			RebuildAssignmentsBox( );
-
-			// reset dest character
-			bSelectedDestChar = -1;
-			fPlotForHelicopter = FALSE;
-
-			// reset contract char
-			bSelectedContractChar = -1;
-			giContractHighLine = -1;
-
-			// can't highlight line, anymore..if we were
-		giDestHighLine = -1;
-
-			// dirty team and map regions
-			fTeamPanelDirty = TRUE;
-			fMapPanelDirty = TRUE;
-			gfRenderPBInterface = TRUE;
-
-			// if this thing can be re-assigned
-			if( !( pSoldier->flags.uiStatusFlags & SOLDIER_VEHICLE ) )
-			{
-				giAssignHighLine = iValue + FIRSTmercTOdisplay;
-
-				fShowAssignmentMenu = TRUE;
-
-				if( ( pSoldier->stats.bLife == 0 ) || ( pSoldier->bAssignment == ASSIGNMENT_POW ) )
-				{
-					fShowRemoveMenu = TRUE;
-				}
-			}
-			else
-			{
-				// can't highlight line
-				giAssignHighLine = -1;
-
-				// we can't highlight this line
-//				giHighLine = -1;
-			}
+			StartMapAssignmentSelection((INT8)iValue + FIRSTmercTOdisplay, pSoldier);
 		}
 		else
 		{
@@ -10973,6 +12063,75 @@ void TeamListAssignmentRegionMvtCallBack(MOUSE_REGION *pRegion, INT32 iReason )
 
 
 
+static void StartMapRoutePlot(INT8 slot)
+{
+	// deselect any characters/vehicles that can't accompany the clicked merc
+	DeselectSelectedListMercsWhoCantMoveWithThisGuy( &( Menptr[ gCharactersList[ slot ].usSolID ] ) );
+
+	// select all characters/vehicles that MUST accompany the clicked merc (same squad/vehicle)
+	SelectUnselectedMercsWhoMustMoveWithThisGuy( );
+
+	// Find out if this guy and everyone travelling with him is allowed to move strategically
+	// NOTE: errors are reported within...
+	if ( CanChangeDestinationForCharSlot( slot, TRUE ) )
+	{
+		// turn off sector inventory, turn on show teams filter, etc.
+		MakeMapModesSuitableForDestPlotting( slot );
+
+		// check if person is in a vehicle
+		if( Menptr[gCharactersList[ slot ].usSolID].bAssignment == VEHICLE )
+		{
+			// if he's in the helicopter
+			if( Menptr[gCharactersList[ slot ].usSolID].iVehicleId == iHelicopterVehicleId )
+			{
+				TurnOnAirSpaceMode( );
+				if( RequestGiveSkyriderNewDestination( ) == FALSE )
+				{
+					// not allowed to change destination of the helicopter
+					return;
+				}
+			}
+		}
+
+
+		// select this character as the one plotting strategic movement
+		bSelectedDestChar = slot;
+
+		// remember the current paths for all selected characters so we can restore them if need be
+		RememberPreviousPathForAllSelectedChars();
+
+		// check each person in this mvt group, if any bleeding, have them complain
+		//CheckMembersOfMvtGroupAndComplainAboutBleeding( &( Menptr[ gCharactersList[ bSelectedDestChar ].usSolID ] ) );
+
+		// highlight
+		giDestHighLine = slot;
+
+		// can't assign highlight line
+		giAssignHighLine = -1;
+
+		// reset assign character
+		bSelectedAssignChar = -1;
+
+		// reset contract char
+		bSelectedContractChar = -1;
+		giContractHighLine = -1;
+
+		// dirty team and map regions
+		fTeamPanelDirty = TRUE;
+		fMapPanelDirty = TRUE;
+		gfRenderPBInterface = TRUE;
+
+
+		// set cursor
+		SetUpCursorForStrategicMap( );
+	}
+	else	// problem - this guy can't move
+	{
+		// cancel destination highlight
+		giDestHighLine = -1;
+	}
+}
+
 void TeamListDestinationRegionBtnCallBack(MOUSE_REGION *pRegion, INT32 iReason )
 {
 	INT32 iValue = 0;
@@ -11005,71 +12164,7 @@ void TeamListDestinationRegionBtnCallBack(MOUSE_REGION *pRegion, INT32 iReason )
 			// reset list if the clicked character isn't also selected
 			ChangeSelectedInfoChar( ( INT8 ) iValue + FIRSTmercTOdisplay, ( BOOLEAN )( IsEntryInSelectedListSet( ( INT8 ) iValue + FIRSTmercTOdisplay ) == FALSE ) );
 
-			// deselect any characters/vehicles that can't accompany the clicked merc
-			DeselectSelectedListMercsWhoCantMoveWithThisGuy( &( Menptr[ gCharactersList[ iValue + FIRSTmercTOdisplay ].usSolID ] ) );
-
-			// select all characters/vehicles that MUST accompany the clicked merc (same squad/vehicle)
-			SelectUnselectedMercsWhoMustMoveWithThisGuy( );
-
-			// Find out if this guy and everyone travelling with him is allowed to move strategically
-			// NOTE: errors are reported within...
-			if ( CanChangeDestinationForCharSlot( ( INT8 ) iValue + FIRSTmercTOdisplay, TRUE ) )
-			{
-				// turn off sector inventory, turn on show teams filter, etc.
-				MakeMapModesSuitableForDestPlotting( ( INT8 ) iValue + FIRSTmercTOdisplay );
-
-				// check if person is in a vehicle
-				if( Menptr[gCharactersList[ iValue + FIRSTmercTOdisplay ].usSolID].bAssignment == VEHICLE )
-				{
-					// if he's in the helicopter
-					if( Menptr[gCharactersList[ iValue + FIRSTmercTOdisplay ].usSolID].iVehicleId == iHelicopterVehicleId )
-					{
-						TurnOnAirSpaceMode( );
-						if( RequestGiveSkyriderNewDestination( ) == FALSE )
-						{
-							// not allowed to change destination of the helicopter
-							return;
-						}
-					}
-				}
-
-
-				// select this character as the one plotting strategic movement
-				bSelectedDestChar = ( INT8 )iValue + FIRSTmercTOdisplay;
-
-				// remember the current paths for all selected characters so we can restore them if need be
-				RememberPreviousPathForAllSelectedChars();
-
-				// check each person in this mvt group, if any bleeding, have them complain
-				//CheckMembersOfMvtGroupAndComplainAboutBleeding( &( Menptr[ gCharactersList[ bSelectedDestChar ].usSolID ] ) );
-
-				// highlight
-				giDestHighLine = iValue + FIRSTmercTOdisplay;
-
-				// can't assign highlight line
-				giAssignHighLine = -1;
-
-				// reset assign character
-				bSelectedAssignChar = -1;
-
-				// reset contract char
-				bSelectedContractChar = -1;
-				giContractHighLine = -1;
-
-				// dirty team and map regions
-				fTeamPanelDirty = TRUE;
-				fMapPanelDirty = TRUE;
-				gfRenderPBInterface = TRUE;
-
-
-				// set cursor
-				SetUpCursorForStrategicMap( );
-			}
-			else	// problem - this guy can't move
-			{
-				// cancel destination highlight
-				giDestHighLine = -1;
-			}
+			StartMapRoutePlot((INT8)iValue + FIRSTmercTOdisplay);
 		}
 		else	// empty char list slot
 		{
@@ -11145,10 +12240,27 @@ void TeamListDestinationRegionMvtCallBack(MOUSE_REGION *pRegion, INT32 iReason )
 
 
 
+static void ToggleMapMercRest(INT8 slot)
+{
+	SOLDIERTYPE *pSoldier = GetMapActionSoldier(slot);
+	if (!pSoldier || !CanChangeSleepStatusForSoldier(pSoldier))
+		return;
+
+	const BOOLEAN wake = pSoldier->flags.fMercAsleep;
+	const BOOLEAN changed = wake ? SetMercAwake(pSoldier, TRUE, FALSE) : SetMercAsleep(pSoldier, TRUE);
+	if (changed)
+	{
+		if (wake)
+			HandleTrainingWakeSynchronize(pSoldier);
+		else
+			HandleTrainingSleepSynchronize(pSoldier);
+	}
+	HandleSelectedMercsBeingPutAsleep(wake, changed);
+}
+
 void TeamListSleepRegionBtnCallBack( MOUSE_REGION *pRegion, INT32 iReason )
 {
 	INT32 iValue = 0;
-	SOLDIERTYPE *pSoldier = NULL;
 
 
 	if( fLockOutMapScreenInterface || gfPreBattleInterfaceActive )
@@ -11180,44 +12292,7 @@ void TeamListSleepRegionBtnCallBack( MOUSE_REGION *pRegion, INT32 iReason )
 			// reset list if the clicked character isn't also selected
 			ChangeSelectedInfoChar( ( INT8 ) iValue + FIRSTmercTOdisplay, ( BOOLEAN )( IsEntryInSelectedListSet( ( INT8 ) iValue + FIRSTmercTOdisplay ) == FALSE ) );
 
-			// if this slot's sleep status can be changed
-			if ( CanChangeSleepStatusForCharSlot( (INT8) iValue + FIRSTmercTOdisplay ) )
-			{
-				pSoldier = &Menptr[ gCharactersList[ iValue + FIRSTmercTOdisplay ].usSolID ];
-
-				if( pSoldier->flags.fMercAsleep == TRUE )
-				{
-					// try to wake him up
-					if( SetMercAwake( pSoldier, TRUE, FALSE ) )
-					{
-						// HEADROCK HAM B2.8: New feature wakes all trainees/trainers automatically
-						HandleTrainingWakeSynchronize( pSoldier );
-						// propagate
-						HandleSelectedMercsBeingPutAsleep( TRUE, TRUE );
-						return;
-					}
-					else
-					{
-						HandleSelectedMercsBeingPutAsleep( TRUE, FALSE );
-					}
-				}
-				else	// awake
-				{
-					// try to put him to sleep
-					if( SetMercAsleep( pSoldier, TRUE ) )
-					{
-						// HEADROCK HAM B2.8: New feature sends all trainees/trainers to sleep automatically
-						HandleTrainingSleepSynchronize( pSoldier );
-						// propagate
-						HandleSelectedMercsBeingPutAsleep( FALSE, TRUE );
-						return;
-					}
-					else
-					{
-						HandleSelectedMercsBeingPutAsleep( FALSE, FALSE );
-					}
-				}
-			}
+			ToggleMapMercRest((INT8)iValue + FIRSTmercTOdisplay);
 		}
 		else
 		{
@@ -11644,19 +12719,19 @@ void RenderTeamRegionBackground( void )
 	// restore background for area
 	if(fShowInventoryFlag == TRUE && UsingNewInventorySystem() == false)
 	{
-		RestoreExternBackgroundRect( 0 + xResOffset, 107 + yResOffset, 261, SCREEN_HEIGHT - 107 - 121 - yResOffset);
+		RestoreExternBackgroundRect( 0 + xResOffset, 107 + yResOffset, 261, MapScreenBottomEdge() - 107 - 121 - yResOffset);
 	}
 	else if(fShowInventoryFlag == TRUE && iResolution >= _640x480 && iResolution < _800x600)
 	{
-		RestoreExternBackgroundRect( 0 + xResOffset, 107 + yResOffset, 261, SCREEN_HEIGHT - 107 - yResOffset );
+		RestoreExternBackgroundRect( 0 + xResOffset, 107 + yResOffset, 261, MapScreenBottomEdge() - 107 - yResOffset );
 	}
 	else if(fShowInventoryFlag == TRUE && iResolution < _1024x768)
 	{
-		RestoreExternBackgroundRect( 0 + xResOffset, 107 + yResOffset, 261, SCREEN_HEIGHT - 107 - yResOffset );
+		RestoreExternBackgroundRect( 0 + xResOffset, 107 + yResOffset, 261, MapScreenBottomEdge() - 107 - yResOffset );
 	}
 	else if(fShowInventoryFlag == FALSE || iResolution >= _1024x768)
 	{
-		RestoreExternBackgroundRect( 0 + xResOffset, 107 + yResOffset, 261, SCREEN_HEIGHT - 107 - 121 - yResOffset );
+		RestoreExternBackgroundRect( 0 + xResOffset, 107 + yResOffset, 261, MapScreenBottomEdge() - 107 - 121 - yResOffset );
 	}
 	
 	MapscreenMarkButtonsDirty();
@@ -13290,6 +14365,7 @@ INT32 iCounter2 = 0;
 		DeleteVideoObjectFromIndex(guiCHARICONS);
 		DeleteVideoObjectFromIndex(guiCROSS);
 		DeleteVideoSurfaceFromIndex(guiBIGMAP);
+		ShutDownPalettesForMap();
 		DeleteVideoObjectFromIndex(guiSubLevel1);
 		DeleteVideoObjectFromIndex(guiSubLevel2);
 		DeleteVideoObjectFromIndex(guiSubLevel3);
@@ -14187,26 +15263,26 @@ void CheckForAndRenderNewMailOverlay()
 		{
 			if( ButtonList[ guiMapBottomExitButtons[ MAP_EXIT_TO_LAPTOP ] ]->uiFlags & BUTTON_CLICKED_ON )
 			{ 
-				BltVideoObjectFromIndex( FRAME_BUFFER, guiNewMailIcons, 1, xResOffset + (xResSize - 175), (SCREEN_HEIGHT - 62), VO_BLT_SRCTRANSPARENCY, NULL );
-				InvalidateRegion( xResOffset + (xResSize - 175), (SCREEN_HEIGHT - 62), xResOffset + (xResSize - 160), (SCREEN_HEIGHT - 52 ));
+				BltVideoObjectFromIndex( FRAME_BUFFER, guiNewMailIcons, 1, xResOffset + (xResSize - 175), (MapScreenBottomEdge() - 62), VO_BLT_SRCTRANSPARENCY, NULL );
+				InvalidateRegion( xResOffset + (xResSize - 175), (MapScreenBottomEdge() - 62), xResOffset + (xResSize - 160), (MapScreenBottomEdge() - 52 ));
 			}
 			else
 			{	
 				//button is up, so draw the icon normally
 				//BltVideoObjectFromIndex( FRAME_BUFFER, guiNewMailIcons, 0, 464, 417, VO_BLT_SRCTRANSPARENCY, NULL );
-				BltVideoObjectFromIndex( FRAME_BUFFER, guiNewMailIcons, 0, xResOffset + (xResSize - 176), (SCREEN_HEIGHT - 63), VO_BLT_SRCTRANSPARENCY, NULL );
+				BltVideoObjectFromIndex( FRAME_BUFFER, guiNewMailIcons, 0, xResOffset + (xResSize - 176), (MapScreenBottomEdge() - 63), VO_BLT_SRCTRANSPARENCY, NULL );
 				if( !(ButtonList[ guiMapBottomExitButtons[ MAP_EXIT_TO_LAPTOP ] ]->uiFlags & BUTTON_ENABLED ) )
 				{
 					UINT32 uiDestPitchBYTES;
 					UINT8	*pDestBuf;
-					SGPRect area = { xResOffset + (xResSize - 177), (SCREEN_HEIGHT - 63), xResOffset + (xResSize - 163), (SCREEN_HEIGHT - 55) };
+					SGPRect area = { xResOffset + (xResSize - 177), (MapScreenBottomEdge() - 63), xResOffset + (xResSize - 163), (MapScreenBottomEdge() - 55) };
 
 					pDestBuf = LockVideoSurface( FRAME_BUFFER, &uiDestPitchBYTES );
 					Blt16BPPBufferHatchRect( (UINT16*)pDestBuf, uiDestPitchBYTES, &area );
 					UnLockVideoSurface( FRAME_BUFFER );
 				}
 
-				InvalidateRegion( xResOffset + (xResSize - 177), (SCREEN_HEIGHT - 63), xResOffset + (xResSize - 159), (SCREEN_HEIGHT - 50) );
+				InvalidateRegion( xResOffset + (xResSize - 177), (MapScreenBottomEdge() - 63), xResOffset + (xResSize - 159), (MapScreenBottomEdge() - 50) );
 			}
 		}
 		else
@@ -15885,10 +16961,8 @@ void RestorePreviousPaths( void )
 		if ( fPathChanged )
 		{
 			// rebuild waypoints
+			// Passengers use the vehicle path directly, while selected ground groups keep their own paths.
 			RebuildWayPointsForGroupPath( *ppMovePath, ubGroupId );
-
-			// copy his path to all selected characters
-			CopyPathToAllSelectedCharacters( *ppMovePath );
 		}
 	}
 	else	// character(s) plotting

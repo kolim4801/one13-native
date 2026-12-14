@@ -1,5 +1,7 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: preserve raw struct and onroof layers during AIMNAS batch loading.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // Modified 2026-12-02 by the JA2 Native Port contributors: reject malformed exit-grid sections. Support UB 5.27 map metadata. Accept stale split indices for empty edgepoint arrays and allow missing optional extended item sheets.
+// Modified 2026-12-11 by the JA2 Native Port contributors: bound native editor map reads and rebuild stale map edgepoints and resolve missing shared UB item sheets.
 #include "builddefines.h"
 #ifdef JA2_NATIVE
 #include "../platform/schedule_disk.h"
@@ -167,6 +169,9 @@ static BOOLEAN LoadMapLights(INT8** hBuffer, const INT8* end);
 
 // Global Variables
 MAP_ELEMENT			*gpWorldLevelData;
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+bool gAimnasBatchPreserveRawLayers = false;
+#endif
 INT32						*gpDirtyData;
 UINT32					gSurfaceMemUsage;
 //UINT8						gubWorldMovementCosts[ WORLD_MAX ][MAXDIR][2];
@@ -610,6 +615,17 @@ BOOLEAN AddTileSurface( STR8  cFilename, UINT32 ubType, UINT8 ubTilesetID, BOOLE
 	{
 		// Adjust for tileset position
 		sprintf( cAdjustedFile, "TILESETS\\%d\\%s", ubTilesetID, cFileBPP );
+#ifdef JA2UBMAPS
+		// Some UB tilesets explicitly name shared item sheets without a local copy.
+		if (ubTilesetID != TLS_GENERIC_1 &&
+			(ubType == GUNS || ubType == P1ITEMS || ubType == P2ITEMS || ubType == P3ITEMS) &&
+			_stricmp(cFilename, gTilesets[TLS_GENERIC_1].TileSurfaceFilenames[ubType]) == 0 &&
+			!FileExists(cAdjustedFile))
+		{
+			ubTilesetID = TLS_GENERIC_1;
+			snprintf(cAdjustedFile, sizeof(cAdjustedFile), "TILESETS\\%d\\%s", ubTilesetID, cFileBPP);
+		}
+#endif
 	}
 	else
 	{
@@ -2489,7 +2505,7 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 	UINT8 ubCombine, ubMinorMapVersion;
 	UINT8 (*bCounts)[8] = NULL;
 	// Make sure the file exists... if not, then return false
-	sprintf(szFilename, pSector);
+	snprintf(szFilename, sizeof(szFilename), "%s", pSector);
 	if(ubLevel % 4)
 		sprintf(szFilename+strlen(szFilename), "_b%d", ubLevel%4);
 	if(ubLevel >= 4)
@@ -2513,8 +2529,14 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 	uiFileSize = FileGetSize(hfile);
 	pBuffer = (INT8*)MemAlloc(uiFileSize);
 	pBufferHead = pBuffer;
-	FileRead(hfile, pBuffer, uiFileSize, &uiBytesRead);
+	const bool readOK = pBuffer && FileRead(hfile, pBuffer, uiFileSize, &uiBytesRead);
 	FileClose(hfile);
+	if(!readOK || uiBytesRead != uiFileSize || uiBytesRead < sizeof(FLOAT) + sizeof(UINT8))
+	{
+		MemFree(pBufferHead);
+		return FALSE;
+	}
+	const INT8 *const end = pBufferHead + uiBytesRead;
 	swprintf(str, u"Analyzing map %S", szFilename);
 	if(!gfUpdatingNow)
 		SetRelativeStartAndEndPercentage(0, 0, 100, str);
@@ -2523,15 +2545,26 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 	RenderProgressBar(0, 0);
 	//clear the summary file info
 	pSummary = (SUMMARYFILE*)MemAlloc(sizeof(SUMMARYFILE));
-	Assert(pSummary);
+	const INT32 iCurRowSize = WORLD_ROWS;
+	const INT32 iCurColSize = WORLD_COLS;
+	const auto invalidSummary = [&]() -> BOOLEAN
+	{
+		MemFree(pBufferHead);
+		MemFree(bCounts);
+		MemFree(pSummary);
+		WORLD_ROWS = iCurRowSize;
+		WORLD_COLS = iCurColSize;
+		return FALSE;
+	};
+	if(!pSummary)
+		return invalidSummary();
 	memset(pSummary, 0, sizeof(SUMMARYFILE));
 	pSummary->ubSummaryVersion = GLOBAL_SUMMARY_VERSION;
 	LOADDATA(&dMajorMapVersion, pBuffer, sizeof(FLOAT));
 	pSummary->dMajorMapVersion = dMajorMapVersion;
-	if(dMajorMapVersion >= 4.00)
-		LOADDATA(&ubMinorMapVersion, pBuffer, sizeof(UINT8));
-	INT32 iCurRowSize = WORLD_ROWS;
-	INT32 iCurColSize = WORLD_COLS;
+	if(!(dMajorMapVersion >= 4.0f && dMajorMapVersion <= MAJOR_MAP_VERSION))
+		return invalidSummary();
+	LOADDATA(&ubMinorMapVersion, pBuffer, sizeof(UINT8));
 	if(dMajorMapVersion < 7.00)
 	{
 		WORLD_ROWS = OLD_WORLD_ROWS;
@@ -2540,11 +2573,16 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 	else
 	{
 		INT32 iRowSize, iColSize;
+		if(!MapBytesAvailable(pBuffer, end, 2 * sizeof(INT32)))
+			return invalidSummary();
 		LOADDATA(&iRowSize, pBuffer, sizeof(INT32));
 		LOADDATA(&iColSize, pBuffer, sizeof(INT32));
 		WORLD_ROWS = iRowSize;
 		WORLD_COLS = iColSize;
 	}
+	if(WORLD_ROWS <= 0 || WORLD_ROWS > WORLD_ROWS_MAX || WORLD_COLS <= 0 || WORLD_COLS > WORLD_COLS_MAX ||
+		!MapBytesAvailable(pBuffer, end, 3 * sizeof(INT32) + WORLD_MAX * (sizeof(INT16) + 4)))
+		return invalidSummary();
 	gMapTrn.DisableTrn();//dnl ch44 290909
 	// Read FLAGS FOR WORLD
 	LOADDATA(&uiFlags, pBuffer, sizeof(INT32));
@@ -2556,6 +2594,8 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 	// Skip height values
 	pBuffer += sizeof(INT16) * WORLD_MAX;
 	bCounts = (UINT8(*)[8])MemAlloc(WORLD_MAX*8);
+	if(!bCounts)
+		return invalidSummary();
 	memset(bCounts, 0, sizeof(UINT8)*WORLD_MAX*8);
 	// Read layer counts
 	for(cnt=0; cnt<WORLD_MAX; cnt++)
@@ -2588,13 +2628,17 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 	{
 		if(!(cnt % 320))
 			RenderProgressBar(0, (cnt/320)+11);// 11 - 90
-		pBuffer += sizeof(UINT16) * bCounts[cnt][6];
-		pBuffer += bCounts[cnt][1];
+		const size_t tileBytes = sizeof(UINT16) * bCounts[cnt][6] + bCounts[cnt][1];
+		if(!MapBytesAvailable(pBuffer, end, tileBytes))
+			return invalidSummary();
+		pBuffer += tileBytes;
 	}
 	// Extract highest room number
 	//DBrot: More Rooms
 	UINT8 ubRoomNum;
 	UINT16	usRoomNum;
+	if(!MapBytesAvailable(pBuffer, end, WORLD_MAX * (ubMinorMapVersion < 29 ? sizeof(UINT8) : sizeof(UINT16))))
+		return invalidSummary();
 	if(ubMinorMapVersion < 29){
 	for(cnt=0; cnt<WORLD_MAX; cnt++)
 	{
@@ -2616,24 +2660,37 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 		RenderProgressBar(0, 91);
 		// Get number of items
 		UINT32 temp;
+		if(!MapBytesAvailable(pBuffer, end, sizeof(temp)))
+			return invalidSummary();
 		LOADDATA(&temp, pBuffer, 4);
 		pSummary->usNumItems = temp;
+		if(temp != pSummary->usNumItems)
+			return invalidSummary();
 		pSummary->uiNumItemsPosition = pBuffer - pBufferHead - 4;
 		// Skip the contents of the world items
 		WORLDITEM dummyItem;
 		for(i=0; i<(INT32)pSummary->usNumItems; i++)
-			dummyItem.Load(&pBuffer, dMajorMapVersion, ubMinorMapVersion);
+			if(!dummyItem.Load(&pBuffer, end, dMajorMapVersion, ubMinorMapVersion, false))
+				return invalidSummary();
 	}
 
 	if(uiFlags & MAP_AMBIENTLIGHTLEVEL_SAVED)
+	{
+		if(!MapBytesAvailable(pBuffer, end, 3))
+			return invalidSummary();
 		pBuffer += 3;
+	}
 
 	if(uiFlags & MAP_WORLDLIGHTS_SAVED)
 	{
 		RenderProgressBar(0, 92);
 		// Skip number of light palette entries
 		UINT8 ubTemp;
+		if(!MapBytesAvailable(pBuffer, end, sizeof(ubTemp)))
+			return invalidSummary();
 		LOADDATA(&ubTemp, pBuffer, sizeof(UINT8));
+		if(!MapBytesAvailable(pBuffer, end, sizeof(SGPPaletteEntry) * ubTemp + sizeof(UINT16)))
+			return invalidSummary();
 		pBuffer += sizeof(SGPPaletteEntry) * ubTemp;
 		// Get number of lights
 		UINT16 usNumLights;
@@ -2643,22 +2700,18 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 		for(cnt=0; cnt<(INT32)pSummary->usNumLights; cnt++)
 		{
 			UINT8 ubStrLen;
+			if(!MapBytesAvailable(pBuffer, end, sizeof(LIGHT_SPRITE) + sizeof(ubStrLen)))
+				return invalidSummary();
 			pBuffer += sizeof(LIGHT_SPRITE);
 			LOADDATA(&ubStrLen, pBuffer, sizeof(UINT8));
-			if(ubStrLen)
-				pBuffer += ubStrLen;
+			if(!MapBytesAvailable(pBuffer, end, ubStrLen))
+				return invalidSummary();
+			pBuffer += ubStrLen;
 		}
 	}
 
-	if(!SkipUBMapMetadata(pBuffer, pBufferHead + uiBytesRead, dMajorMapVersion, ubMinorMapVersion))
-	{
-		MemFree(pBufferHead);
-		MemFree(bCounts);
-		MemFree(pSummary);
-		WORLD_ROWS = iCurRowSize;
-		WORLD_COLS = iCurColSize;
-		return FALSE;
-	}
+	if(!SkipUBMapMetadata(pBuffer, end, dMajorMapVersion, ubMinorMapVersion))
+		return invalidSummary();
 	// Read Map Information
 	pSummary->MapInfo.Load(&pBuffer, dMajorMapVersion);
 	if(pSummary->MapInfo.ubMapVersion != ubMinorMapVersion)//dnl ch74 241013 stupid fix because MapInfo is incorrectly saved in all previous mapeditor if you edit existing map
@@ -2673,7 +2726,8 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 		pSummary->uiEnemyPlacementPosition = pBuffer - pBufferHead;
 		for(i=0; i<pSummary->MapInfo.ubNumIndividuals ; i++)
 		{
-			basic.Load(&pBuffer, dMajorMapVersion);
+			if(!basic.Load(&pBuffer, end, dMajorMapVersion))
+				return invalidSummary();
 			switch(basic.bTeam)
 			{
 			case ENEMY_TEAM:
@@ -2688,6 +2742,8 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 			case CIV_TEAM:
 				pTeam = &pSummary->CivTeam;
 				break;
+			default:
+				return invalidSummary();
 			}
 			if(basic.bOrders == RNDPTPATROL || basic.bOrders == POINTPATROL)
 			{
@@ -2738,7 +2794,8 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 			if(basic.fDetailedPlacement)
 			{
 				// Skip static priority placement, Clean up inventory handling
-				priority.Load(&pBuffer, dMajorMapVersion, ubMinorMapVersion);
+				if(!priority.Load(&pBuffer, end, dMajorMapVersion, ubMinorMapVersion))
+					return invalidSummary();
 				if(priority.ubProfile != NO_PROFILE)
 					pTeam->ubProfile++;
 				else
@@ -2812,7 +2869,12 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 		UINT16 usNumExitGrids;
 		UINT32 usMapIndex;
 		EXITGRID ExitGrid;
+		if(!MapBytesAvailable(pBuffer, end, sizeof(usNumExitGrids)))
+			return invalidSummary();
 		LOADDATA(&usNumExitGrids, pBuffer, sizeof(usNumExitGrids));
+		const size_t exitSize = dMajorMapVersion < 7.0f ? sizeof(UINT16) + 7 : sizeof(usMapIndex) + sizeof(EXITGRID);
+		if(!MapBytesAvailable(pBuffer, end, usNumExitGrids * exitSize))
+			return invalidSummary();
 		for(i=0; i<usNumExitGrids; i++)
 		{
 			if(dMajorMapVersion < 7.0)
@@ -2858,7 +2920,12 @@ BOOLEAN EvaluateWorld(STR8 pSector, UINT8 ubLevel)
 	{
 		DOOR Door;
 		UINT8 ubNumDoors;
+		if(!MapBytesAvailable(pBuffer, end, sizeof(ubNumDoors)))
+			return invalidSummary();
 		LOADDATA(&ubNumDoors, pBuffer, sizeof(gubNumDoors));
+		const size_t doorSize = dMajorMapVersion < 7.0f ? sizeof(_OLD_DOOR) : sizeof(DOOR);
+		if(!MapBytesAvailable(pBuffer, end, ubNumDoors * doorSize))
+			return invalidSummary();
 		pSummary->ubNumDoors = ubNumDoors;
 		for(cnt=0; cnt<pSummary->ubNumDoors; cnt++)
 		{
@@ -3021,6 +3088,8 @@ const auto invalidMap = [&]() -> BOOLEAN
 	// TODO.MAP: Make a new checkbox "Lock Rows & Cols". If set, load the map like it is now, with the set ROWS and COLS
 	// If not set, load the map with the original rows and cols
 
+	// A previous enlarged map must not translate the next map.
+	gMapTrn.DisableTrn();
 	// WANNE: Only resize the map, when the checkbox is set
 	if(gfResizeMapOnLoading && (iNewMapWorldRows > WORLD_ROWS_MAX || iNewMapWorldCols > WORLD_COLS_MAX))
 		return invalidMap();
@@ -3032,9 +3101,6 @@ const auto invalidMap = [&]() -> BOOLEAN
 		// Uncheck "vanilla map saving", because it is not allowed on maps > 160x160
 		gfVanillaMode = FALSE;//dnl ch74 191013
 		UnclickEditorButton(OPTIONS_VANILLA_MODE);
-
-		// Reset
-		gfResizeMapOnLoading = FALSE;
 	}
 	else
 	{
@@ -3057,6 +3123,7 @@ const auto invalidMap = [&]() -> BOOLEAN
 	}
 
 	// Always reset to unchecked!
+	gfResizeMapOnLoading = FALSE;
 	UnclickEditorButton(OPTIONS_RESIZE_MAP_ON_LOADING);
 
 #else
@@ -3198,7 +3265,12 @@ if(!MapBytesAvailable(pBuffer, end, layerBytes + roomBytes + russianMetadataByte
 					GetTileIndexFromTypeSubIndex(ubType, 1, &usTileIndex);
 			}
 			// Add layer
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+			if (!AddStructToTail(cnt, usTileIndex) && gAimnasBatchPreserveRawLayers)
+				ForceStructToTail(cnt, usTileIndex);
+#else
 			AddStructToTail(cnt, usTileIndex);
+#endif
 		}
 	}
 
@@ -3249,7 +3321,12 @@ if(!MapBytesAvailable(pBuffer, end, layerBytes + roomBytes + russianMetadataByte
 			if(!GetMapTileIndex(ubType, ubSubIndex, &usTileIndex))
 				continue;
 			// Add layer
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+			if (!AddOnRoofToTail(cnt, usTileIndex) && gAimnasBatchPreserveRawLayers)
+				ForceOnRoofToTail(cnt, usTileIndex);
+#else
 			AddOnRoofToTail(cnt, usTileIndex);
+#endif
 		}
 	}
 
@@ -3395,30 +3472,33 @@ LoadDoorTableFromMap(&pBuffer, dMajorMapVersion);
 	{
 		SetRelativeStartAndEndPercentage(0, 90, 91, u"Loading edgepoints...");
 		RenderProgressBar(0, 0);
-const bool oldEdgepoints = gMapInformation.ubMapVersion < 17;
-const size_t gridSize = !oldEdgepoints && dMajorMapVersion < 7.0f ? sizeof(INT16) : sizeof(INT32);
-const INT8* edge = pBuffer;
-for(int array = 0; array < (oldEdgepoints ? 4 : 8); ++array)
-{
-	UINT16 count;
-	const size_t headerSize = 2 * sizeof(count);
-	if(!MapBytesAvailable(edge, end, headerSize))
-		return invalidMap();
-	memcpy(&count, edge, sizeof(count));
-	UINT16 middle;
-	memcpy(&middle, edge + sizeof(count), sizeof(middle));
-	edge += headerSize;
-	if ((count > 0 && middle > count) || !MapBytesAvailable(edge, end, count * gridSize)) return invalidMap();
-	edge += count * gridSize;
-}
-if(!LoadMapEdgepoints(&pBuffer, dMajorMapVersion))
-			fGenerateEdgePoints = TRUE;// Only if the map had the older edgepoint system
-		//dnl ch44 290909 Map Edge points must be recreated they cannot be translated, so trash them.
-		if(gMapTrn.IsTrn())
+		const bool oldEdgepoints = gMapInformation.ubMapVersion < 17;
+		const size_t gridSize = !oldEdgepoints && dMajorMapVersion < 7.0f ? sizeof(INT16) : sizeof(INT32);
+		INT8* edge = pBuffer;
+		for(int array = 0; array < (oldEdgepoints ? 4 : 8); ++array)
 		{
+			UINT16 count, middle;
+			const size_t headerSize = sizeof(count) + sizeof(middle);
+			if(!MapBytesAvailable(edge, end, headerSize))
+				return invalidMap();
+			memcpy(&count, edge, sizeof(count));
+			memcpy(&middle, edge + sizeof(count), sizeof(middle));
+			edge += headerSize;
+			if(!MapBytesAvailable(edge, end, count * gridSize))
+				return invalidMap();
+			// Some legacy maps kept split indices from before their edgepoints were pruned.
+			if(count > 0 && middle > count)
+				fGenerateEdgePoints = TRUE;
+			edge += count * gridSize;
+		}
+		if(fGenerateEdgePoints || gMapTrn.IsTrn())
+		{
+			pBuffer = edge;
 			TrashMapEdgepoints();
 			fGenerateEdgePoints = TRUE;
 		}
+		else if(!LoadMapEdgepoints(&pBuffer, dMajorMapVersion))
+			fGenerateEdgePoints = TRUE;
 	}
 	else
 		fGenerateEdgePoints = TRUE;

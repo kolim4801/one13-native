@@ -1,8 +1,11 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: normalize native map recipe door padding.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-10 by the JA2 Native Port contributors: validate accessible keys during tactical door interactions.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 #else
 	#include "builddefines.h"
+	#include "tactical_inventory_game.h"
 	#include <stdio.h>
 	#include <memory.h>
 
@@ -43,6 +46,9 @@
 #endif
 
 #include "GameVersion.h"
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+#include "aimnas_sector_recipe.h"
+#endif
 
 DOOR_STATUS		*gpDoorStatus = NULL;
 UINT8					gubNumDoorStatus=0;
@@ -194,16 +200,20 @@ BOOLEAN KeyExistsInKeyRing( SOLDIERTYPE *pSoldier, UINT8 ubKeyID, UINT8 * pubPos
 	return( FALSE );
 }
 
-BOOLEAN KeyExistsInInventory( SOLDIERTYPE *pSoldier, UINT8 ubKeyID )
+BOOLEAN KeyExistsInInventory( SOLDIERTYPE *pSoldier, UINT8 ubKeyID, UINT8 *slot )
 {
+	const bool tactical_player = pSoldier->bInSector && pSoldier->bTeam == gbPlayerNum;
 	UINT8 invsize = pSoldier->inv.size();
 	for (UINT8 ubLoop = 0; ubLoop < invsize; ++ubLoop)
 	{
-		if (Item[pSoldier->inv[ubLoop].usItem].usItemClass == IC_KEY)
+		if (tactical_player && !ja2_tactical_slot_accessible(pSoldier, ubLoop))
+			continue;
+		if (pSoldier->inv[ubLoop].exists() && Item[pSoldier->inv[ubLoop].usItem].usItemClass == IC_KEY)
 		{
 			if ( (pSoldier->inv[ubLoop][0]->data.key.ubKeyID == ubKeyID) || (ubKeyID == ANYKEY) )
 			{
-				// there's the key we want!
+				if (slot)
+					*slot = ubLoop;
 				return( TRUE );
 			}
 		}
@@ -860,6 +870,9 @@ BOOLEAN DOOR::Save(HWFILE hFile, FLOAT dMajorMapVersion, UINT8 ubMinorMapVersion
 	PTR pData = this;
 	UINT32 uiBytesToWrite = sizeof(DOOR);
 	_OLD_DOOR OldDoor;
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+	unsigned char canonical[sizeof(DOOR)];
+#endif
 	if(dMajorMapVersion == VANILLA_MAJOR_MAP_VERSION && ubMinorMapVersion == VANILLA_MINOR_MAP_VERSION)
 	{
 		memset(&OldDoor, 0, sizeof(_OLD_DOOR));
@@ -874,6 +887,15 @@ BOOLEAN DOOR::Save(HWFILE hFile, FLOAT dMajorMapVersion, UINT8 ubMinorMapVersion
 		pData = &OldDoor;
 		uiBytesToWrite = sizeof(_OLD_DOOR);
 	}
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+	else if (ja2n_aimnas_recipe_requested())
+	{
+		memcpy(canonical, this, sizeof canonical);
+		constexpr size_t end = offsetof(DOOR, bLockDamage) + sizeof(DOOR::bLockDamage);
+		memset(canonical + end, 0, sizeof canonical - end);
+		pData = canonical;
+	}
+#endif
 	UINT32 uiBytesWritten = 0;
 	FileWrite(hFile, pData, uiBytesToWrite, &uiBytesWritten);
 	if(uiBytesToWrite == uiBytesWritten)

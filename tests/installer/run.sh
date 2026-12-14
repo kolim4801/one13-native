@@ -25,7 +25,7 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.5.2 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.0 --out "$t/cbin" || exit 1
 
 for b in ja2n-install ja2n-campaign ja2-setup-gui ja2-campaign-gui; do
   extra=$(readelf -d "$t/cbin/$b" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | grep -vE '^(libc\.so\.6|libm\.so\.6|ld-linux-(x86-64|aarch64)\.so\.[12]|libSDL2-2\.0\.so\.0)$' || true)
@@ -88,6 +88,8 @@ mod = os.path.join(t, 'stage', 'SCI-TEST')
 w(os.path.join(mod, 'Data-AR', 'x.txt'), b'ar-data')
 w(os.path.join(mod, 'Data-AR', 'Loadscreens', 'JA2LOGO.png'), b'logo')
 w(os.path.join(mod, 'Data-1.13', 'Ja2_Options.INI'), b'[Strategic Progress Settings]\r\nALTERNATE_PROGRESS_CALCULATION = FALSE\r\n')
+w(os.path.join(mod, 'Data-1.13', 'TableData', 'Items', 'Items.xml'), b'<ITEMLIST/>')
+w(os.path.join(mod, 'Data-1.13', 'Scripts', 'Intro.lua'), b'-- shared intro fixture\n')
 w(os.path.join(mod, 'Profiles', 'UserProfile_JA2AR', 'Ja2_sp.ini'), b'[JA2 Singleplayer Initial Settings]\r\nDIFFICULTY_LEVEL = 1\r\n')
 w(os.path.join(mod, 'Ja2.ini'), b'[Ja2 Settings]\r\nVFS_CONFIG_INI = vfs_config.AR.ini\r\n')
 w(os.path.join(mod, 'vfs_config.AR.ini'), b'[vfs]\r\n')
@@ -128,7 +130,7 @@ json.dump({'components': [{
 }]}, open(os.path.join(u_md, 'components.json'), 'w'))
 json.dump({'campaigns': []}, open(os.path.join(u_md, 'campaigns.json'), 'w'))
 
-json.dump({'components': [{
+ar_component = {
     'id': 'sci-7609-ar', 'name': 'Test AR 1.4 Mod', 'campaign_id': 'arulco-revisited',
     'authors': ['Author One', 'Author Two'], 'urls': ['https://example.invalid/'],
     'archive': 'SCI-TEST.zip', 'download_archive': 'SCI-TEST.zip',
@@ -136,7 +138,8 @@ json.dump({'components': [{
     'size': len(ab), 'sha256': asha, 'download_size': len(ab), 'download_sha256': asha,
     'default': True, 'root_marker': 'Data-AR',
     'layers': ['Data-1.13', 'Data-AR', 'Profiles', 'Ja2.ini', 'vfs_config.AR.ini']
-}]}, open(os.path.join(md, 'components.json'), 'w'))
+}
+json.dump({'components': [ar_component]}, open(os.path.join(md, 'components.json'), 'w'))
 
 json.dump({'campaigns': [{
     'id': 'arulco-revisited', 'name': 'Arulco Revisited 1.4 (Test)',
@@ -144,6 +147,29 @@ json.dump({'campaigns': [{
     'engine': 'ja2', 'requires_base': ['ja2-classic'], 'mod_layers': ['Data-AR'],
     'profile_dir': 'Profiles/UserProfile_JA2AR', 'vfs_config': 'vfs_config.AR.ini'
 }]}, open(os.path.join(md, 'campaigns.json'), 'w'))
+
+# An individual campaign archive relying on the separately packaged 1.13 foundation.
+deps_md = os.path.join(t, 'manifests_shared')
+shutil.copytree(md, deps_md)
+only_thin = os.path.join(t, 'mods_thin_only')
+os.makedirs(only_thin, exist_ok=True)
+thin_arc = os.path.join(only_thin, 'THIN-TEST.zip')
+with zipfile.ZipFile(thin_arc, 'w') as z:
+    z.writestr('Data-Thin/story.txt', b'campaign without shared data')
+shutil.copy2(thin_arc, arc_dir)
+thin = open(thin_arc, 'rb').read()
+json.dump({'components': [ar_component, {
+    'id': 'mod-thin', 'name': 'Thin campaign', 'campaign_id': 'tc-thin', 'archive': 'THIN-TEST.zip',
+    'size': len(thin), 'sha256': hashlib.sha256(thin).hexdigest(),
+    'root_marker': 'Data-Thin', 'layers': ['Data-Thin']
+}]}, open(os.path.join(deps_md, 'components.json'), 'w'))
+json.dump({'campaigns': [
+    {'id': 'ja2-113', 'name': 'JA2 v1.13 Vanilla', 'engine': 'ja2', 'mod_layers': ['Data-1.13']},
+    {'id': 'tc-thin', 'name': 'Thin campaign', 'engine': 'ja2', 'component_id': 'mod-thin',
+     'requires_base': ['ja2-classic'], 'mod_layers': ['Data-1.13', 'Data-Thin']},
+    {'id': 'ub-thin', 'name': 'Thin UB campaign', 'engine': 'ja2-ub', 'component_id': 'mod-thin',
+     'requires_base': ['ja2-classic', 'ja2-ub'], 'mod_layers': ['Data-1.13', 'Data-Thin']}
+]}, open(os.path.join(deps_md, 'campaigns.json'), 'w'))
 
 open(os.path.join(t, 'preset'), 'w').write(
     'Profiles/UserProfile_JA2AR/Ja2_sp.ini [JA2 Singleplayer Initial Settings] DIFFICULTY_LEVEL = 3\n'
@@ -195,7 +221,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.5.2" 'echo "$v" | grep -q "1.5.2"'
+check "ja2n-install --version prints 1.6.0" 'echo "$v" | grep -Fq "1.6.0"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -214,6 +240,8 @@ run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang" --preset "$t/pr
   --original "$t/orig" --prefix "$P" --ar --input "pad, keyboard,pad" --yes >"$t/l-inst" 2>&1; rc=$?
 check "local verified install succeeds under stripped PATH" '[ "$rc" = 0 ]'
 check "Ja2.ini deduplicated input=pad,keyboard and mod Data-AR/x.txt extracted" 'grep -q "input = pad,keyboard" "$G/Ja2.ini" && [ -f "$G/Data-AR/x.txt" ]'
+check "fresh installation selects Linear and CRT without curve or xBR" \
+  'grep -q "^filter = linear" "$G/Ja2.ini" && grep -q "^crt_scanlines = 1" "$G/Ja2.ini" && grep -q "^arcade_curve = 0" "$G/Ja2.ini" && ! grep -qi "^xbr_lv2_noblend[[:space:]]*=[[:space:]]*1" "$G/Ja2.ini"'
 check "CREDITS.md copied and launcher executable created" '[ -f "$P/CREDITS.md" ] && [ -x "$t/bin/ja2-native-port" ]'
 check "safe lib symlink preserved and unsafe symlink rejected" '[ -L "$P/lib/libSDL3.dylib" ] && [ "$(readlink "$P/lib/libSDL3.dylib")" = "libSDL3.0.dylib" ] && [ ! -e "$P/lib/bad.dylib" ] && [ ! -L "$P/lib/bad.dylib" ]'
 run_c_inst --manifests "$t/manifests_unsafe" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
@@ -283,9 +311,13 @@ JA2N_MODS_BASE_URL="http://127.0.0.1:9" run_c_inst --manifests "$t/manifests" --
 check "--mod sci-7609-ar without =PATH reuses mods-cache without re-downloading" '[ "$rc" = 0 ] && grep -q "Found local mod archive." "$t/l-http-cache"'
 
 # 6. Wildfire DLC detection & corrupt base verify
+wf_metadata="$t/wf/Jagged Alliance 2 Wildfire/Jagged Alliance 2 Classic/DATA/._DATA.SLF"
+printf 'AppleDouble metadata' > "$wf_metadata"
 run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang" --binary "$t/fakebin" \
   --original "$t/wf" --prefix "$t/pwf" --no-mods --no-launcher --yes >"$t/l-wf" 2>&1; rc=$?
 check "Wildfire folder redirects to Classic DLC cleanly" '[ "$rc" = 0 ] && [ -f "$t/pwf/game/Data/DATA.SLF" ]'
+check "base installation leaves AppleDouble SLF metadata at the source" \
+  '[ "$rc" = 0 ] && [ -f "$wf_metadata" ] && [ ! -e "$t/pwf/game/Data/._DATA.SLF" ]'
 
 run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang" --binary "$t/fakebin" \
   --original "$t/wf_nodlc" --prefix "$t/pwfn" --no-mods --no-launcher --yes >"$t/l-wfn" 2>&1; rc=$?
@@ -417,6 +449,7 @@ check "--launcher forces selector even when first_run_done=1" \
 # 10. Per-campaign savegame isolation, per-language save count, UB options, Chopper Extract handoff
 mkdir -p "$t/pf2/bin" "$t/pf2/game/Data" "$t/pf2/game/Data-PlusAI" "$t/pf2/game/Data-AR" \
   "$t/pf2/game/Data-UB-GOG/Campaigns/Unfinished Business" "$t/pf2/game/Data-B2B" \
+  "$t/pf2/game/Data-HudScenery/Interface/HudTerrain" \
   "$t/pf2/game/Profiles/UserProfile_JA2AR_AI/SavedGames" "$t/pf2/game/Profiles/UserProfile_JA2AR_AI/SavedGames-de" \
   "$t/manifests2"
 cp "$t/manifests/base-gog-test.json" "$t/manifests/base-hashes.json" "$t/manifests2/"
@@ -453,6 +486,7 @@ json.dump(out, open(dst, 'w'), indent=2)
 PY
 
 cp "$t/orig/Jagged Alliance 2 Gold/DATA/"*.SLF "$t/pf2/game/Data/"
+printf 'AppleDouble metadata' > "$t/pf2/game/Data/._DATA.SLF"
 cp "$t/orig/Jagged Alliance 2 Gold/DATA/FACES.SLF" "$t/pf2/game/Data-UB-GOG/FACES.SLF"
 cp "$t/orig/Jagged Alliance 2 Gold/DATA/DATA.SLF" "$t/pf2/game/Data-UB-GOG/TILESETS.SLF"
 cp "$t/orig/Jagged Alliance 2 Gold/DATA/DATA.SLF" "$t/pf2/game/Data/GERMAN.SLF"
@@ -471,9 +505,99 @@ done
 "$t/cbin/ja2n-campaign" --prepare ja2-classic --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" >/dev/null
 "$t/cbin/ja2n-campaign" --prepare arulco-revisited --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" >/dev/null
 "$t/cbin/ja2n-campaign" --prepare ub-b2b --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" >/dev/null
+check "campaign preparation ignores existing AppleDouble SLF files" \
+  '[ -f "$t/pf2/game/Data/._DATA.SLF" ] && grep -q "Data/DATA.SLF" "$t/pf2/game/vfs_config.ja2n-arulco-revisited.ini" && ! grep -Fq "Data/._DATA.SLF" "$t/pf2/game/vfs_config.ja2n-arulco-revisited.ini"'
 PROFS=$(grep -h "^PROFILE_ROOT" "$t/pf2/game/vfs_config.ja2n-"*.ini | sort -u | wc -l)
-check "3 prepared campaigns have 3 distinct PROFILE_ROOTs, active Ja2.ini VFS, and UB Ja2_Options.INI overrides" \
-  '[ "$PROFS" = "3" ] && grep -q "VFS_CONFIG_INI = vfs_config.ja2n-ub-b2b.ini" "$t/pf2/game/Ja2.ini" && grep -q "USE_ENEMY_ARMY_XMLS = TRUE" "$t/pf2/game/Profiles/UserProfile_B2B_AI/Ja2_Options.INI" && grep -q "Data-UB-GOG/FACES.SLF" "$t/pf2/game/vfs_config.ja2n-ub-b2b.ini" && grep -q "Data/GERMAN.SLF" "$t/pf2/game/vfs_config.ja2n-ub-b2b.ini"'
+check "3 prepared campaigns have distinct PROFILE_ROOTs, active Ja2.ini VFS, and UB_Options.ini overrides" \
+  '[ "$PROFS" = "3" ] && grep -q "VFS_CONFIG_INI = vfs_config.ja2n-ub-b2b.ini" "$t/pf2/game/Ja2.ini" && grep -q "USE_ENEMY_ARMY_XMLS = TRUE" "$t/pf2/game/Profiles/UserProfile_B2B_AI/UB_Options.ini" && grep -q "Data-UB-GOG/FACES.SLF" "$t/pf2/game/vfs_config.ja2n-ub-b2b.ini" && grep -q "Data/GERMAN.SLF" "$t/pf2/game/vfs_config.ja2n-ub-b2b.ini"'
+check "shared HUD scenery is mounted below campaign-specific art" \
+  'grep -q "^PATH = Data-HudScenery" "$t/pf2/game/vfs_config.ja2n-ja2-classic.ini" &&
+   grep -q "^PATH = Data-HudScenery" "$t/pf2/game/vfs_config.ja2n-ub-b2b.ini" &&
+   awk "/^PATH = Data-HudScenery/{shared=NR} /^PATH = Data-AR/{mod=NR} END{exit !(shared && mod > shared)}" "$t/pf2/game/vfs_config.ja2n-arulco-revisited.ini"'
+
+aim_game="$t/aimnas/game"
+aim_vfs="$aim_game/vfs_config.ja2n-tc-aimnas.ini"
+mkdir -p "$aim_game/Data-AIM" "$aim_game/Data-Bigmaps"
+prepare_aimnas() {
+  "$t/cbin/ja2n-campaign" --prepare tc-aimnas --manifests "$repo/installer/manifests" \
+    --game-dir "$aim_game" --bin-dir "$t/pf2/bin" --engine classic >/dev/null
+}
+check "AIMNAS prepares with the original Bigmaps layer alone" \
+  'prepare_aimnas && grep -Eq "^PATH = Data-Bigmaps[[:space:]]*$" "$aim_vfs" &&
+   ! grep -q "^PATH = Data-Bigmaps-Complete" "$aim_vfs"'
+mkdir "$aim_game/Data-Bigmaps-Complete"
+aimnas_overlays_in_order() {
+  awk '/^PATH = Data-Bigmaps[[:space:]]*$/ { original = NR }
+       /^PATH = Data-Bigmaps-Complete[[:space:]]*$/ { expansion = NR }
+       END { exit !(original && expansion > original) }' "$aim_vfs"
+}
+check "AIMNAS mounts expansion maps above the original Bigmaps layer" \
+  'prepare_aimnas && aimnas_overlays_in_order'
+
+legion_game="$t/legion-language/game"
+legion_vfs="$legion_game/vfs_config.ja2n-tc-legion2.ini"
+mkdir -p "$legion_game/Data-Legion2"
+prepare_legion() {
+  "$t/cbin/ja2n-campaign" --prepare tc-legion2 --manifests "$repo/installer/manifests" \
+    --game-dir "$legion_game" --bin-dir "$t/pf2/bin" --engine classic --lang "$1" >/dev/null
+}
+check "Legion 2 still prepares a profile with the original compact package" \
+  'prepare_legion en && ! grep -q "^PATH = Data-Legion2-Language/" "$legion_vfs"'
+for locale in English German Polish Russian; do
+  mkdir -p "$legion_game/Data-Legion2-Language/$locale/NPCData"
+  printf '%s quote fixture\n' "$locale" > "$legion_game/Data-Legion2-Language/$locale/NPCData/101.EDT"
+done
+for pair in en:English de:German fr:English pl:Polish ru:Russian; do
+  lang=${pair%:*} locale=${pair#*:}
+  check "Legion 2 mounts only $locale campaign text for $lang above its common data" \
+    'prepare_legion "$lang" &&
+     awk -v locale="$locale" '\''/^PATH = Data-Legion2[[:space:]]*$/ { common = NR }
+          /^PATH = Data-Legion2-Language\// {
+            sub(/[[:space:]]+$/, ""); ++overlays
+            if ($0 == "PATH = Data-Legion2-Language/" locale) chosen = NR
+          }
+          END { exit !(common && chosen > common && overlays == 1) }'\'' "$legion_vfs"'
+done
+check "Legion 2 language data stays out of other campaign profiles" \
+  '"$t/cbin/ja2n-campaign" --prepare ja2-113 --manifests "$repo/installer/manifests" \
+    --game-dir "$legion_game" --bin-dir "$t/pf2/bin" --engine classic --lang pl >/dev/null &&
+   ! grep -q "^PATH = Data-Legion2-Language/" "$legion_game/vfs_config.ja2n-ja2-113.ini"'
+
+ub_game="$t/ub-start/game"
+ub_base="$ub_game/Data-UB/AddOns/Data-UB-1.13"
+ub_custom_maps="$ub_game/Data-CriticalEdge/Campaigns/Critical Edge"
+mkdir -p "$ub_game/Data-1.13" "$ub_base" "$ub_custom_maps"
+printf '[Strategic Gamestart Settings]\nDEFAULT_ARRIVAL_SECTOR_X = 9\nDEFAULT_ARRIVAL_SECTOR_Y = 1\n[Tactical Gameplay Settings]\nINITIAL_MERC_ARRIVAL_LOCATION = 4870\n' > "$ub_game/Data-1.13/Ja2_Options.INI"
+printf '[Strategic Gamestart Settings]\nDEFAULT_ARRIVAL_SECTOR_X = 7\nDEFAULT_ARRIVAL_SECTOR_Y = 8\n[Tactical Gameplay Settings]\nINITIAL_MERC_ARRIVAL_LOCATION = 15427\n' > "$ub_base/Ja2_Options.INI"
+printf '[Unfinished Business Settings]\nJERRY_GRIDNO = 15109\n[Campaign Settings]\nMAKE_STRATEGIC_MOVEMENT_COSTS = FALSE\n' > "$ub_base/UB_Options.INI"
+printf '[Campaigns]\nCurrent Campaign=Critical Edge\n' > "$ub_game/Data-CriticalEdge/Campaign.ini"
+printf 'map fixture' > "$ub_custom_maps/H7.dat"
+prepare_critical_edge() {
+  "$t/cbin/ja2n-campaign" --prepare ub-critical-edge --manifests "$repo/installer/manifests" \
+    --game-dir "$ub_game" --bin-dir "$t/pf2/bin" --engine classic >/dev/null
+}
+ub_profile="$ub_game/Profiles/UserProfile_CriticalEdge/Ja2_Options.INI"
+ub_vfs="$ub_game/vfs_config.ja2n-ub-critical-edge.ini"
+ub_start_is_h7() {
+  grep -Eq '^DEFAULT_ARRIVAL_SECTOR_X = 7[[:space:]]*$' "$ub_profile" &&
+    grep -Eq '^DEFAULT_ARRIVAL_SECTOR_Y = 8[[:space:]]*$' "$ub_profile" &&
+    grep -Eq '^INITIAL_MERC_ARRIVAL_LOCATION = 15427[[:space:]]*$' "$ub_profile"
+}
+check "Critical Edge seeds its UB arrival rather than the Classic A9 default" 'prepare_critical_edge && ub_start_is_h7'
+check "Critical Edge applies map settings in the UB engine file and keeps other options" \
+  'grep -q "^MAKE_STRATEGIC_MOVEMENT_COSTS = TRUE" "${ub_profile%/*}/UB_Options.ini" && grep -q "^JERRY_GRIDNO = 15109" "${ub_profile%/*}/UB_Options.ini"'
+check "Critical Edge mounts its named campaign maps as Maps" \
+  "awk '/^PATH = Data-CriticalEdge\\/Campaigns\\/Critical Edge/ {getline; if (\$0 ~ /^MOUNT_POINT = Maps/) found=1} END {exit !found}' \"\$ub_vfs\""
+cp "$ub_game/Data-1.13/Ja2_Options.INI" "$ub_profile"
+printf '\n[Custom]\nSENTINEL = preserve-me\n' >> "$ub_profile"
+check "Critical Edge repairs an old Classic arrival and preserves other options" \
+  'prepare_critical_edge && ub_start_is_h7 && grep -q "^SENTINEL = preserve-me" "$ub_profile"'
+cp "$ub_game/Data-1.13/Ja2_Options.INI" "$ub_profile"
+printf 'custom arrival' > "$ub_custom_maps/A9.dat"
+check "Critical Edge preserves an A9 profile when the campaign actually supplies A9" \
+  'prepare_critical_edge && grep -q "^DEFAULT_ARRIVAL_SECTOR_X = 9" "$ub_profile" && grep -q "^DEFAULT_ARRIVAL_SECTOR_Y = 1" "$ub_profile"'
+touch "$ub_custom_maps/A9.nomap"
+check "Critical Edge repairs an A9 start when the campaign disables that map" 'prepare_critical_edge && ub_start_is_h7'
 
 EN_SAVES=$("$t/cbin/ja2n-campaign" --lang en --status-tsv --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" | awk -F'\t' '$1=="arulco-revisited"{print $5}')
 DE_SAVES=$("$t/cbin/ja2n-campaign" --lang de --status-tsv --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" | awk -F'\t' '$1=="arulco-revisited"{print $5}')
@@ -501,9 +625,65 @@ HANDOFF_DUMP=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --auto-launch --
 check "Chopper Extract handoff reopens selector with next campaign pre-selected" \
   'echo "$HANDOFF_DUMP" | grep -q "DUMP .*id=ub-b2b"'
 
-# 11. Four distinct display mode previews & full scripted button clicks
+ng_launcher="$t/cbin/ja2-campaign-gui"
+ng_game="$t/ng-default"
+mkdir -p "$ng_game/Profiles/Shared"
+ng_export="$ng_game/Profiles/Shared/ngplus_extract.txt.ja2n-victory-test.ngp"
+printf 'format=1\nrun=1\nitems=deadbeef\nmoney=125000\n' > "$ng_export"
+printf '[Handoff]\nsource=chopper_extract\nexport_path=%s\n' "$ng_export" > "$ng_game/Profiles/Shared/campaign_handoff.ini"
+ng_launch() {
+  SDL_VIDEODRIVER=dummy "$ng_launcher" --game-dir "$ng_game" --bin-dir "$t/pf2/bin" \
+    --manifests "$t/manifests2" "$@"
+}
+NG_DEFAULT=$(ng_launch --launcher --script 'dump;quit')
+check "Launcher defaults to automatic NG+ with 10 percent cash" \
+  'echo "$NG_DEFAULT" | grep -q "ngplus=auto ngplus_source=1 ngplus_money=10 ngplus_dead=stay"'
+NG_ARGS=$(ng_launch --play arulco-revisited --dry-run)
+check "Launcher direct play passes the automatic carryover to the engine" \
+  'echo "$NG_ARGS" | grep -Fq -- "--ngplus-import $ng_export"'
+ln -s "$t/manifests2" "$ng_game/manifests"
+NG_AUTO_MANIFEST=$(SDL_VIDEODRIVER=dummy "$ng_launcher" --game-dir "$ng_game" --bin-dir "$t/pf2/bin" \
+  --play arulco-revisited --dry-run)
+check "Launcher discovers the local manifests when launching an extracted squad" \
+  'echo "$NG_AUTO_MANIFEST" | grep -Fq -- "--ngplus-import $ng_export"'
+ng_launch --launcher --script 'click:866,56;click:866,56;click:725,56;quit'
+NG_OFF=$(ng_launch --launcher --script 'dump;quit')
+NG_OFF_ARGS=$(ng_launch --play arulco-revisited --dry-run)
+check "Launcher remembers fresh start and separate cash choice" \
+  'echo "$NG_OFF" | grep -q "ngplus=off ngplus_source=0 ngplus_money=50" &&
+   echo "$NG_OFF_ARGS" | grep -q "JA2N_NGPLUS_DISABLE=1" &&
+   ! echo "$NG_OFF_ARGS" | grep -q -- "--ngplus-import"'
+printf '[Native]\nngplus_money = 17%%\n' > "$ng_game/Ja2.ini"
+NG_SAVED=$(ng_launch --launcher --script 'click:725,56;dump;quit')
+check "Re-enabling automatic carryover preserves the existing cash percentage" \
+  'echo "$NG_SAVED" | grep -q "ngplus=auto ngplus_source=1 ngplus_money=17"'
+ng_launch --launcher --script 'click:877,22;quit'
+NG_REVIVE=$(ng_launch --launcher --script 'dump;quit')
+check "Launcher saves the fallen merc option independently of cash and NG+" \
+  'echo "$NG_REVIVE" | grep -q "ngplus=auto ngplus_source=1 ngplus_money=17 ngplus_dead=revive" &&
+   grep -Eq "^ngplus_dead *= *revive" "$ng_game/Ja2.ini"'
+
+ng_saves="$ng_game/Profiles/UserProfile_JA2AR_AI/SavedGames"
+mkdir -p "$ng_saves"
+cp "$ng_export" "$ng_saves/Quick.sav.ngp"
+cp "$ng_export" "$ng_game/ngplus.txt"
+ng_victory="$ng_game/Profiles/Shared/ngplus_victory.txt"
+cp "$ng_export" "$ng_victory"
+printf '[Handoff]\nexport_path=%s\n' "$ng_victory" > "$ng_game/Profiles/Shared/campaign_handoff.ini"
+NG_VICTORY=$(ng_launch --play arulco-revisited --dry-run)
+check "Launcher requires a chopper export even with saves, victory and legacy imports" \
+  'echo "$NG_VICTORY" | grep -q "JA2N_NGPLUS_DISABLE=1" &&
+   ! echo "$NG_VICTORY" | grep -q -- "--ngplus-import"'
+printf 'chopper_export_path=%s\n' "$ng_export" >> "$ng_game/Profiles/Shared/campaign_handoff.ini"
+NG_RETAINED=$(ng_launch --play arulco-revisited --dry-run)
+check "A later victory retains the last valid chopper export" \
+  'echo "$NG_RETAINED" | grep -Fq -- "--ngplus-import $ng_export"'
+
+# 11. Distinct filter/effect previews and full scripted button clicks.
 for m in linear sharp integer crt; do
-  SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --display-mode "$m" --screenshot "$t/disp_$m.bmp" --exit-after-ms 250 \
+  scanlines=0; [ "$m" != crt ] || scanlines=1
+  SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --display-mode "$m" --crt-scanlines "$scanlines" --arcade-curve 0 \
+    --screenshot "$t/disp_$m.bmp" --exit-after-ms 250 \
     --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" >/dev/null 2>&1
 done
 UNIQ_SHOTS=$(sha256sum "$t/disp_"*.bmp | awk '{print $1}' | sort -u | wc -l)
@@ -511,8 +691,8 @@ check "4 display modes produce 4 distinct non-empty BMP screenshots" '[ "$UNIQ_S
 
 SCRIPT_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
   --script "click:418,12;key:esc;click:536,12;click:74,516;click:286,516;click:766,516;click:286,456;click:432,456;click:592,456;click:764,456;click:652,8;click:36,544;click:258,544;click:452,544;click:646,544;click:120,98;click:386,584;dump;click:826,584" 2>&1)
-check "scripted every-button click test updates startup, engine, and CRT display mode" \
-  'echo "$SCRIPT_OUT" | grep -q "id=ja2-classic startup=ja2-classic engine=classic display=crt ready=3"'
+check "scripted buttons update startup, engine, Sharp filter and CRT independently" \
+  'echo "$SCRIPT_OUT" | grep -q "id=ja2-classic startup=ja2-classic engine=classic display=sharp ready=3.*crt=0 curve=0"'
 
 mkdir -p "$t/pf2_miss/game/Data" "$t/pf2_miss/game/Data-PlusAI" "$t/pf2_miss/game/Data-AR" "$t/pf2_miss/game/Data-B2B"
 cp -r "$t/pf2/bin" "$t/pf2_miss/"
@@ -534,8 +714,8 @@ CRED_OUT=$("$t/cbin/ja2n-install" --credits --manifests "$t/manifests" 2>&1)
 check "--credits disclaimer mentions one13-native and Strategy First but not ja2-stracciatella" \
   'echo "$CRED_OUT" | grep -q "one13-native" && echo "$CRED_OUT" | grep -q "Strategy First" && ! echo "$CRED_OUT" | grep -q "ja2-stracciatella"'
 
-check "ja2n-campaign --version reports 1.5.x" \
-  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.5\."'
+check "ja2n-campaign --version reports 1.6.0" \
+  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.0$"'
 
 MISS_BANNER_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
   --script "click:300,645;dump;click:766,516;click:826,584" 2>&1)
@@ -597,8 +777,24 @@ CRT_DEF_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game
 SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --auto-launch --game-dir "$t/crt_def/game" --bin-dir "$t/crt_def/bin" --manifests "$t/manifests2" \
   --script "click:566,584" >/dev/null 2>&1
 
-check "fresh default display mode is crt and launch persists crt=1 to ini" \
-  'echo "$CRT_DEF_OUT" | grep -q "display=crt" && grep -q "display_mode = crt" "$t/crt_def/game/.ja2n-launcher.ini" && grep -q "crt = 1" "$t/crt_def/game/Ja2.ini" && grep -q "filter = linear" "$t/crt_def/game/Ja2.ini" && grep -q "integer_scale = 0" "$t/crt_def/game/Ja2.ini"'
+check "fresh launcher defaults to Linear with CRT on and curve off" \
+  'echo "$CRT_DEF_OUT" | grep -q "display=linear.*crt=1 curve=0" && grep -q "display_mode = linear" "$t/crt_def/game/.ja2n-launcher.ini" && grep -q "^crt_scanlines = 1" "$t/crt_def/game/Ja2.ini" && grep -q "^arcade_curve = 0" "$t/crt_def/game/Ja2.ini" && grep -q "^filter = linear" "$t/crt_def/game/Ja2.ini"'
+
+display_gui() {
+  SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/crt_def/game" \
+    --bin-dir "$t/crt_def/bin" --manifests "$t/manifests2" "$@"
+}
+DISPLAY_MODULAR=$(display_gui --display-mode linear --crt-scanlines 0 --arcade-curve 1 \
+  --script 'dump;click:475,469;dump;click:621,469;dump;click:742,469;dump;quit')
+DISPLAY_RELOAD=$(display_gui --script 'dump;quit')
+check "filter selection preserves independent scanlines and curve toggles and restarts" \
+  'echo "$DISPLAY_MODULAR" | grep -q "display=linear.*crt=0 curve=1" && echo "$DISPLAY_MODULAR" | grep -q "display=xbr.*crt=0 curve=1" && echo "$DISPLAY_MODULAR" | grep -q "display=sharp.*crt=0 curve=1" && echo "$DISPLAY_RELOAD" | grep -q "display=sharp.*crt=1 curve=1" && grep -q "^filter = nearest" "$t/crt_def/game/Ja2.ini" && grep -q "^xbr_lv2_noblend = 0" "$t/crt_def/game/Ja2.ini"'
+
+rm -f "$t/crt_def/game/.ja2n-launcher.ini"
+printf '[Ja2 Settings]\nSCREEN_RESOLUTION = 0\n\n[Native]\nxbr_lv2_noblend = 1\ncrt = 1\nfilter = linear\n' > "$t/crt_def/game/Ja2.ini"
+LEGACY_XBR_OUT=$(display_gui --script 'dump;key:s;dump;quit')
+check "untouched legacy xBR keeps CRT fallback without adding scanlines to working xBR" \
+  'echo "$LEGACY_XBR_OUT" | grep -q "display=xbr.*crt=0 curve=0" && grep -q "^crt = 1" "$t/crt_def/game/Ja2.ini" && ! grep -q "^crt_scanlines =" "$t/crt_def/game/Ja2.ini"'
 
 rm -f "$t/crt_def/game/.ja2n-launcher.ini"
 printf '[Ja2 Settings]\nSCREEN_RESOLUTION = 0\n\n[Native]\ncrt = 0\nfilter = nearest\n' > "$t/crt_def/game/Ja2.ini"
@@ -612,6 +808,83 @@ LINEAR_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-
 
 check "native ini fallback respects crt=0 sharp and linear overrides" \
   'echo "$SHARP_OUT" | grep -q "display=sharp" && echo "$LINEAR_OUT" | grep -q "display=linear"'
+
+# Launcher presets use the same Ja2.ini resolution IDs that the engine reads.
+(
+  mkdir -p "$t/resolution/game" "$t/resolution/bin"
+  cp -a "$t/crt_def/game/Data" "$t/crt_def/game/Data-AR" "$t/resolution/game/"
+  cat > "$t/resolution/bin/ja2" <<'SH'
+#!/bin/sh
+grep 'SCREEN_RESOLUTION' Ja2.ini
+SH
+  chmod 0755 "$t/resolution/bin/ja2"
+  res_gui() {
+    script=$1; shift
+    SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --engine classic \
+      --game-dir "$t/resolution/game" --bin-dir "$t/resolution/bin" \
+      --manifests "$repo/installer/manifests" --exit-after-ms 1200 --script "$script" "$@"
+  }
+  res_cli() {
+    "$t/cbin/ja2n-campaign" --engine classic --game-dir "$t/resolution/game" \
+      --bin-dir "$t/resolution/bin" --manifests "$repo/installer/manifests" "$@" arulco-revisited
+  }
+  res_gui 'key:f3;resolution-dump;key:esc;quit' > "$t/res-fresh"
+  res_cli --prepare >/dev/null
+  grep -Ei '^SCREEN_RESOLUTION = 0[[:space:]]*$' "$t/resolution/game/Ja2.ini" >> "$t/res-fresh"
+  res_gui 'key:f3;key:right;key:enter;key:esc;quit'
+  res_cli --play > "$t/res-wide"
+  res_gui 'key:f3;click:340,384;resolution-dump;key:esc;quit' > "$t/res-side-default"
+  res_cli --play > "$t/res-custom"
+  res_gui 'key:f3;click:350,203;resolution-dump;key:esc;quit' > "$t/res-side-off"
+  res_gui 'key:f3;resolution-dump;key:right;key:enter;key:s;resolution-dump;click:340,384;resolution-dump;key:s;resolution-dump;key:esc;quit' > "$t/res-side-roundtrip"
+  grep -Ei '^side_fields = 1[[:space:]]*$' "$t/resolution/game/Ja2.ini" >> "$t/res-side-roundtrip"
+  res_gui 'key:m;key:r;quit'
+  cat "$t/resolution/game/.ja2n-launcher.ini" "$t/resolution/game/Ja2.ini" > "$t/res-launcher-prefs"
+
+  # 160 is the port's current save version. GAME_OPTIONS follows the disk header.
+  saves="$t/resolution/game/Profiles/UserProfile_JA2AR/SavedGames"
+  dd if=/dev/zero of="$saves/Slot01.sav" bs=1 count=1840 2>/dev/null
+  printf '\240\000\000\000' | dd of="$saves/Slot01.sav" bs=1 conv=notrunc 2>/dev/null
+  printf '\010' | dd of="$saves/Slot01.sav" bs=1 seek=1334 conv=notrunc 2>/dev/null
+  res_gui 'key:f3;resolution-dump;key:esc;quit' > "$t/res-eight"
+  printf '\012' | dd of="$saves/Slot01.sav" bs=1 seek=1334 conv=notrunc 2>/dev/null
+  res_gui 'key:f3;resolution-dump;key:esc;quit' > "$t/res-ten"
+  # Cycling the target-slot selector must not bypass the actual save requirement.
+  res_gui 'key:f3;key:y;click:600,396;key:x;resolution-dump;key:esc;dump;quit' > "$t/res-xbr-ten"
+  printf '\010' | dd of="$saves/Slot01.sav" bs=1 seek=1334 conv=notrunc 2>/dev/null
+  printf '\n[User Example]\nKeepMySetting = 37\n' >> "$t/resolution/game/Ja2.ini"
+  res_gui 'key:f3;key:x;resolution-dump;key:esc;dump;quit' --crt-scanlines 0 --arcade-curve 1 > "$t/res-xbr-eight"
+  res_cli --play >> "$t/res-xbr-eight"
+  grep -E '^(xbr_lv2_noblend|crt_scanlines|arcade_curve|KeepMySetting) = ' "$t/resolution/game/Ja2.ini" >> "$t/res-xbr-eight"
+
+  printf '[Ja2 Settings]\nSCREEN_RESOLUTION = 25\nCUSTOM_SCREEN_RESOLUTION_X = 3840\nCUSTOM_SCREEN_RESOLUTION_Y = 2160\n' > "$t/resolution/game/Ja2.ini"
+  res_cli --play > "$t/res-existing"
+)
+check "fresh launcher recommends 640x480 and 1280x720 and prepares ID 0" \
+  'grep -q "resolution=640x480.*rec43=640x480.*rec169=1280x720" "$t/res-fresh" && grep -q "^SCREEN_RESOLUTION = 0" "$t/res-fresh"'
+check "launcher persists selected 1280x720 ID through campaign launch" \
+  'grep -q "^SCREEN_RESOLUTION = 4" "$t/res-wide"'
+check "launcher persists selected 1440x1080 custom ID and dimensions through campaign launch" \
+  'grep -q "^SCREEN_RESOLUTION = 25" "$t/res-custom" && grep -q "^CUSTOM_SCREEN_RESOLUTION_X = 1440" "$t/res-custom" && grep -q "^CUSTOM_SCREEN_RESOLUTION_Y = 1080" "$t/res-custom"'
+check "selecting 4:3 enables side panels by default and the launcher can disable them" \
+  'grep -q "resolution=1440x1080.*side_panels=on" "$t/res-side-default" && grep -q "resolution=1440x1080.*side_panels=off" "$t/res-side-off"'
+check "side panel preference persists through reopening and switching to widescreen" \
+  '[ "$(grep -c "resolution=1440x1080.*side_panels=off" "$t/res-side-roundtrip")" -eq 2 ] && grep -q "resolution=1280x720.*side_panels=unavailable" "$t/res-side-roundtrip" && grep -q "resolution=1440x1080.*side_panels=on" "$t/res-side-roundtrip" && grep -q "^side_fields = 1" "$t/res-side-roundtrip"'
+check "launcher no longer creates background mute preferences" \
+  'grep -q "^plus_ai_artillery = full" "$t/res-launcher-prefs" && ! grep -qi "^mute_unfocused[[:space:]]*=" "$t/res-launcher-prefs"'
+check "launcher recommends the lowest compatible resolution for eight or ten saved slots" \
+  'grep -q "rec43=800x600.*rec169=1280x720" "$t/res-eight" && grep -q "rec43=1024x768.*rec169=1600x900" "$t/res-ten"'
+check "combined xBR preset cannot downgrade the resolution required by a ten-slot save" \
+  'grep -q "resolution=1440x1080" "$t/res-xbr-ten" && ! grep -q "display=xbr" "$t/res-xbr-ten"'
+check "combined xBR preset keeps both effects and unrelated settings" \
+  'grep -q "resolution=1280x720" "$t/res-xbr-eight" && grep -q "display=xbr.*crt=0 curve=1" "$t/res-xbr-eight" && grep -q "^SCREEN_RESOLUTION = 4" "$t/res-xbr-eight" && grep -q "^xbr_lv2_noblend = 1" "$t/res-xbr-eight" && grep -q "^crt_scanlines = 0" "$t/res-xbr-eight" && grep -q "^arcade_curve = 1" "$t/res-xbr-eight" && grep -q "^KeepMySetting = 37" "$t/res-xbr-eight"'
+check "campaign launch preserves pre-existing custom 4K without offering it as a new preset" \
+  'grep -q "^SCREEN_RESOLUTION = 25" "$t/res-existing" && grep -q "^CUSTOM_SCREEN_RESOLUTION_X = 3840" "$t/res-existing" && grep -q "^CUSTOM_SCREEN_RESOLUTION_Y = 2160" "$t/res-existing"'
+# Selecting xBR without OpenGL leaves the explicit CRT preference alone.
+XBR_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --display-mode xbr --launcher --game-dir "$t/crt_def/game" --bin-dir "$t/crt_def/bin" --manifests "$t/manifests2" \
+  --script "dump;click:826,584" 2>&1)
+check "xBR can be selected without a preview and does not turn on CRT" \
+  'echo "$XBR_OUT" | grep -q "display=xbr.*crt=0 curve=0.*xbr_preview=0" && grep -q "^xbr_lv2_noblend = 1" "$t/crt_def/game/Ja2.ini" && grep -q "^crt = 0" "$t/crt_def/game/Ja2.ini"'
 
 # 12. Regression suite: Grunty 06.STI SLF priority, 4 display BMPs, zoom modal, --link-base VFS, --update rollback, --mod, --detect skip, --base-only auto, Shift+F11 reload
 rm -rf "$t/pf_grunty" && cp -a "$t/crt_def" "$t/pf_grunty"
@@ -664,7 +937,9 @@ with open(out_slf, 'wb') as f:
     f.write(shdr); f.write(body); f.write(dirs)
 PY
 for m in linear sharp integer crt; do
-  SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --display-mode "$m" --screenshot "$t/gdisp_$m.bmp" --exit-after-ms 250 \
+  scanlines=0; [ "$m" != crt ] || scanlines=1
+  SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --display-mode "$m" --crt-scanlines "$scanlines" --arcade-curve 0 \
+    --screenshot "$t/gdisp_$m.bmp" --exit-after-ms 250 \
     --manifests "$t/manifests2" --game-dir "$t/pf_grunty/game" --bin-dir "$t/pf_grunty/bin" >/dev/null 2>&1
 done
 UNIQ_GRUNTY=$(sha256sum "$t/gdisp_"*.bmp | awk '{print $1}' | sort -u | wc -l)
@@ -722,10 +997,38 @@ run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang" --preset "$t/pr
   --mods-dir "$t/empty_mods" --offline --original "$t/orig" --prefix "$t/pupd" --ar --update --no-launcher --yes >"$t/l-updfail" 2>&1; rc_uf=$?
 check "--update failure rolls back user INIs with no stale .bak files" \
   '[ "$rc_uf" != 0 ] && grep -q "keep = 42" "$t/pupd/game/Ja2.ini" && grep -q "CUSTOM_SENTINEL = KEEP_ME" "$t/pupd/game/Data-1.13/Ja2_Options.INI" && [ ! -e "$t/pupd/game/.ja2n-update-ja2ini.bak" ]'
-run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
+cp "$t/preset" "$t/preset-res-update"
+cat >> "$t/preset-res-update" <<'EOF'
+Ja2.ini [Ja2 Settings] SCREEN_RESOLUTION = 0
+Ja2.ini [Native] filter = linear
+Ja2.ini [Native] xbr_lv2_noblend = 0
+Ja2.ini [Native] crt = 0
+Ja2.ini [Native] crt_scanlines = 1
+Ja2.ini [Native] arcade_curve = 0
+EOF
+cat > "$t/pupd/game/Ja2.ini" <<'EOF'
+[CustomUser]
+keep = 42
+
+[Ja2 Settings]
+SCREEN_RESOLUTION = 25
+CUSTOM_SCREEN_RESOLUTION_X = 3440
+CUSTOM_SCREEN_RESOLUTION_Y = 1440
+
+[Native]
+filter = linear
+xbr_lv2_noblend = 1
+crt = 1
+arcade_curve = 1
+EOF
+run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang" --preset "$t/preset-res-update" --binary "$t/fakebin" \
   --mods-dir "$t/mods_local" --original "$t/orig" --prefix "$t/pupd" --ar --update --no-launcher --yes >"$t/l-updok" 2>&1; rc_uo=$?
 check "--update success preserves user INIs across re-install" \
   '[ "$rc_uo" = 0 ] && grep -q "keep = 42" "$t/pupd/game/Ja2.ini" && grep -q "CUSTOM_SENTINEL = KEEP_ME" "$t/pupd/game/Data-1.13/Ja2_Options.INI"'
+check "--update preserves an older custom resolution without matching preset metadata" \
+  '[ "$rc_uo" = 0 ] && grep -q "^SCREEN_RESOLUTION = 25" "$t/pupd/game/Ja2.ini" && grep -q "^CUSTOM_SCREEN_RESOLUTION_X = 3440" "$t/pupd/game/Ja2.ini" && grep -q "^CUSTOM_SCREEN_RESOLUTION_Y = 1440" "$t/pupd/game/Ja2.ini"'
+check "--update preserves legacy xBR CRT fallback and the curve preference" \
+  '[ "$rc_uo" = 0 ] && grep -q "^xbr_lv2_noblend = 1" "$t/pupd/game/Ja2.ini" && grep -q "^crt = 1" "$t/pupd/game/Ja2.ini" && ! grep -q "^crt_scanlines =" "$t/pupd/game/Ja2.ini" && grep -q "^arcade_curve = 1" "$t/pupd/game/Ja2.ini"'
 
 # --mod campaign id resolution & malformed --mod rejection
 run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
@@ -734,6 +1037,62 @@ run_c_inst --manifests "$t/manifests" --lang-manifests "$t/lang" --preset "$t/pr
   --original "$t/orig" --prefix "$t/pbadm2" --mod =bad --no-launcher --yes >"$t/l-bm2" 2>&1; rc_bm2=$?
 check "--mod resolves campaign id and rejects malformed =bad (exit 2)" \
   '[ "$rc_cm" = 0 ] && [ -f "$t/pcampm/game/Data-AR/x.txt" ] && [ "$rc_bm2" = 2 ]'
+
+run_c_inst --manifests "$t/manifests_shared" --lang-manifests "$t/lang" --binary "$t/fakebin" \
+  --mods-dir "$t/mods_local" --original "$t/orig" --prefix "$t/pshared" --mod tc-thin \
+  --offline --no-launcher --yes >"$t/l-shared" 2>&1; rc_shared=$?
+check "fresh --mod installs the required 1.13 layer without installing AR" \
+  '[ "$rc_shared" = 0 ] && [ -f "$t/pshared/game/Data-1.13/Scripts/Intro.lua" ] &&
+   [ -f "$t/pshared/game/Data-Thin/story.txt" ] && [ ! -e "$t/pshared/game/Data-AR" ]'
+
+printf '%s\n' '-- local intro' > "$t/pshared/game/Data-1.13/Scripts/Intro.lua"
+run_c_inst --manifests "$t/manifests_shared" --lang-manifests "$t/lang" --binary "$t/fakebin" \
+  --mods-dir "$t/mods_thin_only" --original "$t/orig" --prefix "$t/pshared" --mod mod-thin \
+  --update --offline --no-launcher --yes >"$t/l-shared-update" 2>&1; rc_shared_update=$?
+check "individual campaign update keeps an existing 1.13 foundation without another archive" \
+  '[ "$rc_shared_update" = 0 ] && grep -q "local intro" "$t/pshared/game/Data-1.13/Scripts/Intro.lua" &&
+   ! grep -q "Installing shared JA2 v1.13 data" "$t/l-shared-update"'
+
+mkdir -p "$t/pshared-partial/game/Data-1.13/TableData/Items"
+printf '%s\n' '<CUSTOMITEMS/>' > "$t/pshared-partial/game/Data-1.13/TableData/Items/Items.xml"
+run_c_inst --manifests "$t/manifests_shared" --lang-manifests "$t/lang" --binary "$t/fakebin" \
+  --mods-dir "$t/mods_local" --original "$t/orig" --prefix "$t/pshared-partial" --mod mod-thin \
+  --offline --no-launcher --yes >"$t/l-shared-partial" 2>&1; rc_shared_partial=$?
+check "individual campaign install fills a missing foundation script while keeping existing data" \
+  '[ "$rc_shared_partial" = 0 ] && [ -f "$t/pshared-partial/game/Data-1.13/Scripts/Intro.lua" ] &&
+   grep -q CUSTOMITEMS "$t/pshared-partial/game/Data-1.13/TableData/Items/Items.xml"'
+
+run_c_inst --manifests "$t/manifests_shared" --lang-manifests "$t/lang" --binary "$t/fakebin" \
+  --mods-dir "$t/mods_local" --original "$t/orig" --prefix "$t/pshared-explicit" --mod sci-7609-ar --mod mod-thin \
+  --offline --no-launcher --yes >"$t/l-shared-explicit" 2>&1; rc_shared_explicit=$?
+check "explicit SCI plus individual campaign installs both without extracting the SCI a second time" \
+  '[ "$rc_shared_explicit" = 0 ] && [ -f "$t/pshared-explicit/game/Data-AR/x.txt" ] &&
+   [ -f "$t/pshared-explicit/game/Data-Thin/story.txt" ] &&
+   ! grep -q "Installing shared JA2 v1.13 data" "$t/l-shared-explicit"'
+
+run_c_inst --manifests "$t/manifests_shared" --lang-manifests "$t/lang" --binary "$t/fakebin" \
+  --mods-dir "$t/mods_thin_only" --original "$t/orig" --prefix "$t/pshared-missing" --mod mod-thin \
+  --offline --no-launcher --yes >"$t/l-shared-missing" 2>&1; rc_shared_missing=$?
+check "offline individual campaign install fails before copying campaign data without the required SCI" \
+  '[ "$rc_shared_missing" != 0 ] && [ ! -e "$t/pshared-missing/game/Data-Thin" ] &&
+   grep -qi "SCI-TEST.zip" "$t/l-shared-missing"'
+
+run_c_inst --manifests "$t/manifests_shared" --lang-manifests "$t/lang" --binary "$t/fakebin" \
+  --mods-dir "$t/mods_local" --original "$t/orig" --prefix "$t/pshared-ub" --mod ub-thin \
+  --offline --no-launcher --yes >"$t/l-shared-ub" 2>&1; rc_shared_ub=$?
+cp "$t/fakebin" "$t/pkg/bin/ja2-ub-en"
+ub_test_game="$t/pshared-ub/game"
+"$t/cbin/ja2n-campaign" --game-dir "$ub_test_game" --bin-dir "$t/pkg/bin" \
+  --manifests "$t/manifests_shared" --lang en --status > "$t/l-shared-ub-missing"
+mkdir -p "$ub_test_game/Data-UB-GOG/Campaigns/Unfinished Business"
+cp "$t/orig/Jagged Alliance 2 Gold/DATA/MAPS.SLF" "$ub_test_game/Data-UB-GOG/Campaigns/Unfinished Business/"
+"$t/cbin/ja2n-campaign" --game-dir "$ub_test_game" --bin-dir "$t/pkg/bin" \
+  --manifests "$t/manifests_shared" --lang en --status > "$t/l-shared-ub-present"
+check "individual UB campaign receives shared 1.13 and still needs the UB base archives" \
+  '[ "$rc_shared_ub" = 0 ] && [ -f "$ub_test_game/Data-1.13/Scripts/Intro.lua" ] &&
+   [ -f "$ub_test_game/Data-Thin/story.txt" ] &&
+   awk -F "\t" '\''$1 == "ub-thin" && $4 == 0 { missing = 1 } END { exit !missing }'\'' "$t/l-shared-ub-missing" &&
+   awk -F "\t" '\''$1 == "ub-thin" && $4 == 1 { present = 1 } END { exit !present }'\'' "$t/l-shared-ub-present"'
 
 # Auto-detect skips installed port dirs
 mkdir -p "$t/det_home/Games/port_inst/game/Data"
@@ -744,6 +1103,19 @@ check "--detect skips installed JA2 Native Port directory" \
   '! echo "$DET_SKIP" | grep -q "port_inst"'
 
 # --base-only auto-launch picks installed ja2-classic & launcher reloads prefs after Shift+F11 exit
+mkdir -p "$t/base113-manifests"
+cp "$t/manifests/"*.json "$t/base113-manifests/"
+cp "$repo/installer/manifests/campaigns.json" "$t/base113-manifests/"
+run_c_inst --manifests "$t/base113-manifests" --lang-manifests "$t/lang" \
+  --mods-dir "$t/mods_local" --bin-dir "$t/pf2/bin" --original "$t/orig" \
+  --prefix "$t/base113" --base-only --offline --yes --no-shortcuts >"$t/l-base113" 2>&1
+rc_base113=$?
+BASE113=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --auto-launch --game-dir "$t/base113/game" \
+  --bin-dir "$t/base113/bin" --manifests "$t/base113-manifests" --script 'dump;quit' 2>&1)
+check "published campaign catalog starts a base-only install on JA2 v1.13 Vanilla" \
+  '[ "$rc_base113" = 0 ] && [ -f "$t/base113/game/Data-1.13/TableData/Items/Items.xml" ] &&
+   [ ! -e "$t/base113/game/Data-AR" ] && echo "$BASE113" | grep -q "id=ja2-113 startup=ja2-113 .*ready=1"'
+
 printf '[Launcher]\nfirst_run_done = 1\n' > "$t/plink/game/.ja2n-launcher.ini"
 DRY_BASE=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --auto-launch --dry-run --game-dir "$t/plink/game" --bin-dir "$t/plink/bin" --manifests "$t/manifests2" 2>&1)
 cat > "$t/pf_grunty/bin/ja2-ai" <<'SH'
@@ -822,7 +1194,7 @@ SH
 chmod 0755 "$t/tr_test/bin/ja2-ai"
 TR_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/tr_test/game" --bin-dir "$t/tr_test/bin" --manifests "$t/tr_test/manifests" --exit-after-ms 4000 --script "click:566,584;dump;click:826,584" 2>&1)
 check "Round 2 Scope C: .ja2n-launch-lang auto-read, relative --bin-dir/--ngplus canonicalized, tracona->tracona-expanded" \
-  'echo "$DE_AUTO_OUT" | grep -q "ready=2" && echo "$DE_DRY" | grep -q "^$t/de_auto/bin/ja2-de --campaign-id arulco-revisited" && echo "$REL_CLI_OUT" | grep -q -- "--ngplus-import $t/pf2/carry.ngp" && echo "$REL_CLI_OUT" | grep -q "^$t/pf2/bin/ja2-ai " && echo "$TR_OUT" | grep -q "id=tracona-expanded"'
+  'echo "$DE_AUTO_OUT" | grep -q "ready=2" && echo "$DE_DRY" | grep -q "^JA2N_NGPLUS_DISABLE=1 $t/de_auto/bin/ja2-de --campaign-id arulco-revisited" && echo "$REL_CLI_OUT" | grep -q -- "--ngplus-import $t/pf2/carry.ngp" && echo "$REL_CLI_OUT" | grep -q "^$t/pf2/bin/ja2-ai " && echo "$TR_OUT" | grep -q "id=tracona-expanded"'
 
 if command -v 7z >/dev/null 2>&1 || command -v 7zz >/dev/null 2>&1 || command -v 7za >/dev/null 2>&1; then
   mkdir -p "$t/s7z/JA2 Test7z/Data/Maps" "$t/s7z/JA2 Test7z/Data-Gfx" "$t/mods_7z" "$t/man7z"
@@ -906,6 +1278,156 @@ NOENG_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-d
   --exit-after-ms 3000 --script "click:840,172;wait:150;dump;click:826,584" 2>&1)
 check "Round 3 B2+C2: .zip partial failure rolls back target_dir and NO ENGINE badge does not install mod" \
   '[ "$rc_zf" != 0 ] && [ ! -e "$t/pzf/game/Data-B2B" ] && [ ! -e "$t/noeng_t/game/Data-B2B/x.txt" ] && echo "$NOENG_OUT" | grep -q "ready=2 modal=0 busy=0"'
+
+rm -rf "$t/ub_vfs_mod" && cp -a "$t/pf2" "$t/ub_vfs_mod"
+python3 - "$t/ub_vfs_mod" "$t/pf2/game/Data/MAPS.SLF" <<'PY'
+import json, os, shutil, sys, zipfile
+root, maps_slf = sys.argv[1], sys.argv[2]
+game = os.path.join(root, 'game')
+man = os.path.join(root, 'man')
+os.makedirs(man, exist_ok=True)
+camps = [
+    {'id': 'ub-rubicon', 'name': 'Rubicon', 'engine': 'ja2-ub', 'requires_base': ['ja2-ub'], 'mod_layers': ['Data-Rubicon'], 'profile_dir': 'Profiles/UP_RUB'},
+    {'id': 'ub-shady-job', 'name': 'Shady Job', 'engine': 'ja2-ub', 'requires_base': ['ja2-ub'], 'mod_layers': ['Data-ShadyJob'], 'profile_dir': 'Profiles/UP_SJ'},
+    {'id': 'ub-b2b', 'name': 'Back to Business', 'engine': 'ja2-ub', 'requires_base': ['ja2-ub'], 'mod_layers': ['Data-B2B'], 'profile_dir': 'Profiles/UP_B2B'},
+    {'id': 'ub-sog69', 'name': 'SOG69', 'engine': 'ja2-ub', 'requires_base': ['ja2-ub'], 'mod_layers': ['Data-SOG69'], 'profile_dir': 'Profiles/UP_SOG'},
+]
+json.dump({'campaigns': camps}, open(os.path.join(man, 'campaigns.json'), 'w'))
+json.dump({'components': []}, open(os.path.join(man, 'components.json'), 'w'))
+
+os.makedirs(os.path.join(game, 'Data-UB', 'Campaigns', 'Unfinished Business'), exist_ok=True)
+shutil.copyfile(maps_slf, os.path.join(game, 'Data-UB', 'Campaigns', 'Unfinished Business', 'MAPS.SLF'))
+
+# ub-rubicon: MAPS.SLF inside Campaigns/Unfinished Business/
+os.makedirs(os.path.join(game, 'Data-Rubicon', 'Campaigns', 'Rubicon'), exist_ok=True)
+os.makedirs(os.path.join(game, 'Data-Rubicon', 'Campaigns', 'Unfinished Business'), exist_ok=True)
+open(os.path.join(game, 'Data-Rubicon', 'Campaign.ini'), 'w').write('[Campaigns]\nCurrent Campaign=Rubicon\n')
+shutil.copyfile(maps_slf, os.path.join(game, 'Data-Rubicon', 'Campaigns', 'Unfinished Business', 'MAPS.SLF'))
+
+# ub-shady-job: loose maps inside Campaigns/Unfinished Business/ and Current Campaign=SJ
+os.makedirs(os.path.join(game, 'Data-ShadyJob', 'Campaigns', 'SJ'), exist_ok=True)
+os.makedirs(os.path.join(game, 'Data-ShadyJob', 'Campaigns', 'Unfinished Business'), exist_ok=True)
+open(os.path.join(game, 'Data-ShadyJob', 'Campaign.ini'), 'w').write('[Campaigns]\nCurrent Campaign=SJ\n')
+open(os.path.join(game, 'Data-ShadyJob', 'Campaigns', 'Unfinished Business', 'h7.dat'), 'wb').write(b'SJ_H7')
+
+# ub-b2b: both Unfinished Business/ and Back to Business/ (Current Campaign must win)
+os.makedirs(os.path.join(game, 'Data-B2B', 'Campaigns', 'Back to Business'), exist_ok=True)
+os.makedirs(os.path.join(game, 'Data-B2B', 'Campaigns', 'Unfinished Business'), exist_ok=True)
+open(os.path.join(game, 'Data-B2B', 'Campaign.ini'), 'w').write('[Campaigns]\nCurrent Campaign=Back to Business\n')
+
+# ub-sog69: D9.zip unpack, existing G11.dat preserved, ../evil.dat in I3.zip rejected
+sog_dir = os.path.join(game, 'Data-SOG69', 'Campaigns', "Vietnam SOG '69")
+os.makedirs(sog_dir, exist_ok=True)
+open(os.path.join(game, 'Data-SOG69', 'Campaign.ini'), 'w').write("[Campaigns]\nCurrent Campaign=Vietnam SOG '69\n")
+with zipfile.ZipFile(os.path.join(sog_dir, 'D9.zip'), 'w') as z: z.writestr('D9.dat', b'NEW_D9')
+open(os.path.join(sog_dir, 'G11.dat'), 'wb').write(b'KEEP_G11')
+with zipfile.ZipFile(os.path.join(sog_dir, 'G11.zip'), 'w') as z: z.writestr('G11.dat', b'OVERWRITE_G11')
+with zipfile.ZipFile(os.path.join(sog_dir, 'I3.zip'), 'w') as z: z.writestr('../evil.dat', b'BAD')
+PY
+
+for uc in ub-rubicon ub-shady-job ub-b2b ub-sog69; do
+  "$t/cbin/ja2n-campaign" --prepare "$uc" --manifests "$t/ub_vfs_mod/man" --game-dir "$t/ub_vfs_mod/game" --bin-dir "$t/pf2/bin" >/dev/null
+done
+check "UB mod layer mounts Campaigns/Unfinished Business MAPS.SLF and loose maps below Current Campaign" \
+  'awk "/PATH = Data-UB-GOG\/Campaigns\/Unfinished Business\/MAPS.SLF/{base=NR; if ((getline m)>0) { sub(/\r$/,\"\",m); base_mp=(m==\"MOUNT_POINT = Maps\") }} /PATH = Data-Rubicon\/Campaigns\/Unfinished Business\/MAPS.SLF/{mod=NR; if ((getline m)>0) { sub(/\r$/,\"\",m); mod_mp=(m==\"MOUNT_POINT = Maps\") }} END{exit !(base && mod > base && base_mp && mod_mp)}" "$t/ub_vfs_mod/game/vfs_config.ja2n-ub-rubicon.ini" &&
+   awk "/PATH = Data-ShadyJob\/Campaigns\/Unfinished Business/{ub=NR} /PATH = Data-ShadyJob\/Campaigns\/SJ/{cur=NR} END{exit !(ub && cur > ub)}" "$t/ub_vfs_mod/game/vfs_config.ja2n-ub-shady-job.ini" &&
+   awk "/PATH = Data-B2B\/Campaigns\/Unfinished Business/{ub=NR} /PATH = Data-B2B\/Campaigns\/Back to Business/{cur=NR} END{exit !(ub && cur > ub)}" "$t/ub_vfs_mod/game/vfs_config.ja2n-ub-b2b.ini"'
+check "UB zipped sector maps unpack when missing, keep existing, and block zip traversal" \
+  '[ "$(cat "$t/ub_vfs_mod/game/Data-SOG69/Campaigns/Vietnam SOG '\''69/D9.dat")" = "NEW_D9" ] &&
+   [ "$(cat "$t/ub_vfs_mod/game/Data-SOG69/Campaigns/Vietnam SOG '\''69/G11.dat")" = "KEEP_G11" ] &&
+   [ ! -e "$t/ub_vfs_mod/game/Data-SOG69/Campaigns/evil.dat" ]'
+
+rm -rf "$t/aim_v2"
+mkdir -p "$t/aim_v2/bin" "$t/aim_v2/game/Data" "$t/aim_v2/game/Data-AIM" "$t/aim_v2/game/Data-Bigmaps"
+cp "$t/pf2/game/Data/MAPS.SLF" "$t/aim_v2/game/Data/MAPS.SLF"
+MOCK_LOG="$t/aim_v2/mock_editor.log"
+: > "$MOCK_LOG"
+printf '#!/bin/sh\nexit 0\n' > "$t/aim_v2/bin/ja2"
+chmod 0755 "$t/aim_v2/bin/ja2"
+cat > "$t/aim_v2/bin/ja2-aimnas-editor" <<EOF
+#!/bin/sh
+set -eu
+opt="\$1"
+target="\$2"
+case "\$opt" in
+  --build-aimnas-batch)
+    echo "batch" >> "$MOCK_LOG"
+    mkdir -p "\$target/Maps" "\$target/TableData/Map"
+    printf 'override\n' > "\$target/Mod_Settings.Override"
+    printf '<SAM/>\n' > "\$target/TableData/Map/SamSites.xml"
+    printf '<CREATURES/>\n' > "\$target/TableData/Map/CreaturePlacements.xml"
+    for m in E13_b1_a.dat P3_m.dat G16.dat I16.dat M7.dat J14_b1.dat; do
+      printf 'BATCH_%s\n' "\$m" > "\$target/Maps/\$m"
+    done
+    dd if=/dev/zero of="\$target/Maps/I14_b1.dat" bs=1000 count=610 status=none 2>/dev/null || python3 -c "open(r'\$target/Maps/I14_b1.dat','wb').write(b'\\0'*610000)"
+    ;;
+  --build-aimnas-h13|--build-aimnas-h14|--build-aimnas-h15|--build-aimnas-i14)
+    echo "\$opt" >> "$MOCK_LOG"
+    printf 'NEW_V2_%s' "\$opt" > "\$target"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+EOF
+chmod 0755 "$t/aim_v2/bin/ja2-aimnas-editor"
+
+"$t/cbin/ja2n-campaign" --launch tc-aimnas --manifests "$repo/installer/manifests" \
+  --game-dir "$t/aim_v2/game" --bin-dir "$t/aim_v2/bin" --engine classic >/dev/null
+aim_v2_calls_1=$(wc -l < "$MOCK_LOG" | tr -d ' ')
+"$t/cbin/ja2n-campaign" --launch tc-aimnas --manifests "$repo/installer/manifests" \
+  --game-dir "$t/aim_v2/game" --bin-dir "$t/aim_v2/bin" --engine classic >/dev/null
+aim_v2_calls_2=$(wc -l < "$MOCK_LOG" | tr -d ' ')
+aim_v2_layer="$t/aim_v2/game/Data-Bigmaps-Complete"
+check "AIMNAS v2 fresh build generates all required outputs and is idempotent on relaunch" \
+  '[ -f "$aim_v2_layer/.aimnas-complete-v2" ] &&
+   [ "$(wc -c < "$aim_v2_layer/Maps/I14_b1.dat" | tr -d " ")" -gt 600000 ] &&
+   [ -f "$aim_v2_layer/Maps/H13.dat" ] &&
+   [ -f "$aim_v2_layer/Maps/H14.dat" ] &&
+   [ -f "$aim_v2_layer/Maps/H15.dat" ] &&
+   [ -f "$aim_v2_layer/Maps/I14.dat" ] &&
+   [ -f "$aim_v2_layer/Maps/E13_b1_a.dat" ] &&
+   [ -f "$aim_v2_layer/Maps/P3_m.dat" ] &&
+   [ -f "$aim_v2_layer/Maps/G16.dat" ] &&
+   [ -f "$aim_v2_layer/Maps/I16.dat" ] &&
+   [ -f "$aim_v2_layer/Maps/M7.dat" ] &&
+   [ -f "$aim_v2_layer/Maps/J14_b1.dat" ] &&
+   [ -f "$aim_v2_layer/Mod_Settings.Override" ] &&
+   [ -f "$aim_v2_layer/TableData/Map/SamSites.xml" ] &&
+   [ -f "$aim_v2_layer/TableData/Map/CreaturePlacements.xml" ] &&
+   [ "$aim_v2_calls_1" = "5" ] &&
+   [ "$aim_v2_calls_2" = "$aim_v2_calls_1" ]'
+
+mkdir -p "$t/aim_v2/upg/Data" "$t/aim_v2/upg/Data-AIM" "$t/aim_v2/upg/Data-Bigmaps" "$t/aim_v2/upg/Data-Bigmaps-Complete/Maps"
+cp "$t/pf2/game/Data/MAPS.SLF" "$t/aim_v2/upg/Data/MAPS.SLF"
+printf 'OLD_V1_I14' > "$t/aim_v2/upg/Data-Bigmaps-Complete/Maps/I14.dat"
+dd if=/dev/zero of="$t/aim_v2/upg/Data-Bigmaps-Complete/Maps/I14_b1.dat" bs=1 count=100 status=none 2>/dev/null || python3 -c "open('$t/aim_v2/upg/Data-Bigmaps-Complete/Maps/I14_b1.dat','wb').write(b'\\0'*100)"
+for m in H13.dat H14.dat H15.dat; do
+  printf 'OLD_V1_%s' "$m" > "$t/aim_v2/upg/Data-Bigmaps-Complete/Maps/$m"
+done
+printf 'KEEP_CUSTOM_MAP' > "$t/aim_v2/upg/Data-Bigmaps-Complete/Maps/custom_user.dat"
+printf 'KEEP_NOTE' > "$t/aim_v2/upg/Data-Bigmaps-Complete/custom_note.txt"
+"$t/cbin/ja2n-campaign" --launch tc-aimnas --manifests "$repo/installer/manifests" \
+  --game-dir "$t/aim_v2/upg" --bin-dir "$t/aim_v2/bin" --engine classic >/dev/null
+aim_upg_layer="$t/aim_v2/upg/Data-Bigmaps-Complete"
+check "AIMNAS v1 to v2 upgrade replaces stale maps, adds ancillary files, and preserves custom user files" \
+  '[ -f "$aim_upg_layer/.aimnas-complete-v2" ] &&
+   grep -q "^NEW_V2_" "$aim_upg_layer/Maps/I14.dat" &&
+   [ "$(wc -c < "$aim_upg_layer/Maps/I14_b1.dat" | tr -d " ")" -gt 600000 ] &&
+   [ -f "$aim_upg_layer/Mod_Settings.Override" ] &&
+   [ -f "$aim_upg_layer/TableData/Map/SamSites.xml" ] &&
+   [ -f "$aim_upg_layer/TableData/Map/CreaturePlacements.xml" ] &&
+   [ "$(cat "$aim_upg_layer/Maps/custom_user.dat")" = "KEEP_CUSTOM_MAP" ] &&
+   [ "$(cat "$aim_upg_layer/custom_note.txt")" = "KEEP_NOTE" ]'
+
+rm -f "$aim_upg_layer/.aimnas-complete-v2" "$aim_upg_layer/Mod_Settings.Override"
+printf 'DO_NOT_TOUCH' > "$t/aim_v2/outside_sentinel.txt"
+ln -s "$t/aim_v2/outside_sentinel.txt" "$aim_upg_layer/Mod_Settings.Override"
+"$t/cbin/ja2n-campaign" --launch tc-aimnas --manifests "$repo/installer/manifests" \
+  --game-dir "$t/aim_v2/upg" --bin-dir "$t/aim_v2/bin" --engine classic >/dev/null 2>&1 || true
+check "AIMNAS v2 upgrade refuses symlinked targets without modifying outside sentinel file" \
+  '[ "$(cat "$t/aim_v2/outside_sentinel.txt")" = "DO_NOT_TOUCH" ] &&
+   [ ! -e "$aim_upg_layer/.aimnas-complete-v2" ]'
 
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

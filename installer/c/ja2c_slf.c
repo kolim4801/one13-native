@@ -32,7 +32,18 @@ static bool read_u16le(FILE* f, uint16_t* val) {
     return true;
 }
 
-static bool get_slf_header(FILE* f, uint64_t fsize, uint32_t* num_entries, uint64_t* dir_start, size_t* stride) {
+static bool is_unversioned_maps(FILE* f, uint16_t version) {
+    char name, mount[6];
+    uint16_t sort;
+    return version == 0 &&
+           SLF_FSEEK(f, 520, SEEK_SET) == 0 && read_u16le(f, &sort) && sort == 0 &&
+           SLF_FSEEK(f, 0, SEEK_SET) == 0 && fread(&name, 1, 1, f) == 1 && name == '\0' &&
+           SLF_FSEEK(f, 256, SEEK_SET) == 0 && fread(mount, 1, sizeof(mount), f) == sizeof(mount) &&
+           memcmp(mount, "maps\\", sizeof(mount)) == 0;
+}
+
+static bool get_slf_header(FILE* f, uint64_t fsize, uint32_t* num_entries, uint64_t* dir_start,
+                           size_t* stride, bool* unversioned_maps) {
     if (fsize < 532) return false;
     if (SLF_FSEEK(f, 512, SEEK_SET) != 0) return false;
     if (!read_u32le(f, num_entries)) return false;
@@ -41,7 +52,9 @@ static bool get_slf_header(FILE* f, uint64_t fsize, uint32_t* num_entries, uint6
     uint16_t version_raw;
     if (!read_u16le(f, &version_raw)) return false;
     uint16_t ver = (version_raw >> 8) ? (version_raw >> 8) : version_raw;
-    *stride = (ver <= 1) ? 276u : 280u;
+    /* French GOG Maps.slf has a blank version and the 280-byte directory. */
+    *unversioned_maps = is_unversioned_maps(f, version_raw);
+    *stride = (ver > 1 || *unversioned_maps) ? 280u : 276u;
     uint64_t dir_bytes = (uint64_t)*num_entries * (uint64_t)*stride;
     if (dir_bytes > fsize - 532) return false;
     *dir_start = fsize - dir_bytes;
@@ -59,7 +72,8 @@ bool ja2c_slf_valid(const char* slf_path) {
     uint32_t num_entries;
     uint64_t dir_start;
     size_t stride;
-    if (!get_slf_header(f, fsize, &num_entries, &dir_start, &stride)) { fclose(f); return false; }
+    bool unversioned_maps;
+    if (!get_slf_header(f, fsize, &num_entries, &dir_start, &stride, &unversioned_maps)) { fclose(f); return false; }
     if (SLF_FSEEK(f, dir_start, SEEK_SET) != 0) { fclose(f); return false; }
     for (uint32_t i = 0; i < num_entries; ++i) {
         char ename[257];
@@ -74,6 +88,9 @@ bool ja2c_slf_valid(const char* slf_path) {
         if (state == 0) {
             if (ename[0] == '\0') { fclose(f); return false; }
             if (strstr(ename, "..") || ename[0] == '/' || strchr(ename, ':')) { fclose(f); return false; }
+            /* The French archive header overwrites the start of its first map. */
+            if (unversioned_maps && i == 0 && offset == 0 && length >= 532 && length <= dir_start &&
+                ja2c_strcasecmp(ename, "A1.DAT") == 0) continue;
             if (offset < 532 || offset > dir_start || length > dir_start - offset) { fclose(f); return false; }
         } else if (state != 1 && state != 0xfe && state != 0xff) { fclose(f); return false; }
     }
@@ -94,7 +111,8 @@ bool ja2c_slf_extract_entry(const char* slf_path, const char* wanted_rel, uint8_
     uint32_t num_entries;
     uint64_t dir_start;
     size_t stride;
-    if (!get_slf_header(f, fsize, &num_entries, &dir_start, &stride)) { fclose(f); return false; }
+    bool unversioned_maps;
+    if (!get_slf_header(f, fsize, &num_entries, &dir_start, &stride, &unversioned_maps)) { fclose(f); return false; }
 
     char want[257];
     snprintf(want, sizeof(want), "%s", wanted_rel);
@@ -162,7 +180,8 @@ int ja2c_slf_extract_imp_faces(const char* faces_slf_path, const char* dst_impfa
     uint32_t num_entries;
     uint64_t dir_start;
     size_t stride;
-    if (!get_slf_header(f, fsize, &num_entries, &dir_start, &stride)) { fclose(f); return 0; }
+    bool unversioned_maps;
+    if (!get_slf_header(f, fsize, &num_entries, &dir_start, &stride, &unversioned_maps)) { fclose(f); return 0; }
     int extracted = 0;
     if (SLF_FSEEK(f, dir_start, SEEK_SET) != 0) { fclose(f); return 0; }
     for (uint32_t i = 0; i < num_entries; ++i) {

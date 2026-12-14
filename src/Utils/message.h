@@ -57,6 +57,7 @@ extern BOOLEAN fDisableJustForIan;
 extern BOOLEAN fOkToBeepNewMessage;
 
 void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...);
+void ScreenMsgAtSector(UINT16 color, UINT8 priority, int x, int y, int z, STR16 format, ...);
 
 // same as screen message, but only display to mapscreen message system, not tactical
 void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...);

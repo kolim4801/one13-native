@@ -1,4 +1,5 @@
 // Modified 2026-12-03 by the JA2 Native Port contributors: add Tactical AI Plus settings.
+// Modified 2026-12-12 by the JA2 Native Port contributors: store configurable prison and palace scene positions.
 #ifndef _GAME_SETTINGS__H_
 #define _GAME_SETTINGS__H_
 
@@ -2024,6 +2025,7 @@ typedef struct
 	UINT8 ubInitialPOWSectorY;
 	INT32 iInitialPOWGridNo[3];
 	INT32 iInitialPOWItemGridNo[3];
+	INT32 iInitialPOWEscapeGridNo[3];
 
 	//[Grumm]
 
@@ -2140,10 +2142,13 @@ typedef struct
 	//palace sector
 	UINT8 ubMeanwhilePalaceSectorX;
 	UINT8 ubMeanwhilePalaceSectorY;
+	INT32 iMeanwhilePalaceScriptOriginGridNo;
 
 	//interrogate and second POW stuff
 	UINT8 ubMeanwhileInterrogatePOWSectorX;
 	UINT8 ubMeanwhileInterrogatePOWSectorY;
+	INT32 iMeanwhileInterrogateCameraGridNo;
+	INT32 iMeanwhileInterrogateScriptOriginGridNo;
 	INT32 iMeanwhileInterrogatePOWGridNo[3];
 	INT32 iMeanwhileInterrogatePOWItemGridNo[3];
 

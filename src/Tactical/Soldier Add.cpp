@@ -1,4 +1,6 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: avoid choosing a direction when a vehicle exit query only needs the grid.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: keep interrogation script destinations clear of prisoners.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 #else
@@ -39,6 +41,7 @@
 #include "Font Control.h"	//	: add forced turn mode
 #include "message.h"		//  : add forced turn mode
 #include "connect.h"
+#include "Assignments.h"
 //forward declarations of common classes to eliminate includes
 class OBJECTTYPE;
 class SOLDIERTYPE;
@@ -73,6 +76,8 @@ INT32 FindGridNoFromSweetSpotWithStructData( SOLDIERTYPE *pSoldier, UINT16 usAni
 //destination was sittable (though it was possible that that location would be trapped.
 INT32 FindGridNoFromSweetSpot( SOLDIERTYPE *pSoldier, INT32 sSweetGridNo, INT8 ubRadius, UINT8 *pubDirection )
 {
+	const bool duringInterrogation = pSoldier->bAssignment == ASSIGNMENT_POW &&
+		gfInMeanwhile && GetMeanwhileID() == INTERROGATION;
 	INT32		sTop, sBottom;
 	INT32		sLeft, sRight;
 	INT32		cnt1, cnt2;
@@ -139,6 +144,9 @@ INT32 FindGridNoFromSweetSpot( SOLDIERTYPE *pSoldier, INT32 sSweetGridNo, INT8 u
 				// Go on sweet stop
 				if ( NewOKDestination( pSoldier, sGridNo, TRUE, pSoldier->pathing.bLevel ) )
 				{
+					if ( duringInterrogation && IsInterrogationScriptDestination( sGridNo ) )
+						continue;
+
 					// ATE: INstead of using absolute range, use the path cost!
 				//uiRange = PlotPath( &soldier, sGridNo, NO_COPYROUTE, NO_PLOT, TEMPORARY, WALKING, NOT_STEALTH, FORWARD, 50 );
 					uiRange = CardinalSpacesAway( sSweetGridNo, sGridNo );
@@ -715,7 +723,7 @@ INT32 FindGridNoFromSweetSpotWithStructDataFromSoldier( SOLDIERTYPE *pSoldier, U
 					else
 					{
 						fDirectionFound = TRUE;
-						cnt3 = (UINT8)Random( 8 );
+						cnt3 = pubDirection ? (UINT8)Random( 8 ) : 0;
 					}
 
 					if ( fDirectionFound )
@@ -752,7 +760,8 @@ INT32 FindGridNoFromSweetSpotWithStructDataFromSoldier( SOLDIERTYPE *pSoldier, U
 	if ( fFound )
 	{
 		// Set direction we chose...
-		*pubDirection = ubBestDirection;
+		if ( pubDirection )
+			*pubDirection = ubBestDirection;
 
 		return( sLowestGridNo );
 	}

@@ -1,11 +1,12 @@
 #!/bin/sh
 # Release tarball for one architecture. Contains native C11 installer/engine binaries, manifests, presets,
-# credits, and docs (plus verified offline mod .zips ONLY when --mods-dir is explicitly supplied).
-# Usage: scripts/package.sh [--stage DIR] [--out DIR] [--version V] [--arch x86_64|aarch64] [--langs 'en de fr pl ru'] [--mods-dir DIR]
+# credits, docs, and optional verified mod payloads.
+# Usage: scripts/package.sh [--stage DIR] [--out DIR] [--version V] [--arch x86_64|aarch64] [--langs 'en de fr pl ru'] [--mods-dir DIR] [--hud-atlas ZIP] [--legion2-languages ZIP]
 # Output: <out>/ja2-native-port-<ver>-linux-<arch>.tar.gz (+ .sha256) and optionally <out>/ja2-native-port-<ver>-linux-<arch>-all-mods.tar (+ .sha256).
 set -eu
 cd "$(dirname "$0")/.."
-stage=stage out=dist ver='' arch='' langs='' strict=0 mods_dir=''
+stage=stage out=dist ver='' arch='' langs='' strict=0 mods_dir='' hud_atlas='' hud_atlas_name=''
+legion2_languages='' legion2_languages_name=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --stage) stage=${2:?}; shift 2 ;;
@@ -14,10 +15,14 @@ while [ $# -gt 0 ]; do
     --arch) arch=${2:?}; shift 2 ;;
     --langs) langs=${2:?}; strict=1; shift 2 ;;
     --mods-dir) mods_dir=${2:?}; shift 2 ;;
+    --hud-atlas) hud_atlas=${2:?}; shift 2 ;;
+    --legion2-languages) legion2_languages=${2:?}; shift 2 ;;
     -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+[ -z "$hud_atlas" ] || hud_atlas_name=$(sh scripts/check-hud-atlas.sh "$hud_atlas")
+[ -z "$legion2_languages" ] || legion2_languages_name=$(sh scripts/check-staged-mod.sh legion2-languages "$legion2_languages")
 for ini in Ja2_Options.INI Skills_Settings.INI; do
   [ -f "installer/plus_ai/$ini" ] || { echo "missing installer/plus_ai/$ini" >&2; exit 1; }
 done
@@ -45,19 +50,20 @@ for exe in ja2-ub ja2-ai ja2-ub-ai; do
     [ ! -f "$stage/bin/$exe-$l" ] || set -- "$@" "$stage/bin/$exe-$l"
   done
 done
-for exe in ja2n-install ja2n-campaign ja2-setup-gui ja2-campaign-gui; do
+for exe in ja2n-install ja2n-campaign ja2-setup-gui ja2-campaign-gui ja2-aimnas-editor; do
   [ ! -f "$stage/bin/$exe" ] || set -- "$@" "$stage/bin/$exe"
 done
 case "$arch" in x86_64|aarch64|'') ;; *) echo "unsupported arch: $arch" >&2; exit 2 ;; esac
-[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.2)
+[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.6.0)
 [ -n "${SOURCE_DATE_EPOCH:-}" ] || SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null || echo 0)
 export SOURCE_DATE_EPOCH
 mkdir -p "$out"
-python3 - "$stage" "$out" "$ver" "$arch" "$mods_dir" "$@" <<'PY'
+python3 - "$stage" "$out" "$ver" "$arch" "$mods_dir" "$hud_atlas" "$hud_atlas_name" "$legion2_languages" "$legion2_languages_name" "$@" <<'PY'
 import gzip, hashlib, io, json, os, re, sys, tarfile
 
-stage, out, ver, arch, mods_dir = sys.argv[1:6]
-bins = sys.argv[6:]
+stage, out, ver, arch, mods_dir, hud_atlas, hud_atlas_name = sys.argv[1:8]
+legion2_languages, legion2_languages_name = sys.argv[8:10]
+bins = sys.argv[10:]
 MACH = {62: 'x86_64', 183: 'aarch64'}
 for b in bins:
     with open(b, 'rb') as f:
@@ -86,6 +92,7 @@ for p in ('tools/unified-item-pool.py', 'tools/ub-sector-audit.py',
           'tools/metavira-to-113.py', 'tools/aimnas-bigmap-complete.py'):
     files.append((p, p, 0o755))
 for p in ('README.md', 'CREDITS.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', 'LEGAL.md', 'docs/user-guide.md',
+          'Shaders/xbr/xbr-lv2-noblend.glsl',
           'src/ext/VFS/COPYING', 'src/ext/libpng/LICENSE', 'src/ext/libsmacker/COPYING',
           'src/ext/zlib/README', 'src/ext/VFS/ext/7z/doc/lzma.txt',
           'docs/third-party/lua-5.1-LICENSE.txt', 'docs/third-party/expat-COPYING.txt',
@@ -94,6 +101,10 @@ for p in ('README.md', 'CREDITS.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', '
 bad = [d for _, d, _ in files if DATA.search(d) and not ALLOWED(d)]
 if bad:
     sys.exit('refusing to package data/binary file types: %s' % bad)
+if hud_atlas:
+    files.append((hud_atlas, 'mods/' + hud_atlas_name, 0o644))
+if legion2_languages:
+    files.append((legion2_languages, 'mods/' + legion2_languages_name, 0o644))
 
 mtime = int(os.environ['SOURCE_DATE_EPOCH'])
 
@@ -165,6 +176,8 @@ if mods_dir:
     comp_doc = json.load(open('installer/manifests/components.json', encoding='utf-8'))
     mods_list = []
     for c in comp_doc.get('components', []):
+        if c.get('id') in ('hud-scenery', 'legion2-languages'):
+            continue
         arc = c.get('download_archive') or c.get('archive')
         if not arc:
             continue

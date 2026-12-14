@@ -69,12 +69,26 @@ run_test() { # run_test <binary> — natively, or via $runner (qemu-user) with s
 }
 t() { # t <name> <std> <sources...> -- <extra flags>
   name=$1 std=$2; shift 2
-  if $CXX -std=$std -O1 $cross_inc -I src/platform "$@" $cross_ld -o "$out/$name" 2>"$out/$name.build.log"; then
+  compiler=$CXX
+  if [ "$std" = c11 ]; then compiler=$CC; fi
+  if $compiler -std=$std -O1 $cross_inc -I src/platform "$@" $cross_ld -o "$out/$name" 2>"$out/$name.build.log"; then
     if [ -n "$board" ]; then echo "BUILT $name (static aarch64)"; names="$names $name"
     elif run_test "$out/$name" >"$out/$name.log" 2>&1; then echo "PASS $name"; else echo "FAIL $name (see $out/$name.log)"; fail=$((fail + 1)); fi
   else echo "FAIL $name (build, see $out/$name.build.log)"; fail=$((fail + 1)); fi
 }
 t coop_test c++17 tests/unit/coop_test.cpp src/platform/coop.cpp
+t hud_terrain_test c11 tests/unit/hud_terrain_test.c src/platform/hud_terrain.c
+t tracona_sector_names_test c11 -Wall -Wextra -Werror tests/unit/tracona_sector_names_test.c src/platform/tracona_sector_names.c
+t campaign_map_test c11 -Wall -Wextra -Werror -DJA2_JSON_PARSE_ONLY -Iinstaller/c tests/unit/campaign_map_test.c src/platform/campaign_map_data.c installer/c/ja2c_json.c
+t hud_art_test c11 tests/unit/hud_art_test.c src/platform/hud_art.c
+t side_fields_test c11 -Wall -Wextra -Werror tests/unit/side_fields_test.c src/platform/side_fields.c
+t hud_cover_test c11 -Wall -Wextra -Werror tests/unit/hud_cover_test.c src/platform/hud_cover.c
+t strategy_actions_test c11 tests/unit/strategy_actions_test.c src/platform/strategy_actions.c
+t tactical_actions_test c11 -Wall -Wextra -Werror tests/unit/tactical_actions_test.c src/platform/tactical_actions.c
+t tactical_field_test c11 -Wall -Wextra -Werror tests/unit/tactical_field_test.c src/platform/tactical_field.c
+t tactical_aid_test c11 -Wall -Wextra -Werror tests/unit/tactical_aid_test.c src/platform/tactical_aid.c
+t hud_log_test c11 -Wall -Wextra -Werror tests/unit/hud_log_test.c src/platform/hud_log.c
+t tactical_roster_test c11 -Wall -Wextra -Werror tests/unit/tactical_roster_test.c src/platform/tactical_roster.c
 t etrle_walk_test c++14 tests/unit/etrle_walk_test.cpp
 # P-2a: keep explicit malloc/calloc/realloc calls intact and wrap only the profile clock.
 profile_flags='-fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc -Wl,--wrap=clock_gettime -pthread -ldl'
@@ -110,6 +124,19 @@ VFS_CORE="src/ext/VFS/src/Core/Location/vfs_uncompressed_lib_base.cpp src/ext/VF
 # shellcheck disable=SC2086
 t slf_test c++17 -w -DVFS_WITH_SLF -I src/ext/VFS/include -I src/ext/VFS/ext/utfcpp/source -I src/platform tests/unit/slf_test.cpp src/ext/VFS/src/Ext/slf/vfs_slf_library.cpp $VFS_CORE
 t ngplus_test c++17 tests/unit/ngplus_test.cpp src/platform/ngplus.cpp
+t field_web_test c11 -Wall -Wextra -Werror -I src/Laptop tests/unit/field_web_test.c
+for lang in ENGLISH GERMAN FRENCH POLISH RUSSIAN; do
+  t "field_web_ambient_replies_$lang" c++17 -Wall -Wextra -Werror -D"$lang" -I src/Laptop tests/unit/field_web_ambient_replies_test.cpp
+  t "field_web_daily_catalog_$lang" c++17 -Wall -Wextra -Werror -Wno-missing-braces -D"$lang" -I src/Laptop tests/unit/field_web_daily_catalog_test.cpp
+done
+t field_web_conduct_test c11 -Wall -Wextra -Werror -I src/Laptop tests/unit/field_web_conduct_test.c
+t email_reply_signature_test c11 -Wall -Wextra -Werror -I src/Laptop tests/unit/email_reply_signature_test.c
+t field_web_mine_test c11 -Wall -Wextra -Werror -I src/Strategic tests/unit/field_web_mine_test.c
+t field_web_side_event_test c11 -Wall -Wextra -Werror -I src/Laptop tests/unit/field_web_side_event_test.c
+t field_web_militia_test c11 -Wall -Wextra -Werror -I src/Laptop tests/unit/field_web_militia_test.c
+t field_web_clock_test c11 -Wall -Wextra -Werror -I src/Laptop tests/unit/field_web_clock_test.c
+t field_web_daily_store_test c++14 -Wall -Wextra -Werror -I src/Laptop tests/unit/field_web_daily_store_test.cpp src/Laptop/FieldWebDailyStore.cpp
+t support_finance_test c11 -Wall -Wextra -Werror tests/unit/support_finance_test.c src/platform/support_finance_disk.c
 # M4/A-D4: VirtualFree(MEM_RELEASE) really unmaps; win_api_posix pulls in wstr16/path_ci
 t vmem_test c++17 tests/unit/vmem_test.cpp src/platform/win_api_posix.cpp src/platform/wstr16.cpp src/platform/path_ci.cpp
 # A-D3: char16_t <-> wchar_t/UTF-8/Latin-1 boundary audit gate (surrogate pairs, 4-byte UTF-8,
@@ -117,8 +144,11 @@ t vmem_test c++17 tests/unit/vmem_test.cpp src/platform/win_api_posix.cpp src/pl
 t wstr16_conv_test c++17 tests/unit/wstr16_conv_test.cpp src/platform/win_api_posix.cpp src/platform/wstr16.cpp src/platform/path_ci.cpp
 # H-15/D-041: the SDL2 audio backend links the C decoder separately (g++ would mangle .c symbols)
 $CC -std=c11 -O1 -w $cross_inc -c src/ext/stb_vorbis/stb_vorbis.c -o "$out/stb_vorbis.o" 2>"$out/sound_test.vorbis.log" || { echo "FAIL sound_test (stb_vorbis build, see $out/sound_test.vorbis.log)"; fail=$((fail + 1)); }
+$CC -std=c11 -O1 $cross_inc -c src/platform/pad_mapper_layout.c -o "$out/pad_mapper_layout.o" || {
+  echo "FAIL pad mapper layout (build)"; fail=$((fail + 1));
+}
 # shellcheck disable=SC2046
-t pad_map_test c++17 $(pkg-config --cflags sdl2) tests/unit/pad_map_test.cpp src/platform/pad.cpp src/platform/pad_overlay.cpp src/platform/coop.cpp src/platform/path_ci.cpp $(pkg-config --libs sdl2)
+t pad_map_test c++17 $(pkg-config --cflags sdl2) tests/unit/pad_map_test.cpp src/platform/pad.cpp src/platform/pad_overlay.cpp src/platform/coop.cpp src/platform/path_ci.cpp "$out/pad_mapper_layout.o" $(pkg-config --libs sdl2)
 # shellcheck disable=SC2046
 t pad_overlay_test c++17 $(pkg-config --cflags sdl2) tests/unit/pad_overlay_test.cpp src/platform/pad_overlay.cpp $(pkg-config --libs sdl2)
 # CO-7a/CO-9a: SDL hotplug and the real tactical turn query, with the rest of the co-op game glue discarded.
@@ -126,16 +156,22 @@ t pad_overlay_test c++17 $(pkg-config --cflags sdl2) tests/unit/pad_overlay_test
 t coop_dialog_hotplug_test gnu++17 -ffunction-sections -fdata-sections -Wl,--gc-sections \
   -include src/platform/ja2_compat.h -I "src/Standard Gaming Platform" $BLIT_FLAGS $(pkg-config --cflags sdl2) \
   tests/unit/coop_dialog_hotplug_test.cpp src/platform/coop_game.cpp src/platform/pad.cpp src/platform/pad_overlay.cpp \
-  src/platform/coop.cpp src/platform/path_ci.cpp $(pkg-config --libs sdl2)
+  src/platform/coop.cpp src/platform/path_ci.cpp "$out/pad_mapper_layout.o" $(pkg-config --libs sdl2)
 # I-4/G6: touch gesture state machine - synthetic SDL_FINGER events, gestures verified through the
 # real SDL event queue (the mouse events touch.cpp pushes); links pad.cpp for [Native] input=
 # shellcheck disable=SC2046
-t touch_gesture_test c++17 $(pkg-config --cflags sdl2) tests/unit/touch_gesture_test.cpp src/platform/touch.cpp src/platform/pad.cpp src/platform/pad_overlay.cpp src/platform/coop.cpp src/platform/path_ci.cpp $(pkg-config --libs sdl2)
+t touch_gesture_test c++17 $(pkg-config --cflags sdl2) tests/unit/touch_gesture_test.cpp src/platform/touch.cpp src/platform/pad.cpp src/platform/pad_overlay.cpp src/platform/coop.cpp src/platform/path_ci.cpp "$out/pad_mapper_layout.o" $(pkg-config --libs sdl2)
 # shellcheck disable=SC2046
 t sound_test c++17 -I src/platform/include $(pkg-config --cflags sdl2) tests/unit/sound_test.cpp src/platform/ja2_sdl_audio.cpp "$out/stb_vorbis.o" $(pkg-config --libs sdl2)
 t ddraw_blit_test c++17 -I src/platform/include -I src/platform tests/unit/ddraw_blit_test.cpp src/platform/ja2_ddraw.cpp
 t imp_quiz_map_test c++17 tests/unit/imp_quiz_map_test.cpp
+# shellcheck disable=SC2046
+sh scripts/embed-glsl.sh Shaders/xbr/xbr-lv2-noblend.glsl "$out/xbr-lv2-noblend.inc" &&
+  $CC -std=c11 -O2 $cross_inc $(pkg-config --cflags sdl2) -I"$out" -c src/platform/xbr_gl.c -o "$out/xbr_gl.o" \
+  2>"$out/xbr_gl.log" || { echo "FAIL xbr_gl (build, see $out/xbr_gl.log)"; fail=$((fail + 1)); }
 # Shared dependencies for tests that drive the real SDL window and message pump.
+$CC -std=c11 -O1 $cross_inc -c src/platform/side_fields.c -o "$out/side_fields.o" 2>"$out/side_fields.build.log" \
+  || { echo "FAIL side_fields (build, see $out/side_fields.build.log)"; fail=$((fail + 1)); }
 sdl_window_test() {
   test_name=$1; shift
   # shellcheck disable=SC2046
@@ -144,7 +180,7 @@ sdl_window_test() {
     src/platform/ja2_ddraw.cpp src/platform/ja2n_profile.cpp src/platform/ja2_sdl_audio.cpp \
     src/platform/pad.cpp src/platform/pad_overlay.cpp src/platform/touch.cpp src/platform/coop.cpp src/platform/path_ci.cpp \
     src/platform/ja2n_lang.cpp src/platform/ja2n_sha256.cpp src/platform/win_api.cpp src/platform/wstr16.cpp \
-    "$out/stb_vorbis.o" $(pkg-config --libs sdl2) "$@"
+    "$out/stb_vorbis.o" "$out/xbr_gl.o" "$out/side_fields.o" "$out/pad_mapper_layout.o" $(pkg-config --libs sdl2) "$@"
 }
 # B-D13a: real SDL warp events through the software renderer at a letterboxed size.
 sdl_window_test cursor_warp_test

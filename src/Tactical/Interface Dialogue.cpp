@@ -1,5 +1,5 @@
-// Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 conversation approach data and the GIVE_ITEM object pointer are uintptr_t.
-// Modified 2026-12-10 by the JA2 Native Port contributors: Require a pointer-sized approach argument in both AI engines.
+// Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 conversation approach data and the GIVE_ITEM object pointer are uintptr_t. Modified 2026-12-12: preserve NPC insertion positions on large maps.
+// Modified 2026-12-13 by the JA2 Native Port contributors: check for a letter before the NPC transfers it and run Legion 2's photo dialogue.
 
 #include <type_traits>
 
@@ -82,6 +82,7 @@
 #endif
 
 #include "LuaInitNPCs.h"
+#include "Profile Insertion.h"
 #include "Text.h"
 #include "Luaglobal.h"
 
@@ -1819,6 +1820,9 @@ void HandleFactForNPCUnescorted( UINT8 ubNPC )
 
 void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum )
 {
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+	if (HandleLegion2PhotoDialogue(ubTargetNPC, usActionCode, ubQuoteNum)) return;
+#endif
 	INT32										cnt;
 	SOLDIERTYPE			 *pSoldier, *pSoldier2;
 	INT8										bNumDone = 0;
@@ -1949,7 +1953,8 @@ void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum
 					// Look for item....
 					bInvPos = FindObj( pSoldier, LETTER );
 
-					AssertMsg( bInvPos != NO_SLOT, "Interface Dialogue.C:	Gift item does not exist in NPC." );
+					if ( bInvPos == NO_SLOT )
+						break;
 
 					SoldierGiveItem( pSoldier, pSoldier2, &(pSoldier->inv[ bInvPos ] ), bInvPos );
 				}
@@ -4085,8 +4090,7 @@ void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum
 
 			case NPC_ACTION_CHANGE_MANNY_POSITION:
 				gMercProfiles[ MANNY ].ubMiscFlags3 |= PROFILE_MISC_FLAG3_PERMANENT_INSERTION_CODE;
-				gMercProfiles[ MANNY ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-				gMercProfiles[ MANNY ].usStrategicInsertionData = 19904;
+				SetProfileInsertionGrid( gMercProfiles[ MANNY ], 19904 );
 				gMercProfiles[ MANNY ].fUseProfileInsertionInfo = TRUE;
 				pSoldier = FindSoldierByProfileID( MANNY, FALSE );
 				if ( pSoldier )
@@ -4102,8 +4106,7 @@ void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum
 				if ( pSoldier )
 				{
 					gMercProfiles[ BRENDA ].ubMiscFlags3 |= PROFILE_MISC_FLAG3_PERMANENT_INSERTION_CODE;
-					gMercProfiles[ BRENDA ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-					gMercProfiles[ BRENDA ].usStrategicInsertionData = pSoldier->sGridNo;
+					SetProfileInsertionGrid( gMercProfiles[ BRENDA ], pSoldier->sGridNo );
 					gMercProfiles[ BRENDA ].fUseProfileInsertionInfo = TRUE;
 					pSoldier->aiData.bOrders = STATIONARY;
 				}
@@ -4114,8 +4117,7 @@ void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum
 				if ( pSoldier )
 				{
 					gMercProfiles[ MIGUEL ].ubMiscFlags3 |= PROFILE_MISC_FLAG3_PERMANENT_INSERTION_CODE;
-					gMercProfiles[ MIGUEL ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-					gMercProfiles[ MIGUEL ].usStrategicInsertionData = pSoldier->sGridNo;
+					SetProfileInsertionGrid( gMercProfiles[ MIGUEL ], pSoldier->sGridNo );
 					gMercProfiles[ MIGUEL ].fUseProfileInsertionInfo = TRUE;
 					pSoldier->aiData.bOrders = STATIONARY;
 				}

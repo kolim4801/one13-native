@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+// Modified 2026-12-12 by the JA2 Native Port contributors: restore preserved soldiers at valid map positions.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 	#include "Enemy Soldier Save.h"
@@ -50,6 +51,16 @@ BOOLEAN gfRestoringEnemySoldiersFromTempFile = FALSE;
 BOOLEAN gfRestoringCiviliansFromTempFile = FALSE;
 
 void RemoveCivilianTempFile( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ );
+
+static void UseMapPositionIfPreservedGridIsInvalid( SOLDIERINITNODE *node )
+{
+    auto &preserved = *node->pDetailedPlacement;
+    if ( TileIsOutOfBounds( preserved.sInsertionGridNo ) )
+    {
+        preserved.sInsertionGridNo = node->pBasicPlacement->usStartingGridNo;
+        preserved.fOnRoof = node->pBasicPlacement->fOnRoof;
+    }
+}
 
 void RemoveEnemySoldierTempFile( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ )
 {
@@ -297,6 +308,7 @@ BOOLEAN LoadEnemySoldiersFromTempFile()
 						}
 
 						curr->pBasicPlacement->fPriorityExistance	=	TRUE;
+						UseMapPositionIfPreservedGridIsInvalid( curr );
 						curr->pBasicPlacement->ubDirection					= curr->pDetailedPlacement->ubDirection;
 						curr->pBasicPlacement->bOrders						= curr->pDetailedPlacement->bOrders;
 						curr->pBasicPlacement->bAttitude					= curr->pDetailedPlacement->bAttitude;
@@ -913,6 +925,7 @@ BOOLEAN NewWayOfLoadingEnemySoldiersFromTempFile()
 					}
 
 					curr->pBasicPlacement->fPriorityExistance	=	TRUE;
+					UseMapPositionIfPreservedGridIsInvalid( curr );
 					curr->pBasicPlacement->ubDirection					= curr->pDetailedPlacement->ubDirection;
 					curr->pBasicPlacement->bOrders						= curr->pDetailedPlacement->bOrders;
 					curr->pBasicPlacement->bAttitude					= curr->pDetailedPlacement->bAttitude;
@@ -1242,6 +1255,7 @@ BOOLEAN NewWayOfLoadingCiviliansFromTempFile()
 						*curr->pDetailedPlacement = tempDetailedPlacement;
 
 						curr->pBasicPlacement->fPriorityExistance	=	TRUE;
+						UseMapPositionIfPreservedGridIsInvalid( curr );
 						curr->pBasicPlacement->ubDirection					= curr->pDetailedPlacement->ubDirection;
 						curr->pBasicPlacement->bOrders						= curr->pDetailedPlacement->bOrders;
 						curr->pBasicPlacement->bAttitude					= curr->pDetailedPlacement->bAttitude;
@@ -1411,13 +1425,10 @@ BOOLEAN NewWayOfSavingEnemyAndCivliansToTempFile( INT16 sSectorX, INT16 sSectorY
 
 						//we don't want the player to think that all the enemies start in the exact position when we
 						//left the map, so randomize the start locations either current position or original position.
-						if( PreRandom( 2 ) )
+						const bool useCurrentPosition = PreRandom( 2 ) != 0;
+						if( !useCurrentPosition || TileIsOutOfBounds( curr->pDetailedPlacement->sInsertionGridNo ) )
 						{
-							//use current position, which is already copied over
-						}
-						else
-						{
-							//use original position
+							// An off-map soldier may no longer have a current grid.
 							curr->pDetailedPlacement->fOnRoof				= curr->pBasicPlacement->fOnRoof;
 							curr->pDetailedPlacement->sInsertionGridNo		= curr->pBasicPlacement->usStartingGridNo;
 						}

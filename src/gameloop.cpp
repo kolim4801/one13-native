@@ -1,4 +1,6 @@
 // Modified 2026-10-30, 2026-11-24 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case, co-op tactical hand-over selection tick (ja2n_coop_tick); see git log.
+// Modified 2026-12-10 by the JA2 Native Port contributors: gate queued strategic map navigation on the laptop return.
+#include "strategy_actions.h"
 #ifdef PRECOMPILEDHEADERS
 	#include "JA2 All.h"
 	#include "HelpScreen.h"
@@ -520,6 +522,8 @@ extern UINT32 guiRainLoop;
 // Gets called when the screen changes, place any needed in code in here
 void HandleNewScreenChange( UINT32 uiNewScreen, UINT32 uiOldScreen )
 {
+	ja2_strategy_sector_request_screen_changed(uiOldScreen == LAPTOP_SCREEN && uiNewScreen == MAP_SCREEN);
+
 	//if we are not going into the message box screen, and we didnt just come from it
 	if( ( uiNewScreen != MSG_BOX_SCREEN && uiOldScreen != MSG_BOX_SCREEN && uiNewScreen != MP_CHAT_SCREEN && uiOldScreen != MP_CHAT_SCREEN ) )
 	{

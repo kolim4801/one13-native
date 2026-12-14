@@ -1,4 +1,5 @@
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
+// Modified 2026-12-12 by the JA2 Native Port contributors: route retreat through the staircase on the loaded palace map.
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
 #else
@@ -17,6 +18,7 @@
 #endif
 
 #include "Queen Command.h"
+#include "../TacticalAI/Palace Stairs.h"
 
 void MakeClosestEnemyChosenOne()
 {
@@ -619,32 +621,9 @@ BOOLEAN NeedToRadioAboutPanicTrigger( void )
 }
 
 
-#define STAIRCASE_GRIDNO 12067
-#define STAIRCASE_DIRECTION 0
-
 INT8 HeadForTheStairCase( SOLDIERTYPE * pSoldier )
 {
-	UNDERGROUND_SECTORINFO * pBasementInfo;
-
-	pBasementInfo = FindUnderGroundSector( 3, MAP_ROW_P, 1 );
-	if ( pBasementInfo && pBasementInfo->uiTimeCurrentSectorWasLastLoaded != 0 && ( pBasementInfo->ubNumElites + pBasementInfo->ubNumTroops + pBasementInfo->ubNumAdmins ) < 5 )
-	{
-		return( AI_ACTION_NONE );
-	}
-
-	if ( PythSpacesAway( pSoldier->sGridNo, STAIRCASE_GRIDNO ) < 2 )
-	{
-		return( AI_ACTION_TRAVERSE_DOWN );
-	}
-	else
-	{
-		if ( LegalNPCDestination( pSoldier, STAIRCASE_GRIDNO, ENSURE_PATH, WATEROK, 0 ) )
-		{
-			pSoldier->aiData.usActionData = STAIRCASE_GRIDNO;
-			return( AI_ACTION_GET_CLOSER );
-		}
-	}
-	return( AI_ACTION_NONE );
+	return HeadForPalaceStaircase( pSoldier );
 }
 
 #define WARDEN_ALARM_GRIDNO 9376

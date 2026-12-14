@@ -1,5 +1,12 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: record completed Folding Stock workshop orders.
+// Modified 2026-12-11 by the JA2 Native Port contributors: apply save-local agreements to town militia progress.
+// Modified 2026-12-10 by the JA2 Native Port contributors: share assignment and training commands with strategy shortcuts.
+// Modified 2026-12-10 by the JA2 Native Port contributors: share the native repair target menu with the strategy shortcuts.
 // Modified 2026-11-09 by the JA2 Native Port contributors: RepairPriority now carries binary_function's three typedefs directly, deprecated base class removed (A-D1d -Wdeprecated-declarations).
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+#ifdef JA2_NATIVE
+#include "FieldWeb.h"
+#endif
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 	#include "GameSettings.h"
@@ -4641,6 +4648,11 @@ BOOLEAN RepairObject( SOLDIERTYPE * pSoldier, SOLDIERTYPE * pOwner, OBJECTTYPE *
 
 			if ( (*pObj)[ubLoop]->data.objectStatus == threshold )
 			{
+				// A Folding Stock workshop order only counts a completed native repair.
+				if (ubBeforeRepair < threshold && pSoldier->bTeam == gbPlayerNum &&
+					pSoldier->bAssignment == REPAIR && !pSoldier->flags.fBetweenSectors)
+					RecordFieldWebRepair(pSoldier->sSectorX, pSoldier->sSectorY, pSoldier->bSectorZ);
+
 				// if item was fully repaired, consider it cleaned
 				if ( gGameExternalOptions.fDirtSystem && gGameExternalOptions.fFullRepairCleansGun )
 					(*pObj)[ubLoop]->data.bDirtLevel = 0.0f;
@@ -6595,87 +6607,40 @@ BOOLEAN TrainTownInSector( SOLDIERTYPE *pTrainer, INT16 sMapX, INT16 sMapY, INT1
 	StatChange( pTrainer, LDRAMT,		(UINT16) ( 1 + ( sTrainingPts / 200 ) ), FALSE );
 	StatChange( pTrainer, WISDOMAMT, (UINT16) ( 1 + ( sTrainingPts / 400 ) ), FALSE );
 
-	// increase town's training completed percentage
-	if (pTrainer->bAssignment == TRAIN_TOWN)
-	{	
-		pSectorInfo->ubMilitiaTrainingPercentDone	+= (sTrainingPts / 100);
-		pSectorInfo->ubMilitiaTrainingHundredths	+= (sTrainingPts % 100);
+	// Regular and mobile training keep separate progress and payments in the sector.
+	const bool mobile = pTrainer->bAssignment == TRAIN_MOBILE;
+	if (!mobile && pTrainer->bAssignment != TRAIN_TOWN) return FALSE;
 
-		if (pSectorInfo->ubMilitiaTrainingHundredths >= 100)
-		{
-			pSectorInfo->ubMilitiaTrainingPercentDone++;
-			pSectorInfo->ubMilitiaTrainingHundredths -= 100;
-		}
-
-		// NOTE: Leave this at 100, change TOWN_TRAINING_RATE if necessary.	This value gets reported to player as a %age!
-		if( pSectorInfo->ubMilitiaTrainingPercentDone >= 100 )
-		{
-			// Flugente: carry over training progress instead of losing it
-			if ( gGameExternalOptions.gfMilitiaTrainingCarryOver )
-			{
-				pSectorInfo->ubMilitiaTrainingPercentDone	-= 100;
-			}
-			else
-			{
-				// zero out training completion - there's no carryover to the next training session
-				pSectorInfo->ubMilitiaTrainingPercentDone	= 0;
-				pSectorInfo->ubMilitiaTrainingHundredths	= 0;
-			}
-
-			// Flugente: this check is now necessary, as we might complete multiple militia session in one hour (theoretically)
-			if ( pSectorInfo->fMilitiaTrainingPaid )
-			{
-				// make the player pay again next time he wants to train here
-				pSectorInfo->fMilitiaTrainingPaid = FALSE;
-
-				TownMilitiaTrainingCompleted( pTrainer, sMapX, sMapY );
-			}
-
-			// training done
-			return( TRUE );
-		}
-	}
-	else if (pTrainer->bAssignment == TRAIN_MOBILE)
-	{
-		pSectorInfo->ubMobileMilitiaTrainingPercentDone += (sTrainingPts / 100);
-		pSectorInfo->ubMobileMilitiaTrainingHundredths	+= (sTrainingPts % 100);
-
-		if (pSectorInfo->ubMobileMilitiaTrainingHundredths >= 100)
-		{
-			pSectorInfo->ubMobileMilitiaTrainingPercentDone++;
-			pSectorInfo->ubMobileMilitiaTrainingHundredths -= 100;
-		}
-
-		// NOTE: Leave this at 100, change TOWN_TRAINING_RATE if necessary.	This value gets reported to player as a %age!
-		if( pSectorInfo->ubMobileMilitiaTrainingPercentDone >= 100 )
-		{
-			// Flugente: carry over training progress instead of losing it
-			if ( gGameExternalOptions.gfMilitiaTrainingCarryOver )
-			{
-				pSectorInfo->ubMobileMilitiaTrainingPercentDone	-= 100;
-			}
-			else
-			{
-				// zero out training completion - there's no carryover to the next training session
-				pSectorInfo->ubMobileMilitiaTrainingPercentDone	= 0;
-				pSectorInfo->ubMobileMilitiaTrainingHundredths	= 0;
-			}
-
-			// Flugente: this check is now necessary, as we might complete multiple militia session in one hour (theoretically)
-			if ( pSectorInfo->fMobileMilitiaTrainingPaid )
-			{
-				// make the player pay again next time he wants to train here
-				pSectorInfo->fMobileMilitiaTrainingPaid = FALSE;
-
-				TownMilitiaTrainingCompleted( pTrainer, sMapX, sMapY );
-			}
-
-			// training done
-			return( TRUE );
-		}
+	auto &percentDone = mobile ? pSectorInfo->ubMobileMilitiaTrainingPercentDone : pSectorInfo->ubMilitiaTrainingPercentDone;
+	auto &hundredths = mobile ? pSectorInfo->ubMobileMilitiaTrainingHundredths : pSectorInfo->ubMilitiaTrainingHundredths;
+	auto &paid = mobile ? pSectorInfo->fMobileMilitiaTrainingPaid : pSectorInfo->fMilitiaTrainingPaid;
+	unsigned points = sTrainingPts;
+#ifdef JA2_NATIVE
+	if (paid) points = FieldWebMilitiaTrainingProgress(SECTOR(sMapX, sMapY), sTrainingPts, mobile);
+#endif
+	const unsigned total = percentDone * 100u + hundredths + points;
+	const unsigned percent = total / 100;
+	hundredths = static_cast<UINT8>(total % 100);
+	if (percent < 100) {
+		percentDone = static_cast<UINT8>(percent);
+		return FALSE;
 	}
 
-	return ( FALSE );
+	if (gGameExternalOptions.gfMilitiaTrainingCarryOver) {
+		percentDone = static_cast<UINT8>(__min(percent - 100, 255u));
+	} else {
+		percentDone = 0;
+		hundredths = 0;
+	}
+
+	if (paid) {
+		paid = FALSE;
+#ifdef JA2_NATIVE
+		EndFieldWebMilitiaTraining(SECTOR(sMapX, sMapY), mobile);
+#endif
+		TownMilitiaTrainingCompleted(pTrainer, sMapX, sMapY);
+	}
+	return TRUE;
 }
 
 extern INT32 giReinforcementPool;
@@ -8155,6 +8120,11 @@ void CreateDestroyMouseRegionsForAssignmentMenu( void )
 
 
 
+static bool IsVehicleAvailableInAssignmentMenu(SOLDIERTYPE *soldier, INT32 vehicle)
+{
+	return IsThisVehicleAccessibleToSoldier(soldier, vehicle) && !pVehicleList[vehicle].fDestroyed;
+}
+
 void CreateDestroyMouseRegionForVehicleMenu( void )
 {
 	static BOOLEAN fCreated = FALSE;
@@ -8210,7 +8180,7 @@ void CreateDestroyMouseRegionForVehicleMenu( void )
 		{
 			if ( pVehicleList[ iVehicleId ].fValid == TRUE )
 			{
-				if ( IsThisVehicleAccessibleToSoldier( pSoldier, iVehicleId ) )
+				if ( IsVehicleAvailableInAssignmentMenu(pSoldier, iVehicleId) )
 				{
 					// add mouse region for each accessible vehicle
 					MSYS_DefineRegion( &gVehicleMenuRegion[ uiMenuLine ],	( INT16 )( iBoxXPosition ), ( INT16 )( iBoxYPosition + GetTopMarginSize( ghAssignmentBox ) + ( iFontHeight ) * uiMenuLine ), ( INT16 )( iBoxXPosition + iBoxWidth ), ( INT16 )( iBoxYPosition + GetTopMarginSize( ghAssignmentBox ) + ( iFontHeight ) * ( uiMenuLine + 1 ) ), MSYS_PRIORITY_HIGHEST - 4 ,
@@ -8287,7 +8257,7 @@ void HandleShadingOfLinesForVehicleMenu( void )
 		if ( pVehicleList[ iVehicleId ].fValid == TRUE )
 		{
 			// inaccessible vehicles aren't listed at all!
-			if ( IsThisVehicleAccessibleToSoldier( pSoldier, iVehicleId ) )
+			if ( IsVehicleAvailableInAssignmentMenu(pSoldier, iVehicleId) )
 			{
 				if ( IsEnoughSpaceInVehicle( iVehicleId ) )
 				{
@@ -8331,8 +8301,8 @@ void VehicleMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
 		pSoldier = GetSelectedAssignSoldier( FALSE );
 		iVehicleID = MSYS_GetRegionUserData( pRegion, 1 );
 
-		// inaccessible vehicles shouldn't be listed in the menu!
-//		AssertT( IsThisVehicleAccessibleToSoldier( pSoldier, iVehicleID ) );
+		if (!IsVehicleAvailableInAssignmentMenu(pSoldier, iVehicleID))
+			return;
 
 		if ( IsEnoughSpaceInVehicle( iVehicleID ) )
 		{
@@ -11536,15 +11506,14 @@ void PrisonerMenuMvtCallBack( MOUSE_REGION * pRegion, INT32 iReason )
 	}
 }
 
-void TrainingMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
+static void TrainingMenuCommand(INT32 iValue, bool press, bool choose, bool back)
 {
 	// btn callback handler for assignment region
 	BOOLEAN fCanTrainMilitia = TRUE;
 
 	SOLDIERTYPE* pSoldier = GetSelectedAssignSoldier( FALSE );
-	INT32 iValue = MSYS_GetRegionUserData( pRegion, 0 );
 
-	if( ( iReason & MSYS_CALLBACK_REASON_LBUTTON_DWN ) || ( iReason & MSYS_CALLBACK_REASON_RBUTTON_DWN ) )
+	if (press)
 	{
 		if ( (guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) && !fShowMapInventoryPool )
 		{
@@ -11552,7 +11521,7 @@ void TrainingMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
 		}
 	}
 
-	if (iReason & MSYS_CALLBACK_REASON_LBUTTON_UP)
+	if (choose)
 	{
 		if( fShowAttributeMenu )
 		{
@@ -11731,7 +11700,7 @@ void TrainingMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
 		fTeamPanelDirty = TRUE;
 		fMapScreenBottomDirty = TRUE;
 	}
-	else if( iReason & MSYS_CALLBACK_REASON_RBUTTON_UP )
+	else if (back)
 	{
 		if( fShowAttributeMenu )
 		{
@@ -11743,6 +11712,13 @@ void TrainingMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
 			return;
 		}
 	}
+}
+
+void TrainingMenuBtnCallback(MOUSE_REGION *region, INT32 reason)
+{
+	TrainingMenuCommand(MSYS_GetRegionUserData(region, 0),
+		(reason & (MSYS_CALLBACK_REASON_LBUTTON_DWN | MSYS_CALLBACK_REASON_RBUTTON_DWN)) != 0,
+		(reason & MSYS_CALLBACK_REASON_LBUTTON_UP) != 0, (reason & MSYS_CALLBACK_REASON_RBUTTON_UP) != 0);
 }
 
 void AttributesMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
@@ -12089,16 +12065,56 @@ void SetShowAllMenus( BOOLEAN fShowMenu )
 	fShowSnitchMenu = fShowMenu;
 }
 
-void AssignmentMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
+void OpenMapRepairAssignmentMenu(SOLDIERTYPE *pSoldier)
+{
+	CHAR16 sString[128];
+	if( CanCharacterRepair( pSoldier ) )
+	{
+
+		fShowSquadMenu = FALSE;
+		fShowTrainingMenu = FALSE;
+		fShowVehicleMenu = FALSE;
+		fShowFacilityMenu = FALSE; // HEADROCK HAM 3.6: Facility Menu
+		fShowPrisonerMenu = FALSE;
+		fShowMoveItemMenu = FALSE;
+		fShowDiseaseMenu = FALSE;
+		fTeamPanelDirty = TRUE;
+		fMapScreenBottomDirty = TRUE;
+
+		pSoldier->bOldAssignment = pSoldier->bAssignment;
+
+
+		if( pSoldier->bSectorZ ==0 )
+		{
+			fShowRepairMenu = FALSE;
+
+			if( DisplayRepairMenu( pSoldier ) )
+			{
+				fShowRepairMenu = TRUE;
+				DetermineBoxPositions( );
+			}
+		}
+
+	}
+	else if( CanCharacterRepairButDoesntHaveARepairkit( pSoldier ) )
+	{
+		fTeamPanelDirty = TRUE;
+		fMapScreenBottomDirty = TRUE;
+		swprintf( sString, zMarksMapScreenText[ 18 ], pSoldier->GetName() );
+
+		DoScreenIndependantMessageBox( sString , MSG_BOX_FLAG_OK, NULL );
+	}
+}
+
+static void AssignmentMenuCommand(INT32 iValue, bool choose, bool back)
 {
 	// btn callback handler for assignment region
 	CHAR16 sString[ 128 ];
 
 	SOLDIERTYPE* pSoldier = GetSelectedAssignSoldier( FALSE );
-	INT32 iValue = MSYS_GetRegionUserData( pRegion, 0 );
 
 
-	if (iReason & MSYS_CALLBACK_REASON_LBUTTON_UP)
+	if (choose)
 	{
 		// HEADROCK HAM 3.6: Added facility menu.
 		if ( fShowAttributeMenu || fShowTrainingMenu || fShowRepairMenu || fShowMoveItemMenu || fShowDiseaseMenu || fShowVehicleMenu || fShowSquadMenu || fShowFacilityMenu || fShowFacilityAssignmentMenu || fShowSnitchMenu )
@@ -12477,42 +12493,7 @@ void AssignmentMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
 					}
 				break;
 				case( ASSIGN_MENU_REPAIR ):
-					if( CanCharacterRepair( pSoldier ) )
-					{
-
-						fShowSquadMenu = FALSE;
-						fShowTrainingMenu = FALSE;
-						fShowVehicleMenu = FALSE;
-						fShowFacilityMenu = FALSE; // HEADROCK HAM 3.6: Facility Menu
-						fShowPrisonerMenu = FALSE;
-						fShowMoveItemMenu = FALSE;
-						fShowDiseaseMenu = FALSE;
-						fTeamPanelDirty = TRUE;
-						fMapScreenBottomDirty = TRUE;
-
-						pSoldier->bOldAssignment = pSoldier->bAssignment;
-
-
-						if( pSoldier->bSectorZ ==0 )
-						{
-							fShowRepairMenu = FALSE;
-
-							if( DisplayRepairMenu( pSoldier ) )
-							{
-								fShowRepairMenu = TRUE;
-								DetermineBoxPositions( );
-							}
-						}
-
-					}
-					else if( CanCharacterRepairButDoesntHaveARepairkit( pSoldier ) )
-					{
-						fTeamPanelDirty = TRUE;
-						fMapScreenBottomDirty = TRUE;
-						swprintf( sString, zMarksMapScreenText[ 18 ], pSoldier->GetName() );
-
-						DoScreenIndependantMessageBox( sString , MSG_BOX_FLAG_OK, NULL );
-					}
+					OpenMapRepairAssignmentMenu(pSoldier);
 					break;
 				case( ASSIGN_MENU_RADIO_SCAN ):
 					if( pSoldier->CanUseRadio() )
@@ -12671,7 +12652,7 @@ void AssignmentMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
 		gfRenderPBInterface = TRUE;
 
 	}
-	else if( iReason & MSYS_CALLBACK_REASON_RBUTTON_UP )
+	else if (back)
 	{
 		// HEADROCK HAM 3.6: Added facility menu
 		if ( fShowAttributeMenu || fShowTrainingMenu || fShowRepairMenu || fShowMoveItemMenu || fShowDiseaseMenu || fShowVehicleMenu || fShowSquadMenu || fShowFacilityMenu || fShowFacilityAssignmentMenu || fShowSnitchMenu )
@@ -12699,6 +12680,32 @@ void AssignmentMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
 }
 
 
+
+void AssignmentMenuBtnCallback(MOUSE_REGION *region, INT32 reason)
+{
+	AssignmentMenuCommand(MSYS_GetRegionUserData(region, 0),
+		(reason & MSYS_CALLBACK_REASON_LBUTTON_UP) != 0, (reason & MSYS_CALLBACK_REASON_RBUTTON_UP) != 0);
+}
+
+void RunStrategyAssignmentOption(INT32 choice, bool militia)
+{
+	SOLDIERTYPE *soldier = GetSelectedAssignSoldier(TRUE);
+	if (!fShowAssignmentMenu || !soldier)
+		return;
+	if (soldier->ubWhatKindOfMercAmI == MERC_TYPE__EPC)
+	{
+		switch (choice)
+		{
+			case ASSIGN_MENU_PATIENT: choice = EPC_MENU_PATIENT; break;
+			case ASSIGN_MENU_ON_DUTY: choice = EPC_MENU_ON_DUTY; break;
+			case ASSIGN_MENU_VEHICLE: choice = EPC_MENU_VEHICLE; break;
+			default: return;
+		}
+	}
+	AssignmentMenuCommand(choice, true, false);
+	if (militia && fShowTrainingMenu)
+		TrainingMenuCommand(TRAIN_MENU_TOWN, false, true, false);
+}
 
 void RestorePopUpBoxes( void )
 {
@@ -12961,10 +12968,13 @@ BOOLEAN DisplayVehicleMenu( SOLDIERTYPE *pSoldier )
 	{
 		if ( pVehicleList[iCounter].fValid == TRUE )
 		{
-			if ( IsThisVehicleAccessibleToSoldier( pSoldier, iCounter ) )
+			if ( IsVehicleAvailableInAssignmentMenu(pSoldier, iCounter) )
 			{
-				//AddMonoString((UINT32 *)&hStringHandle, pVehicleStrings[ pVehicleList[ iCounter ].ubVehicleType ]);
-					AddMonoString((UINT32 *)&hStringHandle, gNewVehicle[ pVehicleList[ iCounter ].ubVehicleType ].NewVehicleStrings);
+				const auto &vehicle = gNewVehicle[pVehicleList[iCounter].ubVehicleType];
+				CHAR16 label[128];
+				swprintf(label, sizeof(label) / sizeof(label[0]), u"%s (%d/%d)",
+					vehicle.NewVehicleStrings, GetNumberInVehicle(iCounter), vehicle.iNewSeatingCapacities);
+				AddMonoString((UINT32 *)&hStringHandle, label);
 				fVehiclePresent = TRUE;
 			}
 		}

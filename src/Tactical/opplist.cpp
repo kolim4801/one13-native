@@ -1,5 +1,7 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: share the native movement noise rules with the field preview.
 // Modified 2026-12-03 by the JA2 Native Port contributors: wire sevenfm Plus AI tactical state.
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D21 bound DecayIndividualOpplist loop to MAX_NUM_SOLDIERS (bOppList size).
+#include "../platform/tactical_field.h"
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 #else
@@ -5342,196 +5344,86 @@ void DebugSoldierPage4( )
 #define VEHICLE_FAST_MOVEMENT_NOISE 25
 #define VEHICLE_NORMAL_MOVEMENT_NOISE 15
 
+static INT8 MovementNoisePosture(UINT16 animation)
+{
+	switch (animation)
+	{
+		case CRAWLING: return -2;
+		case SWATTING: return -1;
+		case RUNNING: return 3;
+		default: return 0;
+	}
+}
+
+static Ja2StepNoise MovementNoiseForStep(SOLDIERTYPE *soldier, INT32 grid, UINT8 level, UINT16 animation)
+{
+	if (soldier->flags.uiStatusFlags & (SOLDIER_DRIVER | SOLDIER_PASSENGER))
+		return {JA2_STEP_FIXED, 0, 0, 0};
+	if (soldier->flags.uiStatusFlags & SOLDIER_VEHICLE)
+		return {JA2_STEP_FIXED, animation == RUNNING ? VEHICLE_FAST_MOVEMENT_NOISE : VEHICLE_NORMAL_MOVEMENT_NOISE, 0, 0};
+
+	INT8 surfaceVolume = 0, difficulty = 0;
+	if (gGameExternalOptions.fAdditionalTileProperties)
+	{
+		const auto properties = GetAllAdditonalTilePropertiesForGrid(grid, level);
+		surfaceVolume = properties.bSoundModifier;
+		difficulty = properties.bStealthDifficultyModifer;
+	}
+	if (soldier->bTeam == ENEMY_TEAM)
+		return {JA2_STEP_HOSTILE, MAX_MOVEMENT_NOISE + surfaceVolume, 0, 0};
+
+	INT32 skill = 20 + 4 * EffectiveExpLevel(soldier) + (EffectiveAgility(soldier, FALSE) * 4) / 10;
+	if (soldier->ubBodyType == BLOODCAT)
+		skill += 50;
+	else if (gGameOptions.fNewTraitSystem && HAS_SKILL_TRAIT(soldier, STEALTHY_NT))
+		skill += gSkillTraitValues.ubSTBonusToMoveQuietly;
+	else if (!gGameOptions.fNewTraitSystem && HAS_SKILL_TRAIT(soldier, STEALTHY_OT))
+		skill += 25 * NUM_SKILL_TRAITS(soldier, STEALTHY_OT);
+
+	const INT16 wornStealth = GetWornStealth(soldier);
+	if (wornStealth > 0)
+		skill += wornStealth / 2;
+
+	const UINT8 bandaged = soldier->stats.bLifeMax - soldier->stats.bLife - soldier->bBleeding;
+	const UINT8 life = soldier->stats.bLife + bandaged / 2;
+	if (life < 50)
+		skill -= skill * (50 - life) / 100;
+	if (soldier->bBreath < 50)
+		skill -= skill * (50 - soldier->bBreath) / 100;
+	if (Water(grid))
+		skill -= 10;
+	else if (DeepWater(grid))
+		skill -= 20;
+	skill -= 3 * soldier->drugs.bDrugEffect[DRUG_TYPE_ADRENALINE];
+	skill = __max(skill, 0);
+
+	const INT8 posture = MovementNoisePosture(animation);
+	if (!soldier->bStealthMode)
+		return {JA2_STEP_WALK, MAX_MOVEMENT_NOISE - skill / 16 + surfaceVolume + posture, 0, 0};
+	return {JA2_STEP_SNEAK, 0, skill - difficulty, posture};
+}
+
 UINT8 MovementNoise( SOLDIERTYPE *pSoldier )
 {
-	INT32	iStealthSkill, iRoll;
-	UINT8	ubMaxVolume, ubVolume, ubBandaged, ubEffLife;
-	INT8		bInWater = FALSE;
-
-	// anv: vehicle and passengers
-	if( pSoldier->flags.uiStatusFlags & ( SOLDIER_DRIVER | SOLDIER_PASSENGER ) )
+	const auto step = MovementNoiseForStep(pSoldier, pSoldier->sGridNo, pSoldier->pathing.bLevel, pSoldier->usAnimState);
+	if (step.kind == JA2_STEP_SNEAK)
 	{
-		return( 0 );
+		INT32 roll = PreRandom(100);
+		if (roll >= step.quiet_below)
+			roll = PreRandom(100);
+		return ja2_step_sneak_volume(step, roll);
 	}
-	else if( pSoldier->flags.uiStatusFlags & ( SOLDIER_VEHICLE ) )
-	{
-		if( pSoldier->usAnimState == RUNNING )
-		{
-			// driving fast makes engine work louder
-			return( VEHICLE_FAST_MOVEMENT_NOISE );
-		}
-		else
-		{
-			return( VEHICLE_NORMAL_MOVEMENT_NOISE );
-		}
-	}
+	const auto range = ja2_step_noise_range(step);
+	if (step.kind == JA2_STEP_HOSTILE)
+		return PreRandom(2) ? range.minimum : range.maximum;
+	return range.maximum > range.minimum ? 1 + PreRandom(range.maximum) : range.maximum;
+}
 
-
-	// anv: additional tile properties
-	// modify amount of noise and stealth difficulty depending on surface type
-	
-	INT8 bGroundVolumeModifier = 0;
-	INT8 bGroundStealthDifficultyModifier = 0;
-	ADDITIONAL_TILE_PROPERTIES_VALUES zGivenTileProperties;
-	memset(&zGivenTileProperties,0,sizeof(zGivenTileProperties));
-	if(gGameExternalOptions.fAdditionalTileProperties)
-	{
-		zGivenTileProperties = GetAllAdditonalTilePropertiesForGrid( pSoldier->sGridNo,  pSoldier->pathing.bLevel );
-		bGroundVolumeModifier = zGivenTileProperties.bSoundModifier;
-		bGroundStealthDifficultyModifier = zGivenTileProperties.bStealthDifficultyModifer;
-	}
-	if ( pSoldier->bTeam == ENEMY_TEAM )
-	{
-		return( (UINT8) (MAX_MOVEMENT_NOISE - PreRandom( 2 )) + bGroundVolumeModifier );
-	}
-
-	// CHANGED BY SANDRO - LET'S MAKE THE STEALTH BASED ON AGILITY LIKE IT SHOULD BE
-	//iStealthSkill = 20 + 4 * EffectiveExpLevel( pSoldier ) + ((EffectiveDexterity( pSoldier ) * 4) / 10); // 24-100
-	iStealthSkill = 20 + 4 * EffectiveExpLevel( pSoldier ) + ((EffectiveAgility( pSoldier, FALSE ) * 4) / 10); // 24-100
-
-	// big bonus for those "extra stealthy" mercs
-	if ( pSoldier->ubBodyType == BLOODCAT )
-	{
-		iStealthSkill += 50;
-	}
-	// SANDRO - new/old traits
-	else if ( gGameOptions.fNewTraitSystem && HAS_SKILL_TRAIT( pSoldier, STEALTHY_NT ))
-	{
-		iStealthSkill += gSkillTraitValues.ubSTBonusToMoveQuietly;
-	}
-	else if ( !gGameOptions.fNewTraitSystem && HAS_SKILL_TRAIT( pSoldier, STEALTHY_OT ))
-	{
-		iStealthSkill += 25 * NUM_SKILL_TRAITS( pSoldier, STEALTHY_OT );
-	}
-
-	INT16 wornstealth = GetWornStealth(pSoldier);
-	if ( wornstealth > 0 )
-		iStealthSkill += wornstealth / 2;
-
-
- //NumMessage("Base Stealth = ",stealthSkill);
-
-
-	ubBandaged = pSoldier->stats.bLifeMax - pSoldier->stats.bLife - pSoldier->bBleeding;
-	ubEffLife = pSoldier->stats.bLife + (ubBandaged / 2);
-
- // IF "SNEAKER'S" "EFFECTIVE LIFE" IS AT LESS THAN 50
-	if (ubEffLife < 50)
-	{
-		// reduce effective stealth skill by up to 50% for low life
-		iStealthSkill -= (iStealthSkill * (50 - ubEffLife)) / 100;
-	}
-
-	// if breath is below 50%
-	if (pSoldier->bBreath < 50)
-	{
-		// reduce effective stealth skill by up to 50%
-		iStealthSkill -= (iStealthSkill * (50 - pSoldier->bBreath)) / 100;
-	}
-
-	// if sneaker is moving through water
-	if (Water( pSoldier->sGridNo ) )
-	{
-		iStealthSkill -= 10; // 10% penalty
-	}
-	else if (DeepWater( pSoldier->sGridNo ) )
-	{
-		iStealthSkill -= 20; // 20% penalty
-	}
-
-	if ( pSoldier->drugs.bDrugEffect[ DRUG_TYPE_ADRENALINE ] )
-	{
-		// minus 3 percent per bonus AP from adrenaline
-		iStealthSkill -= 3 * pSoldier->drugs.bDrugEffect[ DRUG_TYPE_ADRENALINE ];
-	}
-
-/*
-	// if sneaker is too eager and impatient to "do it right"
-	if ((pSoldier->bTrait == OVER_ENTHUS) || (pSoldier->aiData.bAttitude == AGGRESSIVE))
-	{
-		ubStealthSkill -= 10;	// 10% penalty
-	}
-*/
- //NumMessage("Modified Stealth = ",stealthSkill);
-
-	iStealthSkill = __max( iStealthSkill, 0 );
-
-	if (!pSoldier->bStealthMode)	// REGULAR movement
-	{
-		//ubMaxVolume = MAX_MOVEMENT_NOISE - (iStealthSkill / 16);	// 9 - (0 to 6) => 3 to 9
-		ubMaxVolume = MAX_MOVEMENT_NOISE - (iStealthSkill / 16) + bGroundVolumeModifier;	// 9 - (0 to 6) => 3 to 9
-
-		if (bInWater)
-		{
-			ubMaxVolume++;		// in water, can be even louder
-		}
-		switch (pSoldier->usAnimState)
-		{
-			case CRAWLING:
-				ubMaxVolume -= 2;
-				break;
-			case SWATTING:
-				ubMaxVolume -= 1;
-				break;
-			case RUNNING:
-				ubMaxVolume += 3;
-				break;
-		}
-
-		if (ubMaxVolume < 2)
-		{
-			ubVolume = ubMaxVolume;
-		}
-		else
-		{
-			ubVolume = 1 + (UINT8) PreRandom(ubMaxVolume);	// actual volume is 1 to max volume
-		}
-	}
-	else			// in STEALTH mode
-	{
-		//iRoll = (INT32) PreRandom(100);	// roll them bones!
-		iRoll = (INT32) PreRandom(100) + bGroundStealthDifficultyModifier;	// roll them bones!
-
-		if (iRoll >= iStealthSkill)	// v1.13 modification: give a second chance!
-		{
-			//iRoll = (INT32) PreRandom(100);
-			iRoll = (INT32) PreRandom(100) + bGroundStealthDifficultyModifier;
-		}
-
-		if (iRoll < iStealthSkill)
-		{
-			ubVolume = 0;	// made it, stayed quiet moving through this tile
-		}
-		else	// OOPS!
-		{
-			ubVolume = 1 + ((iRoll - iStealthSkill + 1) / 16);	// volume is 1 - 7 ...
-			switch (pSoldier->usAnimState)
-			{
-				case CRAWLING:
-					ubVolume -= 2;
-					break;
-				case SWATTING:
-					ubVolume -= 1;
-					break;
-				case RUNNING:
-					ubVolume += 3;
-					break;
-			}
-			if (ubVolume < 1)
-			{
-				ubVolume = 0;
-			}
-
-			// randomize at which movement step the sneaking failure will happen
-//			Status.stepsTilNoise = Random(MAXMOVESTEPS);	// 0 - 6
-		}
-	}
-
-	//NumMessage("Volume = ",volume);
-
-	// save noise volume where stepped HandleSteppedLook can back get at it later
-//	Status.moveNoiseVolume = ubVolume;
-	return( ubVolume );
+void PreviewMovementNoise(SOLDIERTYPE *soldier, INT32 grid, UINT8 level, UINT16 animation, UINT8 &minimum, UINT8 &maximum)
+{
+	const auto range = ja2_step_noise_range(MovementNoiseForStep(soldier, grid, level, animation));
+	minimum = range.minimum;
+	maximum = range.maximum;
 }
 
 UINT8 DoorOpeningNoise( SOLDIERTYPE *pSoldier )

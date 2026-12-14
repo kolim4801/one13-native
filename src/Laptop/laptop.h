@@ -1,3 +1,4 @@
+// Modified 2026-12-10 by the JA2 Native Port contributors: append field web mode.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifndef __LAPTOP_H
 #define __LAPTOP_H
@@ -176,6 +177,7 @@ enum
 	
 	LAPTOP_MODE_AIM_MEMBERS_ARCHIVES_NEW,
 
+	LAPTOP_MODE_FIELD_WEB,
 	LAPTOP_MODE_MAX,
 };
 

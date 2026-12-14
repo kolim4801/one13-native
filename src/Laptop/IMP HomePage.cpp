@@ -391,7 +391,7 @@ BOOLEAN Ja2nIMPSlotAvailable( void ) // also re-checked in IMP Confirm.cpp
 		if ( gGameExternalOptions.iaIMPSlots[ i ] != -1 && !IsIMPSlotFree( gGameExternalOptions.iaIMPSlots[ i ] ) )
 			iProfiles[ iCount++ ] = gGameExternalOptions.iaIMPSlots[ i ];
 	}
-	return ja2n_coop_imp_allowed( CountFilledIMPSlots( -1 ), gGameOptions.ubMaxIMPCharacters,
+	return ja2n_coop_imp_allowed( CountFilledIMPSlots( -1 ), 1,
 		gGameExternalOptions.iIMPMaleCharacterCount + gGameExternalOptions.iIMPFemaleCharacterCount, iProfiles, iCount ) ? TRUE : FALSE;
 }
 #endif

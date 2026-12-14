@@ -1,5 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 // Modified 2026-12-02 by the JA2 Native Port contributors: pass exit-grid section bounds.
+// Modified 2026-12-12 by the JA2 Native Port contributors: find the nearest exit grid leading to a specified sector.
 #ifndef __EXIT_GRIDS_H
 #define __EXIT_GRIDS_H
 
@@ -54,5 +55,6 @@ extern BOOLEAN gfShowExitGrids;//dnl ch86 190214
 // valid paths, destinations, etc.
 INT32 FindGridNoFromSweetSpotCloseToExitGrid( SOLDIERTYPE *pSoldier, INT32 sSweetGridNo, INT8 ubRadius, UINT8 *pubDirection );
 INT32 FindClosestExitGrid( SOLDIERTYPE *pSoldier, INT32 sSrcGridNo, INT8 ubRadius );
+INT32 FindClosestExitGridToSector( INT32 origin, UINT8 sectorX, UINT8 sectorY, UINT8 sectorZ );
 
 #endif

@@ -1,3 +1,9 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: match stock wide footer art to the campaign palette.
+#include "strategy_side_game.h"
+#include "tactical_actions_game.h"
+#include <cstring>
+// Modified 2026-12-12 by the JA2 Native Port contributors: preserve strategic log text after a map repaint.
+// Modified 2026-12-12 by the JA2 Native Port contributors: anchor the strategic footer to the map canvas.
 // Modified 2026-12-02 by the JA2 Native Port contributors: align finances with classic two-box map panels.
 // Modified 2026-11-17 by the JA2 Native Port contributors: stale battle-flag re-assert on the map-screen tactical exit (E-5-Lang-2a2); earlier: wide string literals as char16_t (u""), include paths in on-disk case (2026-10-30); see git log.
 #ifdef PRECOMPILEDHEADERS
@@ -65,15 +71,24 @@
 
 /* CHRISL: Adjusted settings to allow new Map_Screen_Bottom_800x600.sti to work.  This is needed if we
 want to have the new inventory panel not overlap the message text area. */
+INT32 MapScreenBottomEdge()
+{
+#ifdef JA2_NATIVE
+	return SCREEN_HEIGHT - yResOffset;
+#else
+	return SCREEN_HEIGHT;
+#endif
+}
+
 #define MAP_BOTTOM_X							0
-#define MAP_BOTTOM_Y							(SCREEN_HEIGHT - 121)	//359
+#define MAP_BOTTOM_Y							(MapScreenBottomEdge() - 121)	//359
 
 //#define MESSAGE_SCROLL_AREA_START_X				(SCREEN_WIDTH - 534)	//330
 //#define MESSAGE_SCROLL_AREA_END_X				(SCREEN_WIDTH - 522)	//344
 #define MESSAGE_SCROLL_AREA_WIDTH				( MESSAGE_SCROLL_AREA_END_X - MESSAGE_SCROLL_AREA_START_X + 1 )
 
-#define MESSAGE_SCROLL_AREA_START_Y				(SCREEN_HEIGHT - 90)	//390
-#define MESSAGE_SCROLL_AREA_END_Y				(SCREEN_HEIGHT - 32)		//448
+#define MESSAGE_SCROLL_AREA_START_Y				(MapScreenBottomEdge() - 90)	//390
+#define MESSAGE_SCROLL_AREA_END_Y				(MapScreenBottomEdge() - 32)		//448
 #define MESSAGE_SCROLL_AREA_HEIGHT				( MESSAGE_SCROLL_AREA_END_Y - MESSAGE_SCROLL_AREA_START_Y + 1 )
 
 // CHRISL: Use these if we want scroll bar based on left edge of screen
@@ -123,6 +138,7 @@ enum{
 
 // the dirty state of the mapscreen interface bottom
 BOOLEAN fMapScreenBottomDirty = TRUE;
+extern BOOLEAN gfMapPanelWasRedrawn;
 
 BOOLEAN fMapBottomDirtied = FALSE;
 
@@ -153,9 +169,21 @@ UINT32 guiCompressionStringBaseTime = 0;
 // graphics
 UINT32 guiMAPBOTTOMPANEL;
 UINT32 guiSliderBar;
-static BOOLEAN gfMapBottomClassicTwoBox = FALSE;
+struct MapFinanceLayout
+{
+	INT32 balanceTitle, balanceValue, incomeTitle, incomeValue;
+	bool expenses;
+};
+
+static constexpr MapFinanceLayout standardFinance = {111, 95, 74, 58, true};
+static constexpr MapFinanceLayout classicFinance = {107, 92, 61, 46, false};
+static constexpr MapFinanceLayout tallFinance = {119, 99, 77, 54, false};
+static const MapFinanceLayout *mapFinance = &standardFinance;
 static UINT32 sCachedPanelHandle = 0;
-static BOOLEAN sCachedTwoBox = FALSE;
+static const MapFinanceLayout *sCachedFinance = &standardFinance;
+static INT32 sMapMessageWellEnd = 0;
+static UINT32 sWideMapMessageSurface = 0;
+static SGPRect sWideMapMessageRect;
 
 // buttons
 UINT32 guiMapMessageScrollButtons[ 2 ];
@@ -234,6 +262,8 @@ void MapScreenMessageScrollBarCallBack(MOUSE_REGION * pRegion, INT32 iReason );
 
 
 
+static const MapFinanceLayout *DetectMapBottom( HVOBJECT hHandle );
+
 void HandleLoadOfMapBottomGraphics( void )
 {
 	// will load the graphics needed for the mapscreen interface bottom
@@ -257,6 +287,13 @@ void HandleLoadOfMapBottomGraphics( void )
 
 	if( !AddVideoObject( &VObjectDesc, &guiMAPBOTTOMPANEL ) )
 		return;
+	// Detect the balance wells from the original palette before adapting the material.
+	sMapMessageWellEnd = 0;
+	HVOBJECT panel;
+	if (GetVideoObject(&panel, guiMAPBOTTOMPANEL))
+		DetectMapBottom(panel);
+	ja2_strategy_theme_stock_panel(guiMAPBOTTOMPANEL, VObjectDesc.ImageFile, "INTERFACE\\map_screen_bottom.sti");
+	ja2_tactical_hud_map_theme(guiMAPBOTTOMPANEL);
 
 
 	// load slider bar icon
@@ -267,7 +304,7 @@ void HandleLoadOfMapBottomGraphics( void )
 
 BOOLEAN LoadMapScreenInterfaceBottom( void )
 {
-	gfMapBottomClassicTwoBox = FALSE;
+	mapFinance = &standardFinance;
 	CreateButtonsForMapScreenInterfaceBottom( );
 	CreateMapScreenBottomMessageScrollBarRegion( );
 
@@ -279,8 +316,12 @@ BOOLEAN LoadMapScreenInterfaceBottom( void )
 
 void DeleteMapBottomGraphics( void )
 {
-	gfMapBottomClassicTwoBox = FALSE;
+	mapFinance = &standardFinance;
 	sCachedPanelHandle = 0;
+	sMapMessageWellEnd = 0;
+	if (sWideMapMessageSurface)
+	    DeleteVideoSurfaceFromIndex(sWideMapMessageSurface);
+	sWideMapMessageSurface = 0;
 	DeleteVideoObjectFromIndex( guiMAPBOTTOMPANEL );
 
 	// delete slider bar icon
@@ -291,7 +332,7 @@ void DeleteMapBottomGraphics( void )
 
 void DeleteMapScreenInterfaceBottom( void )
 {
-	gfMapBottomClassicTwoBox = FALSE;
+	mapFinance = &standardFinance;
 	// will delete graphics loaded for the mapscreen interface bottom
 
 	DestroyButtonsForMapScreenInterfaceBottom( );
@@ -304,31 +345,86 @@ void DeleteMapScreenInterfaceBottom( void )
 }
 
 
-static BOOLEAN MapBottomPixelIsDark( const BYTE *pBuffer, UINT32 uiPitch, INT32 x, INT32 y )
+static INT32 MapBottomPixelLight( const BYTE *pBuffer, UINT32 uiPitch, INT32 x, INT32 y )
 {
 	const UINT16 usPixel = reinterpret_cast<const UINT16 *>( pBuffer + y * uiPitch )[ x ];
 	const INT32 r = ((usPixel >> 11) & 31) * 8;
 	const INT32 g = ((usPixel >> 5) & 63) * 4;
 	const INT32 b = (usPixel & 31) * 8;
-	return 299 * r + 587 * g + 114 * b < 30 * 1000;
+    return (299 * r + 587 * g + 114 * b) / 1000;
 }
 
-static BOOLEAN DetectClassicMapBottom( HVOBJECT hHandle )
+static INT32 FinancePanelLight(const BYTE *pixels, UINT32 pitch, INT32 x, INT32 y)
+{
+    return (MapBottomPixelLight(pixels, pitch, x - 20, y) +
+            MapBottomPixelLight(pixels, pitch, x, y) +
+            MapBottomPixelLight(pixels, pitch, x + 20, y)) / 3;
+}
+
+static INT32 FindMapMessageWellEnd(const BYTE *pixels, UINT32 pitch, INT32 width)
+{
+    constexpr INT32 sampleY[] = {22, 38, 54, 70, 86, 101};
+    UINT16 interior[6];
+    for (unsigned i = 0; i < 6; ++i) {
+        if (MapBottomPixelLight(pixels, pitch, 26, sampleY[i]) >= 30)
+            return 0;
+        interior[i] = reinterpret_cast<const UINT16 *>(pixels + sampleY[i] * pitch)[26];
+    }
+
+    // Find a sustained edge of the filled log well. Small ornaments in the
+    // footer cannot move the text or the scroll bar into a different panel.
+    INT32 borderRun = 0;
+    for (INT32 x = 160; x < width - 338; ++x) {
+        unsigned matches = 0;
+        for (unsigned i = 0; i < 6; ++i) {
+            const auto *row = reinterpret_cast<const UINT16 *>(pixels + sampleY[i] * pitch);
+            matches += row[x] == interior[i];
+        }
+        borderRun = matches < 2 ? borderRun + 1 : 0;
+        if (borderRun == 8)
+            return x - borderRun + 1;
+    }
+    return 0;
+}
+
+static bool ExpandMapMessageWell(BYTE *pixels, UINT32 pitch, INT32 width, INT32 height)
+{
+    const INT32 edge = sMapMessageWellEnd;
+    const INT32 extendedEdge = width - 314;
+    constexpr INT32 scrollFrameWidth = 26;
+    if (!edge || edge >= extendedEdge)
+        return false;
+
+    // Preserve the actual scroll track and continue the log well up to the
+    // account panel. The horizontal bezel and the interior use the source art.
+    for (INT32 y = 0; y < height; ++y) {
+        auto *row = reinterpret_cast<UINT16 *>(pixels + y * pitch);
+        std::memmove(row + extendedEdge, row + edge, scrollFrameWidth * sizeof(*row));
+        const UINT16 fill = row[edge - 1];
+        for (INT32 x = edge; x < extendedEdge; ++x)
+            row[x] = fill;
+    }
+    sWideMapMessageRect = {edge, 0, extendedEdge + scrollFrameWidth, height};
+    sMapMessageWellEnd = extendedEdge;
+    return true;
+}
+
+static const MapFinanceLayout *DetectMapBottom( HVOBJECT hHandle )
 {
 	const INT32 x = xResSize - 240;
-	const INT32 bottom = SCREEN_HEIGHT - MAP_BOTTOM_Y;
-	const INT32 height = 120;
-	if ( x < 0 || x >= SCREEN_WIDTH )
-		return FALSE;
+	const INT32 bottom = MapScreenBottomEdge() - MAP_BOTTOM_Y;
+	const INT32 height = 121;
+	if ( x < 20 || x + 20 >= SCREEN_WIDTH )
+		return &standardFinance;
 
 	// The true-color blitters do not clip to the destination rectangle.
 	if ( hHandle->ubBitDepth == 16 || hHandle->ubBitDepth == 32 )
 	{
 		if ( hHandle->usNumberOf16BPPObjects == 0 )
-			return FALSE;
+			return &standardFinance;
 		const SixteenBPPObjectInfo &image = hHandle->p16BPPObject[ 0 ];
 		if ( image.usWidth > SCREEN_WIDTH || image.usHeight > height )
-			return FALSE;
+			return &standardFinance;
 	}
 
 	VSURFACE_DESC desc = {};
@@ -339,7 +435,7 @@ static BOOLEAN DetectClassicMapBottom( HVOBJECT hHandle )
 
 	UINT32 uiSurface;
 	if ( !AddVideoSurface( &desc, &uiSurface ) )
-		return FALSE;
+		return &standardFinance;
 
 	SGPRect oldClip;
 	SGPRect stripClip = { 0, 0, SCREEN_WIDTH, height };
@@ -352,7 +448,7 @@ static BOOLEAN DetectClassicMapBottom( HVOBJECT hHandle )
 	if ( blitted )
 	{
 		UINT32 uiPitch;
-		const BYTE *pBuffer = LockVideoSurface( uiSurface, &uiPitch );
+		BYTE *pBuffer = LockVideoSurface( uiSurface, &uiPitch );
 		if ( pBuffer != NULL )
 		{
 			const INT32 sampleY[] = { bottom - 18, bottom - 88, bottom - 42, bottom - 107 };
@@ -362,24 +458,41 @@ static BOOLEAN DetectClassicMapBottom( HVOBJECT hHandle )
 				{
 					UnLockVideoSurface( uiSurface );
 					DeleteVideoSurfaceFromIndex( uiSurface );
-					return FALSE;
+					return &standardFinance;
 				}
 			}
 
-			const BOOLEAN result =
-				!MapBottomPixelIsDark( pBuffer, uiPitch, x, sampleY[ 0 ] ) &&
-				 MapBottomPixelIsDark( pBuffer, uiPitch, x, sampleY[ 1 ] ) &&
-				 MapBottomPixelIsDark( pBuffer, uiPitch, x, sampleY[ 2 ] ) &&
-				!MapBottomPixelIsDark( pBuffer, uiPitch, x, sampleY[ 3 ] );
-			UnLockVideoSurface( uiSurface );
-			DeleteVideoSurfaceFromIndex( uiSurface );
+			sMapMessageWellEnd = FindMapMessageWellEnd(pBuffer, uiPitch, xResSize);
+			const INT32 expense = FinancePanelLight(pBuffer, uiPitch, x, sampleY[0]);
+			const INT32 balance = FinancePanelLight(pBuffer, uiPitch, x, sampleY[1]);
+			const INT32 income = FinancePanelLight(pBuffer, uiPitch, x, sampleY[2]);
+			const INT32 title = FinancePanelLight(pBuffer, uiPitch, x, sampleY[3]);
+			// Match the recessed number wells against the surrounding material.
+			// In the classic footer the space below income has no third well.
+			const bool classic = title >= balance + 8 && expense >= income + 8 &&
+			    balance <= 44 && income <= 44;
+			// A tall upper well and a second deep recess leave space for the campaign logo.
+			const bool tall = FinancePanelLight(pBuffer, uiPitch, x, 21) <= 7 &&
+			    balance <= 7 && income <= 7 && expense >= 24 &&
+			    FinancePanelLight(pBuffer, uiPitch, x, 48) >= 32 &&
+			    FinancePanelLight(pBuffer, uiPitch, x, 82) <= 14 &&
+			    FinancePanelLight(pBuffer, uiPitch, x, 93) >= 32;
+			const bool extended = ExpandMapMessageWell(pBuffer, uiPitch, xResSize, height);
+			UnLockVideoSurface(uiSurface);
+			if (extended) {
+			    if (sWideMapMessageSurface)
+			        DeleteVideoSurfaceFromIndex(sWideMapMessageSurface);
+			    sWideMapMessageSurface = uiSurface;
+			} else {
+			    DeleteVideoSurfaceFromIndex(uiSurface);
+			}
 			sCachedPanelHandle = guiMAPBOTTOMPANEL;
-			sCachedTwoBox = result;
-			return result;
+			sCachedFinance = tall ? &tallFinance : classic ? &classicFinance : &standardFinance;
+			return sCachedFinance;
 		}
 	}
 	DeleteVideoSurfaceFromIndex( uiSurface );
-	return FALSE;
+	return &standardFinance;
 }
 
 // Headrock: this function used to accept no arguments. It now accepts a Boolean so it can be forced to run
@@ -403,10 +516,18 @@ void RenderMapScreenInterfaceBottom( BOOLEAN fForceMapscreenFullRender )
 
 		if ( BltVideoObject( guiSAVEBUFFER, hHandle, 0, xResOffset + MAP_BOTTOM_X, MAP_BOTTOM_Y, VO_BLT_SRCTRANSPARENCY, NULL ) )
 		{
-			gfMapBottomClassicTwoBox = sCachedPanelHandle == guiMAPBOTTOMPANEL
-				? sCachedTwoBox : DetectClassicMapBottom( hHandle );
+			mapFinance = sCachedPanelHandle == guiMAPBOTTOMPANEL
+				? sCachedFinance : DetectMapBottom( hHandle );
 		}
 	
+		if (sWideMapMessageSurface) {
+		    const auto &src = sWideMapMessageRect;
+		    SGPRect dest = {xResOffset + src.iLeft, MAP_BOTTOM_Y,
+		                    xResOffset + src.iRight, MAP_BOTTOM_Y + src.iBottom};
+		    SGPRect copy = src;
+		    BltStretchVideoSurface(guiSAVEBUFFER, sWideMapMessageSurface, 0, 0, 0, &copy, &dest);
+		}
+
 		// WANNE - MP: Radarmap image should be displayed on every sector in multiplayer game
 		if( GetSectorFlagStatus( sSelMapX, sSelMapY, ( UINT8 )iCurrentMapSectorZ, SF_ALREADY_VISITED ) == TRUE 
 			|| is_networked)
@@ -437,16 +558,11 @@ void RenderMapScreenInterfaceBottom( BOOLEAN fForceMapscreenFullRender )
 		fMapScreenBottomDirty = FALSE;
 		fMapBottomDirtied = TRUE;
 
-		// Headrock: Moved this next line from the above marker ^
-		fMapScreenBottomDirty = FALSE;
-
-		// CHRISL: Don't display messagelist if inventory panel is open
-		// CHRISL: Only run this condition if we're drawing the message list on the left
-		// display messages that can be scrolled through
-		// HEADROCK HAM 3.6: Hmmmm, why not draw them? LEt's just move this whole segment here, shall we?
-		//if(!fShowInventoryFlag)
-		DisplayStringsInMapScreenMessageList( );
 	}
+
+	// A map repaint copies the saved background over the log text on the frame buffer.
+	if ( fMapBottomDirtied || gfMapPanelWasRedrawn )
+		DisplayStringsInMapScreenMessageList( );
 
 	DisplayCompressMode( );
 
@@ -482,20 +598,20 @@ BOOLEAN CreateButtonsForMapScreenInterfaceBottom( void )
 {
 	// laptop
 	guiMapBottomExitButtonsImage[ MAP_EXIT_TO_LAPTOP ]=	LoadButtonImage( "INTERFACE\\map_border_buttons.sti" ,-1,6,-1,15,-1 );
-	guiMapBottomExitButtons[ MAP_EXIT_TO_LAPTOP ] = QuickCreateButton( guiMapBottomExitButtonsImage[ MAP_EXIT_TO_LAPTOP ], xResOffset + (xResSize - 184), (SCREEN_HEIGHT - 70),
+	guiMapBottomExitButtons[ MAP_EXIT_TO_LAPTOP ] = QuickCreateButton( guiMapBottomExitButtonsImage[ MAP_EXIT_TO_LAPTOP ], xResOffset + (xResSize - 184), (MapScreenBottomEdge() - 70),
 										BUTTON_TOGGLE, MSYS_PRIORITY_HIGHEST - 1,
 										(GUI_CALLBACK)BtnGenericMouseMoveButtonCallback, (GUI_CALLBACK)BtnLaptopCallback);
 
 	// tactical
 	guiMapBottomExitButtonsImage[ MAP_EXIT_TO_TACTICAL ]=	LoadButtonImage( "INTERFACE\\map_border_buttons.sti" ,-1,7,-1,16,-1 );
 
-	guiMapBottomExitButtons[ MAP_EXIT_TO_TACTICAL ] = QuickCreateButton( guiMapBottomExitButtonsImage[ MAP_EXIT_TO_TACTICAL ], xResOffset + (xResSize - 144), (SCREEN_HEIGHT - 70),
+	guiMapBottomExitButtons[ MAP_EXIT_TO_TACTICAL ] = QuickCreateButton( guiMapBottomExitButtonsImage[ MAP_EXIT_TO_TACTICAL ], xResOffset + (xResSize - 144), (MapScreenBottomEdge() - 70),
 										BUTTON_TOGGLE, MSYS_PRIORITY_HIGHEST - 1,
 										(GUI_CALLBACK)BtnGenericMouseMoveButtonCallback, (GUI_CALLBACK)BtnTacticalCallback);
 
 	// options
 	guiMapBottomExitButtonsImage[ MAP_EXIT_TO_OPTIONS ]=	LoadButtonImage( "INTERFACE\\map_border_buttons.sti" ,-1,18,-1,19,-1 );
-	guiMapBottomExitButtons[ MAP_EXIT_TO_OPTIONS ] = QuickCreateButton( guiMapBottomExitButtonsImage[ MAP_EXIT_TO_OPTIONS ], xResOffset + (xResSize - 182), (SCREEN_HEIGHT - 108),
+	guiMapBottomExitButtons[ MAP_EXIT_TO_OPTIONS ] = QuickCreateButton( guiMapBottomExitButtonsImage[ MAP_EXIT_TO_OPTIONS ], xResOffset + (xResSize - 182), (MapScreenBottomEdge() - 108),
 										BUTTON_TOGGLE, MSYS_PRIORITY_HIGHEST - 1,
 										(GUI_CALLBACK)BtnGenericMouseMoveButtonCallback, (GUI_CALLBACK)BtnOptionsFromMapScreenCallback);
 
@@ -511,12 +627,12 @@ BOOLEAN CreateButtonsForMapScreenInterfaceBottom( void )
 
 	// time compression buttons
 	guiMapBottomTimeButtonsImage[ MAP_TIME_COMPRESS_MORE ]=	LoadButtonImage( "INTERFACE\\map_screen_bottom_arrows.sti" ,10,1,-1,3,-1 );
-	guiMapBottomTimeButtons[ MAP_TIME_COMPRESS_MORE ] = QuickCreateButton( guiMapBottomTimeButtonsImage[ MAP_TIME_COMPRESS_MORE ], xResOffset + (xResSize - 112), (SCREEN_HEIGHT - 24),
+	guiMapBottomTimeButtons[ MAP_TIME_COMPRESS_MORE ] = QuickCreateButton( guiMapBottomTimeButtonsImage[ MAP_TIME_COMPRESS_MORE ], xResOffset + (xResSize - 112), (MapScreenBottomEdge() - 24),
 										BUTTON_TOGGLE, MSYS_PRIORITY_HIGHEST - 2 ,
 										(GUI_CALLBACK)BtnGenericMouseMoveButtonCallback, (GUI_CALLBACK)BtnTimeCompressMoreMapScreenCallback);
 
 	guiMapBottomTimeButtonsImage[ MAP_TIME_COMPRESS_LESS ]=	LoadButtonImage( "INTERFACE\\map_screen_bottom_arrows.sti" ,9,0,-1,2,-1 );
-	guiMapBottomTimeButtons[ MAP_TIME_COMPRESS_LESS ] = QuickCreateButton( guiMapBottomTimeButtonsImage[ MAP_TIME_COMPRESS_LESS ], xResOffset + (xResSize - 174), (SCREEN_HEIGHT - 24),
+	guiMapBottomTimeButtons[ MAP_TIME_COMPRESS_LESS ] = QuickCreateButton( guiMapBottomTimeButtonsImage[ MAP_TIME_COMPRESS_LESS ], xResOffset + (xResSize - 174), (MapScreenBottomEdge() - 24),
 										BUTTON_TOGGLE, MSYS_PRIORITY_HIGHEST - 2,
 					(GUI_CALLBACK)BtnGenericMouseMoveButtonCallback, (GUI_CALLBACK)BtnTimeCompressLessMapScreenCallback);
 
@@ -533,10 +649,10 @@ BOOLEAN CreateButtonsForMapScreenInterfaceBottom( void )
   guiMapMessageScrollButtonsImage[ MAP_SCROLL_MESSAGE_UP ]=  LoadButtonImage( "INTERFACE\\map_screen_bottom_arrows.sti" ,11,4,-1,6,-1 );
 	guiMapMessageScrollButtonsImage[ MAP_SCROLL_MESSAGE_DOWN ]=  LoadButtonImage( "INTERFACE\\map_screen_bottom_arrows.sti" ,12,5,-1,7,-1 );
 
-	guiMapMessageScrollButtons[ MAP_SCROLL_MESSAGE_UP ] = QuickCreateButton( guiMapMessageScrollButtonsImage[ MAP_SCROLL_MESSAGE_UP ], xResOffset + (xResSize - 306), (SCREEN_HEIGHT - 109),
+	guiMapMessageScrollButtons[ MAP_SCROLL_MESSAGE_UP ] = QuickCreateButton( guiMapMessageScrollButtonsImage[ MAP_SCROLL_MESSAGE_UP ], MESSAGE_SCROLL_AREA_START_X + 1, (MapScreenBottomEdge() - 109),
 										BUTTON_TOGGLE, MSYS_PRIORITY_HIGHEST - 1,
 										(GUI_CALLBACK)BtnGenericMouseMoveButtonCallback, (GUI_CALLBACK)BtnMessageUpMapScreenCallback);
-	guiMapMessageScrollButtons[ MAP_SCROLL_MESSAGE_DOWN ] = QuickCreateButton( guiMapMessageScrollButtonsImage[ MAP_SCROLL_MESSAGE_DOWN ], xResOffset + (xResSize - 306), (SCREEN_HEIGHT - 28),
+	guiMapMessageScrollButtons[ MAP_SCROLL_MESSAGE_DOWN ] = QuickCreateButton( guiMapMessageScrollButtonsImage[ MAP_SCROLL_MESSAGE_DOWN ], MESSAGE_SCROLL_AREA_START_X + 1, (MapScreenBottomEdge() - 28),
 										BUTTON_TOGGLE, MSYS_PRIORITY_HIGHEST - 1,
 										(GUI_CALLBACK)BtnGenericMouseMoveButtonCallback, (GUI_CALLBACK)BtnMessageDownMapScreenCallback);
 
@@ -720,7 +836,7 @@ void DrawNameOfLoadedSector( void )
 	GetSectorIDString( sSelMapX, sSelMapY, ( INT8 )( iCurrentMapSectorZ ),sString, TRUE );
 	ReduceStringLength( sString, 80, COMPFONT );
 
-	VarFindFontCenterCoordinates( xResOffset + (xResSize - 92), (SCREEN_HEIGHT - 55), 80, 16, COMPFONT, &sFontX, &sFontY, sString );
+	VarFindFontCenterCoordinates( xResOffset + (xResSize - 92), (MapScreenBottomEdge() - 55), 80, 16, COMPFONT, &sFontX, &sFontY, sString );
 
 	mprintf( sFontX, sFontY, u"%s", sString );
 }
@@ -1065,7 +1181,7 @@ void DisplayCompressMode( void )
 	}
 
 	// ABCDEFG
-	RestoreExternBackgroundRect( xResOffset + (xResSize - 151), (SCREEN_HEIGHT - 24), 63, 13 );
+	RestoreExternBackgroundRect( xResOffset + (xResSize - 151), (MapScreenBottomEdge() - 24), 63, 13 );
 	SetFontDestBuffer( FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE );
 	SetFont( COMPFONT );
 
@@ -1091,7 +1207,7 @@ void DisplayCompressMode( void )
 	SetFontForeground( usColor );
 	SetFontBackground( FONT_BLACK );
 
-	FindFontCenterCoordinates( xResOffset + (xResSize - 151), (SCREEN_HEIGHT - 24), 33, 13, sString, COMPFONT, &sX, &sY );
+	FindFontCenterCoordinates( xResOffset + (xResSize - 151), (MapScreenBottomEdge() - 24), 33, 13, sString, COMPFONT, &sX, &sY );
 		
 	mprintf( sX, sY, sString );
 
@@ -1101,7 +1217,7 @@ void DisplayCompressMode( void )
 
 void CreateCompressModePause( void )
 {
-	MSYS_DefineRegion( &gMapPauseRegion, xResOffset + (xResSize - 153), (SCREEN_HEIGHT - 24), xResOffset + (xResSize - 118), (SCREEN_HEIGHT - 13), MSYS_PRIORITY_HIGH,
+	MSYS_DefineRegion( &gMapPauseRegion, xResOffset + (xResSize - 153), (MapScreenBottomEdge() - 24), xResOffset + (xResSize - 118), (MapScreenBottomEdge() - 13), MSYS_PRIORITY_HIGH,
 							MSYS_NO_CURSOR, MSYS_NO_CALLBACK, CompressModeClickCallback );
 
 	SetRegionFastHelpText( &gMapPauseRegion, pMapScreenBottomFastHelp[ 7 ] );
@@ -1553,7 +1669,7 @@ void DisplayCurrentBalanceTitleForMapBottom( void )
 	// CHRISL: Use this if we want to display from the left edge
 	//VarFindFontCenterCoordinates( 359, (SCREEN_HEIGHT - 107),  78, 10,  COMPFONT, &sFontX, &sFontY, sString );
 	// HEADROCK HAM 3.6: The balance/income box has been moved to the right side, near the laptop button.
-	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), SCREEN_HEIGHT - (gfMapBottomClassicTwoBox ? 107 : 111), 78, 10, COMPFONT, &sFontX, &sFontY, sString );
+	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), MapScreenBottomEdge() - mapFinance->balanceTitle, 78, 10, COMPFONT, &sFontX, &sFontY, sString );
 	
 	// print it
 	mprintf( sFontX, sFontY, u"%s", sString );
@@ -1566,15 +1682,15 @@ void DisplayCurrentBalanceTitleForMapBottom( void )
 	// CHRISL: Use this if we want to display from the left edge
 	//VarFindFontCenterCoordinates( 359, (SCREEN_HEIGHT - 61),  78, 10,  COMPFONT, &sFontX, &sFontY, sString );
 	// HEADROCK HAM 3.6: The balance/income box has been moved to the right side, near the laptop button.	
-	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), SCREEN_HEIGHT - (gfMapBottomClassicTwoBox ? 61 : 74), 78, 10, COMPFONT, &sFontX, &sFontY, sString );
+	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), MapScreenBottomEdge() - mapFinance->incomeTitle, 78, 10, COMPFONT, &sFontX, &sFontY, sString );
 
 	// print it
 	mprintf( sFontX, sFontY, u"%s", sString );
 
-	if ( !gfMapBottomClassicTwoBox )
+	if ( mapFinance->expenses )
 	{
 		swprintf( sString, u"%s", New113HAMMessage[ 20 ] );
-		VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), (SCREEN_HEIGHT - 37), 78, 10, COMPFONT, &sFontX, &sFontY, sString );
+		VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), (MapScreenBottomEdge() - 37), 78, 10, COMPFONT, &sFontX, &sFontY, sString );
 		mprintf( sFontX, sFontY, u"%s", sString );
 	}
 
@@ -1604,7 +1720,7 @@ void DisplayCurrentBalanceForMapBottom( void )
 	InsertCommasForDollarFigure( sString );
 	InsertDollarSignInToString( sString );
 
-	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), SCREEN_HEIGHT - (gfMapBottomClassicTwoBox ? 92 : 95), 78, 10, COMPFONT, &sFontX, &sFontY, sString );
+	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), MapScreenBottomEdge() - mapFinance->balanceValue, 78, 10, COMPFONT, &sFontX, &sFontY, sString );
 	
 	// print it
 	mprintf( sFontX, sFontY, u"%s", sString );
@@ -1633,15 +1749,15 @@ void CreateDestroyMouseRegionMasksForTimeCompressionButtons( void )
 	if( ( fDisabled ) && ( fCreated == FALSE ) )
 	{
 		// mask over compress more button
-		MSYS_DefineRegion( &gTimeCompressionMask[ 0 ], xResOffset + (xResSize - 112), (SCREEN_HEIGHT - 24), xResOffset + (xResSize - 112) + 13, (SCREEN_HEIGHT - 24) + 16, MSYS_PRIORITY_HIGHEST - 1,
+		MSYS_DefineRegion( &gTimeCompressionMask[ 0 ], xResOffset + (xResSize - 112), (MapScreenBottomEdge() - 24), xResOffset + (xResSize - 112) + 13, (MapScreenBottomEdge() - 24) + 16, MSYS_PRIORITY_HIGHEST - 1,
 							MSYS_NO_CURSOR, MSYS_NO_CALLBACK, CompressMaskClickCallback );
 
 		// mask over compress less button
-		MSYS_DefineRegion( &gTimeCompressionMask[ 1 ], xResOffset + (xResSize - 174), (SCREEN_HEIGHT - 24), xResOffset + (xResSize - 174) + 13, (SCREEN_HEIGHT - 24) + 16, MSYS_PRIORITY_HIGHEST - 1,
+		MSYS_DefineRegion( &gTimeCompressionMask[ 1 ], xResOffset + (xResSize - 174), (MapScreenBottomEdge() - 24), xResOffset + (xResSize - 174) + 13, (MapScreenBottomEdge() - 24) + 16, MSYS_PRIORITY_HIGHEST - 1,
 							MSYS_NO_CURSOR, MSYS_NO_CALLBACK, CompressMaskClickCallback );
 
 		// mask over pause game button
-		MSYS_DefineRegion( &gTimeCompressionMask[ 2 ], xResOffset + (xResSize - 153), (SCREEN_HEIGHT - 24), xResOffset + (xResSize - 153) + 118, (SCREEN_HEIGHT - 13), MSYS_PRIORITY_HIGHEST - 1,
+		MSYS_DefineRegion( &gTimeCompressionMask[ 2 ], xResOffset + (xResSize - 153), (MapScreenBottomEdge() - 24), xResOffset + (xResSize - 153) + 118, (MapScreenBottomEdge() - 13), MSYS_PRIORITY_HIGHEST - 1,
 							MSYS_NO_CURSOR, MSYS_NO_CALLBACK, CompressMaskClickCallback );
 		RemoveMouseRegionForPauseOfClock();
 		fCreated = TRUE;
@@ -1652,7 +1768,7 @@ void CreateDestroyMouseRegionMasksForTimeCompressionButtons( void )
 		MSYS_RemoveRegion( &gTimeCompressionMask[ 0 ] );
 		MSYS_RemoveRegion( &gTimeCompressionMask[ 1 ] );
 		MSYS_RemoveRegion( &gTimeCompressionMask[ 2 ] );
-		CreateMouseRegionForPauseOfClock( INTERFACE_CLOCK_X, INTERFACE_CLOCK_Y );
+		CreateMouseRegionForPauseOfClock( INTERFACE_CLOCK_X, fInMapMode ? MapScreenBottomEdge() - 24 : INTERFACE_CLOCK_Y );
 		fCreated = FALSE;
 	}
 }
@@ -1702,7 +1818,7 @@ void DisplayProjectedDailyMineIncome( void )
 	InsertCommasForDollarFigure( sString );
 	InsertDollarSignInToString( sString );
 
-	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), SCREEN_HEIGHT - (gfMapBottomClassicTwoBox ? 46 : 58), 78, 10, COMPFONT, &sFontX, &sFontY, sString );
+	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), MapScreenBottomEdge() - mapFinance->incomeValue, 78, 10, COMPFONT, &sFontX, &sFontY, sString );
 
 	// print it
 	mprintf( sFontX, sFontY, u"%s", sString );
@@ -1712,7 +1828,7 @@ void DisplayProjectedDailyMineIncome( void )
 
 void DisplayProjectedDailyExpenses( void )
 {
-	if ( gfMapBottomClassicTwoBox )
+	if ( !mapFinance->expenses )
 		return;
 
 	INT32 iRate = 0;
@@ -1756,7 +1872,7 @@ void DisplayProjectedDailyExpenses( void )
 	InsertCommasForDollarFigure( sString );
 	InsertDollarSignInToString( sString );
 
-	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), (SCREEN_HEIGHT - 21), 78, 10, COMPFONT, &sFontX, &sFontY, sString );
+	VarFindFontCenterCoordinates( xResOffset + (xResSize - 278), (MapScreenBottomEdge() - 21), 78, 10, COMPFONT, &sFontX, &sFontY, sString );
 
 	// print it
 	mprintf( sFontX, sFontY, u"%s", sString );
@@ -2160,10 +2276,16 @@ void ChangeCurrentMapscreenMessageIndex( UINT8 ubNewMessageIndex )
 	fMapScreenBottomDirty = TRUE;
 }
 
+INT32 MapScreenMessageTextWidth()
+{
+    const INT32 right = sMapMessageWellEnd ? sMapMessageWellEnd - 4 : INTERFACE_WIDTH - 330;
+    return right > 20 ? right - 20 : 1;
+}
+
 void InitMapScreenInterfaceBottomCoords( void )
 {
 	// HEADROCK HAM 3.6: Message window is now as wide as possible.
-	MESSAGE_SCROLL_AREA_START_X = xResOffset + xResSize - 307;
-	MESSAGE_SCROLL_AREA_END_X = xResOffset + xResSize - 293;
+	MESSAGE_SCROLL_AREA_START_X = xResOffset + (sMapMessageWellEnd ? sMapMessageWellEnd + 7 : xResSize - 307);
+	MESSAGE_SCROLL_AREA_END_X = MESSAGE_SCROLL_AREA_START_X + 14;
 }
 

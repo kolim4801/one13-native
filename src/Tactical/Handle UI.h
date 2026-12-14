@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: expose the native conversation sight test to the tactical HUD.
 #ifndef _HANDLE_UI_
 #define _HANDLE_UI_
 
@@ -332,6 +333,8 @@ BOOLEAN IsValidTalkableNPCFromMouse( UINT8 *pubSoldierID, BOOLEAN fGive, BOOLEAN
 BOOLEAN IsValidTalkableNPC( UINT8 ubSoldierID, BOOLEAN fGive, BOOLEAN fAllowMercs, BOOLEAN fCheckCollapsed );
 
 BOOLEAN HandleTalkInit(	);
+BOOLEAN HandleTalkToSoldier( UINT8 target, INT32 interactionGrid );
+bool TacticalTalkHasLineOfSight( SOLDIERTYPE *actor, SOLDIERTYPE *target );
 
 BOOLEAN HandleCheckForExitArrowsInput( BOOLEAN fAdjustForConfirm );
 

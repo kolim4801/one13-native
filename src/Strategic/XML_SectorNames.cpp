@@ -1,3 +1,4 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: preserve sector-name overlays and correct Tracona's inherited surface labels.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 	#include "XML.h"
@@ -12,6 +13,14 @@
 	#include "MemMan.h"
 	#include "Debug Control.h"
 	#include "mapscreen.h"
+#endif
+
+#if defined(JA2_NATIVE) && defined(JA2UB)
+#include "ja2n_lang.h"
+#include "tracona_sector_names.h"
+#include <vfs/Core/vfs.h>
+#include <cctype>
+#include <cstdlib>
 #endif
 
 #define MAX_CHAR_DATA_LENGTH			500
@@ -41,6 +50,9 @@ typedef struct
 	UINT8			curSupplyType;
 	UINT32			currentDepth;
 	UINT32			maxReadDepth;
+#if defined(JA2_NATIVE) && defined(JA2UB)
+	const char *traconaCampaign;
+#endif
 } SectorNameParseData;
 
 
@@ -48,6 +60,58 @@ BOOLEAN SectorName_TextOnly;
 
 INT8 Sector_Level;
 
+#if defined(JA2_NATIVE) && defined(JA2UB)
+static const char *InheritedTraconaSectorNames(const char *fileName, bool localized)
+{
+	const char *campaign = std::getenv("JA2N_CAMPAIGN_ID");
+	if (!campaign || (strcmp(campaign, "tracona-ub") != 0 && strcmp(campaign, "tracona-expanded") != 0))
+		return nullptr;
+
+	auto *file = getVFS()->getReadFile(vfs::Path(fileName));
+	vfs::Path realPath;
+	if (!file || !file->_getRealPath(realPath))
+		return nullptr;
+
+	std::string owner = realPath.to_string();
+	std::string virtualPath = fileName;
+	for (auto *path : {&owner, &virtualPath})
+	{
+		for (char &c : *path)
+			c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		if (path->compare(0, 2, "./") == 0)
+			path->erase(0, 2);
+	}
+	if (owner == "data-1.13/" + virtualPath || (localized && owner == "data-ub/" + virtualPath))
+		return campaign;
+	return nullptr;
+}
+#endif
+
+static void StoreSurfaceSectorNames(unsigned sector, const SectorNameParseData *data)
+{
+	const CHAR16 *const names[] = {
+		data->szCurUnexploredName, data->szCurDetailedUnexploredName,
+		data->szCurExploredName, data->szCurDetailedExploredName
+	};
+	for (unsigned i = 0; i < 4; ++i)
+	{
+		if (SectorName_TextOnly && !names[i][0])
+			continue;
+		CHAR16 *stored = gzSectorNames[sector][i];
+#if defined(JA2_NATIVE) && defined(JA2UB)
+		const CHAR16 *replacement = ja2_tracona_sector_name(data->traconaCampaign, ja2n_lang_code(),
+			sector, i >= 2, names[i]);
+		if (replacement)
+		{
+			// A localized copy of Arulco's table must not replace a campaign-authored base label.
+			if (!SectorName_TextOnly || !stored[0])
+				wcscpy(stored, replacement);
+			continue;
+		}
+#endif
+		wcscpy(stored, names[i]);
+	}
+}
 
 static void XMLCALL
 SectorNameStartElementHandle(void *userData, const XML_Char *name, const char **atts)
@@ -61,10 +125,9 @@ SectorNameStartElementHandle(void *userData, const XML_Char *name, const char **
 		{
 			pData->curElement = ELEMENT_LIST;
 			pData->maxReadDepth++; //we are not skipping this element
-			// Initiate gzSectorNames Array by setting first character to 0.
-			for (UINT16 x = 0; x < 256; x++)
+			if (!SectorName_TextOnly && Sector_Level == 0)
 			{
-				if (Sector_Level == 0 )
+				for (UINT16 x = 0; x < 256; x++)
 				{
 					gzSectorNames[x][0][0]=0;
 					gzSectorNames[x][1][0]=0;
@@ -78,6 +141,10 @@ SectorNameStartElementHandle(void *userData, const XML_Char *name, const char **
 		{
 			pData->curElement = ELEMENT;
 			pData->maxReadDepth++; //we are not skipping this element
+			pData->szCurUnexploredName[0] = 0;
+			pData->szCurDetailedUnexploredName[0] = 0;
+			pData->szCurExploredName[0] = 0;
+			pData->szCurDetailedExploredName[0] = 0;
 		}
 
 		else if(pData->curElement == ELEMENT &&
@@ -149,15 +216,10 @@ SectorNameEndElementHandle(void *userData, const XML_Char *name)
 			UINT8 ubSectorId = SECTOR(pData->sCurSectorX, pData->sCurSectorY);
 			if (ubSectorId >= 0 && ubSectorId < 256)
 			{
+				if (Sector_Level == 0)
+					StoreSurfaceSectorNames(ubSectorId, pData);
 				if (!SectorName_TextOnly)
 				{
-					if (Sector_Level == 0 )
-					{
-						wcscpy(gzSectorNames[ubSectorId][0], pData->szCurUnexploredName);
-						wcscpy(gzSectorNames[ubSectorId][1], pData->szCurDetailedUnexploredName);
-						wcscpy(gzSectorNames[ubSectorId][2], pData->szCurExploredName);
-						wcscpy(gzSectorNames[ubSectorId][3], pData->szCurDetailedExploredName);
-					}
 					// moved to lua
 					//else if (Sector_Level == 1 )
 					//{
@@ -220,16 +282,6 @@ SectorNameEndElementHandle(void *userData, const XML_Char *name)
 					pData->sectordata.usCurfewValue = 0;
 					pData->sectordata.sRadioScanModifier = 0;
 					pData->sectordata.usCivilianPopulation = 0;
-				}
-				else
-				{
-					if (Sector_Level == 0 )
-					{
-						wcscpy(gzSectorNames[ubSectorId][0], pData->szCurUnexploredName);
-						wcscpy(gzSectorNames[ubSectorId][1], pData->szCurDetailedUnexploredName);
-						wcscpy(gzSectorNames[ubSectorId][2], pData->szCurExploredName);
-						wcscpy(gzSectorNames[ubSectorId][3], pData->szCurDetailedExploredName);												
-					}
 				}
 			}	
 		}
@@ -430,6 +482,9 @@ BOOLEAN ReadInSectorNames(STR fileName, BOOLEAN localizedVersion, INT8 Level )
 
 
 	memset(&pData,0,sizeof(pData));
+#if defined(JA2_NATIVE) && defined(JA2UB)
+	pData.traconaCampaign = Sector_Level == 0 ? InheritedTraconaSectorNames(fileName, localizedVersion) : nullptr;
+#endif
 	XML_SetUserData(parser, &pData);
 
 	if(!XML_Parse(parser, lpcBuffer, uiFSize, TRUE))

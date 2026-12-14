@@ -1,3 +1,5 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: provide isolated tactical route estimates.
+// Modified 2026-12-12 by the JA2 Native Port contributors: include occupied underground routes in item reachability.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 /*
 	Filename		:		pathai.h
@@ -201,13 +203,14 @@ INT32 EstimatePlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, 
 void ErasePath(char bEraseOldOne);
 INT32 FindBestPath(SOLDIERTYPE *s , INT32 sDestination, INT8 ubLevel, INT16 usMovementMode, INT8 bCopy, UINT8 fFlags );
 void GlobalReachableTest( INT32 sStartGridNo );
-void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2 );
+void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2, INT32 sOccupiedGridNo );
 void RoofReachableTest( INT32 sStartGridNo, UINT8 ubBuildingID );
 void LocalReachableTest( INT32 sStartGridNo, INT8 bRadius );
 
 UINT8 DoorTravelCost( SOLDIERTYPE * pSoldier, INT32 iGridNo, UINT8 ubMovementCost, BOOLEAN fReturnPerceivedValue, INT32 * piDoorGridNo );
 UINT8 InternalDoorTravelCost( SOLDIERTYPE * pSoldier, INT32 iGridNo, UINT8 ubMovementCost, BOOLEAN fReturnPerceivedValue, INT32 * piDoorGridNo, BOOLEAN fReturnDoorCost );
 
+INT32 PreviewMovementAPCost( SOLDIERTYPE *soldier, INT32 destination, INT8 level, UINT16 movement );
 INT16 RecalculatePathCost( SOLDIERTYPE *pSoldier, UINT16 usMovementMode );
 
 //dnl ch50 071009

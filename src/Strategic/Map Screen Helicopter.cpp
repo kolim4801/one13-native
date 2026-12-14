@@ -1,4 +1,4 @@
-// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log. Modified 2026-12-02: Complete refueling immediately when either fuel setting is zero.
+// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log. Modified 2026-12-02: Complete refueling immediately when either fuel setting is zero. Modified 2026-12-12: preserve NPC insertion positions on large maps.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 #else
@@ -44,6 +44,7 @@
 	#include "Debug Control.h"
 	#include "expat.h"
 #endif
+#include "Profile Insertion.h"
 
 #include "Vehicles.h"
 #include "NPC.h"
@@ -848,11 +849,13 @@ INT32 LocationOfNearestRefuelPoint( BOOLEAN fNotifyPlayerIfNoSafeLZ, UINT8 ubRet
 			{
 				case HELICOPTER_RETURN_REASON_LOW_FUEL:
 					// no refueling sites available, might wanna warn player about this
-					ScreenMsg( FONT_MCOLOR_DKRED, MSG_INTERFACE, pHelicopterEtaStrings[ STR_HELI_ETA_LOW_ON_FUEL_HOSTILE_TERRITORY ] );
+					ScreenMsgAtSector(FONT_MCOLOR_DKRED, MSG_INTERFACE, sX, sY, 0,
+						pHelicopterEtaStrings[STR_HELI_ETA_LOW_ON_FUEL_HOSTILE_TERRITORY]);
 					break;
 				case HELICOPTER_RETURN_REASON_DAMAGE:
 					// no refueling sites available, might wanna warn player about this
-					ScreenMsg( FONT_MCOLOR_DKRED, MSG_INTERFACE, pHelicopterEtaStrings[ STR_HELI_ETA_HELI_DAMAGED_HOSTILE_TERRITORY ] );
+					ScreenMsgAtSector(FONT_MCOLOR_DKRED, MSG_INTERFACE, sX, sY, 0,
+						pHelicopterEtaStrings[STR_HELI_ETA_HELI_DAMAGED_HOSTILE_TERRITORY]);
 					break;
 			}
 
@@ -2273,8 +2276,7 @@ void HandleHelicopterOnGroundGraphic( void )
 				{
 					gMercProfiles[ SKYRIDER ].sSectorX = gWorldSectorX;
 					gMercProfiles[ SKYRIDER ].sSectorY = gWorldSectorY;
-					gMercProfiles[ SKYRIDER ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-					gMercProfiles[ SKYRIDER ].usStrategicInsertionData = iRefuelSkyriderGridNo[ubSite]; // iRefuelHeliGridNo[ubSite] - 639, Stand near the heli
+					SetProfileInsertionGrid( gMercProfiles[ SKYRIDER ], iRefuelSkyriderGridNo[ubSite] );
 					gMercProfiles[ SKYRIDER ].fUseProfileInsertionInfo = TRUE;
 				}
 			}

@@ -1,3 +1,8 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: confirm controller slots for identical pads.
+// Modified 2026-12-12 by the JA2 Native Port contributors: assign co-op mercs from the controller mapper.
+// Modified 2026-12-12 by the JA2 Native Port contributors: localized touch controls for the controller mapper.
+// Modified 2026-12-11 by the JA2 Native Port contributors: show local co-op players in the campaign-skinned mapper.
+// Modified 2026-12-10 by the JA2 Native Port contributors: render the controller mapper with the active options skin.
 // Modified 2026-12-02 by the JA2 Native Port contributors: add in-game Chopper Extraction button for cross-campaign carry-over; see git log.
 // Modified 2026-11-19 by the JA2 Native Port contributors: open controller mapping after launcher entry.
 // Modified 2026-11-18 by the JA2 Native Port contributors: add SDL controller mapping to options; see git log.
@@ -54,6 +59,14 @@ extern CPostalService gPostalService;
 
 #ifdef JA2_SDL
 #include "pad_mapper.h"
+#include "pad_mapper_text.h"
+#include "tactical_actions_game.h"
+#include "tactical_roster.h"
+#include "Interface Items.h"
+#include "Interface Panels.h"
+#include "Map Screen Interface Bottom.h"
+#include "PreBattle Interface.h"
+#include "jascreens.h"
 #include "merc entering.h"
 #include "sgp.h"
 #include "vsurface.h"
@@ -61,6 +74,9 @@ extern CPostalService gPostalService;
 extern "C" bool ja2n_ngplus_on_chopper_extract(const char *campaign_id);
 
 static INT32 giPadMapperImage, giPadMapperButton;
+static bool gfPadMapperStockBackground;
+static UINT16 gusPadMapperMaterial;
+static UINT16 gusPadMapperPalette[256];
 static INT32 giChopperExtractImage = -1, giChopperExtractButton = -1;
 static bool gfChopperExtractFailed = false;
 static void ConfirmChopperExtractMessageBoxCallBack(UINT8 bExitValue);
@@ -71,60 +87,376 @@ static void BtnChopperExtractCallback(GUI_BUTTON *, INT32 reason)
 		DoOptionsMessageBox(MSG_BOX_BASIC_STYLE, u"Call Chopper Extraction? Your current squad, stats, and collected gear will fly to another campaign in the Campaign Selector. Current saves stay untouched.", OPTIONS_SCREEN, MSG_BOX_FLAG_YESNO, ConfirmChopperExtractMessageBoxCallBack);
 }
 
-static void BtnPadMapperCallback(GUI_BUTTON *, INT32 reason)
+static void OpenPadMapper()
 {
-	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP)
+	if (guiPreviousOptionScreen == GAME_SCREEN || guiPreviousOptionScreen == MAP_SCREEN)
+		ja2n_pad_mapper_open(iScreenWidthOffset, iScreenHeightOffset,
+		                     ja2n_coop_mapper_team(guiPreviousOptionScreen == GAME_SCREEN));
+	else
 		ja2n_pad_mapper_open(iScreenWidthOffset, iScreenHeightOffset);
 }
 
-static void DrawPadMapperText(const char *text, int x, int y, UINT32 font, UINT8 color)
+bool ja2n_coop_pairing_options(bool open, const CHAR16 *start)
 {
-	CHAR16 wide[128];
-	if (!MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, sizeof wide / sizeof *wide))
+	if (!open)
+	{
+		if (guiCurrentScreen == GAME_SCREEN || guiCurrentScreen == MAP_SCREEN)
+		{
+			CHAR16 hint[100];
+			swprintf(hint, sizeof hint / sizeof *hint, kPadReconnect.hint, start);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, u"%s", hint);
+		}
+		return false;
+	}
+	if (guiCurrentScreen == OPTIONS_SCREEN || guiCurrentScreen == MAINMENU_SCREEN)
+		return true;
+	if (guiCurrentScreen == MAP_SCREEN && AllowedToExitFromMapscreenTo(MAP_EXIT_TO_OPTIONS))
+	{
+		RequestTriggerExitFromMapscreen(MAP_EXIT_TO_OPTIONS);
+		return true;
+	}
+	if (guiCurrentScreen != GAME_SCREEN || gpItemPointer || gfDisableTacticalPanelButtons ||
+		fDisableMapInterfaceDueToBattle || (gTacticalStatus.uiFlags & (ENGAGED_IN_CONV | LOADING_SAVED_GAME)) ||
+		(guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE))
+		return false;
+	if ((gTacticalStatus.uiFlags & (TURNBASED | INCOMBAT)) == (TURNBASED | INCOMBAT) &&
+		gTacticalStatus.ubCurrentTeam != gbPlayerNum)
+		return false;
+	extern INT32 iSMPanelButtons[NUM_SM_BUTTONS];
+	if (gsCurInterfacePanel == SM_PANEL &&
+		(iSMPanelButtons[OPTIONS_BUTTON] < 0 || !ButtonList[iSMPanelButtons[OPTIONS_BUTTON]] ||
+		!(ButtonList[iSMPanelButtons[OPTIONS_BUTTON]]->uiFlags & BUTTON_ENABLED)))
+		return false;
+	guiPreviousOptionScreen = GAME_SCREEN;
+	LeaveTacticalScreen(OPTIONS_SCREEN);
+	return true;
+}
+
+static void BtnPadMapperCallback(GUI_BUTTON *, INT32 reason)
+{
+	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP)
+		OpenPadMapper();
+}
+
+static void DrawPadMapperText(const CHAR16 *text, int x, int y, int width, int height,
+                              UINT32 font, UINT8 color, bool centered = false)
+{
+	CHAR16 fit[192];
+	wcsncpy(fit, text, sizeof fit / sizeof *fit - 1);
+	fit[sizeof fit / sizeof *fit - 1] = 0;
+	size_t length = wcslen(fit);
+	while (length && StringPixLength(fit, font) > width)
+		fit[--length] = 0;
+	if (!length)
 		return;
-	while (StringPixLength(wide, font) > 610 - x)
-		wide[wcslen(wide) - 1] = 0;
+
+	const int inset = centered ? (width - StringPixLength(fit, font)) / 2 : 0;
 	SetFont(font);
 	SetFontForeground(color);
 	SetFontBackground(FONT_MCOLOR_BLACK);
-	mprintf(iScreenWidthOffset + x, iScreenHeightOffset + y, u"%s", wide);
+	SetFontShadow(DEFAULT_SHADOW);
+	mprintf(iScreenWidthOffset + x + inset,
+	        iScreenHeightOffset + y + (height - GetFontHeight(font)) / 2,
+	        u"%s", fit);
+}
+
+static void DrawPadMapperText(const char *text, int x, int y, int width, int height,
+                              UINT32 font, UINT8 color, bool centered = false)
+{
+	CHAR16 wide[192];
+	if (MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, sizeof wide / sizeof *wide))
+		DrawPadMapperText(wide, x, y, width, height, font, color, centered);
+}
+
+struct PadRosterText {
+	const CHAR16 *editor, *holder, *no_holder, *slot, *state, *mercs;
+	const CHAR16 *free, *connected, *disconnected, *join;
+};
+
+#if defined(GERMAN)
+static const PadRosterText kPadRoster = {u"Bearbeiten P%d", u"Spielsteuerung P%d", u"Kein aktiver Controller",
+	u"Platz", u"Status", u"Söldner", u"Frei", u"Verbunden", u"Getrennt", u"Zum Beitreten Taste drücken"};
+#elif defined(FRENCH)
+static const PadRosterText kPadRoster = {u"Édition P%d", u"Contrôle du jeu P%d", u"Aucune manette active",
+	u"Place", u"État", u"Mercs", u"Libre", u"Connectée", u"Absente", u"Touche manette pour jouer"};
+#elif defined(POLISH)
+static const PadRosterText kPadRoster = {u"Edycja P%d", u"Sterowanie P%d", u"Brak aktywnego pada",
+	u"Miejsce", u"Stan", u"Najemnicy", u"Wolne", u"Połączony", u"Odłączony", u"Naciśnij przycisk, by dołączyć"};
+#elif defined(RUSSIAN)
+static const PadRosterText kPadRoster = {u"Настройка P%d", u"Управление P%d", u"Нет активного геймпада",
+	u"Место", u"Статус", u"Наёмники", u"Свободно", u"На связи", u"Отключен", u"Кнопка для подключения"};
+#else
+static const PadRosterText kPadRoster = {u"Editing P%d", u"Game control P%d", u"No active controller",
+	u"Slot", u"Status", u"Mercs", u"Free", u"Connected", u"Offline", u"Press a pad button to join"};
+#endif
+
+static void DrawPadRoster(const Ja2nPadMapperView &view, int screen_x, int screen_y)
+{
+	CHAR16 line[72]{};
+	if (view.holder)
+		swprintf(line, sizeof line / sizeof *line, kPadRoster.holder, view.holder);
+	DrawPadMapperText(view.holder ? line : kPadRoster.no_holder, 40, 218, 169, 20,
+	                  FONT12ARIAL, view.holder ? FONT_MCOLOR_LTYELLOW : FONT_MCOLOR_LTGRAY, true);
+
+	DrawPadMapperText(kPadRoster.slot, 44, 239, 39, 15, FONT10ARIAL, FONT_MCOLOR_LTGRAY, true);
+	DrawPadMapperText(kPadRoster.state, 82, 239, 66, 15, FONT10ARIAL, FONT_MCOLOR_LTGRAY, true);
+	DrawPadMapperText(kPadRoster.mercs, 149, 239, 58, 15, FONT10ARIAL, FONT_MCOLOR_LTGRAY, true);
+	using State = Ja2nPadMapperView::SlotState;
+	for (int row = 0; row < ja2n::coop::kMaxPlayers; ++row)
+	{
+		const int id = row + 1;
+		const auto bounds = ja2n_pad_mapper_player_rect(row);
+		const int top = bounds.y;
+		const auto &slot = view.slots[row];
+		const bool candidate = (view.reconnect_slots & (1u << row)) != 0;
+		const int selected = view.reconnect_slots ? view.reconnect_player :
+		                     view.team_open ? view.destination : view.player;
+		const bool editing = selected == id;
+		if (editing)
+			ShadowVideoSurfaceRect(FRAME_BUFFER, screen_x + 39, screen_y + top,
+			                       screen_x + 208, screen_y + top + 19);
+		const UINT16 color = ja2n::coop::kColor565[row];
+		const UINT16 marker = slot.state == State::Connected || candidate ? color : (color >> 1) & 0x7BEF;
+		ColorFillVideoSurfaceArea(FRAME_BUFFER, screen_x + 42, screen_y + top + 4,
+		                          screen_x + 45, screen_y + top + 16, marker);
+		const UINT8 ink = editing ? FONT_MCOLOR_LTYELLOW :
+		                  slot.state == State::Connected || candidate ? FONT_MCOLOR_WHITE : FONT_MCOLOR_LTGRAY;
+		swprintf(line, sizeof line / sizeof *line, u"P%d", id);
+		DrawPadMapperText(line, 47, top, 33, 20, FONT10ARIAL, ink, true);
+		const auto *status = candidate ? kPadReconnect.candidate : slot.state == State::Connected ? kPadRoster.connected :
+		                     slot.state == State::Disconnected ? kPadRoster.disconnected : kPadRoster.free;
+		DrawPadMapperText(status, 82, top, 66, 20, FONT10ARIAL, ink, true);
+		swprintf(line, sizeof line / sizeof *line, u"%d", slot.mercs);
+		DrawPadMapperText(slot.state == State::Free ? u"-" : line, 149, top, 58, 20, FONT10ARIAL, ink, true);
+	}
+	if (view.awaiting_reconnect && !view.reconnect_slots)
+		DrawPadMapperText(kPadReconnect.waiting, 264, 392, 335, 22, FONT10ARIAL, FONT_MCOLOR_LTYELLOW, true);
+	else if (view.awaiting_join && !view.reconnect_slots)
+		DrawPadMapperText(kPadRoster.join, 40, 376, 169, 22, FONT10ARIAL, FONT_MCOLOR_WHITE, true);
+}
+
+static void DrawMapperInput(const std::string &input, int top, UINT8 color)
+{
+	static const struct { const char *id, *label; } names[] = {
+		{"a", "A"}, {"b", "B"}, {"x", "X"}, {"y", "Y"}, {"start", "Start"},
+		{"back", "Back"}, {"guide", "Home"}, {"leftstick", "L3"}, {"rightstick", "R3"},
+		{"leftshoulder", "LB"}, {"rightshoulder", "RB"}, {"lefttrigger", "LT"}, {"righttrigger", "RT"}
+	};
+	static const char *const directions[] = {"dpup", "dpdown", "dpleft", "dpright"};
+	for (unsigned i = 0; i < sizeof directions / sizeof *directions; ++i)
+	{
+		if (input == directions[i])
+		{
+			DrawPadMapperText(kPadText.dpad[i], 270, top, 133, 17, FONT12ARIAL, color);
+			return;
+		}
+	}
+	const char *label = input.c_str();
+	for (const auto &name : names)
+	{
+		if (input == name.id)
+		{
+			label = name.label;
+			break;
+		}
+	}
+	DrawPadMapperText(label, 270, top, 133, 17, FONT12ARIAL, color);
+}
+
+static void DrawMapperBinding(const std::string &binding, int top, UINT8 color)
+{
+	const CHAR16 *label = nullptr;
+	if (binding == "none") label = kPadText.none;
+	else if (binding == "mouse:left") label = kPadText.left_click;
+	else if (binding == "mouse:right") label = kPadText.right_click;
+	else if (binding == "wheel:up") label = kPadText.wheel_up;
+	else if (binding == "wheel:down") label = kPadText.wheel_down;
+	else if (binding == "layer:rb") label = kPadText.rb;
+	else if (binding == "coop:handover") label = kPadText.handover;
+	if (label)
+		DrawPadMapperText(label, 411, top, 182, 17, FONT12ARIAL, color);
+	else if (binding.compare(0, 4, "key:") == 0)
+		DrawPadMapperText(binding.c_str() + 4, 411, top, 182, 17, FONT12ARIAL, color);
+	else if (binding.compare(0, 5, "hold:") == 0)
+	{
+		CHAR16 modifier[24]{}, line[72]{};
+		MultiByteToWideChar(CP_UTF8, 0, binding.c_str() + 5, -1, modifier, 24);
+		swprintf(line, sizeof line / sizeof *line, u"%s %s", kPadText.hold, modifier);
+		DrawPadMapperText(line, 411, top, 182, 17, FONT12ARIAL, color);
+	}
+}
+
+static void DrawMapperControl(const Ja2nPadMapperView &view, Ja2nPadMapperAction action,
+                              const CHAR16 *label, bool enabled, int screen_x, int screen_y)
+{
+	const auto bounds = ja2n_pad_mapper_button_rect(action);
+	const bool pressed = enabled && view.pressed == action;
+	const int x = screen_x + bounds.x, y = screen_y + bounds.y;
+	ja2_tactical_hud_button(FRAME_BUFFER, {x, y, bounds.w, bounds.h}, pressed,
+	                        guiPreviousOptionScreen == MAP_SCREEN);
+	if (!enabled)
+		ShadowVideoSurfaceRect(FRAME_BUFFER, x + 1, y + 1, x + bounds.w - 1, y + bounds.h - 1);
+	const UINT8 ink = !enabled ? FONT_MCOLOR_LTGRAY :
+		(action == JA2N_MAPPER_LAYER && view.rb ? FONT_MCOLOR_LTYELLOW : FONT_MCOLOR_WHITE);
+	DrawPadMapperText(label, bounds.x + 4 + pressed, bounds.y + pressed,
+	                  bounds.w - 8 - pressed, bounds.h, FONT10ARIAL, ink, true);
+}
+
+static void DrawMapperControls(const Ja2nPadMapperView &view, int screen_x, int screen_y)
+{
+	if (view.team_available)
+		DrawMapperControl(view, JA2N_MAPPER_TEAM, view.team_open ? kPadTeam.mapping : kPadTeam.team,
+		                  !view.capture_key, screen_x, screen_y);
+	const bool previous = view.first > 0;
+	const bool next = view.first + view.rows < view.total;
+	if (view.team_open)
+	{
+		DrawMapperControl(view, JA2N_MAPPER_PREV_PAGE, kPadText.buttons[JA2N_MAPPER_PREV_PAGE - JA2N_MAPPER_LAYER],
+		                  previous, screen_x, screen_y);
+		DrawMapperControl(view, JA2N_MAPPER_NEXT_PAGE, kPadText.buttons[JA2N_MAPPER_NEXT_PAGE - JA2N_MAPPER_LAYER],
+		                  next, screen_x, screen_y);
+		DrawMapperControl(view, JA2N_MAPPER_UNASSIGN, kPadTeam.unassign, view.can_unassign, screen_x, screen_y);
+		DrawMapperControl(view, JA2N_MAPPER_ASSIGN, kPadTeam.assign, view.can_assign, screen_x, screen_y);
+		return;
+	}
+
+	const bool editing = !view.guid.empty() && !view.capture_key;
+	for (int index = JA2N_MAPPER_LAYER; index < JA2N_MAPPER_BUTTONS; ++index)
+	{
+		const auto action = static_cast<Ja2nPadMapperAction>(index);
+		const bool enabled = editing &&
+			(action != JA2N_MAPPER_PREV_PAGE || previous) &&
+			(action != JA2N_MAPPER_NEXT_PAGE || next);
+		DrawMapperControl(view, action, kPadText.buttons[index - JA2N_MAPPER_LAYER], enabled, screen_x, screen_y);
+	}
+}
+
+static void DrawMapperTeam(const Ja2nPadMapperView &view, int x, int y)
+{
+	DrawPadMapperText(kPadTeam.merc, 270, 93, 198, 21, FONT12ARIAL, FONT_MCOLOR_LTYELLOW);
+	DrawPadMapperText(kPadTeam.owner, 470, 93, 124, 21, FONT12ARIAL, FONT_MCOLOR_LTYELLOW, true);
+	CHAR16 text[72]{};
+	if (view.destination)
+	{
+		swprintf(text, sizeof text / sizeof *text, kPadTeam.destination, view.destination);
+		DrawPadMapperText(text, 40, 175, 169, 21, FONT12ARIAL, FONT_MCOLOR_LTYELLOW, true);
+	}
+	for (int row = 0; row < view.rows && view.first + row < view.total; ++row)
+	{
+		const auto bounds = ja2n_pad_mapper_binding_rect(row);
+		const auto &merc = view.mercs[row];
+		const bool selected = view.first + row == view.selected;
+		if (selected)
+			ShadowVideoSurfaceRect(FRAME_BUFFER, x + bounds.x, y + bounds.y,
+			                       x + bounds.x + bounds.w, y + bounds.y + bounds.h - 1);
+		const UINT8 color = selected ? FONT_MCOLOR_LTYELLOW : FONT_MCOLOR_WHITE;
+		DrawPadMapperText(merc.name.c_str(), 270, bounds.y, 197, bounds.h, FONT12ARIAL, color);
+		if (merc.owner)
+			swprintf(text, sizeof text / sizeof *text, u"P%d", merc.owner);
+		DrawPadMapperText(merc.owner ? text : kPadTeam.unowned, 470, bounds.y, 124, bounds.h,
+		                  FONT10ARIAL, color, true);
+	}
 }
 
 static void RenderPadMapper()
 {
 	Ja2nPadMapperView view;
-	if (!ja2n_pad_mapper_view(view)) return;
+	if (!ja2n_pad_mapper_view(view))
+		return;
 
 	const int x = iScreenWidthOffset, y = iScreenHeightOffset;
-	const UINT16 panel = Get16BPPColor(FROMRGB(22, 27, 25));
-	const UINT16 selection = Get16BPPColor(FROMRGB(57, 67, 47));
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, x + 8, y + 8, x + 632, y + 472, panel);
-	DrawPadMapperText("Controller Mapping", 32, 30, FONT16ARIAL, FONT_MCOLOR_WHITE);
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, x + view.close_x, y + view.close_y,
-	                          x + view.close_x + view.close_w, y + view.close_y + view.close_h, selection);
-	DrawPadMapperText("Close", view.close_x + 28, view.close_y + 7, FONT12ARIAL, FONT_MCOLOR_WHITE);
-	if (!view.guid.empty())
+	extern UINT32 guiOptionBackGroundImage;
+	HVOBJECT background;
+	if (!GetVideoObject(&background, guiOptionBackGroundImage))
+		return;
+	const UINT16 material = guiPreviousOptionScreen == MAP_SCREEN ? ja2_tactical_hud_map_color() :
+	                       guiPreviousOptionScreen == GAME_SCREEN ? ja2_tactical_hud_team_color() : 0;
+	if (gfPadMapperStockBackground && material && gusPadMapperMaterial != material)
 	{
-		DrawPadMapperText(view.controller.c_str(), 32, 56, FONT12ARIAL, FONT_MCOLOR_WHITE);
-		DrawPadMapperText(view.guid.c_str(), 32, 75, FONT10ARIAL, FONT_MCOLOR_WHITE);
-		DrawPadMapperText(view.rb ? "RB layer" : "Base layer", 32, 101, FONT12ARIAL, FONT_MCOLOR_LTYELLOW);
-		if (view.modified) DrawPadMapperText("Unsaved changes", 216, 101, FONT12ARIAL, FONT_MCOLOR_LTYELLOW);
+		const Ja2HudArtSurface original{background->p16BPPPalette, 256, 256, 1};
+		const Ja2HudArtSurface themed{gusPadMapperPalette, 256, 256, 1};
+		if (ja2_hud_art_tint_material(&original, &themed, material))
+			gusPadMapperMaterial = material;
+	}
+	auto *original = background->pShadeCurrent;
+	if (material && gusPadMapperMaterial == material)
+		background->pShadeCurrent = gusPadMapperPalette;
+	BltVideoObject(FRAME_BUFFER, background, 0, x, y, VO_BLT_SRCTRANSPARENCY, NULL);
+	background->pShadeCurrent = original;
+
+	// Continue the options screen's recessed texture inside the unused slider well.
+	UINT32 pitch;
+	if (BYTE *pixels = LockVideoSurface(FRAME_BUFFER, &pitch))
+	{
+		for (int row = 113; row < 402; ++row)
+		{
+			BYTE *line = pixels + (y + row) * pitch + x * sizeof(UINT16);
+			memcpy(line + 34 * sizeof(UINT16), line + 261 * sizeof(UINT16), 180 * sizeof(UINT16));
+		}
+		auto *mapper = reinterpret_cast<UINT16 *>(pixels + y * pitch) + x;
+		ja2n_pad_mapper_shade_text_background(mapper, pitch / sizeof(UINT16));
+		UnLockVideoSurface(FRAME_BUFFER);
+	}
+
+	DrawMapperControl(view, JA2N_MAPPER_CLOSE, view.reconnect_slots ? kPadReconnect.dismiss : zOptionsText[OPT_DONE],
+	                  true, x, y);
+	DrawPadMapperText(view.reconnect_slots ? kPadReconnect.title : view.team_open ? kPadTeam.title : kPadText.title, 31, 12,
+	                  view.team_available ? 348 : 453, 27, FONT16ARIAL, FONT_MCOLOR_WHITE);
+	if (view.reconnect_slots)
+	{
+		CHAR16 line[100];
+		swprintf(line, sizeof line / sizeof *line, kPadReconnect.player, view.reconnect_player);
+		DrawPadMapperText(view.reconnect_controller.c_str(), 267, 137, 330, 27, FONT12ARIAL, FONT_MCOLOR_WHITE, true);
+		DrawPadMapperText(line, 267, 178, 330, 36, FONT16ARIAL, FONT_MCOLOR_LTYELLOW, true);
+		swprintf(line, sizeof line / sizeof *line, kPadReconnect.choose, view.reconnect_confirm.c_str());
+		DrawPadMapperText(line, 267, 229, 330, 23, FONT10ARIAL, FONT_MCOLOR_WHITE, true);
+		swprintf(line, sizeof line / sizeof *line, kPadReconnect.cancel, view.reconnect_cancel.c_str());
+		DrawPadMapperText(line, 267, 253, 330, 20, FONT10ARIAL, FONT_MCOLOR_LTGRAY, true);
+	}
+	else if (view.team_open)
+		DrawMapperTeam(view, x, y);
+	else if (!view.guid.empty())
+	{
+		if (view.controller.empty())
+			DrawPadMapperText(kPadText.offline, 40, 84, 169, 23, FONT12ARIAL, FONT_MCOLOR_LTGRAY, true);
+		else
+			DrawPadMapperText(view.controller.c_str(), 40, 84, 169, 23, FONT12ARIAL, FONT_MCOLOR_WHITE, true);
+		DrawPadMapperText(view.guid.substr(0, 16).c_str(), 40, 116, 169, 15, FONT10ARIAL, FONT_MCOLOR_WHITE, true);
+		DrawPadMapperText(view.guid.substr(16).c_str(), 40, 131, 169, 15, FONT10ARIAL, FONT_MCOLOR_WHITE, true);
+		DrawPadMapperText(view.rb ? kPadText.rb : kPadText.base, 40, 151, 169, 22,
+		                  FONT12ARIAL, FONT_MCOLOR_LTYELLOW, true);
+		if (view.player)
+		{
+			CHAR16 player[72];
+			swprintf(player, sizeof player / sizeof *player, kPadRoster.editor, view.player);
+			DrawPadMapperText(player, 40, 175, 169, 21, FONT12ARIAL, FONT_MCOLOR_LTYELLOW, true);
+		}
+		if (view.modified)
+			DrawPadMapperText(kPadText.unsaved, 40, view.coop ? 198 : 212, 169, 20, FONT10ARIAL, FONT_MCOLOR_LTYELLOW, true);
+		DrawPadMapperText(kPadText.input, 270, 93, 133, 21, FONT12ARIAL, FONT_MCOLOR_LTYELLOW);
+		DrawPadMapperText(kPadText.binding, 411, 93, 182, 21, FONT12ARIAL, FONT_MCOLOR_LTYELLOW);
 		for (int row = 0; row < view.rows && view.first + row < view.total; ++row)
 		{
-			const int top = 125 + row * 17;
-			if (view.first + row == view.selected)
-				ColorFillVideoSurfaceArea(FRAME_BUFFER, x + 26, y + top - 2, x + 614, y + top + 15, selection);
-			DrawPadMapperText(view.bindings[row].input.c_str(), 32, top, FONT12ARIAL, FONT_MCOLOR_WHITE);
-			DrawPadMapperText(view.bindings[row].binding.c_str(), 216, top, FONT12ARIAL, FONT_MCOLOR_WHITE);
+			const auto bounds = ja2n_pad_mapper_binding_rect(row);
+			const int top = bounds.y;
+			const bool selected = view.first + row == view.selected;
+			if (selected)
+				ShadowVideoSurfaceRect(FRAME_BUFFER, x + bounds.x, y + top, x + bounds.x + bounds.w, y + top + bounds.h - 1);
+			const UINT8 color = selected ? FONT_MCOLOR_LTYELLOW : FONT_MCOLOR_WHITE;
+			DrawMapperInput(view.bindings[row].input, top, color);
+			DrawMapperBinding(view.bindings[row].binding, top, color);
 		}
-		DrawPadMapperText("D-pad / Arrows  Select and change     LB/RB or L  Layer     Back / Tab  Controller",
-		                  32, 401, FONT10ARIAL, FONT_MCOLOR_WHITE);
-		DrawPadMapperText("X / S  Save     Start / R  Reload     Y / D  Defaults     K  Set keyboard binding",
-		                  32, 420, FONT10ARIAL, FONT_MCOLOR_WHITE);
 	}
-	DrawPadMapperText(view.status, 32, 374, FONT12ARIAL, FONT_MCOLOR_LTYELLOW);
-	DrawPadMapperText("B / Esc  Close and discard unsaved changes", 32, 440, FONT10ARIAL, FONT_MCOLOR_WHITE);
-	InvalidateRegion(x + 8, y + 8, x + 632, y + 472);
+	if (view.coop)
+		DrawPadRoster(view, x, y);
+	if (!view.reconnect_slots)
+	{
+		DrawPadMapperText(view.team_open && view.status == Ja2nPadMapperStatus::Clear ?
+		                  kPadTeam.instructions : kPadText.status[static_cast<unsigned>(view.status)],
+		                  264, 369, 335, 26, FONT10ARIAL, FONT_MCOLOR_LTYELLOW, true);
+		DrawMapperControls(view, x, y);
+	}
+	InvalidateRegion(x, y, x + 638, y + 478);
 }
 #endif
 
@@ -395,7 +727,7 @@ UINT32	OptionsScreenHandle()
 		if (ja2n_pad_mapper_at_startup)
 		{
 			ja2n_pad_mapper_at_startup = false;
-			ja2n_pad_mapper_open(iScreenWidthOffset, iScreenHeightOffset);
+			OpenPadMapper();
 		}
 #endif
 
@@ -407,6 +739,8 @@ UINT32	OptionsScreenHandle()
 	RestoreBackgroundRects();
 
 #ifdef JA2_SDL
+	if (!gfOptionsScreenExit && ja2n_pad_mapper_reconnect_requested())
+		OpenPadMapper();
 	if (ja2n_pad_mapper_active() && !gfOptionsScreenExit)
 	{
 		DequeueAllKeyBoardEvents();
@@ -810,6 +1144,10 @@ BOOLEAN EnterOptionsScreen()
 	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
 	FilenameForBPP("INTERFACE\\OptionScreenBase.sti", VObjectDesc.ImageFile);
 	CHECKF(AddVideoObject(&VObjectDesc, &guiOptionBackGroundImage));
+#ifdef JA2_SDL
+	gusPadMapperMaterial = 0;
+	gfPadMapperStockBackground = ja2_base_interface_art(VObjectDesc.ImageFile, true);
+#endif
 
 	// load button, title graphic and add it
 	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;

@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: pause contributions when a mine is lost. Modified 2026-12-12: record restored control of known sectors.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 #else
@@ -31,6 +32,7 @@
 	#include "CampaignStats.h"	// added by Flugente
 #endif
 
+#include "FieldWeb.h"
 #include "PostalService.h"
 
 #include "GameInitOptionsScreen.h"
@@ -260,6 +262,7 @@ BOOLEAN SetThisSectorAsPlayerControlled( INT16 sMapX, INT16 sMapY, INT8 bMapZ, B
 		// if player took control away from enemy 
 		if( fWasEnemyControlled )
 		{
+			RecordFieldWebSectorReturn( sMapX, sMapY, bMapZ );
 			// WDS - New AI
 			// Hook in here for some stuff
 
@@ -449,6 +452,7 @@ BOOLEAN SetThisSectorAsEnemyControlled( INT16 sMapX, INT16 sMapY, INT8 bMapZ, BO
 			{ //too premature:	Player mercs still in sector.
 				return FALSE;
 			}
+			PauseMineContribution(GetMineIndexForSector(sMapX, sMapY));
 
 			// check if there's a town in the sector
 			bTownId = StrategicMap[ usMapSector ].bNameId;

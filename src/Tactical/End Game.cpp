@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: keep Meduna's legacy statue grids confined to the original map dimensions.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log. Modified 2026-12-01 to record native campaign victories.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -77,6 +78,13 @@ INT32				 gsGridNo;
 INT8				gbLevel;
 
 
+static bool UsesLegacyO3Statue()
+{
+	// Larger maps provide their tunnel entrance in the map data.
+	return gWorldSectorX == 3 && gWorldSectorY == MAP_ROW_O && gbWorldSectorZ == 0
+		&& WORLD_COLS == OLD_WORLD_COLS && WORLD_ROWS == OLD_WORLD_ROWS;
+}
+
 // This function checks if our statue exists in the current sector at given gridno
 BOOLEAN DoesO3SectorStatueExistHere( INT32 sGridNo )
 {
@@ -84,7 +92,7 @@ BOOLEAN DoesO3SectorStatueExistHere( INT32 sGridNo )
 	EXITGRID								ExitGrid;
 
 	// First check current sector......
-	if ( gWorldSectorX == 3 && gWorldSectorY == MAP_ROW_O && gbWorldSectorZ == 0 )
+	if ( UsesLegacyO3Statue() )
 	{
 		// Check for exitence of and exit grid here...
 		// ( if it doesn't then the change has already taken place )
@@ -106,6 +114,9 @@ BOOLEAN DoesO3SectorStatueExistHere( INT32 sGridNo )
 // This function changes the graphic of the statue and adds the exit grid...
 void ChangeO3SectorStatue( BOOLEAN fFromExplosion )
 {
+	if ( !UsesLegacyO3Statue() )
+		return;
+
 	EXITGRID								ExitGrid;
 	UINT16									usTileIndex;
 	INT16 sX, sY;

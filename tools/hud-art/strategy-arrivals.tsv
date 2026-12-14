@@ -1,0 +1,7 @@
+# role side token x y width height
+landscape left strategy-helicopter 65 2 126 188
+landscape right strategy-helicopter 65 194 126 188
+landscape left strategy-parachute 321 2 126 188
+landscape right strategy-parachute 321 194 126 188
+landscape left strategy-plane 577 2 126 188
+landscape right strategy-plane 577 194 126 188

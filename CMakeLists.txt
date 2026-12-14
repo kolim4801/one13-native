@@ -55,6 +55,9 @@ target_compile_options(ja2_png PRIVATE -w)
 add_library(ja2_vorbis STATIC src/ext/stb_vorbis/stb_vorbis.c)
 target_compile_options(ja2_vorbis PRIVATE -w)
 
+add_library(ja2_support_finance STATIC src/platform/support_finance_disk.c)
+set_target_properties(ja2_support_finance PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+
 # libsmacker (LGPL-2.1, see LICENSES.md and src/ext/libsmacker/COPYING): Smacker (.smk) video
 # decode for the native player (src/platform/ja2_smk.cpp, A-D6/D-043, ROADMAP phase D)
 add_library(ja2_smacker STATIC src/ext/libsmacker/smacker.c)
@@ -178,6 +181,24 @@ endif()
 set(JA2_MODULES SGP Utils TileEngine Tactical TacticalAI ModularizedTacticalAI Strategic Laptop LuaGlue Main)
 if(JA2_EDITOR)
   list(APPEND JA2_MODULES Editor)
+  if((UNIX OR WIN32) AND "JA2_NATIVE" IN_LIST JA2_DEFS)
+    list(APPEND JA2_SRC_Editor
+      "${JA2_SRC_DIR}/Editor/aimnas_sector_recipe.cpp"
+      "${JA2_SRC_DIR}/Editor/aimnas_map_tools.cpp"
+      "${JA2_SRC_DIR}/Editor/aimnas_h13_recipe.cpp"
+      "${JA2_SRC_DIR}/Editor/aimnas_h14_recipe.cpp"
+      "${JA2_SRC_DIR}/Editor/aimnas_h15_recipe.cpp"
+      "${JA2_SRC_DIR}/Editor/aimnas_i14_recipe.cpp"
+      "${JA2_SRC_DIR}/Editor/aimnas_batch_recipe.cpp"
+      "${JA2_SRC_DIR}/Editor/aimnas_deltas_01.cpp"
+      "${JA2_SRC_DIR}/Editor/aimnas_deltas_02.cpp"
+      "${JA2_SRC_DIR}/Editor/aimnas_deltas_03.cpp")
+    # Keep the host workspace adapter separate from the engine's compatibility headers.
+    add_library(ja2_aimnas_workspace STATIC "${JA2_SRC_DIR}/Editor/aimnas_recipe_workspace.cpp")
+    if(WIN32)
+      target_link_libraries(ja2_aimnas_workspace PUBLIC advapi32 ole32 shell32)
+    endif()
+  endif()
 endif()
 if(JA2_NO_MULTIPLAYER)
   list(FILTER JA2_SRC_Main EXCLUDE REGEX "/Multiplayer/")
@@ -193,6 +214,10 @@ list(FILTER JA2_SRC_SGP EXCLUDE REGEX "/Flic\\.cpp$")
 # A-D1f-5: z-strip/tile-redundancy blitters extracted from renderworld.cpp (not in the
 # generated upstream list) into their own TU so tests/unit/zstrip_test.cpp can link them
 list(APPEND JA2_SRC_TileEngine "${JA2_SRC_DIR}/TileEngine/renderworld_zblitters.cpp")
+list(APPEND JA2_SRC_Laptop
+  "${JA2_SRC_DIR}/Laptop/FieldWeb.cpp"
+  "${JA2_SRC_DIR}/Laptop/FieldWebDaily.cpp"
+  "${JA2_SRC_DIR}/Laptop/FieldWebDailyStore.cpp")
 
 if(NOT JA2_EDITOR)
   # ReadInActionItems() is needed by the game itself, not only the editor
@@ -211,14 +236,44 @@ if(JA2_WARN_AUDIT)
   target_compile_options(ja2_SGP PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wconversion-null>)
 endif()
 
-file(GLOB JA2_PLATFORM_SRC ${JA2_PLATFORM_DIR}/*.cpp)
+file(GLOB JA2_PLATFORM_SRC CONFIGURE_DEPENDS ${JA2_PLATFORM_DIR}/*.cpp)
+list(APPEND JA2_PLATFORM_SRC ${JA2_PLATFORM_DIR}/tactical_actions.c)
+list(APPEND JA2_PLATFORM_SRC ${JA2_PLATFORM_DIR}/tactical_field.c)
+list(APPEND JA2_PLATFORM_SRC ${JA2_PLATFORM_DIR}/tactical_aid.c)
+list(APPEND JA2_PLATFORM_SRC ${JA2_PLATFORM_DIR}/hud_cover.c)
+list(APPEND JA2_PLATFORM_SRC ${JA2_PLATFORM_DIR}/hud_log.c)
+list(APPEND JA2_PLATFORM_SRC ${JA2_PLATFORM_DIR}/tactical_roster.c)
+list(APPEND JA2_PLATFORM_SRC ${JA2_PLATFORM_DIR}/side_fields.c)
+list(APPEND JA2_PLATFORM_SRC ${JA2_PLATFORM_DIR}/pad_mapper_layout.c)
 set(JA2_MAIN ${JA2_PLATFORM_DIR}/ja2_main_posix.cpp)
 set(JA2_WIN32_BRIDGE ${JA2_PLATFORM_DIR}/win32_host_bridge.cpp)
 list(REMOVE_ITEM JA2_PLATFORM_SRC "${JA2_MAIN}" "${JA2_WIN32_BRIDGE}")
+add_library(ja2_campaign_map STATIC "${JA2_PLATFORM_DIR}/campaign_map_data.c" installer/c/ja2c_json.c)
+set_target_properties(ja2_campaign_map PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_compile_definitions(ja2_campaign_map PRIVATE JA2_JSON_PARSE_ONLY)
+target_include_directories(ja2_campaign_map PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/installer/c")
+add_library(ja2_hud_terrain STATIC "${JA2_PLATFORM_DIR}/hud_terrain.c" "${JA2_PLATFORM_DIR}/hud_art.c"
+  "${JA2_PLATFORM_DIR}/tracona_sector_names.c")
+set_target_properties(ja2_hud_terrain PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(ja2_hud_terrain PUBLIC "${JA2_PLATFORM_DIR}")
+
+add_executable(ja2n-terrain-inventory EXCLUDE_FROM_ALL
+  tools/ja2n_terrain_inventory.cpp "${JA2_PLATFORM_DIR}/hud_terrain_vfs.cpp"
+  "${JA2_PLATFORM_DIR}/path_ci.cpp")
+target_compile_definitions(ja2n-terrain-inventory PRIVATE VFS_STATIC VFS_WITH_SLF VFS_WITH_7ZIP)
+target_include_directories(ja2n-terrain-inventory PRIVATE "${JA2_SRC_DIR}/ext/VFS/include")
+target_link_libraries(ja2n-terrain-inventory PRIVATE ja2_hud_terrain bfVFS 7z Threads::Threads)
+
+add_executable(ja2n-hud-art-sti EXCLUDE_FROM_ALL tools/ja2n_hud_art_sti.c)
+set_target_properties(ja2n-hud-art-sti PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_link_libraries(ja2n-hud-art-sti PRIVATE ja2_hud_terrain ja2_png)
+
 add_library(ja2_platform OBJECT ${JA2_PLATFORM_SRC})
+add_library(ja2_strategy_actions STATIC ${JA2_PLATFORM_DIR}/strategy_actions.c)
+set_target_properties(ja2_strategy_actions PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_include_directories(ja2_platform PRIVATE ${JA2_INCLUDES} ${CMAKE_SOURCE_DIR}/src/ext/libsmacker)
 target_compile_definitions(ja2_platform PRIVATE ${JA2_DEFS})
-target_compile_options(ja2_platform PRIVATE ${JA2_CXX_FLAGS} ${JA2_C_ONLY_FLAGS})
+target_compile_options(ja2_platform PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${JA2_CXX_FLAGS}> ${JA2_C_ONLY_FLAGS})
 if(WIN32)
   # Compiled WITHOUT src/platform/include so it accesses real Windows SDK headers cleanly.
   add_library(ja2_win32_bridge STATIC "${JA2_WIN32_BRIDGE}")
@@ -237,6 +292,14 @@ if(JA2_VIM1S_PROFILE)
   target_link_libraries(ja2_profile_smoke PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 if(JA2_SDL)
+  set(JA2_XBR_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/xbr/xbr-lv2-noblend.glsl")
+  set(JA2_XBR_EMBED "${CMAKE_CURRENT_BINARY_DIR}/xbr-lv2-noblend.inc")
+  add_custom_command(OUTPUT "${JA2_XBR_EMBED}"
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/scripts/embed-glsl.sh" "${JA2_XBR_SOURCE}" "${JA2_XBR_EMBED}"
+    DEPENDS "${JA2_XBR_SOURCE}" scripts/embed-glsl.sh VERBATIM)
+  add_library(ja2_xbr STATIC ${JA2_PLATFORM_DIR}/xbr_gl.c "${JA2_XBR_EMBED}")
+  target_include_directories(ja2_xbr PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(ja2_xbr PRIVATE PkgConfig::SDL2)
   add_library(ja2_input_settings STATIC ${JA2_PLATFORM_DIR}/input_settings.c)
   set_target_properties(ja2_input_settings PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
   target_link_libraries(ja2_input_settings PRIVATE PkgConfig::SDL2)
@@ -274,16 +337,22 @@ if(JA2_LUA_STARTING_CASH_TEST)
 endif()
 
 foreach(exe IN LISTS JA2_EXECUTABLES)
+  target_link_libraries(${exe} PRIVATE ja2_strategy_actions)
+  if(TARGET ja2_aimnas_workspace)
+    target_link_libraries(${exe} PRIVATE ja2_aimnas_workspace)
+  endif()
+  target_link_libraries(${exe} PRIVATE ja2_campaign_map)
   target_sources(${exe} PRIVATE ${JA2_OBJS} $<TARGET_OBJECTS:ja2_platform>)
+  target_link_libraries(${exe} PRIVATE ja2_hud_terrain)
   target_include_directories(${exe} PRIVATE ${JA2_INCLUDES})
   target_compile_definitions(${exe} PRIVATE ${JA2_DEFS})
   target_compile_options(${exe} PRIVATE ${JA2_CXX_FLAGS} ${JA2_C_ONLY_FLAGS})
   if(WIN32)
     target_compile_definitions(${exe} PRIVATE SDL_MAIN_HANDLED)
-    target_link_libraries(${exe} PRIVATE bfVFS 7z ja2_png ja2_zlib ja2_vorbis ja2_smacker ja2_win32_bridge
+    target_link_libraries(${exe} PRIVATE bfVFS 7z ja2_png ja2_zlib ja2_vorbis ja2_smacker ja2_support_finance ja2_win32_bridge
       ${EXPAT_LIBRARIES} ${LUA51_LIBRARY} Threads::Threads winmm ole32 uuid imm32 version setupapi gdi32 user32 kernel32)
   else()
-    target_link_libraries(${exe} PRIVATE bfVFS 7z ja2_png ja2_zlib ja2_vorbis ja2_smacker ${EXPAT_LIBRARIES} ${LUA51_LIBRARY} Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_libraries(${exe} PRIVATE bfVFS 7z ja2_png ja2_zlib ja2_vorbis ja2_smacker ja2_support_finance ${EXPAT_LIBRARIES} ${LUA51_LIBRARY} Threads::Threads ${CMAKE_DL_LIBS})
   endif()
   if(JA2_VIM1S_PROFILE)
     target_link_options(${exe} PRIVATE ${JA2_PROFILE_LINK_OPTIONS})
@@ -298,6 +367,6 @@ foreach(exe IN LISTS JA2_EXECUTABLES)
   endif()
   if(JA2_SDL)
     target_compile_definitions(${exe} PRIVATE JA2_SDL)
-    target_link_libraries(${exe} PRIVATE ja2_input_settings PkgConfig::SDL2)
+    target_link_libraries(${exe} PRIVATE ja2_input_settings ja2_xbr PkgConfig::SDL2)
   endif()
 endforeach()

@@ -78,7 +78,6 @@ extern	BOOLEAN	gfUIShowExitEast;
 extern	BOOLEAN	gfUIShowExitWest;
 extern	BOOLEAN	gfUIShowExitNorth;
 extern	BOOLEAN	gfUIShowExitSouth;
-extern	BOOLEAN	gfTopMessageDirty;
 
 // VIEWPORT OFFSET VALUES
 // NOTE:
@@ -2777,8 +2776,6 @@ UINT32 cnt = 0;
 	if(gRenderFlags&RENDER_FLAG_FULL)
 	{
 		gfRenderFullThisFrame = TRUE;
-
-		gfTopMessageDirty = TRUE;
 
 		// Dirty the interface...
 		fInterfacePanelDirty = DIRTYLEVEL2;

@@ -238,6 +238,10 @@ static bool read_entry_fp(FILE* f, uint64_t file_size, const Ja2ZipEntry* e, uin
         snprintf(err, errsz, "Invalid ZIP local header signature");
         return false;
     }
+    if (read_u16(lfh + 6) & 1u) {
+        snprintf(err, errsz, "Encrypted ZIP entry unsupported");
+        return false;
+    }
     uint64_t data_off = e->local_header_offset + 30 + read_u16(lfh + 26) + read_u16(lfh + 28);
     if (data_off > file_size || e->comp_size > file_size - data_off) {
         snprintf(err, errsz, "Invalid ZIP entry data offset");

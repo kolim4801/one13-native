@@ -35,6 +35,9 @@ struct
 	UINT32			curIndex;
 	UINT32			currentDepth;
 	UINT32			maxReadDepth;
+	TEMPPROFILETYPE *singleProfile;
+	UINT32 singleIndex;
+	UINT32 matches;
 }
 typedef profileParseData;
 
@@ -62,6 +65,8 @@ profileStartElementHandle(void *userData, const XML_Char *name, const XML_Char *
 			//DebugMsg(TOPIC_JA2, DBG_LEVEL_3,"MergeStartElementHandle: setting memory for curMerge");
 
 			memset(&pData->curProfile,0,sizeof(TEMPPROFILETYPE));
+			if (pData->singleProfile)
+				pData->curIndex = -1;
 
 			pData->maxReadDepth++; //we are not skipping this element
 
@@ -235,7 +240,12 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 		{
 			pData->curElement = ELEMENT_LIST;
 
-			if(pData->curIndex < pData->maxArraySize)
+			if (pData->singleProfile)
+			{
+				if (pData->curIndex == pData->singleIndex && ++pData->matches == 1)
+					*pData->singleProfile = pData->curProfile;
+			}
+			else if(pData->curIndex < pData->maxArraySize)
 			{
 				// Write data into a temporary array that holds profiles. We will later copy data from that
 				// temp array into the REAL profile array, one item at a time, replacing PROF.DAT data.
@@ -1099,68 +1109,73 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 
 
 
-BOOLEAN ReadInMercProfiles(STR fileName, BOOLEAN localizedVersion)
+static bool ParseMercProfiles(HWFILE file, profileParseData &data)
 {
-	HWFILE		hFile;
-	UINT32		uiBytesRead;
-	UINT32		uiFSize;
-	CHAR8 *		lpcBuffer;
-	XML_Parser	parser = XML_ParserCreate(NULL);
-
-	profileParseData pData;
-
-	MercProfiles_TextOnly = localizedVersion;
-	DebugMsg(TOPIC_JA2, DBG_LEVEL_3, "Loading MercProfiles.xml" );
-
-	// Open merges file
-	hFile = FileOpen( fileName, FILE_ACCESS_READ, FALSE );
-	if ( !hFile )
-		return( localizedVersion );
-
-	uiFSize = FileGetSize(hFile);
-	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize+1);
-
-	//Read in block
-	if ( !FileRead( hFile, lpcBuffer, uiFSize, &uiBytesRead ) )
+	const UINT32 size = FileGetSize(file);
+	auto *buffer = size <= INT32_MAX ? static_cast<CHAR8 *>(MemAlloc(size)) : nullptr;
+	UINT32 bytesRead = 0;
+	const bool read = buffer && FileRead(file, buffer, size, &bytesRead) && bytesRead == size;
+	FileClose(file);
+	if (!read)
 	{
-		MemFree(lpcBuffer);
-		return( FALSE );
+		if (buffer)
+			MemFree(buffer);
+		return false;
 	}
 
-	lpcBuffer[uiFSize] = 0; //add a null terminator
-
-	FileClose( hFile );
-
-
+	XML_Parser parser = XML_ParserCreate(nullptr);
+	if (!parser)
+	{
+		MemFree(buffer);
+		return false;
+	}
 	XML_SetElementHandler(parser, profileStartElementHandle, profileEndElementHandle);
 	XML_SetCharacterDataHandler(parser, profileCharacterDataHandle);
-
-
-	memset(&pData,0,sizeof(pData));
-	pData.maxArraySize = MAXITEMS;
-	pData.curIndex = -1;
-
-	XML_SetUserData(parser, &pData);
-
-
-	if(!XML_Parse(parser, lpcBuffer, uiFSize, TRUE))
+	XML_SetUserData(parser, &data);
+	const bool parsed = XML_Parse(parser, buffer, size, TRUE) == XML_STATUS_OK;
+	if (!parsed)
 	{
-		CHAR8 errorBuf[511];
-
-		sprintf(errorBuf, "XML Parser Error in MercProfiles.xml: %s at line %d", XML_ErrorString(XML_GetErrorCode(parser)), XML_GetCurrentLineNumber(parser));
-		LiveMessage(errorBuf);
-
-		MemFree(lpcBuffer);
-		return FALSE;
+		CHAR8 error[511];
+		snprintf(error, sizeof(error), "XML Parser Error in MercProfiles.xml: %s at line %lu",
+			XML_ErrorString(XML_GetErrorCode(parser)), XML_GetCurrentLineNumber(parser));
+		LiveMessage(error);
 	}
-
-	MemFree(lpcBuffer);
-
-
 	XML_ParserFree(parser);
-
-	return( TRUE );
+	MemFree(buffer);
+	return parsed;
 }
+
+BOOLEAN ReadInMercProfiles(STR fileName, BOOLEAN localizedVersion)
+{
+	MercProfiles_TextOnly = localizedVersion;
+	DebugMsg(TOPIC_JA2, DBG_LEVEL_3, "Loading MercProfiles.xml");
+	HWFILE file = FileOpen(fileName, FILE_ACCESS_READ, FALSE);
+	if (!file)
+		return localizedVersion;
+
+	profileParseData data{};
+	data.maxArraySize = MAXITEMS;
+	data.curIndex = -1;
+	return ParseMercProfiles(file, data);
+}
+
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+bool ReadMercProfileFromXML(STR fileName, STR layer, UINT32 id, TEMPPROFILETYPE &result)
+{
+	HWFILE file = FileOpen(fileName, FILE_ACCESS_READ, FALSE, layer);
+	if (!file)
+		return false;
+	TEMPPROFILETYPE parsed{};
+	profileParseData data{};
+	data.singleProfile = &parsed;
+	data.singleIndex = id;
+	data.curIndex = -1;
+	if (!ParseMercProfiles(file, data) || data.matches != 1)
+		return false;
+	result = parsed;
+	return true;
+}
+#endif
 
 BOOLEAN WriteMercProfiles()
 {

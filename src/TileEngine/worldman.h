@@ -1,4 +1,5 @@
 // Modified 2026-12-03 by the JA2 Native Port contributors: add level-aware Tactical AI Plus water queries.
+// Modified 2026-12-13 by the JA2 Native Port contributors: declare ForceOnRoofToTail.
 #ifndef __WORLDMAN_H_
 #define __WORLDMAN_H_
 
@@ -36,6 +37,7 @@ BOOLEAN IndexExistsInRoofLayer( INT32 sGridNo, UINT16 usIndex );
 // OnRoof manipulation functions
 BOOLEAN RemoveOnRoof( INT32 iMapIndex, UINT16 usIndex );
 LEVELNODE *AddOnRoofToTail( INT32 iMapIndex, UINT16 usIndex );
+LEVELNODE *ForceOnRoofToTail( INT32 iMapIndex, UINT16 usIndex );
 BOOLEAN AddOnRoofToHead( INT32 iMapIndex, UINT16 usIndex );
 BOOLEAN TypeExistsInOnRoofLayer( INT32 iMapIndex, UINT32 fType, UINT16 *pusOnRoofIndex );
 BOOLEAN RemoveAllOnRoofsOfTypeRange( INT32 iMapIndex, UINT32 fStartType, UINT32 fEndType );

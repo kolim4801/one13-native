@@ -1,4 +1,8 @@
+// Modified 2026-12-10 by the JA2 Native Port contributors: add the native tactical action strip render and leave hooks.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+#include "tactical_actions_game.h"
+#include "tactical_aid_game.h"
+#include "hud_log_game.h"
 #ifdef PRECOMPILEDHEADERS
 	#include "JA2 All.h"
 	#include "HelpScreen.h"
@@ -126,7 +130,6 @@ BOOLEAN				gfTacticalDisableRegionActive = FALSE;
 INT8					gbTacticalDisableMode	= FALSE;
 MODAL_HOOK		gModalDoneCallback;
 BOOLEAN				gfBeginEndTurn = FALSE;
-extern				BOOLEAN				gfTopMessageDirty;
 extern				BOOLEAN		gfFailedToSaveGameWhenInsideAMessageBox;
 extern				BOOLEAN		gfFirstHeliRun;
 extern				BOOLEAN		gfRenderFullThisFrame;
@@ -373,6 +376,8 @@ void LeaveTacticalScreen( UINT32 uiNewScreen )
 
 void InternalLeaveTacticalScreen( UINT32 uiNewScreen )
 {
+	ja2_tactical_actions_leave();
+	ja2_tactical_aid_route_cancel();
 	gpCustomizableTimerCallback = NULL;
 
 	// unload the sector they teleported out of
@@ -760,6 +765,7 @@ UINT32	MainGameScreenHandle(void)
 
 			// Execute Tactical Overhead
 			ExecuteOverhead( );
+			ja2_tactical_aid_route_tick();
 		}
 
 		// Handle animated cursors
@@ -846,6 +852,7 @@ UINT32	MainGameScreenHandle(void)
 	PrintNetworkInfo();
 	#endif
 
+	ja2_hud_log_render_aid_path();
 	// Render Interface
 	RenderTopmostTacticalInterface( );
 
@@ -957,6 +964,8 @@ UINT32	MainGameScreenHandle(void)
 #endif
 
 	ScrollString( );
+
+	ja2_tactical_actions_render();
 
 	ExecuteBaseDirtyRectQueue( );
 

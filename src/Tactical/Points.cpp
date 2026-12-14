@@ -1,3 +1,4 @@
+// Modified 2026-12-10 by the JA2 Native Port contributors: guard the paired reload AP preview when the primary has no spare magazine.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -41,6 +42,7 @@
 	#include "AIInternals.h"		//dnl ch69 150913
 	#include "CampaignStats.h"		// added by Flugente
 #endif
+#include "Auto Reload.h"
 #include "connect.h"
 
 #include "GameInitOptionsScreen.h"
@@ -3054,6 +3056,28 @@ INT16 GetAPsToReloadGunWithAmmo( SOLDIERTYPE *pSoldier, OBJECTTYPE * pGun, OBJEC
 	return GetAPsToReload(pGun); // added by SANDRO - safety check
 }
 
+INT16 GetAPsToChamberGun(SOLDIERTYPE *soldier, const OBJECTTYPE *gun)
+{
+	const auto &definition = Weapon[Item[gun->usItem].ubClassIndex];
+	INT16 cost = definition.APsToReloadManually;
+	if (Item[gun->usItem].usItemClass == IC_GUN)
+		cost *= gItemSettings.fAPtoReloadManuallyModifierGun[Weapon[gun->usItem].ubWeaponType];
+	else if (Item[gun->usItem].usItemClass == IC_LAUNCHER)
+		cost *= gItemSettings.fAPtoReloadManuallyModifierLauncher;
+
+	if (gGameOptions.fNewTraitSystem)
+	{
+		int reduction = 0;
+		const auto type = definition.ubWeaponType;
+		if (type == GUN_SN_RIFLE || type == GUN_RIFLE)
+			reduction = gSkillTraitValues.ubSNChamberRoundAPsReduction * NUM_SKILL_TRAITS(soldier, SNIPER_NT);
+		else if (type == GUN_SHOTGUN)
+			reduction = gSkillTraitValues.ubRAPumpShotgunsAPsReduction * NUM_SKILL_TRAITS(soldier, RANGER_NT);
+		cost = cost * max(0, 100 - reduction) / 100;
+	}
+	return cost;
+}
+
 INT16 GetAPsToAutoReload( SOLDIERTYPE * pSoldier )
 {
 	OBJECTTYPE *	pObj;
@@ -3065,37 +3089,9 @@ INT16 GetAPsToAutoReload( SOLDIERTYPE * pSoldier )
 	// Flugente: check for underbarrel weapons and use that object if necessary
 	pObj = pSoldier->GetUsedWeapon( &(pSoldier->inv[HANDPOS]) );
 
-//<SB> manual recharge
-	if ((*pObj)[0]->data.gun.ubGunShotsLeft && !((*pObj)[0]->data.gun.ubGunState & GS_CARTRIDGE_IN_CHAMBER) )
-	{
-		INT16 sModifiedReloadAP = Weapon[Item[(pObj)->usItem].ubClassIndex].APsToReloadManually;
-
-		// modify by ini values
-		if ( Item[ pObj->usItem ].usItemClass == IC_GUN )
-			sModifiedReloadAP *= gItemSettings.fAPtoReloadManuallyModifierGun[ Weapon[ pObj->usItem ].ubWeaponType ];
-		else if ( Item[ pObj->usItem ].usItemClass == IC_LAUNCHER )
-			sModifiedReloadAP *= gItemSettings.fAPtoReloadManuallyModifierLauncher;
-
-		////////////////////////////////////////////////////////////////////////////////////////////////////////
-		// STOMP traits - SANDRO
-		if ( gGameOptions.fNewTraitSystem )
-		{
-			// Sniper trait makes chambering a round faster
-			if (( Weapon[Item[(pObj)->usItem].ubClassIndex].ubWeaponType == GUN_SN_RIFLE || Weapon[Item[(pObj)->usItem].ubClassIndex].ubWeaponType == GUN_RIFLE ) && HAS_SKILL_TRAIT( pSoldier, SNIPER_NT ))
-				return ( (INT16)(((sModifiedReloadAP * (100 - gSkillTraitValues.ubSNChamberRoundAPsReduction * NUM_SKILL_TRAITS( pSoldier, SNIPER_NT )))/100) + 0.5));
-			// Ranger trait makes pumping shotguns faster
-			else if (( Weapon[Item[(pObj)->usItem].ubClassIndex].ubWeaponType == GUN_SHOTGUN ) && HAS_SKILL_TRAIT( pSoldier, RANGER_NT ))
-				return ( (INT16)(((sModifiedReloadAP * (100 - gSkillTraitValues.ubRAPumpShotgunsAPsReduction * NUM_SKILL_TRAITS( pSoldier, RANGER_NT )))/100) + 0.5));
-			else
-				return (sModifiedReloadAP);
-		}
-		else
-		{
-			return (sModifiedReloadAP);
-		}
-		////////////////////////////////////////////////////////////////////////////////////////////////////////
-	}
-//</SB>
+	const INT8 chamberSlot = FindAutoReloadChamberingSlot(pSoldier);
+	if (chamberSlot != NO_SLOT)
+		return GetAPsToChamberGun(pSoldier, chamberSlot == HANDPOS ? pObj : &pSoldier->inv[SECONDHANDPOS]);
 
 	if (Item[pObj->usItem].usItemClass == IC_GUN || Item[pObj->usItem].usItemClass == IC_LAUNCHER)
 	{
@@ -3114,7 +3110,7 @@ INT16 GetAPsToAutoReload( SOLDIERTYPE * pSoldier )
 			bSlot2 = NO_SLOT;
 
 			// if the ammo for the first gun is the same we have to do special checks
-			if ( ValidAmmoType( pObj->usItem, pSoldier->inv[ bSlot ].usItem ) )
+			if ( bSlot != NO_SLOT && ValidAmmoType( pObj->usItem, pSoldier->inv[ bSlot ].usItem ) )
 			{
 				if ( pSoldier->inv[ bSlot ].ubNumberOfObjects == 1 )
 				{

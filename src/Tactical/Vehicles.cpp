@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: share tactical boarding and validate the exit tile before charging AP.
 // Modified 2026-10-30 by the JA2 Native Port contributors: vehicles saved/loaded in the Windows i686 layout (E-2, D-023); B-D3 passenger profile-id<->pointer casts via uintptr_t (on-disk layout unchanged); PathSt route nodes in the Windows layout (E-4).
 #ifdef JA2_NATIVE
 #include "save_disk_mirrors.h"
@@ -45,6 +46,8 @@
 	#include "Queen Command.h"
 #endif
 
+#include "Handle UI.h"
+#include "PATHAI.H"
 #include "Points.h"
 #include "Init.h"
 
@@ -479,10 +482,23 @@ BOOLEAN IsThisVehicleAccessibleToSoldier( SOLDIERTYPE *pSoldier, INT32 iId )
 }
 
 
+static bool MayAddVehicleToTeam( const SOLDIERTYPE *soldier, const SOLDIERTYPE *vehicle )
+{
+	if ( !vehicle || vehicle->bTeam == soldier->bTeam || soldier->bTeam != gbPlayerNum )
+		return true;
+	unsigned count = 0;
+	for ( int i = 0; i < giMAXIMUM_NUMBER_OF_PLAYER_SLOTS; ++i )
+	{
+		const auto *member = MercPtrs[i];
+		if ( member->bActive && member->bTeam == OUR_TEAM && (member->flags.uiStatusFlags & SOLDIER_VEHICLE) )
+			++count;
+	}
+	return count < gGameExternalOptions.ubGameMaximumNumberOfPlayerVehicles;
+}
+
 BOOLEAN AddSoldierToVehicle( SOLDIERTYPE *pSoldier, INT32 iId, UINT8 ubSeatIndex )
 {
 	INT32 iCounter = 0;
-	UINT32 vCount = 0;
 	UINT8 ubFinalSeatIndex = 0;
 	BOOLEAN fFoundPlace = FALSE;
 	SOLDIERTYPE *pVehicleSoldier = NULL;
@@ -505,19 +521,11 @@ BOOLEAN AddSoldierToVehicle( SOLDIERTYPE *pSoldier, INT32 iId, UINT8 ubSeatIndex
 	// get the vehicle soldiertype
 	pVehicleSoldier = GetSoldierStructureForVehicle( iId );
 
-	//CHRISL: Get number of vehicles currently in player team
-	for(int x = 0; x < giMAXIMUM_NUMBER_OF_PLAYER_SLOTS; x++)
-	{
-		if(MercPtrs[x]->bTeam == OUR_TEAM && (MercPtrs[x]->flags.uiStatusFlags & SOLDIER_VEHICLE) && MercPtrs[x]->bActive == TRUE)
-			vCount ++;
-	}
-
 	if( pVehicleSoldier )
 	{
 		if ( pVehicleSoldier->bTeam != pSoldier->bTeam )
 		{
-			// Can we add a new vehicle
-			if( vCount >= gGameExternalOptions.ubGameMaximumNumberOfPlayerVehicles && pSoldier->bTeam == gbPlayerNum )
+			if ( !MayAddVehicleToTeam( pSoldier, pVehicleSoldier ) )
 			{
 				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[VEHICLE_CAN_NOT_BE_ADDED] );
 				return( FALSE );
@@ -1563,7 +1571,7 @@ BOOLEAN AnyAccessibleVehiclesInSoldiersSector( SOLDIERTYPE *pSoldier )
 
 	for( iCounter = 0; iCounter < ubNumberOfVehicles ; iCounter++ )
 	{
-		if ( pVehicleList[ iCounter ].fValid == TRUE )
+		if ( pVehicleList[ iCounter ].fValid == TRUE && !pVehicleList[ iCounter ].fDestroyed )
 		{
 			if ( IsThisVehicleAccessibleToSoldier( pSoldier, iCounter ) )
 			{
@@ -1696,6 +1704,94 @@ BOOLEAN TakeSoldierOutOfVehicle( SOLDIERTYPE *pSoldier )
 
 
 
+static bool CanApproachVehicle( const SOLDIERTYPE *soldier, const SOLDIERTYPE *vehicle )
+{
+	if ( !soldier || !vehicle || !vehicle->bActive || !vehicle->bInSector || vehicle->bVisible == -1 ||
+		!OK_ENTERABLE_VEHICLE( vehicle ) || !VehicleIdIsValid( vehicle->bVehicleID ) ||
+		(soldier->flags.uiStatusFlags & ( SOLDIER_DRIVER | SOLDIER_PASSENGER | SOLDIER_VEHICLE )) ||
+		soldier->pathing.bLevel != vehicle->pathing.bLevel || TileIsOutOfBounds( vehicle->sGridNo ) )
+		return false;
+	const auto &info = pVehicleList[vehicle->bVehicleID];
+	return !info.fBetweenSectors && !info.fDestroyed &&
+		IsEnoughSpaceInVehicle( vehicle->bVehicleID ) && OKUseVehicle( vehicle->ubProfile ) &&
+		MayAddVehicleToTeam( soldier, vehicle );
+}
+
+static INT16 QuoteTacticalVehicleEntry( SOLDIERTYPE *soldier, SOLDIERTYPE *vehicle, INT32 &entry )
+{
+	if ( !CanApproachVehicle( soldier, vehicle ) )
+		return -1;
+	UINT8 direction;
+	entry = FindGridNoFromSweetSpotWithStructDataFromSoldier( soldier, soldier->usUIMovementMode, 5,
+		&direction, FALSE, vehicle, TRUE );
+	if ( TileIsOutOfBounds( entry ) )
+		return -1;
+	const INT16 board = APBPConstants[AP_ENTER_VEHICLE];
+	if ( entry == soldier->sGridNo )
+		return board + GetAPsToChangeStance( soldier, ANIM_CROUCH );
+	const auto path = PlotPath( soldier, entry, NO_COPYROUTE, FALSE, TEMPORARY, soldier->usUIMovementMode,
+		soldier->bStealthMode, FORWARD, soldier->bActionPoints );
+	if ( path <= 0 )
+		return -1;
+	const auto height = gAnimControl[soldier->usUIMovementMode].ubEndHeight;
+	const INT16 stance = height == ANIM_STAND ? GetAPsCrouch( soldier, TRUE ) :
+		height == ANIM_PRONE ? GetAPsProne( soldier, TRUE*2 ) : 0;
+	return path + board + stance;
+}
+
+INT16 TacticalVehicleEntryAP( SOLDIERTYPE *soldier, SOLDIERTYPE *vehicle )
+{
+	INT32 entry;
+	return QuoteTacticalVehicleEntry( soldier, vehicle, entry );
+}
+
+BOOLEAN RequestTacticalVehicleEntry( SOLDIERTYPE *soldier, SOLDIERTYPE *vehicle, UINT8 seat )
+{
+	INT32 entry;
+	const INT16 cost = QuoteTacticalVehicleEntry( soldier, vehicle, entry );
+	if ( cost < 0 || !EnoughPoints( soldier, cost, 0, TRUE ) )
+		return FALSE;
+	soldier->DoMercBattleSound( BATTLE_SOUND_OK1 );
+	if ( entry == soldier->sGridNo )
+		return EnterVehicle( vehicle, soldier, seat );
+
+	auto &action = soldier->aiData;
+	action.ubPendingAction = MERC_ENTER_VEHICLE;
+	action.uiPendingActionData1 = vehicle->uiUniqueSoldierIdValue;
+	action.sPendingActionData2 = vehicle->sGridNo;
+	action.ubPendingActionAnimCount = 0;
+	// Older saves put only the seat in this field.
+	action.uiPendingActionData4 = ((UINT32(vehicle->ubID) + 1) << 8) | seat;
+	if ( !soldier->EVENT_InternalGetNewSoldierPath( entry, soldier->usUIMovementMode, 3,
+		soldier->flags.fNoAPToFinishMove ) )
+	{
+		action.ubPendingAction = NO_PENDING_ACTION;
+		return FALSE;
+	}
+	SetUIBusy( soldier->ubID );
+	return TRUE;
+}
+
+void FinishTacticalVehicleEntry( SOLDIERTYPE *soldier )
+{
+	const auto &action = soldier->aiData;
+	const UINT32 target = action.uiPendingActionData4 >> 8;
+	const UINT8 seat = UINT8(action.uiPendingActionData4);
+	if ( !target )
+	{
+		soldier->EVENT_SoldierEnterVehicle( action.sPendingActionData2, action.bPendingActionData3, seat );
+		return;
+	}
+	if ( target <= TOTAL_SOLDIERS )
+	{
+		auto *vehicle = MercPtrs[target - 1];
+		if ( vehicle && vehicle->uiUniqueSoldierIdValue == action.uiPendingActionData1 &&
+			vehicle->sGridNo == action.sPendingActionData2 && CanApproachVehicle( soldier, vehicle ) )
+			EnterVehicle( vehicle, soldier, seat );
+	}
+	UnSetUIBusy( soldier->ubID );
+}
+
 BOOLEAN EnterVehicle( SOLDIERTYPE *pVehicle, SOLDIERTYPE *pSoldier, UINT8 ubSeatIndex )
 {
 
@@ -1763,19 +1859,43 @@ SOLDIERTYPE *GetVehicleSoldierPointerFromPassenger( SOLDIERTYPE *pSrcSoldier )
 }
 
 
+static INT32 FindTacticalVehicleExit( SOLDIERTYPE *soldier, SOLDIERTYPE *vehicle )
+{
+	const auto close = FindGridNoFromSweetSpotWithStructDataFromSoldier( soldier, soldier->usUIMovementMode, 5,
+		nullptr, 3, vehicle );
+	return !TileIsOutOfBounds( close ) ? close :
+		FindGridNoFromSweetSpotWithStructDataFromSoldier( soldier, soldier->usUIMovementMode, 20, nullptr, 3, vehicle );
+}
+
+INT16 TacticalVehicleExitAP( SOLDIERTYPE *soldier )
+{
+	if ( !soldier || !VehicleIdIsValid( soldier->iVehicleId ) || GetSeatIndexFromSoldier( soldier ) < 0 ||
+		pVehicleList[soldier->iVehicleId].fBetweenSectors )
+		return -1;
+	const INT16 cost = APBPConstants[AP_EXIT_VEHICLE] + GetAPsToChangeStance( soldier, ANIM_STAND );
+	auto *vehicle = GetVehicleSoldierPointerFromPassenger( soldier );
+	if ( !vehicle || !vehicle->bInSector || (gAnimControl[vehicle->usAnimState].uiFlags & ANIM_MOVING) ||
+		!EnoughPoints( soldier, cost, 0, FALSE ) || TileIsOutOfBounds( FindTacticalVehicleExit( soldier, vehicle ) ) )
+		return -1;
+	return cost;
+}
+
 BOOLEAN ExitVehicle( SOLDIERTYPE *pSoldier )
 {
 	SOLDIERTYPE		*pVehicle;
-	UINT8					ubDirection;
 	INT32 sGridNo;
 
 	// Get vehicle from soldier...
 	pVehicle = GetVehicleSoldierPointerFromPassenger( pSoldier );
 
-	if ( pVehicle == NULL )
+	if ( pVehicle == NULL || GetSeatIndexFromSoldier( pSoldier ) < 0 )
 	{
 		return( FALSE );
 	}
+
+	sGridNo = FindTacticalVehicleExit( pSoldier, pVehicle );
+	if ( TileIsOutOfBounds( sGridNo ) )
+		return FALSE;
 
 	INT16	sAPCost = APBPConstants[AP_EXIT_VEHICLE];
 	//Are we currently in combat?
@@ -1790,14 +1910,6 @@ BOOLEAN ExitVehicle( SOLDIERTYPE *pSoldier )
 	// TEST IF IT'S VALID...
 	if ( pVehicle->flags.uiStatusFlags & SOLDIER_VEHICLE )
 	{
-		sGridNo = FindGridNoFromSweetSpotWithStructDataFromSoldier( pSoldier, pSoldier->usUIMovementMode, 5, &ubDirection, 3, pVehicle );
-		
-		if (TileIsOutOfBounds(sGridNo))
-		{
-			// ATE: BUT we need a place, widen the search
-			sGridNo = FindGridNoFromSweetSpotWithStructDataFromSoldier( pSoldier, pSoldier->usUIMovementMode, 20, &ubDirection, 3, pVehicle );
-		}
-
 		// OK, remove....
 		RemoveSoldierFromVehicle( pSoldier, pVehicle->bVehicleID );
 

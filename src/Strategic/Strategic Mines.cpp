@@ -1,4 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: attribute actual mine credits and settle monthly contributions.
+// Modified 2026-12-13 by the JA2 Native Port contributors: support reallocating active mine pledges.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 #else
@@ -28,6 +30,11 @@
 #include "GameInitOptionsScreen.h"
 
 #include "Strategic Mines LUA.h"
+#include "FieldWeb.h"
+#include "FieldWebMine.h"
+#include "support_finance.h"
+#include "email.h"
+#include <algorithm>
 #include <vector>
 
 // this .c file will handle the strategic level of mines and income from them
@@ -676,30 +683,149 @@ void PostEventsForMineProduction(void)
 	}
 }
 
+static_assert(sizeof(MINE_STATUS_TYPE::filler) == FIELD_WEB_MINE_SIZE, "mine pledge save storage");
+
+static bool MineContributionEligible(int mine)
+{
+	return mine > 0 && mine <= INT8_MAX && mine < MAX_NUMBER_OF_MINES &&
+	       !gMineStatus[mine].fEmpty && !gMineStatus[mine].fShutDown &&
+	       gGameExternalOptions.usMineIncomePercentage > 0 && PlayerControlsMine(mine);
+}
+
+bool MineCanPledgeContribution(int mine)
+{
+	return MineContributionEligible(mine) && gMineStatus[mine].fMineHasProducedForPlayer &&
+	       gMineStatus[mine].bAssociatedTown > BLANK_SECTOR &&
+	       gMineStatus[mine].bAssociatedTown < MAX_TOWNS &&
+	       GetTownSectorSize(gMineStatus[mine].bAssociatedTown) > 0 &&
+	       GetCurrentWorkRateOfMineForPlayer(mine) > 0;
+}
+
+bool PledgeMineContribution(int mine, unsigned rate, unsigned goal)
+{
+	const auto now = GetWorldTotalMin();
+	if (!MineCanPledgeContribution(mine) || (rate != 5 && rate != 10 && rate != 15) ||
+	    goal > FIELD_WEB_MINE_TRAINING || now > UINT32_MAX / 60 - FIELD_WEB_MINE_MONTH ||
+	    field_web_mine_load(gMineStatus[mine].filler).rate)
+		return false;
+	const auto due = now + FIELD_WEB_MINE_MONTH;
+	if (!AddStrategicEvent(EVENT_MINE_FUND_CONTRIBUTION, due, mine)) return false;
+	field_web_mine_save(gMineStatus[mine].filler, {due, 0, static_cast<uint8_t>(rate),
+	                                             static_cast<uint8_t>(goal), false});
+	return true;
+}
+
+bool CancelMineContribution(int mine)
+{
+	if (mine <= 0 || mine > INT8_MAX || mine >= MAX_NUMBER_OF_MINES) return false;
+	auto &saved = gMineStatus[mine].filler;
+	const auto pledge = field_web_mine_load(saved);
+	if (!pledge.rate) return false;
+	if (pledge.producing && MineContributionEligible(mine))
+		RecordFieldWebMineCancellation(mine, pledge.due);
+	DeleteStrategicEvent(EVENT_MINE_FUND_CONTRIBUTION, mine);
+	field_web_mine_save(saved, {});
+	return true;
+}
+
+bool ReallocateMineContribution(int mine, unsigned rate, unsigned goal)
+{
+	if (mine <= 0 || mine > INT8_MAX || mine >= MAX_NUMBER_OF_MINES) return false;
+	auto &saved = gMineStatus[mine].filler;
+	auto pledge = field_web_mine_load(saved);
+	if (!field_web_mine_reallocate(&pledge, rate, goal)) return false;
+	field_web_mine_save(saved, pledge);
+	return true;
+}
+
+void PauseMineContribution(int mine)
+{
+	if (mine <= 0 || mine > INT8_MAX || mine >= MAX_NUMBER_OF_MINES) return;
+	auto &saved = gMineStatus[mine].filler;
+	auto pledge = field_web_mine_load(saved);
+	if (!pledge.rate || !pledge.producing) return;
+	field_web_mine_record_shift(&pledge, 0);
+	field_web_mine_save(saved, pledge);
+}
+
+void SettleMineContribution(unsigned mine, UINT32 due)
+{
+	if (mine == 0 || mine > INT8_MAX || mine >= static_cast<unsigned>(MAX_NUMBER_OF_MINES)) return;
+	auto &saved = gMineStatus[mine].filler;
+	auto pledge = field_web_mine_load(saved);
+	const auto now = GetWorldTotalMin();
+	if (!pledge.rate || pledge.due != due || now < due) return;
+	const auto amount = field_web_mine_due_amount(pledge);
+	pledge.producing = pledge.producing && MineContributionEligible(mine);
+	if (now - due < FIELD_WEB_MINE_MONTH && pledge.producing &&
+	    PayFieldWebMineContribution(mine, due, amount)) {
+		const auto &status = gMineStatus[mine];
+		uint8_t sender = UINT8_MAX;
+		for (const auto &head : gHeadMinerData) {
+			const auto id = head.usProfileId;
+			if (id < NUM_PROFILES && id < UINT8_MAX && gMercProfiles[id].bTown == status.bAssociatedTown &&
+			    gMercProfiles[id].bMercStatus != MERC_IS_DEAD && gMercProfiles[id].bLife > 0) {
+				sender = static_cast<uint8_t>(id);
+				break;
+			}
+		}
+		AddFieldWebMineReceipt(mine, SECTOR(status.sSectorX, status.sSectorY), sender, due, amount, pledge.goal);
+	}
+
+	const auto next = static_cast<uint64_t>(due) +
+	                  (1 + (now - due) / FIELD_WEB_MINE_MONTH) * static_cast<uint64_t>(FIELD_WEB_MINE_MONTH);
+	pledge.credited = 0;
+	if (next > UINT32_MAX / 60)
+		pledge = {};
+	else {
+		pledge.due = static_cast<uint32_t>(next);
+		AddStrategicEvent(EVENT_MINE_FUND_CONTRIBUTION, pledge.due, mine);
+	}
+	field_web_mine_save(saved, pledge);
+}
 
 void HandleIncomeFromMines( void )
 {
-	INT32 iIncome = 0;
-	INT8 bCounter = 0;
-	// HEADROCK HAM 3.6: Modifier from Facilities
-	INT32 iFacilityModifier = 0;
-
-	// mine each mine, check if we own it and such
-	for( bCounter = 0; bCounter < MAX_NUMBER_OF_MINES; bCounter++ )
-	{
-		if (bCounter)
-		{
-			// HEADROCK HAM 3.6: Add facility modifier as a percentage
-			iFacilityModifier = 100 + MineIncomeModifierFromFacility( bCounter );
+	const auto now = GetWorldTotalMin();
+	int64_t contributions[INT8_MAX + 1] = {};
+	int64_t income = 0;
+	uint64_t total_positive = 0;
+	bool tracking = false;
+	const int mines = std::min<int>(MAX_NUMBER_OF_MINES, INT8_MAX + 1);
+	for (int mine = 0; mine < mines; ++mine) {
+		const auto pledge = field_web_mine_load(gMineStatus[mine].filler);
+		if (pledge.rate) {
+			// A shift on the exact deadline starts earning for the following month.
+			if (now >= pledge.due) SettleMineContribution(mine, pledge.due);
+			tracking = true;
 		}
-		// mine this mine
-		iIncome += (MineAMine( bCounter ) * iFacilityModifier) / 100;
+		const auto facility = mine ? 100LL + MineIncomeModifierFromFacility(mine) : 0;
+		const auto contribution = static_cast<int64_t>(MineAMine(mine)) * facility / 100;
+		contributions[mine] = contribution;
+		income += contribution;
+		if (contribution > 0) total_positive += contribution;
 	}
-	// HEADROCK HAM B1: Affected by external INI Option.
-	iIncome = (iIncome * gGameExternalOptions.usMineIncomePercentage) / 100;
-	if( iIncome )
-	{
-		AddTransactionToPlayersBook( DEPOSIT_FROM_SILVER_MINE, 0, GetWorldTotalMin( ), iIncome );
+	const auto adjusted = static_cast<__int128_t>(income) * gGameExternalOptions.usMineIncomePercentage / 100;
+	const auto booked_amount = static_cast<int32_t>(std::max<__int128_t>(INT32_MIN, std::min<__int128_t>(INT32_MAX, adjusted)));
+	const bool verified = tracking && booked_amount > 0 &&
+	                      ja2n_book_mine_income(booked_amount, now) != JA2N_SUPPORT_NOT_BOOKED;
+	if (booked_amount && !verified)
+		AddTransactionToPlayersBook(DEPOSIT_FROM_SILVER_MINE, 0, now, booked_amount);
+	if (!tracking) return;
+
+	uint64_t subtotal = 0;
+	uint32_t attributed = 0;
+	for (int mine = 0; mine < mines; ++mine) {
+		if (contributions[mine] > 0) subtotal += contributions[mine];
+		const auto cumulative = verified ? field_web_mine_cumulative_share(subtotal, total_positive, booked_amount) : 0;
+		auto &saved = gMineStatus[mine].filler;
+		auto pledge = field_web_mine_load(saved);
+		if (pledge.rate) {
+			const auto share = MineContributionEligible(mine) ? cumulative - attributed : 0;
+			field_web_mine_record_shift(&pledge, share);
+			field_web_mine_save(saved, pledge);
+		}
+		attributed = cumulative;
 	}
 }
 
@@ -924,6 +1050,7 @@ void ShutOffMineProduction( INT8 bMineIndex )
 	if ( !gMineStatus[ bMineIndex ].fShutDown )
 	{
 		gMineStatus[ bMineIndex ].fShutDown = TRUE;
+		PauseMineContribution(bMineIndex);
 		//AddHistoryToPlayersLog( HISTORY_MINE_SHUTDOWN, gMineLocation[ bMineIndex ].bAssociatedTown, GetWorldTotalMin( ), gMineLocation[ bMineIndex ].sSectorX,	gMineLocation[ bMineIndex ].sSectorY );
 		AddHistoryToPlayersLog( HISTORY_MINE_SHUTDOWN, gMineStatus[ bMineIndex ].bAssociatedTown, GetWorldTotalMin( ), gMineStatus[ bMineIndex ].sSectorX,	gMineStatus[ bMineIndex ].sSectorY );
 	}

@@ -31,7 +31,7 @@ typedef struct {
 static bool copy_walk_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* user_data) {
     (void)full_path; (void)size;
     CopyCtx* ctx = (CopyCtx*)user_data;
-    if (is_dir || is_symlink) return true;
+    if (is_dir || is_symlink || strncmp(ja2c_basename(rel_path), "._", 2) == 0) return true;
 
     if (ctx->skip_exes) {
         const char* dot = strrchr(rel_path, '.');
@@ -179,7 +179,7 @@ typedef struct {
 static bool slf_walk_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* user_data) {
     (void)full_path; (void)size;
     SlfCtx* ctx = (SlfCtx*)user_data;
-    if (is_dir || is_symlink) return true;
+    if (is_dir || is_symlink || strncmp(rel_path, "._", 2) == 0) return true;
     if (strchr(rel_path, '/') != NULL || strchr(rel_path, '\\') != NULL) return true;
     
     const char* dot = strrchr(rel_path, '.');
@@ -193,6 +193,46 @@ static bool slf_walk_cb(const char* rel_path, const char* full_path, bool is_dir
         }
     }
     return true;
+}
+
+static bool recover_french_a1(const char* orig_data, const char* dst_data, const Ja2InstallOpts* opts) {
+    char archive[JA2C_MAX_PATH], output[JA2C_MAX_PATH], hash[65];
+    if (ja2c_ci_find(dst_data, "Maps/A1.dat", output, sizeof(output)) ||
+        !ja2c_ci_find(orig_data, "Maps.slf", archive, sizeof(archive)) ||
+        ja2c_file_size(archive) != 78863743 ||
+        !ja2c_sha256_file(archive, hash) ||
+        strcmp(hash, "65c89ce9635a298aef358b6e2e103cd9c06f1ab223a87c51de3f8e26bfe83aa4") != 0) return true;
+
+    /* This archive overwrites the first 532 bytes of A1. Rebuild the map format
+       fields and zero terrain heights; the rest comes from the owner's archive. */
+    static const uint8_t header[] = {
+        0x00, 0x00, 0xa0, 0x40, /* map version 5.0 */
+        25,                     /* map minor version */
+        0x7d, 0x01, 0x00, 0x00, /* saved map sections */
+        4, 0, 0, 0,             /* tileset ID */
+        0x18, 0x09, 0x00, 0x00  /* on-disk soldier record size */
+    };
+    const size_t damaged = 532, size = 314274;
+    uint8_t* map = calloc(1, size);
+    if (!map) return false;
+    memcpy(map, header, sizeof(header));
+    FILE* stream = fopen(archive, "rb");
+    bool ok = stream && fseek(stream, (long)damaged, SEEK_SET) == 0 &&
+              fread(map + damaged, 1, size - damaged, stream) == size - damaged;
+    if (stream) fclose(stream);
+    if (ok) {
+        ja2c_sha256_bytes(map, size, hash);
+        ok = strcmp(hash, "34a35f822315fd9c33ca7034840a7030ab1f0cf464826e2cfd684024fb186ed1") == 0;
+    }
+    if (ok) {
+        char maps[JA2C_MAX_PATH];
+        ja2c_ci_dst(dst_data, "Maps", maps, sizeof(maps));
+        ja2c_ci_dst(maps, "A1.dat", output, sizeof(output));
+        ok = maps[0] && !ja2c_is_symlink(maps) && ja2c_write_file_atomic(output, map, size);
+    }
+    free(map);
+    if (ok && opts->log_cb) opts->log_cb("Recovered French GOG sector A1 from the original archive.", opts->userdata);
+    return ok;
 }
 
 bool ja2c_install_base_slfs_and_lang(const Ja2InstallOpts* opts, const char* orig_root, const char* lang, const char* game_dir, char* err, size_t errsz) {
@@ -324,5 +364,9 @@ bool ja2c_install_base_slfs_and_lang(const Ja2InstallOpts* opts, const char* ori
         return false;
     }
 
+    if (!recover_french_a1(orig_data, dst_data, opts)) {
+        if (err && errsz) snprintf(err, errsz, "Could not recover sector A1 from French GOG Maps.slf");
+        return false;
+    }
     return true;
 }

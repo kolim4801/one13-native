@@ -1,3 +1,4 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: declare the Legion 2 item name loader.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifndef __XML_H
 #define __XML_H
@@ -265,6 +266,7 @@ typedef PARSE_STAGE;
 #define DIFFICULTYFILENAME							"DifficultySettings.xml"
 
 extern BOOLEAN ReadInItemStats(STR fileName, BOOLEAN localizedVersion);
+extern void ReadInLegion2ItemNames(STR fileName, STR translatedName, const UINT16 *begin, const UINT16 *end);
 extern BOOLEAN WriteItemStats();
 
 extern BOOLEAN ReadInAttachmentStats(STR fileName);

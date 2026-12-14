@@ -1,17 +1,20 @@
 #!/bin/sh
 # Cross-compile Windows x86_64 release builds (Light + optional Full Offline All-Mods) on Linux using
 # MinGW-w64 + static Lua 5.1.5 + static Expat + MinGW SDL2 + pure C11 installers/GUIs + NSIS.
-# Usage: scripts/build-windows.sh [--version V] [--out DIR] [--langs "en de fr pl ru"] [--mods-dir DIR] [--reuse-engines]
+# Usage: scripts/build-windows.sh [--version V] [--out DIR] [--langs "en de fr pl ru"] [--mods-dir DIR] [--hud-atlas ZIP] [--legion2-languages ZIP] [--reuse-engines]
 set -eu
 cd "$(dirname "$0")/.."
 
-ver='' out=dist langs='en de fr pl ru' mods_dir='' reuse_engines=0
+ver='' out=dist langs='en de fr pl ru' mods_dir='' hud_atlas='' hud_atlas_name='' reuse_engines=0
+legion2_languages='' legion2_languages_name=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) ver=${2:?}; shift 2 ;;
     --out) out=${2:?}; shift 2 ;;
     --langs) langs=${2?}; shift 2 ;;
     --mods-dir) mods_dir=${2:?}; shift 2 ;;
+    --hud-atlas) hud_atlas=${2:?}; shift 2 ;;
+    --legion2-languages) legion2_languages=${2:?}; shift 2 ;;
     --reuse-engines) reuse_engines=1; shift ;;
     -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -25,9 +28,17 @@ for ini in Ja2_Options.INI Skills_Settings.INI; do
   [ -f "installer/plus_ai/$ini" ] || { echo "missing installer/plus_ai/$ini" >&2; exit 1; }
 done
 [ -f installer/gamecontrollerdb.txt ] || { echo "missing installer/gamecontrollerdb.txt" >&2; exit 1; }
-[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.2)
+[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.6.0)
 case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
 [ -z "$mods_dir" ] || case "$mods_dir" in /*) ;; *) mods_dir="$PWD/$mods_dir" ;; esac
+if [ -n "$hud_atlas" ]; then
+  case "$hud_atlas" in /*) ;; *) hud_atlas="$PWD/$hud_atlas" ;; esac
+  hud_atlas_name=$(sh scripts/check-hud-atlas.sh "$hud_atlas")
+fi
+if [ -n "$legion2_languages" ]; then
+  case "$legion2_languages" in /*) ;; *) legion2_languages="$PWD/$legion2_languages" ;; esac
+  legion2_languages_name=$(sh scripts/check-staged-mod.sh legion2-languages "$legion2_languages")
+fi
 
 CC_WIN=x86_64-w64-mingw32-gcc-posix
 CXX_WIN=x86_64-w64-mingw32-g++-posix
@@ -101,6 +112,21 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 EOF
 
 stage="$PWD/build/release-stage-win64"
+build_win64_engine() (
+  bdir=$1 exe=$2 output=$3 def=$4 ub=$5 plus_ai=$6 editor=$7
+  shift 7
+  cmake -S . -B "$bdir" -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$tc" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DJA2_LANGUAGE="$def" -DJA2_STATIC_DEPS=ON -DJA2_UB="$ub" -DJA2_PLUS_AI="$plus_ai" -DJA2_EDITOR="$editor" \
+    -DJA2_LUA51_INCLUDE_DIR="$LUA_INC" -DJA2_LUA51_LIBRARY="$LUA_LIB" \
+    -DJA2_EXPAT_INCLUDE_DIRS="$EXPAT_INC" -DJA2_EXPAT_LIBRARIES="$EXPAT_LIB" \
+    -DJA2_SDL2_INCLUDE_DIRS="$SDL2_INC/SDL2" -DJA2_SDL2_LIBRARIES="$SDL2_IMPLIB" "$@"
+  cmake --build "$bdir" -j "$jobs"
+  cp -f "$bdir/$exe.exe" "$stage/bin/$output.exe"
+  "$STRIP_WIN" "$stage/bin/$output.exe"
+)
+
 if [ "$reuse_engines" = 1 ]; then
   mkdir -p "$stage/bin"
   for l in $langs; do
@@ -108,6 +134,7 @@ if [ "$reuse_engines" = 1 ]; then
       [ -f "$stage/bin/$exe-$l.exe" ] || { echo "missing prebuilt engine $stage/bin/$exe-$l.exe for --reuse-engines" >&2; exit 1; }
     done
   done
+  [ -f "$stage/bin/ja2-aimnas-editor.exe" ] || { echo "missing prebuilt AIMNAS editor for --reuse-engines" >&2; exit 1; }
   echo "Reusing prebuilt Windows engine binaries in $stage/bin"
 else
   rm -rf "$stage" && mkdir -p "$stage/bin"
@@ -129,18 +156,11 @@ else
       case "$exe" in ja2-ub*) ub=ON ;; esac
       case "$exe" in *-ai) plus_ai=ON ;; esac
       bdir="${JA2N_WIN64_BUILD_ROOT:-${TMPDIR:-/tmp}}/ja2-win64-build-$l${exe#ja2}"
-      cmake -S . -B "$bdir" -G Ninja \
-        -DCMAKE_TOOLCHAIN_FILE="$tc" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DJA2_LANGUAGE="$def" -DJA2_STATIC_DEPS=ON -DJA2_UB="$ub" -DJA2_PLUS_AI="$plus_ai" \
-        -DJA2_LUA51_INCLUDE_DIR="$LUA_INC" -DJA2_LUA51_LIBRARY="$LUA_LIB" \
-        -DJA2_EXPAT_INCLUDE_DIRS="$EXPAT_INC" -DJA2_EXPAT_LIBRARIES="$EXPAT_LIB" \
-        -DJA2_SDL2_INCLUDE_DIRS="$SDL2_INC/SDL2" -DJA2_SDL2_LIBRARIES="$SDL2_IMPLIB" "$@"
-      cmake --build "$bdir" -j "$jobs"
-      cp -f "$bdir/$exe.exe" "$stage/bin/$exe-$l.exe"
-      "$STRIP_WIN" "$stage/bin/$exe-$l.exe"
+      build_win64_engine "$bdir" "$exe" "$exe-$l" "$def" "$ub" "$plus_ai" OFF "$@"
     done
   done
+  bdir="${JA2N_WIN64_BUILD_ROOT:-${TMPDIR:-/tmp}}/ja2-win64-build-aimnas-editor"
+  build_win64_engine "$bdir" ja2 ja2-aimnas-editor ENGLISH OFF OFF ON "$@"
 fi
 
 # Cross-compile pure C11 installer CLIs and GUIs
@@ -164,6 +184,8 @@ cp -f tools/unified-item-pool.py tools/ub-sector-audit.py \
   tools/metavira-to-113.py tools/aimnas-bigmap-complete.py "$stage/tools/"
 cp -r manifests/lang "$stage/manifests/"
 cp -f README.md CREDITS.md CHANGELOG.md LICENSE LICENSES.md LEGAL.md "$stage/"
+mkdir -p "$stage/Shaders/xbr"
+cp -f Shaders/xbr/xbr-lv2-noblend.glsl "$stage/Shaders/xbr/"
 cp -f docs/user-guide.md "$stage/docs/"
 cp -f docs/third-party/* "$stage/docs/third-party/"
 cp -f src/ext/VFS/COPYING "$stage/src/ext/VFS/"
@@ -194,6 +216,14 @@ name="ja2-native-port-$ver-win64"
   cd "$PWD/build"
   rm -rf "$name"
   cp -a release-stage-win64 "$name"
+  if [ -n "$hud_atlas" ]; then
+    mkdir -p "$name/mods"
+    cp "$hud_atlas" "$name/mods/$hud_atlas_name"
+  fi
+  if [ -n "$legion2_languages" ]; then
+    mkdir -p "$name/mods"
+    cp "$legion2_languages" "$name/mods/$legion2_languages_name"
+  fi
   zip -qr - "$name" >"$zip_tmp"
   rm -rf "$name"
   unzip -tqq "$zip_tmp"
@@ -213,6 +243,12 @@ if [ -n "$mods_dir" ]; then
     rm -rf "$full_name"
     cp -al release-stage-win64 "$full_name" 2>/dev/null || cp -a release-stage-win64 "$full_name"
     mkdir -p "$full_name/mods"
+    if [ -n "$hud_atlas" ]; then
+      cp "$hud_atlas" "$full_name/mods/$hud_atlas_name"
+    fi
+    if [ -n "$legion2_languages" ]; then
+      cp "$legion2_languages" "$full_name/mods/$legion2_languages_name"
+    fi
     python3 - "$PWD/../installer/manifests/components.json" "$mods_dir" "$full_name/mods" <<'PY'
 import hashlib, json, os, shutil, sys
 comp_file, src_dir, dst_dir = sys.argv[1:4]
@@ -224,6 +260,8 @@ def sha256_file(p):
             h.update(chunk)
     return h.hexdigest()
 for c in doc.get('components', []):
+    if c.get('id') in ('hud-scenery', 'legion2-languages'):
+        continue
     arc = c.get('download_archive') or c.get('archive')
     if not arc:
         continue
@@ -259,7 +297,14 @@ fi
     printf '%s\n' "$dirs" | sed 's/\$/$$/g; s|/|\\|g; s|^|  RMDir "$INSTDIR\\|; s|$|"|'
   } > tools-uninstall.nsh
 )
-makensis -V2 -DJA2N_VERSION="$ver" -DJA2N_STAGE="$stage" -DJA2N_OUT_EXE="$out/$name-setup.exe" installer/win64/ja2-installer.nsi
+set -- -V2 -DJA2N_VERSION="$ver" -DJA2N_STAGE="$stage" -DJA2N_OUT_EXE="$out/$name-setup.exe"
+if [ -n "$hud_atlas" ]; then
+  set -- "$@" -DJA2N_HUD_ATLAS="$hud_atlas" -DJA2N_HUD_ATLAS_NAME="$hud_atlas_name"
+fi
+if [ -n "$legion2_languages" ]; then
+  set -- "$@" -DJA2N_LEGION2_LANGUAGES="$legion2_languages" -DJA2N_LEGION2_LANGUAGES_NAME="$legion2_languages_name"
+fi
+makensis "$@" installer/win64/ja2-installer.nsi
 (cd "$out" && sha256sum "$name-setup.exe" > "$name-setup.exe.sha256")
 
 ls -lh "$out/$name"*

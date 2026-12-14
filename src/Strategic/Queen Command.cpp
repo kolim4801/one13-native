@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: underground sector nodes saved/loaded in the Windows i686 layout (E-2, D-023).
+// Modified 2026-12-11 by the JA2 Native Port contributors: support whole squads in both prisoner transfers.
 #ifdef JA2_NATIVE
 #include "save_disk_mirrors.h"
 #endif
@@ -54,6 +55,7 @@
 	extern BOOLEAN gfClearCreatureQuest;
 #endif
 
+#include "Handle Items.h"
 #include "connect.h"
 #include "Reinforcement.h"
 #include "MilitiaSquads.h"
@@ -2265,7 +2267,6 @@ void EndCaptureSequence( )
 
 void EnemyCapturesPlayerSoldier( SOLDIERTYPE *pSoldier )
 {
-	UINT32					i;
 	BOOLEAN       fMadeCorpse;
 	INT32         iNumEnemiesInSector;
 
@@ -2283,13 +2284,6 @@ void EnemyCapturesPlayerSoldier( SOLDIERTYPE *pSoldier )
 	{
 		return;
 	}
-
-	// ATE: If maximum prisoners captured, return!
-	if ( gStrategicStatus.ubNumCapturedForRescue > 3 )
-	{
-	return;
-	}
-
 
   // If this is an EPC , just kill them...
   if ( AM_AN_EPC( pSoldier ) )
@@ -2337,77 +2331,56 @@ void EnemyCapturesPlayerSoldier( SOLDIERTYPE *pSoldier )
 
 	RemoveCharacterFromSquads( pSoldier );
 
-	WORLDITEM			WorldItem;
-	std::vector<WORLDITEM> pWorldItem(1);//dnl ch75 271013
-
-	// Is this the first one..?
-	if ( gubQuest[ QUEST_HELD_IN_ALMA ] == QUESTNOTSTARTED )
+	const bool toAlma = gubQuest[ QUEST_HELD_IN_ALMA ] == QUESTNOTSTARTED;
+	if ( toAlma || gubQuest[ QUEST_HELD_IN_ALMA ] == QUESTDONE )
 	{
-		//-teleport him to NE Alma sector (not Tixa as originally planned)
-		pSoldier->sSectorX = gModSettings.ubInitialPOWSectorX; //13
-		pSoldier->sSectorY = gModSettings.ubInitialPOWSectorY; //9
+		const auto &prisonGrids = toAlma ? gModSettings.iInitialPOWGridNo : gModSettings.iMeanwhileInterrogatePOWGridNo;
+		const auto &equipmentGrids = toAlma ? gModSettings.iInitialPOWItemGridNo : gModSettings.iMeanwhileInterrogatePOWItemGridNo;
+		// Larger squads share the configured cells. Tactical insertion finds free tiles in each cell.
+		const size_t cell = gStrategicStatus.ubNumCapturedForRescue % ( sizeof(prisonGrids) / sizeof(prisonGrids[0]) );
+		const INT32 equipmentGrid = equipmentGrids[cell];
+		pSoldier->sSectorX = toAlma ? gModSettings.ubInitialPOWSectorX : gModSettings.ubMeanwhileInterrogatePOWSectorX;
+		pSoldier->sSectorY = toAlma ? gModSettings.ubInitialPOWSectorY : gModSettings.ubMeanwhileInterrogatePOWSectorY;
 		pSoldier->bSectorZ = 0;
-
-		// put him on the floor!!
 		pSoldier->pathing.bLevel = 0;
 
-		// OK, drop all items!
-		UINT32 invsize = pSoldier->inv.size();
-		for ( i = 0; i < invsize; ++i )
+		const bool prisonLoaded = gWorldSectorX == pSoldier->sSectorX &&
+			gWorldSectorY == pSoldier->sSectorY && gbWorldSectorZ == 0;
+		std::vector<WORLDITEM> confiscated;
+		for ( unsigned slot = 0; slot < pSoldier->inv.size(); ++slot )
 		{
-			if( pSoldier->inv[ i ].exists() == true )
+			auto &object = pSoldier->inv[slot];
+			if ( !object.exists() )
+				continue;
+
+			if ( prisonLoaded )
 			{
-				WorldItem.fExists = TRUE;
-				WorldItem.sGridNo = gModSettings.iInitialPOWItemGridNo[ gStrategicStatus.ubNumCapturedForRescue ];
-				WorldItem.ubLevel = 0;
-				WorldItem.usFlags = 0;
-				WorldItem.bVisible = FALSE;
-				WorldItem.bRenderZHeightAboveLevel = 0;
-				pSoldier->inv[ i ].MoveThisObjectTo(WorldItem.object);
-				//dnl ch75 271013
-				pWorldItem[0] = WorldItem;
-				AddWorldItemsToUnLoadedSector( gModSettings.ubInitialPOWSectorX, gModSettings.ubInitialPOWSectorY, 0, gModSettings.iInitialPOWItemGridNo[ gStrategicStatus.ubNumCapturedForRescue ], 1, pWorldItem, FALSE );
+				OBJECTTYPE equipment = object;
+				if ( AddItemToPool( equipmentGrid, &equipment, FALSE, 0, 0, 0 ) )
+					DeleteObj( &object );
 			}
+			else
+			{
+				confiscated.emplace_back();
+				auto &item = confiscated.back();
+				item.fExists = TRUE;
+				item.sGridNo = equipmentGrid;
+				item.bVisible = FALSE;
+				item.object = object;
+			}
+		}
+		if ( !confiscated.empty() &&
+			 AddWorldItemsToUnLoadedSector( pSoldier->sSectorX, pSoldier->sSectorY, 0, equipmentGrid,
+				 confiscated.size(), confiscated, FALSE ) )
+		{
+			for ( unsigned slot = 0; slot < pSoldier->inv.size(); ++slot )
+				if ( pSoldier->inv[slot].exists() )
+					DeleteObj( &pSoldier->inv[slot] );
 		}
 
 		pSoldier->ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-		pSoldier->usStrategicInsertionData = gModSettings.iInitialPOWGridNo[ gStrategicStatus.ubNumCapturedForRescue ];
-
-		gStrategicStatus.ubNumCapturedForRescue++;
-	}
-	else if ( gubQuest[ QUEST_HELD_IN_ALMA ] == QUESTDONE )
-	{
-		//-teleport him to N7
-		pSoldier->sSectorX = gModSettings.ubMeanwhileInterrogatePOWSectorX; //7
-		pSoldier->sSectorY = gModSettings.ubMeanwhileInterrogatePOWSectorY; //14
-		pSoldier->bSectorZ = 0;
-
-		// put him on the floor!!
-		pSoldier->pathing.bLevel = 0;
-
-		// OK, drop all items!
-		UINT32 invsize = pSoldier->inv.size();
-		for ( i = 0; i < invsize; ++i )
-		{
-			if( pSoldier->inv[ i ].exists() == true )
-			{
-				WorldItem.fExists = TRUE;
-				WorldItem.sGridNo = gModSettings.iMeanwhileInterrogatePOWItemGridNo[ gStrategicStatus.ubNumCapturedForRescue ];
-				WorldItem.ubLevel = 0;
-				WorldItem.usFlags = 0;
-				WorldItem.bVisible = FALSE;
-				WorldItem.bRenderZHeightAboveLevel = 0;
-				pSoldier->inv[ i ].MoveThisObjectTo(WorldItem.object);
-				//dnl ch75 271013
-				pWorldItem[0] = WorldItem;
-				AddWorldItemsToUnLoadedSector( gModSettings.ubMeanwhileInterrogatePOWSectorX, gModSettings.ubMeanwhileInterrogatePOWSectorY, 0, gModSettings.iMeanwhileInterrogatePOWItemGridNo[ gStrategicStatus.ubNumCapturedForRescue ], 1, pWorldItem, FALSE );
-			}
-		}
-
-		pSoldier->ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-		pSoldier->usStrategicInsertionData = gModSettings.iMeanwhileInterrogatePOWGridNo[ gStrategicStatus.ubNumCapturedForRescue ];
-
-		gStrategicStatus.ubNumCapturedForRescue++;
+		pSoldier->usStrategicInsertionData = prisonGrids[cell];
+		++gStrategicStatus.ubNumCapturedForRescue;
 	}
 
 	//Bandaging him would prevent him from dying (due to low HP)

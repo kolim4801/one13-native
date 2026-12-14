@@ -91,9 +91,11 @@ static bool write_file(const char *path, const std::vector<unsigned char> &v) {
 
 // Mount an archive through the REAL CSLFLibrary, verify every FILE_OK entry exists (and only
 // those), and round-trip its bytes through the CLibFile read path.
-static void mount_and_verify(const char *path, const char *mount, const std::vector<EntrySpec> &entries) {
+static void mount_and_verify(const char *path, const char *mount, const std::vector<EntrySpec> &entries,
+                             bool mount_from_header = false) {
   vfs::tReadableFile *lib = vfs::tReadableFile::cast(new vfs::CFile(vfs::Path(path)));
-  vfs::CSLFLibrary slf(lib, vfs::Path(mount), true /* bOwnFile: the library deletes the CFile */);
+  vfs::CSLFLibrary slf(lib, vfs::Path(mount_from_header ? "" : mount),
+                      true /* bOwnFile: the library deletes the CFile */);
   CHECK(slf.init()); // must not throw / return false (the H-14-Vis-F1 regression)
   if (g_fails) return;
   for (const EntrySpec &e : entries) {
@@ -160,8 +162,22 @@ int main() {
   CHECK(write_file("slf_test_v2.slf", build_slf(0x200, 65535, v2)));
   mount_and_verify("slf_test_v2.slf", mount, v2);
 
+  // French GOG Maps.slf has a blank version and the larger directory.
+  std::vector<EntrySpec> french = {
+    {"A1.DAT", std::string(48, 'x'), 0}, {"A9.DAT", "omerta", 0}, {"P3.DAT", "meduna", 0}
+  };
+  std::vector<unsigned char> unversioned = build_slf(0x200, 0, french);
+  memcpy(unversioned.data() + 256, "maps\\", 6);
+  unversioned[523] = 0;
+  const size_t firstOffset = unversioned.size() - french.size() * 280 + 256;
+  memset(unversioned.data() + firstOffset, 0, 4); // A1's first bytes overlap the archive header.
+  CHECK(write_file("slf_test_french.slf", unversioned));
+  french.front().state = 0xff; // The damaged A1 entry must not expose archive-header bytes.
+  mount_and_verify("slf_test_french.slf", "maps\\", french, true);
+
   remove("slf_test_v1.slf");
   remove("slf_test_v2.slf");
+  remove("slf_test_french.slf");
   if (g_fails == 0) printf("slf_test: all checks passed\n");
   return g_fails == 0 ? 0 : 1;
 }

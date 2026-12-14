@@ -1,4 +1,8 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: restore saved strategic messages to the HUD log.
+// Modified 2026-12-12 by the JA2 Native Port contributors: align the strategic message list with the map footer.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
+// Modified 2026-12-10 by the JA2 Native Port contributors: copy live messages to the tactical HUD log.
+#include "hud_log_game.h"
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
 #define ja2_snprintf_ms _snprintf
@@ -620,12 +624,14 @@ void UnHideMessagesDuringNPCDialogue( void )
 	return;
 }
 
-void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...)
+// ScreenMsg also mirrors to the native strategy list. Record the original source only once.
+static bool fHudLogForwardingToMap = false;
+
+static void ScreenMsgV(UINT16 usColor, UINT8 ubPriority, STR16 pStringA, va_list argptr, Ja2HudLogSector sector)
 {
 	//__try
 	//{
 		CHAR16	DestString[512];
-		va_list argptr;
 
 		if( fDisableJustForIan == TRUE )
 		{
@@ -672,9 +678,11 @@ void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...)
 
 		}
 
-		va_start(argptr, pStringA);
 		vswprintf(DestString, pStringA, argptr);
-		va_end(argptr);
+
+		if (guiCurrentScreen == GAME_SCREEN || guiCurrentScreen == MAP_SCREEN)
+			ja2_hud_log_native(DestString, usColor, ubPriority,
+				guiCurrentScreen == MAP_SCREEN || ja2_hud_log_sector_valid(sector), sector);
 
 		// pass onto tactical message and mapscreen message
 		DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("ScreenMsg start: %s", DestString));
@@ -683,7 +691,11 @@ void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...)
 
 		//	if( ( ubPriority != MSG_DEBUG ) && ( ubPriority != MSG_TESTVERSION ) )
 		{
+			const bool alreadyForwarding = fHudLogForwardingToMap;
+			fHudLogForwardingToMap = true;
 			MapScreenMessage( usColor, ubPriority, DestString );
+			fHudLogForwardingToMap = alreadyForwarding;
+
 		}
 
 
@@ -702,6 +714,22 @@ void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...)
 	//{
 	//	return;
 	//}
+}
+
+void ScreenMsg(UINT16 color, UINT8 priority, STR16 format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	ScreenMsgV(color, priority, format, args, {});
+	va_end(args);
+}
+
+void ScreenMsgAtSector(UINT16 color, UINT8 priority, int x, int y, int z, STR16 format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	ScreenMsgV(color, priority, format, args, {x, y, z});
+	va_end(args);
 }
 
 void ClearWrappedStrings( WRAPPED_STRING *pStringWrapperHead )
@@ -967,6 +995,8 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		vswprintf(DestString, pStringA, argptr);	// process gprintf string (get output str)
 		va_end(argptr);
 
+		if (!fHudLogForwardingToMap)
+			ja2_hud_log_native(DestString, usColor, ubPriority, true);
 		BeginUIMessage( DestString );
 		return;
 	}
@@ -977,6 +1007,8 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		vswprintf(DestString, pStringA, argptr);	// process gprintf string (get output str)
 		va_end(argptr);
 
+		if (!fHudLogForwardingToMap)
+			ja2_hud_log_native(DestString, usColor, ubPriority, true);
 		InternalBeginUIMessage( TRUE, DestString );
 		return;
 	}
@@ -1006,6 +1038,8 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		vswprintf(DestString, pStringA, argptr);	// process gprintf string (get output str)
 		va_end(argptr);
 
+		if (!fHudLogForwardingToMap)
+			ja2_hud_log_native(DestString, usColor, ubPriority, true);
 		BeginMapUIMessage( ubPriority, DestString );
 		return;
 	}
@@ -1050,9 +1084,12 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		//usColor = INTERFACE_COLOR;
 	}
 
+	if (!fHudLogForwardingToMap)
+		ja2_hud_log_native(DestString, usColor, ubPriority, true);
+
 	// HEADROCK HAM 3.6: Allow for longer lines.
 	// Lejardo ARSProject
-	MAP_LINE_WIDTH = (INTERFACE_WIDTH - 330);
+	MAP_LINE_WIDTH = MapScreenMessageTextWidth();
 
 	pStringWrapperHead=LineWrap(uiFont, MAP_LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, DestString);
 	pStringWrapper=pStringWrapperHead;
@@ -1138,59 +1175,48 @@ void AddStringToMapScreenMessageList( STR16 pString, UINT16 usColor, UINT32 uiFo
 
 void DisplayStringsInMapScreenMessageList( void )
 {
-	UINT8 ubCurrentStringIndex;
-	UINT8	ubLinesPrinted;
-	INT16 sY;
-	UINT16 usSpacing;
+    const INT32 x = (SCREEN_WIDTH - INTERFACE_WIDTH) / 2 + 20;
+    const INT32 width = MapScreenMessageTextWidth();
+    const INT32 bottom = MapScreenBottomEdge();
+    SetFontDestBuffer(FRAME_BUFFER, x, bottom - 114, x + width, bottom - 13, FALSE);
+    SetFont(MAP_SCREEN_MESSAGE_FONT);
+    SetFontBackground(FONT_BLACK);
+    SetFontShadow(DEFAULT_SHADOW);
 
-	//SetFontDestBuffer( FRAME_BUFFER, 17, 360 + 6, 407, 360 + 101, FALSE );
+    constexpr unsigned rows = MAX_MESSAGES_ON_MAP_BOTTOM;
+    struct Line { STR16 text; UINT8 color; };
+    Line lines[rows];
+    WRAPPED_STRING *wrapped[rows]{};
+    unsigned printed = 0;
+    UINT8 index = gubCurrentMapMessageString;
+    const bool atLatest = static_cast<UINT8>(gubEndOfMapScreenMessageList - index) <= rows;
+    for (unsigned i = 0; i < rows && index != gubEndOfMapScreenMessageList && (atLatest || printed < rows); ++i, ++index) {
+        const auto *entry = gMapScreenMessageList[index];
+        if (!entry)
+            break;
+        const auto color = static_cast<UINT8>(entry->usColor);
+        if (WFStringPixLength(entry->pString16, MAP_SCREEN_MESSAGE_FONT) <= width) {
+            lines[printed++ % rows] = {entry->pString16, color};
+        } else {
+            // Older saves can contain lines wrapped for wider footer art.
+            UINT16 measured = 0;
+            wrapped[i] = LineWrap(MAP_SCREEN_MESSAGE_FONT, width, &measured, entry->pString16);
+            for (auto *line = wrapped[i]; line && (atLatest || printed < rows); line = line->pNextWrappedString)
+                lines[printed++ % rows] = {line->sString, color};
+        }
+    }
 
-	// CHRISL: Change both X paramters so they dynamically generate from right edge of screen
-	//SetFontDestBuffer( FRAME_BUFFER, (SCREEN_WIDTH - 509), (SCREEN_HEIGHT - 114), (SCREEN_WIDTH - 233), (SCREEN_HEIGHT - 114) + 101, FALSE );
-	// CHRISL: Use this setup if we want message box on the left side
-	// HEADROCK HAM 3.6: Message window now as wide as possible. The money screen has been moved to the right side.
-	SetFontDestBuffer( FRAME_BUFFER, (SCREEN_WIDTH - INTERFACE_WIDTH)/2 + 17, (SCREEN_HEIGHT - 114), (SCREEN_WIDTH - INTERFACE_WIDTH)/2 + (INTERFACE_WIDTH - 330), (SCREEN_HEIGHT - 114) + 101, FALSE );
-
-	SetFont( MAP_SCREEN_MESSAGE_FONT );		// no longer supports variable fonts
-	SetFontBackground( FONT_BLACK );
-	SetFontShadow( DEFAULT_SHADOW );
-
-	ubCurrentStringIndex = gubCurrentMapMessageString;
-
-	//sY = 377;
-	sY = (SCREEN_HEIGHT - 103);
-
-	usSpacing = GetFontHeight( MAP_SCREEN_MESSAGE_FONT );
-
-	for ( ubLinesPrinted = 0; ubLinesPrinted < MAX_MESSAGES_ON_MAP_BOTTOM; ubLinesPrinted++ )
-	{
-		// reached the end of the list?
-		if ( ubCurrentStringIndex == gubEndOfMapScreenMessageList )
-		{
-			break;
-		}
-
-		// nothing stored there?
-		if ( gMapScreenMessageList[ ubCurrentStringIndex ] == NULL )
-		{
-			break;
-		}
-
-		// set font color
-		SetFontForeground( ( UINT8 )( gMapScreenMessageList[ ubCurrentStringIndex ]->usColor ) );
-
-		// print this line
-		// CHRISL: Change X parameter to dynamically generate from right edge of screen
-		//mprintf_coded( (SCREEN_WIDTH - 506), sY, gMapScreenMessageList[ ubCurrentStringIndex ]->pString16 );
-		// CHRISL: Use this line if we want to display from the left edge
-		mprintf_coded( (SCREEN_WIDTH - INTERFACE_WIDTH)/2 + 20, sY, gMapScreenMessageList[ ubCurrentStringIndex ]->pString16 );
-
-		sY = sY + usSpacing;
-
-		// next message index to print (may wrap around)
-		ubCurrentStringIndex = ( ubCurrentStringIndex + 1 ) % 256;
-	}
-
+    INT32 y = bottom - 103;
+    const INT32 spacing = GetFontHeight(MAP_SCREEN_MESSAGE_FONT);
+    for (unsigned i = printed > rows ? printed - rows : 0; i < printed; ++i) {
+        const auto &line = lines[i % rows];
+        SetFontForeground(line.color);
+        mprintf_coded(x, y, line.text);
+        y += spacing;
+    }
+    for (auto *entry : wrapped)
+        if (entry)
+            ClearWrappedStrings(entry);
 	SetFontDestBuffer( FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE );
 }
 
@@ -1325,6 +1351,37 @@ BOOLEAN SaveMapScreenMessagesToSaveGameFile( HWFILE hFile )
 }
 
 
+static void RestoreHudLogFromMapMessages()
+{
+    ja2_hud_log_native_clear();
+
+    CHAR16 message[JA2_HUD_LOG_TEXT]{};
+    size_t length = 0;
+    unsigned color = 0, priority = 0;
+    for (UINT8 index = gubStartOfMapScreenMessageList; index != gubEndOfMapScreenMessageList; ++index) {
+        const auto *line = gMapScreenMessageList[index];
+        if (length && (!line || line->fBeginningOfNewString)) {
+            message[length] = 0;
+            ja2_hud_log_native_history(message, color, priority);
+            length = 0;
+        }
+        if (!line || !line->pString16 || !line->pString16[0])
+            continue;
+        if (!length) {
+            color = line->usColor;
+            priority = line->uiFlags;
+        } else if (length + 2 < JA2_HUD_LOG_TEXT) {
+            message[length++] = u' ';
+        }
+        for (const CHAR16 *character = line->pString16; length + 1 < JA2_HUD_LOG_TEXT && *character; ++character)
+            message[length++] = *character;
+    }
+    if (length) {
+        message[length] = 0;
+        ja2_hud_log_native_history(message, color, priority);
+    }
+}
+
 BOOLEAN LoadMapScreenMessagesFromSaveGameFile( HWFILE hFile )
 {
 	UINT32	uiNumBytesRead;
@@ -1435,6 +1492,8 @@ BOOLEAN LoadMapScreenMessagesFromSaveGameFile( HWFILE hFile )
 
 	}
 
+
+	RestoreHudLogFromMapMessages();
 
 	// this will set a valid value for gubFirstMapscreenMessageIndex, which isn't being saved/restored
 	MoveToEndOfMapScreenMessageList();
@@ -1552,6 +1611,7 @@ void WriteMessageToFile( const STR16 pString )
 
 void InitGlobalMessageList( void )
 {
+	ja2_hud_log_native_clear();
 	INT32 iCounter = 0;
 
 	for( iCounter = 0; iCounter < 256; iCounter++ )

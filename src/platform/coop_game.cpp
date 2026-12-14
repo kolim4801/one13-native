@@ -15,6 +15,7 @@
 #include "screenids.h"
 #include "local.h"
 #include "coop.h"
+#include "pad_mapper.h"
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -28,6 +29,7 @@ int ja2n_coop_take_pending_select();
 namespace {
 std::string companion(const char *save) { return std::string(save) + ".coopmeta"; }
 int pending_select = 0;
+bool in_game_seats = false;
 
 void clear_pending_select() {
   ja2n_coop_take_pending_select();
@@ -76,13 +78,15 @@ void ja2n_coop_after_load(const char *save) {
   else if (!ja2n::coop::parse_meta(t, &m, &err, &warn)) fprintf(stderr, "[ja2n] coop: %s unreadable (%s), owners reset\n", c.c_str(), err.c_str());
   else {
     if (!warn.empty()) fprintf(stderr, "[ja2n] coop: %s: %s\n", c.c_str(), warn.c_str());
-    int r = a->load_meta(m);
+    int r = a->load_meta(m, in_game_seats);
+    in_game_seats = true;
     ja2n_coop_rebind();
     fprintf(stderr, "[ja2n] coop: %s restored (%zu players, %d reserved, holder P%d, %zu owners)\n", c.c_str(), m.players.size(), r, a->holder(), a->owner_count());
     return;
   }
   ja2n::coop::Meta none; none.holder = a->holder();
   a->load_meta(none);  // also drops slots reserved for an earlier save
+  in_game_seats = true;
 }
 
 // New game (InitNewGame): owners and slots reserved for a loaded save belong to that game, not to the new one.
@@ -93,6 +97,7 @@ void ja2n_coop_new_game() {
   size_t n = a->owner_count();
   ja2n::coop::Meta none; none.holder = a->holder();
   a->load_meta(none);
+  in_game_seats = true;
   if (n) fprintf(stderr, "[ja2n] coop: new game, %zu owners reset\n", n);
 }
 
@@ -100,6 +105,45 @@ void ja2n_coop_new_game() {
 // follows interrupts (StartInterrupt/EndInterrupt set it), so a player interrupt unlocks and its end locks again.
 // Only on the tactical screen (flags can stay set after leaving it) and not while an NPC talks (talk panel answers).
 extern UINT32 guiCurrentScreen;
+
+namespace {
+bool mapper_merc(const SOLDIERTYPE *soldier) {
+  return soldier && soldier->bActive && soldier->bTeam == gbPlayerNum && soldier->stats.bLife > 0 &&
+         soldier->ubProfile != NO_PROFILE && soldier->ubProfile <= 254 &&
+         !(soldier->flags.uiStatusFlags & (SOLDIER_DEAD | SOLDIER_VEHICLE));
+}
+
+bool mapper_check_merc(int profile, bool tactical, bool *selected) {
+  if (guiCurrentScreen != OPTIONS_SCREEN) return false;
+  const UINT32 flags = gTacticalStatus.uiFlags;
+  if (flags & LOADING_SAVED_GAME) return false;
+  if (tactical && ((flags & ENGAGED_IN_CONV) || (guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE) ||
+      ((flags & TURNBASED) && (flags & INCOMBAT) && gTacticalStatus.ubCurrentTeam != gbPlayerNum)))
+    return false;
+  for (int id = 0; id < TOTAL_SOLDIERS; ++id) {
+    const auto *soldier = MercPtrs[id];
+    if (mapper_merc(soldier) && soldier->ubProfile == profile) {
+      *selected = tactical && id == gusSelectedSoldier;
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
+Ja2nPadMapperTeam ja2n_coop_mapper_team(bool tactical) {
+  Ja2nPadMapperTeam result;
+  if (!ja2n_coop_arbiter()) return result;
+  result.tactical = tactical;
+  result.can_change = mapper_check_merc;
+  for (int id = 0; id < TOTAL_SOLDIERS; ++id) {
+    auto *soldier = MercPtrs[id];
+    if (mapper_merc(soldier))
+      result.mercs.push_back({soldier->ubProfile, soldier->GetName()});
+  }
+  return result;
+}
+
 int ja2n_coop_ai_turn() {
   const UINT32 f = gTacticalStatus.uiFlags;
   if (guiCurrentScreen != GAME_SCREEN || (f & ENGAGED_IN_CONV)) return 0;

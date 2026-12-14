@@ -1,3 +1,5 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: route explicit editor map generation to a private writable VFS profile after startup.
+// Modified 2026-12-10 by the JA2 Native Port contributors: load optional HUD terrain rules after VFS startup.
 // Modified 2026-12-07 by the JA2 Native Port contributors: concise VFS missing-file logs.
 // Modified 2026-11-23 by the JA2 Native Port contributors: enable JA2_NATIVE codepaths on MinGW/Windows.
 // Modified 2026-11-16 by the JA2 Native Port contributors: ja2n_game_loop_cs() accessor - the CO-10-Rest co-op overlay (sdl_win.cpp) reads soldier/render-world state at present time and only walks it while the game loop (JA2N_HISPEED timer thread) is not inside gcsGameLoop (TryEnter).
@@ -40,6 +42,9 @@
 #endif
 
 #include "GameSettings.h"
+#ifdef JA2_NATIVE
+#include "hud_terrain.h"
+#endif
 #include "input.h"
 #include "zmouse.h"
 
@@ -688,6 +693,9 @@ INT32 FAR PASCAL WindowProcedure(HWND hWindow, UINT16 Message, WPARAM wParam, LP
 #ifdef JA2_NATIVE
 #include "ja2n_lang.h"
 #endif
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+#include "aimnas_sector_recipe.h"
+#endif
 BOOLEAN InitializeStandardGamingPlatform(HINSTANCE hInstance, int sCommandShow)
 {
 	FontTranslationTable *pFontTable;
@@ -793,6 +801,13 @@ BOOLEAN InitializeStandardGamingPlatform(HINSTANCE hInstance, int sCommandShow)
 
 
 	s_VfsIsInitialized = true;
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+	if (ja2n_aimnas_recipe_requested())
+		SGP_THROW_IFFALSE(ja2n_mount_aimnas_recipe_workspace(), u"Could not mount AIMNAS recipe workspace");
+#endif
+#ifdef JA2_NATIVE
+	ja2_hud_terrain_load_rules();
+#endif
 
 	getVFS()->getVirtualLocation(vfs::Path("Temp"),true)->setIsExclusive(true);
 	getVFS()->getVirtualLocation(vfs::Path("ShadeTables"),true)->setIsExclusive(true);

@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: check prisoner paths after opening the door.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 	#include "Language Defines.h"
@@ -76,9 +77,11 @@ void HandleDoorChangeFromGridNo( SOLDIERTYPE *pSoldier, INT32 sGridNo, BOOLEAN f
 	}
 
 	fDoorsAnimated = HandleDoorsOpenClose( pSoldier, sGridNo, pStructure, fNoAnimations );
-	if ( SwapStructureForPartner( sGridNo, pStructure ) != NULL)
+	if ( const STRUCTURE *pChangedDoor = SwapStructureForPartner( sGridNo, pStructure ) )
 	{
 		RecompileLocalMovementCosts( sGridNo );
+		if ( pChangedDoor->fFlags & STRUCTURE_OPEN )
+			DoPOWPathChecks();
 	}
 
 
@@ -264,6 +267,10 @@ UINT16 GetAnimStateForInteraction( SOLDIERTYPE *pSoldier, BOOLEAN fDoor, UINT16 
 void InteractWithClosedDoor( SOLDIERTYPE *pSoldier, UINT8 ubHandleCode )
 {
 	pSoldier->aiData.ubDoorHandleCode = ubHandleCode;
+	const auto *structure = FindStructureByID(pSoldier->aiData.sPendingActionData2,
+		static_cast<UINT16>(pSoldier->aiData.uiPendingActionData1));
+	const BOOLEAN isDoor = !structure || (structure->fFlags & STRUCTURE_ANYDOOR);
+
 
 	switch( ubHandleCode )
 	{
@@ -275,7 +282,7 @@ void InteractWithClosedDoor( SOLDIERTYPE *pSoldier, UINT8 ubHandleCode )
 		case HANDLE_DOOR_UNTRAP:
 		case HANDLE_DOOR_CROWBAR:
 
-			pSoldier->ChangeSoldierState( GetAnimStateForInteraction( pSoldier, TRUE, OPEN_DOOR ), 0, FALSE );
+			pSoldier->ChangeSoldierState( GetAnimStateForInteraction( pSoldier, isDoor, OPEN_DOOR ), 0, FALSE );
 			break;
 
 		case HANDLE_DOOR_FORCE:
@@ -285,7 +292,7 @@ void InteractWithClosedDoor( SOLDIERTYPE *pSoldier, UINT8 ubHandleCode )
 
 		case HANDLE_DOOR_LOCKPICK:
 
-			pSoldier->ChangeSoldierState( GetAnimStateForInteraction( pSoldier, TRUE, PICK_LOCK ), 0 , FALSE );
+			pSoldier->ChangeSoldierState( GetAnimStateForInteraction( pSoldier, isDoor, PICK_LOCK ), 0 , FALSE );
 			break;
 	}
 
@@ -509,7 +516,8 @@ BOOLEAN HandleOpenableStruct( SOLDIERTYPE *pSoldier, INT32 sGridNo, STRUCTURE *p
 		if ( pSoldier->bTeam == OUR_TEAM )
 		{
 			// Find locked door here....
-			pDoor = FindDoorInfoAtGridNo( sGridNo );
+			const STRUCTURE *base = FindBaseStructure(pStructure);
+			pDoor = FindDoorInfoAtGridNo(base ? base->sGridNo : sGridNo);
 
 			// Alrighty, first check for traps ( unless we are examining.... )
 			if ( pSoldier->aiData.ubDoorHandleCode != HANDLE_DOOR_EXAMINE && pSoldier->aiData.ubDoorHandleCode != HANDLE_DOOR_UNTRAP && pSoldier->aiData.ubDoorHandleCode != HANDLE_DOOR_UNLOCK )
@@ -1166,11 +1174,6 @@ BOOLEAN HandleDoorsOpenClose( SOLDIERTYPE *pSoldier, INT32 sGridNo, STRUCTURE * 
 		else
 		{
 			ModifyDoorStatus( sGridNo, TRUE, DONTSETDOORSTATUS );
-		}
-
-		if ( gWorldSectorX == 13 && gWorldSectorY == MAP_ROW_I )
-		{
-			DoPOWPathChecks();
 		}
 
 		if (pSoldier )

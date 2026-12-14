@@ -1,6 +1,7 @@
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-10-30 by the JA2 Native Port contributors: co-op item rule between owners (CO-8); CO-8 item rule on merc pass and catch
 // Modified 2026-12-02 by the JA2 Native Port contributors: render a placeholder for missing inventory graphics.
+// Modified 2026-12-12 by the JA2 Native Port contributors: keep tactical inventory available without localized scope icons and share the own-tile drop.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 	#include "Language Defines.h"
@@ -1464,7 +1465,11 @@ BOOLEAN InitInvSlotInterface( INV_REGION_DESC *pRegionDesc , INV_REGION_DESC *pC
 		VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
 		GetMLGFilename( VObjectDesc.ImageFile, MLG_ITEMINFOADVANCEDICONS );	// WANNE: Now the icons are for multi-language
 		//strcpy( VObjectDesc.ImageFile, "INTERFACE\\ItemInfoAdvancedIcons.STI" );
-		CHECKF( AddVideoObject( &VObjectDesc, &guiItemInfoAdvancedIcon) );
+		if (!AddVideoObject(&VObjectDesc, &guiItemInfoAdvancedIcon))
+		{
+			strcpy(VObjectDesc.ImageFile, "INTERFACE\\ITEMINFOADVANCEDICONS.sti");
+			AddVideoObject(&VObjectDesc, &guiItemInfoAdvancedIcon);
+		}
 	}
 	
 	// Add cammo region
@@ -8975,6 +8980,32 @@ BOOLEAN IsValidAmmoToReloadRobot( SOLDIERTYPE *pSoldier, OBJECTTYPE *pObject )
 #ifdef JA2_NATIVE
 int ja2n_coop_item_move_ok(int from_profile, int to_profile); // src/platform/pad.cpp (CO-8: D-037d item rule)
 #endif
+// Use the same placement and AP cost as dropping an item on the merc's tile by hand.
+static void DropHeldTacticalItemOnOwnTile()
+{
+	if (!gfDontChargeAPsToPickup)
+		DeductPoints(gpItemPointerSoldier, GetBasicAPsToPickupItem(gpItemPointerSoldier), 0);
+	SoldierDropItem(gpItemPointerSoldier, gpItemPointer);
+}
+
+bool TacticalInventoryCanDrop(SOLDIERTYPE *actor)
+{
+	return actor && !SelectedGuyInBusyAnimation() && giUIMessageOverlay == -1 &&
+		!actor->pTempObject && !AM_AN_EPC(actor) && actor->stats.bLife >= OKLIFE &&
+		!actor->MercInDeepWater() && EnoughPoints(actor, GetBasicAPsToPickupItem(actor), 0, FALSE);
+}
+
+bool TacticalInventoryDropHeld(SOLDIERTYPE *actor)
+{
+	if (!gpItemPointer || !gpItemPointer->exists() || gpItemPointerSoldier != actor ||
+		!TacticalInventoryCanDrop(actor))
+		return false;
+	DropHeldTacticalItemOnOwnTile();
+	gfDontChargeAPsToPickup = FALSE;
+	EndItemPointer();
+	return true;
+}
+
 BOOLEAN HandleItemPointerClick( INT32 usMapPos )
 {
 	// Determine what to do
@@ -9199,14 +9230,7 @@ BOOLEAN HandleItemPointerClick( INT32 usMapPos )
 		// 1 ) are we at the exact gridno that we stand on?
 		if ( usMapPos == gpItemPointerSoldier->sGridNo )
 		{
-			// Drop
-			if ( !gfDontChargeAPsToPickup )
-			{
-				// Deduct points
-				DeductPoints( gpItemPointerSoldier, GetBasicAPsToPickupItem( gpItemPointerSoldier ), 0 );
-			}
-
-			SoldierDropItem( gpItemPointerSoldier, gpItemPointer );
+			DropHeldTacticalItemOnOwnTile();
 		}
 		else
 		{

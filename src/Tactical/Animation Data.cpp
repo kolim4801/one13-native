@@ -840,6 +840,14 @@ BOOLEAN InitAnimationSystem( )
 		}
 	}
 
+	// Some original data sets have the El Dorado sprites but no matching JSD.
+	// Keep its sprite and use the standard vehicle footprint only when this data is absent.
+	for (INT32 type = 0; type < NUM_STRUCT_IDS; ++type)
+	{
+		auto &structure = gAnimStructureDatabase[ELDORADO][type].pStructureFileRef;
+		if (!structure) structure = gAnimStructureDatabase[HUMVEE][type].pStructureFileRef;
+	}
+
 	return( TRUE );
 }
 

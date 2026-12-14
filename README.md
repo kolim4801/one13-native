@@ -14,35 +14,41 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 
 **100% free and non-commercial**: no paid builds, no paywalls, no ads (SFI-SCLA, see `LICENSE` and `LEGAL.md`).
 
-## Official Links (`v1.5.3`)
+## Official Links (`v1.6.0`)
 
-- **Website, Guides & Downloads (`v1.5.3`)**: https://goodoldgames.dev/page/jagged-alliance-2 *(all 14 verified packages for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`)*
+- **Website, Guides & Downloads (`v1.6.0`)**: https://goodoldgames.dev/page/jagged-alliance-2 *(Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64` packages)*
 - **Good Old Games Dev Portal**: https://goodoldgames.dev
-- **Latest `v1.5.2` Devlog**: https://goodoldgames.dev/post/devlog-ja2-v152-c11-launcher-display-modes-27-campaigns
+- **`v1.5.2` Devlog**: https://goodoldgames.dev/post/devlog-ja2-v152-c11-launcher-display-modes-27-campaigns
 - **Video Showcase & Short**: [YouTube Release Showcase](https://youtu.be/_lCEqh4F81Q) · [9:16 YouTube Short](https://youtube.com/shorts/urdxbVgszVg)
 - **Bug Reports & Community Forum**: [Bug Forum (`#bugreport`)](https://goodoldgames.dev/en/social/hashtag/bugreport?content_type=thread) · [Port Forum Hub](https://goodoldgames.dev/en/social)
 - **Public Source Repository**: [kolim4801/one13-native](https://github.com/kolim4801/one13-native)
 
-## Key Features (`v1.5.2`)
+## Key Features (`v1.6.0`)
 
 - **Pure-C11 SDL2 Setup Wizard & Launcher (`~135 KiB` Online Wizard + Light / Full Offline Packs)**
   Both graphical tools (`ja2-setup-gui`, `ja2-campaign-gui`) and CLIs (`ja2n-install`, `ja2n-campaign`) run in strict C11 with only `libc` + `SDL2` on Linux (`KERNEL32`/`msvcrt` + `SDL2.dll` on Windows; standalone Apple Silicon `.app` on macOS) — zero Python, 7-Zip, or C++ runtime overhead. Includes clear missing-original alerts, per-game Base `[B]` path setup (**Classic JA2**, **Unfinished Business**, **Local Mods**), automatic temp extraction cleanup, and a **first-run-only launcher lifecycle** (later starts boot your startup campaign directly; run `ja2-launcher` in the same folder anytime to change settings).
 - **Live Display Modes (`CRT Scanlines` Default) & Aspect-Correct Grunty `06.STI` Preview**
-  Preview **CRT Scanlines** (default, `crt=1`), **Linear Smooth**, **Sharp Pixel**, and **Integer Sharp** live inside `ja2-campaign-gui` using an aspect-correct runtime-loaded Grunty `06.STI` sample (inline `214×96` fit / `192×86` `2×` integer + `[Z]` zoom modal up to `6×`), or cycle all four anytime in-game with `Shift+F11` (`Ctrl+F11` toggles aspect-fit vs stretch; `F12` saves PNG screenshots into `Screenshots/`).
+  Preview **CRT Scanlines** (default), **Hyllian xBR Lv2 No-Blend**, **Linear Smooth**, **Sharp Pixel**, and **Integer Sharp** in `ja2-campaign-gui`, with an optional curved **CRT monitor mode** and save-aware widescreen presets. The aspect-correct Grunty `06.STI` preview includes zoom; `Shift+F11` cycles display modes, `Ctrl+F11` toggles aspect-fit/stretch, and `F12` saves PNG screenshots into `Screenshots/`.
 - **27 Live-Verified Campaigns & Strict Savegame Isolation**
   Supports **Arulco Revisited 1.4** *(default)*, **JA2 v1.13 Vanilla**, **Tracona Classic & Expanded (UB 1.13)**, **Urban Chaos 1.13**, **Deidranna Lives! 1.13**, **Back to Business**, **Shady Job**, **Sierra Gorda**, **Vietnam SOG '69**, **Vengeance: Reloaded 1.13**, **Wildfire 6.07 on 1.13**, **Arulco Vacations 1.13**, **Night Ops 1.13**, **AFS 1.13**, **Renegade Republic**, **Biohazard**, **Bloody Grounds**, **Fight for Freedom**, **Sweet Revenge**, **Return to San Amaro**, **Critical Edge**, **Hard to Die**, **Rubicon (UB)**, **JA2/1 Metavira**, **Legion 2**, and **AIMNAS Bigmaps**. Layers mount deterministically via `bfVFS` without modifying original files, and every campaign keeps isolated `PROFILE_ROOT` / `SavedGames` per campaign and language (campaign transfers only happen via in-game **Reverse Chopper Extraction**).
 - **Native Tactical AI Plus (`+AI`, Default Engine)**
   Every release bundles `ja2` / `ja2-ub` alongside `ja2-ai` / `ja2-ub-ai` (`Data-PlusAI` balance presets, `Balanced` / `Full` PlusAI Artillery toggles in the launcher).
+- **98-Map Native AIMNAS Pipeline & Editor**
+  `ja2-aimnas-editor` and native batch map/radar recipes support localized originals, incremental installer upgrades, and first-launch map rebuilding.
 - **Endless New Game Plus Carry-Over (`20+` Runs)**
   Export any save (`--ngplus-export 0 ngplus.txt`) to carry surviving custom I.M.P.s (`1–6P`), A.I.M./M.E.R.C. veterans, permadeath state (`Quests.cpp`-safe), optional bank balance, and weapons/attachments into chained campaigns (`src/platform/ngplus.cpp`).
 - **40 Custom Animated Camo I.M.P. Mercenary Avatars (`v6.1`)**
   Built-in Woodland, Urban, and Desert camo `.STI` portraits (`#220–#259` in `TableData/IMPPortraits.xml`) selectable alongside the classic roster.
 - **Controllers, Touch, Virtual Keyboard, Audio QoL & Native Cutscenes**
-  Bundled `SDL_GameControllerDB` (`installer/gamecontrollerdb.txt`), adaptive Xbox/PlayStation/Nintendo Cheat-Sheet Overlay (hold `Back`), built-in `4×11` D-Pad Virtual Keyboard (`L3 + R3`), interactive Remap Controls (`--pad-mapper`), optional controller rumble (`[Native] rumble=1`), native `SMK2`/`SMK4` Smacker cutscenes, audio hot-switch, mute-unfocus, and rolling sector-entry autosaves (`AutoSave 1–3`).
+  Bundled `SDL_GameControllerDB`, adaptive Xbox/PlayStation/Nintendo Cheat-Sheet Overlay (hold `Back`), `4×11` D-Pad Virtual Keyboard (`L3 + R3`), and campaign-skinned **per-player PAD mapper** (`--pad-mapper`) with controller/touch assignment. Includes optional rumble (`[Native] rumble=1`), native Smacker cutscenes, audio hot-switch, mute-unfocus, and rolling sector-entry autosaves (`AutoSave 1–3`).
+- **Campaign-Native HUD, Side Scenery & Field Action Strip**
+  Interactive **4:3 side scenery** from the first-party `Data-HudScenery` atlas follows weather and day/night lighting. Tactical/strategic field controls add sight-cover readouts, touch first-aid from bleeding warnings, and equipment, door, pickup, and roof-climb shortcuts. Set `[Native] tactical_actions=1` to show the action strip at narrower resolutions, or `0` to hide it.
+- **In-Game Laptop Support Funds, Email Replies & Mercenary Forum**
+  Campaign Support Funds offer mine pledges and monthly payout reports; the mail reader supports original reply exchanges. The Mercenary Forum includes over **5,000 unique daily posts per campaign**, contextual reactions, and story-NPC threads across all 27 campaigns.
 - **Experimental 1–6 Player Local Co-op**
-  Play together on one shared screen with per-player merc ownership (`P1`–`P6` boot pips, `2 px` portrait trims, compact turn hand-over pill via `Guide` / `RB+Start`). Tested with virtual controllers so far; single-player works normally.
-- **Hardening & Verification (`v1.5.2`)**
-  Passed 15 bug-hunt rounds (including a 5-round zero-bug C11 launcher/installer audit), `-O1` ASan+LSan+UBSan checks, Xvfb `27/27` E2E campaign boot verification, `check-release.sh` (`0` blockers), and live MSI Claw + Khadas VIM1S verification (see [CHANGELOG.md](CHANGELOG.md)).
+  Play together on one shared screen with per-player merc ownership (`P1`–`P6` boot pips, `2 px` portrait trims, compact turn hand-over pill via `Guide` / `RB+Start`), per-player mapping slots, and a controller hotplug reconnect dialog. Multiple physical controllers remain experimental.
+- **Hardening & Verification (`v1.6.0`)**
+  Builds on prior bug-hunt rounds, sanitizer checks, `27/27` E2E campaign boots, and MSI Claw / Khadas VIM1S verification. This release adds ARM64 installer support, UB map/VFS fixes, Polish/French font repairs, and cross-platform packaging fixes (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## What you need
 
@@ -57,8 +63,8 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 One-click Light or Full Offline `.run` on Linux (or `.zip` / `-setup.exe` on Windows, `.dmg` on macOS from https://goodoldgames.dev/page/jagged-alliance-2):
 
 ```sh
-chmod +x ja2-native-port-1.5.2-linux-x86_64-light.run
-./ja2-native-port-1.5.2-linux-x86_64-light.run
+chmod +x ja2-native-port-1.6.0-linux-x86_64-light.run
+./ja2-native-port-1.6.0-linux-x86_64-light.run
 # Or headless CLI:
 ./ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire
 ./ja2n-install --credits    # list license disclaimer & all mod author credits
@@ -97,7 +103,7 @@ Adult content note: `--adult-content on` (uncensored German brothel scenes, San 
   - **Tactical Chopper Extraction** (`Options → Chopper` inside an outdoor tactical sector) scales automatically to your active `SQUAD_SIZE` (`6` mercs by default at `640×480`, or up to **`8`** at `>= 800×600` and **`10`** at `>= 1024×768` in `src/Tactical/Merc Entering.cpp`).
   - **Strategic Map Extraction** (`Options → Chopper` from the Strategic Map) and **Victory / `--ngplus-export` Carry-Over** transfer **all active player mercs** (up to your configured `MAX_NUMBER_PLAYER_MERCS`, hard cap `32`).
 
-## Hardware and Platform Verification (`v1.5.2`)
+## Hardware and Platform Verification (`v1.6.0`)
 
 | Target Platform | Hardware / Environment | Verification & Status |
 | :--- | :--- | :--- |

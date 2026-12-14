@@ -1,6 +1,14 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: load Legion 2 items and restore Urban Chaos's claim-ticket presentation.
 // Modified 2026-11-09 by the JA2 Native Port contributors: spaces around "*" between TAUNTSFILENAMEBEGINNING/ENDING macros (A-D1d -Wliteral-suffix).
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
 // Modified 2026-11-08 by the JA2 Native Port contributors: H-16/D-040f call-site fixes - localized MercAvailability now probes <Lang>.MercAvailability.xml (not the stale FaceGear path) and NewTacticalMessages.xml gets a base load plus a correct <Lang>. overlay.
+#ifdef JA2_NATIVE
+#include "campaign_map_game.h"
+#include "lua_legion2.h"
+#include "Encrypted File.h"
+#include "InterfaceItemImages.h"
+#include "imgfmt.h"
+#endif
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
 #define ja2_snprintf_ms _snprintf
@@ -201,6 +209,74 @@ void ResetEmptyRPCFaceSlots()
 		}				
 	}
 }
+
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+static bool ReadUrbanChaosTicketText(STR fileName, INVTYPE &ticket)
+{
+	struct
+	{
+		CHAR16 shortName[SIZE_SHORT_ITEM_NAME / sizeof(CHAR16)];
+		CHAR16 longName[SIZE_ITEM_NAME / sizeof(CHAR16)];
+		CHAR16 description[SIZE_ITEM_INFO / sizeof(CHAR16)];
+	} record{};
+	const HWFILE file = FileOpen(fileName, FILE_ACCESS_READ, FALSE);
+	if (!file)
+		return false;
+	UINT32 bytes = 0;
+	const bool available = FileSeek(file, LETTER * sizeof record, FILE_SEEK_FROM_START) &&
+		FileRead(file, &record, sizeof record, &bytes) && bytes == sizeof record;
+	FileClose(file);
+	if (!available || !record.shortName[0] || !record.longName[0] || !record.description[0])
+		return false;
+
+	const auto decode = [](auto &field, auto &destination)
+	{
+		const size_t count = sizeof field / sizeof field[0];
+		field[count - 1] = 0;
+		DecodeString(field, count);
+		wcsncpy(destination, field, sizeof destination / sizeof destination[0]);
+		destination[sizeof destination / sizeof destination[0] - 1] = 0;
+	};
+	decode(record.shortName, ticket.szItemName);
+	decode(record.longName, ticket.szLongItemName);
+	decode(record.description, ticket.szItemDesc);
+	return true;
+}
+
+static void RestoreUrbanChaosClaimTicket()
+{
+	const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+	if (!campaign || strcmp(campaign, "tc-urban-chaos"))
+		return;
+
+	// The unified pool supplies mechanics. Urban Chaos gives this item a different story role.
+	auto &ticket = Item[LETTER];
+	CHAR8 localizedName[MAX_PATH] = ITEMSTRINGFILENAME;
+	AddLanguagePrefix(localizedName);
+	if (!FileExists(localizedName) || !ReadUrbanChaosTicketText(localizedName, ticket))
+		ReadUrbanChaosTicketText(ITEMSTRINGFILENAME, ticket);
+
+	if (g_bUsePngItemImages)
+		return;
+
+	constexpr UINT8 graphicsBank = 6;
+	constexpr UINT8 graphicsFrame = 7;
+	const HWFILE graphics = FileOpen("INTERFACE\\MDP6ITEMS.STI", FILE_ACCESS_READ, FALSE);
+	if (!graphics)
+		return;
+	STCIHeader header{};
+	UINT32 bytes = 0;
+	const bool frameAvailable = FileRead(graphics, &header, STCI_HEADER_SIZE, &bytes) &&
+		bytes == STCI_HEADER_SIZE && !memcmp(header.cID, STCI_ID_STRING, STCI_ID_LEN) &&
+		(header.fFlags & STCI_INDEXED) && header.Indexed.usNumberOfSubImages > graphicsFrame;
+	FileClose(graphics);
+	if (frameAvailable && FileExists("BIGITEMS\\P6ITEM07.STI"))
+	{
+		ticket.ubGraphicType = graphicsBank;
+		ticket.ubGraphicNum = graphicsFrame;
+	}
+}
+#endif
 
 BOOLEAN LoadExternalGameplayData(STR directoryName)
 {
@@ -496,6 +572,26 @@ BOOLEAN LoadExternalGameplayData(STR directoryName)
 	strcpy(fileName, directoryName);
 	strcat(fileName, WEAPONSFILENAME);
 	SGP_THROW_IFFALSE(ReadInWeaponStats(fileName),WEAPONSFILENAME);
+
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+	RestoreUrbanChaosClaimTicket();
+	const auto legionItems = LoadLegion2Items();
+	if (!legionItems.empty())
+	{
+		const auto *begin = legionItems.data();
+		const auto *end = begin + legionItems.size();
+		strcpy(fileName, directoryName);
+		strcat(fileName, "ItemsNames.xml");
+#ifndef ENGLISH
+		CHAR8 translatedName[sizeof fileName];
+		strcpy(translatedName, fileName);
+		AddLanguagePrefix(translatedName);
+		ReadInLegion2ItemNames(fileName, translatedName, begin, end);
+#else
+		ReadInLegion2ItemNames(fileName, nullptr, begin, end);
+#endif
+	}
+#endif
 
 	strcpy(fileName, directoryName);
 	strcat(fileName, INCOMPATIBLEATTACHMENTSFILENAME);
@@ -880,6 +976,10 @@ BOOLEAN LoadExternalGameplayData(STR directoryName)
 		SGP_THROW_IFFALSE(ReadInSectorNames(fileName,TRUE, 0), fileName);
 	}
 #endif	
+
+#ifdef JA2_NATIVE
+	ja2_campaign_map_load();
+#endif
 
 	// HEADROCK HAM 5: Read in Coolness by Sector
 	strcpy(fileName, directoryName);

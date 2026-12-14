@@ -1,6 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
 // Modified 2026-11-18 by the JA2 Native Port contributors: catch VFS exceptions by const reference.
-// Modified 2026-12-03 by the JA2 Native Port contributors: load Tactical AI Plus settings.
+// Modified 2026-12-12 by the JA2 Native Port contributors: load Tactical AI Plus, outside-contract mortality, and prison and palace scene coordinates.
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
 #define ja2_snprintf_ms _snprintf
@@ -895,8 +895,12 @@ void LoadGameExternalOptions()
 	//tais: mercs can go on assignment; 0 = default behaviour, 1 = all mercs available at start, 2 = no mercs go on other assignments... period!
 	gGameExternalOptions.fMercsOnAssignment			= iniReader.ReadInteger("Recruitment Settings","MERCS_CAN_BE_ON_ASSIGNMENT",0,0,2);
 
-	//Merc Death Settings:
+#ifdef JA2_NATIVE
+	// Keep hireable mercs alive while they work on outside contracts.
+	gGameExternalOptions.gfMercsDieOnAssignment = FALSE;
+#else
 	gGameExternalOptions.gfMercsDieOnAssignment			= iniReader.ReadBoolean("Recruitment Settings","MERCS_CAN_DIE_ON_ASSIGNMENT",TRUE);
+#endif
 
 	// CHRISL: New setting to allow Slay to remain as a hired PC
 	gGameExternalOptions.fEnableSlayForever				= iniReader.ReadBoolean("Recruitment Settings", "SLAY_STAYS_FOREVER", FALSE);
@@ -2640,6 +2644,9 @@ void LoadModSettings(){
 	gModSettings.iInitialPOWItemGridNo[0] = iniReader.ReadInteger("Alma", "INITIAL_POW_ITEM_POSITION_1", 12246);
 	gModSettings.iInitialPOWItemGridNo[1] = iniReader.ReadInteger("Alma", "INITIAL_POW_ITEM_POSITION_2", 12406);
 	gModSettings.iInitialPOWItemGridNo[2] = iniReader.ReadInteger("Alma", "INITIAL_POW_ITEM_POSITION_3", 12086);
+	gModSettings.iInitialPOWEscapeGridNo[0] = iniReader.ReadInteger("Alma", "INITIAL_POW_ESCAPE_POSITION_1", 10492);
+	gModSettings.iInitialPOWEscapeGridNo[1] = iniReader.ReadInteger("Alma", "INITIAL_POW_ESCAPE_POSITION_2", 10482);
+	gModSettings.iInitialPOWEscapeGridNo[2] = iniReader.ReadInteger("Alma", "INITIAL_POW_ESCAPE_POSITION_3", 9381);
 
 	//[Grumm]
 
@@ -2743,9 +2750,12 @@ void LoadModSettings(){
 	
 	gModSettings.ubMeanwhilePalaceSectorX = iniReader.ReadInteger("Meanwhile", "PALACE_SECTOR_X", 3);
 	gModSettings.ubMeanwhilePalaceSectorY = iniReader.ReadInteger("Meanwhile", "PALACE_SECTOR_Y", 16);
+	gModSettings.iMeanwhilePalaceScriptOriginGridNo = iniReader.ReadInteger("Meanwhile", "PALACE_SCRIPT_GRID_ORIGIN", -1);
 	
 	gModSettings.ubMeanwhileInterrogatePOWSectorX = iniReader.ReadInteger("Meanwhile", "INTERROGATE_POW_SECTOR_X", 7);
 	gModSettings.ubMeanwhileInterrogatePOWSectorY = iniReader.ReadInteger("Meanwhile", "INTERROGATE_POW_SECTOR_Y", 14);
+	gModSettings.iMeanwhileInterrogateCameraGridNo = iniReader.ReadInteger("Meanwhile", "INTERROGATE_CAMERA_POSITION", -1);
+	gModSettings.iMeanwhileInterrogateScriptOriginGridNo = iniReader.ReadInteger("Meanwhile", "INTERROGATE_SCRIPT_GRID_ORIGIN", -1);
 	gModSettings.iMeanwhileInterrogatePOWGridNo[0] = iniReader.ReadInteger("Meanwhile", "INTERROGATE_POW_POSITION_1", 7756);
 	gModSettings.iMeanwhileInterrogatePOWGridNo[1] = iniReader.ReadInteger("Meanwhile", "INTERROGATE_POW_POSITION_2", 7757);
 	gModSettings.iMeanwhileInterrogatePOWGridNo[2] = iniReader.ReadInteger("Meanwhile", "INTERROGATE_POW_POSITION_3", 7758);
@@ -3947,7 +3957,7 @@ BOOLEAN IsDriveLetterACDromDrive( STR pDriveLetter )
 	switch( uiDriveType )
 	{
 		// The drive is a CD-ROM drive. 
-#ifdef JA2BETAVERSION
+#if defined(JA2BETAVERSION) && !defined(JA2_NATIVE)
 		case DRIVE_NO_ROOT_DIR:
 		case DRIVE_REMOTE:
 #endif

@@ -1,5 +1,6 @@
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: use native text for civilian group labels.
 #ifdef PRECOMPILEDHEADERS
 	#include "Editor All.h"
 #else
@@ -343,20 +344,10 @@ extern SOLDIERCREATE_STRUCT gSaveBufferDetailedPlacement;
 
 //legion2 jazz
 
-wchar_t *GetGrupaString( SOLDIERTYPE *pSoldier ) //Legion 2
+STR16 GetGrupaString( SOLDIERTYPE *pSoldier ) //Legion 2
 {
-	INT32 cnt, cntStart,par;
-	
-	cntStart = 0;
-	for ( cnt = cntStart; cnt < NUM_CIV_GROUPS; cnt ++ )
-	{
-			if (pSoldier->ubCivilianGroup == cnt)	
-			{
-			par = cnt;
-			}
-			
-	}
-	return gszCivGroupNames[ par ];
+	const auto group = pSoldier->ubCivilianGroup;
+	return gszCivGroupNames[group < NUM_CIV_GROUPS ? group : 0];
 }
 //------------
 

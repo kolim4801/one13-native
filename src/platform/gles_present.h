@@ -8,11 +8,15 @@
 #ifdef JA2_SDL
 #include <SDL.h>
 #include <stdint.h>
+#include "side_fields.h"
 
 // Create a GLES 2.0 context on win (which must have SDL_WINDOW_OPENGL), load the GL functions and build the
 // shaders. lw x lh = logical (game) size. linear = bilinear scale filter. Logs one "[ja2n] renderer gles2-direct" line.
 bool gp_init(SDL_Window *win, int lw, int lh, bool linear, bool vsync, bool stretch = false, bool integer_scale = false, bool crt = false);
-void gp_set_visual(bool linear, bool stretch, bool integer_scale, bool crt);
+bool gp_prepare_xbr(); // load once on the current context
+void gp_set_visual(bool linear, bool stretch, bool integer_scale, bool crt, bool xbr = false);
+void gp_set_monitor_curve(bool enabled);
+bool gp_monitor_curve_active();
 void gp_shutdown();
 bool gp_has_frame();  // a game frame has been uploaded
 // Upload rows [dy, dy+dh) of the w x h RGB565 frame px (row stride w). (Re)creates the texture on a size change
@@ -22,10 +26,12 @@ bool gp_upload(const uint16_t *px, int w, int h, int dx, int dy, int dw, int dh)
 void gp_cursor(const uint32_t *argb, int w, int h);
 // Optional ARGB8888 overlay at logical (x, y), drawn below the cursor. Returns false on failure.
 bool gp_overlay(const uint32_t *argb, int w, int h, int x, int y, bool visible);
+// Draw separately scaled RGB565 textures in the next frame's side fields, or hide them.
+bool gp_side_fields(const Ja2SideLayout &layout, const Ja2SideFrame *frame);
 // Draw the frame, then optional badge squares (logical coords, RGB565 colours), the I-4 touch long-press
 // ring (tr_n fill rects, RGB565), CO-10-Rest co-op marks (mk_n fill rects, one RGB565 colour each) and the
 // cursor at logical (cx, cy) if cur_visible; swap. badge = false skips the squares, tr_n/mk_n <= 0 the rest.
-void gp_render(bool cur_visible, int cx, int cy, bool badge, const SDL_Rect &ring, uint16_t ring_c, const SDL_Rect &fill, uint16_t fill_c,
+void gp_render(const Ja2SideLayout &layout, bool cur_visible, int cx, int cy, bool badge, const SDL_Rect &ring, uint16_t ring_c, const SDL_Rect &fill, uint16_t fill_c,
                int tr_n = 0, const SDL_Rect *tr = nullptr, uint16_t tr_c = 0xFFFF,
                int mk_n = 0, const SDL_Rect *mk = nullptr, const uint16_t *mk_c = nullptr);
 // Test hook: the next gp_render saves the drawn drawable (before the swap) as a BMP at path.

@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: expose the bottom edge of the strategic map canvas.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifndef __MAP_INTERFACE_BOTTOM
 #define __MAP_INTERFACE_BOTTOM
@@ -39,6 +40,8 @@ extern BOOLEAN gfStartMapScreenToLaptopTransition;
 
 // function prototypes
 
+INT32 MapScreenBottomEdge();
+INT32 MapScreenMessageTextWidth();
 BOOLEAN LoadMapScreenInterfaceBottom( void );
 void DeleteMapScreenInterfaceBottom( void );
 void DestroyButtonsForMapScreenInterfaceBottom( void );

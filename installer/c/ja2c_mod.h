@@ -8,6 +8,9 @@
 #include "ja2c_json.h"
 #include "ja2c_zip.h"
 
+#define JA2C_HUD_SCENERY_COMPONENT "hud-scenery"
+#define JA2C_LEGION2_LANGUAGE_COMPONENT "legion2-languages"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -99,6 +102,12 @@ void ja2c_free_hash_set(Ja2HashSet* set);
 void ja2c_default_mod_search_dirs(Ja2SearchDirs* out, const char* explicit_dir, const char* pkg_root, const char* prefix_dir);
 bool ja2c_find_local_mod(const char* archive_name, const Ja2SearchDirs* dirs, uint64_t expected_size, const char* expected_sha256, char* out_path, size_t outsz);
 bool ja2c_has_offline_all_mods(const Ja2Catalog* cat, const Ja2SearchDirs* dirs);
+bool ja2c_install_staged_hud_scenery(const Ja2Component* component, const char* game_dir,
+                                    const Ja2SearchDirs* dirs, const Ja2HashSet* base_hashes,
+                                    Ja2LogCb log_cb, void* userdata, char* err, size_t errsz);
+bool ja2c_install_staged_legion2_languages(const Ja2Component* component, const char* game_dir,
+                                         const Ja2SearchDirs* dirs, const Ja2HashSet* base_hashes,
+                                         Ja2LogCb log_cb, void* userdata, char* err, size_t errsz);
 
 bool ja2c_download_verified(const char* url, const char* dst_path, uint64_t expected_size, const char* expected_sha256, Ja2HttpProgressCb cb, void* userdata, char* err, size_t errsz);
 

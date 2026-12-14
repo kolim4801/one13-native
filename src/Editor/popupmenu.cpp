@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: keep editor popup state local.
 // WANNE: EDITOR: todo
 
 //FUNCTIONALITY:
@@ -40,7 +41,7 @@
 	#include "Item Statistics.h"
 #endif
 
-CurrentPopupMenuInformation gPopup;
+static CurrentPopupMenuInformation gPopup;
 
 MOUSE_REGION popupRegion;
 

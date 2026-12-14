@@ -2,7 +2,7 @@
 ; Built on Linux via makensis (NSIS 3.x) by scripts/build-windows.sh
 
 !ifndef JA2N_VERSION
-  !define JA2N_VERSION "1.5.2"
+  !define JA2N_VERSION "1.6.0"
 !endif
 !ifndef JA2N_STAGE
   !if /FileExists "build\release-stage-win64\LICENSE"
@@ -66,6 +66,15 @@ Section "Native 64-Bit Engine & Setup Wizard" SecMain
   SetOutPath "$INSTDIR\installer"
   File /r "${JA2N_STAGE}\installer\*.*"
 
+!ifdef JA2N_HUD_ATLAS
+  SetOutPath "$INSTDIR\mods"
+  File "/oname=${JA2N_HUD_ATLAS_NAME}" "${JA2N_HUD_ATLAS}"
+!endif
+!ifdef JA2N_LEGION2_LANGUAGES
+  SetOutPath "$INSTDIR\mods"
+  File "/oname=${JA2N_LEGION2_LANGUAGES_NAME}" "${JA2N_LEGION2_LANGUAGES}"
+!endif
+
   SetOutPath "$INSTDIR\tools"
   File /r "${JA2N_STAGE}\tools\*.*"
 
@@ -94,6 +103,15 @@ Section "Native 64-Bit Engine & Setup Wizard" SecMain
 SectionEnd
 
 Section "Uninstall"
+!ifdef JA2N_HUD_ATLAS
+  Delete "$INSTDIR\mods\${JA2N_HUD_ATLAS_NAME}"
+!endif
+!ifdef JA2N_LEGION2_LANGUAGES
+  Delete "$INSTDIR\mods\${JA2N_LEGION2_LANGUAGES_NAME}"
+!endif
+!ifdef JA2N_HUD_ATLAS | JA2N_LEGION2_LANGUAGES
+  RMDir "$INSTDIR\mods"
+!endif
   Delete "$DESKTOP\Jagged Alliance 2 Setup Wizard.lnk"
   Delete "$DESKTOP\Jagged Alliance 2 Native Port.lnk"
   RMDir /r "$SMPROGRAMS\Jagged Alliance 2 Native Port"

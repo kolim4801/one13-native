@@ -1,4 +1,4 @@
-// Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003); B-D21 fix out-of-bounds loops over StrategicMap (drop stray "+ 1").
+// Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003); B-D21 fix out-of-bounds loops over StrategicMap (drop stray "+ 1"); 2026-12-13 skip UB patrol routes referencing .nomap or EDGEOFWORLD sectors.
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
 #define ja2_snprintf_ms _snprintf
@@ -1141,6 +1141,36 @@ void SAIReportError( STR16 wErrorString )
 
 
 
+#ifdef JA2UB
+static bool PatrolRouteValidForUB(const PATROL_GROUP &pg)
+{
+	UINT8 prev = 0;
+	for (int w = 0; w < 4; ++w)
+	{
+		const UINT8 sec = pg.ubSectorID[w];
+		if (w >= 2 && sec == 0)
+			break;
+		const SECTORINFO &si = SectorInfo[sec];
+		if (!si.fValidSector || si.ubTraversability[THROUGH_STRATEGIC_MOVE] == EDGEOFWORLD)
+			return false;
+		if (w > 0)
+		{
+			const int dx = static_cast<int>(SECTORX(sec)) - static_cast<int>(SECTORX(prev));
+			const int dy = static_cast<int>(SECTORY(sec)) - static_cast<int>(SECTORY(prev));
+			if ((dx == 0 && dy == -1) || (dx == 0 && dy == 1) || (dx == -1 && dy == 0) || (dx == 1 && dy == 0))
+			{
+				const int dir = (dy == -1) ? NORTH_STRATEGIC_MOVE : (dx == 1) ? EAST_STRATEGIC_MOVE : (dy == 1) ? SOUTH_STRATEGIC_MOVE : WEST_STRATEGIC_MOVE;
+				const int rev = (dir + 2) % 4;
+				if (SectorInfo[prev].ubTraversability[dir] == EDGEOFWORLD || si.ubTraversability[rev] == EDGEOFWORLD)
+					return false;
+			}
+		}
+		prev = sec;
+	}
+	return true;
+}
+#endif
+
 void InitStrategicAI()
 {
 	INT32 i, cnt, iRandom;
@@ -1509,6 +1539,17 @@ void InitStrategicAI()
 		//based on the difficulty settings in the above patrol table.
 		//if( gPatrolGroup[ i ].ubUNUSEDStartIfDifficulty <= gGameOptions.ubDifficultyLevel )
 		{ //Add this patrol group now.
+			#ifdef JA2UB
+			if( !PatrolRouteValidForUB( gPatrolGroup[ i ] ) )
+			{
+				gPatrolGroup[ i ].bSize = 0;
+				gPatrolGroup[ i ].bPriority = 0;
+				gPatrolGroup[ i ].bWeight = 0;
+				gPatrolGroup[ i ].ubGroupID = 0;
+				gPatrolGroup[ i ].ubPendingGroupID = 0;
+				continue;
+			}
+			#endif
 			ubNumTroops = (UINT8)(gPatrolGroup[ i ].bSize + Random( 3 ) - 1);
 			ubNumTroops = (UINT8)max( gubMinEnemyGroupSize, min( iMaxEnemyGroupSize, ubNumTroops ) );
 			ubNumTanks = 0;

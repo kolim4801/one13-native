@@ -1,5 +1,9 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: start the local militia agreement on payment.
 #include "builddefines.h"
+#ifdef JA2_NATIVE
+#include "FieldWeb.h"
+#endif
 
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -50,9 +54,7 @@ INT16 gsTownSectorServerSkipX = -1;
 INT16	gsTownSectorServerSkipY = -1;
 UINT8 gubTownSectorServerIndex = 0;
 BOOLEAN gfYesNoPromptIsForContinue = FALSE;		// this flag remembers whether we're starting new training, or continuing
-INT32 giTotalCostOfTraining = 0;
-BOOLEAN gfAreWeTrainingMobile = FALSE;
-BOOLEAN gfAreWePromotingGreen = FALSE;
+INT32 giTotalCostOfTraining = 0;BOOLEAN gfAreWePromotingGreen = FALSE;
 BOOLEAN gfAreWePromotingRegular = FALSE;
 
 
@@ -91,7 +93,7 @@ void PayMobileMilitiaTrainingYesNoBoxCallback( UINT8 bExitValue );
 void CantTrainMilitiaOkBoxCallback( UINT8 bExitValue );
 void CantTrainMobileMilitiaOkBoxCallback( UINT8 bExitValue );
 
-void PayForTrainingInSector( UINT8 ubSector );
+void PayForTrainingInSector( UINT8 ubSector, UINT8 ubMilitiaType );
 
 void InitFriendlyTownSectorServer(UINT8 ubTownId, INT16 sSkipSectorX, INT16 sSkipSectorY);
 BOOLEAN ServeNextFriendlySectorInTown( INT16 *sNeighbourX, INT16 *sNeighbourY );
@@ -333,6 +335,9 @@ void TownMilitiaTrainingCompleted( SOLDIERTYPE *pTrainer, INT16 sMapX, INT16 sMa
 
 			// SANDRO - merc records (num militia trained)
 			RecordNumMilitiaTrainedForMercs( sMapX, sMapY, pTrainer->bSectorZ, ubMilitiaTrained, FALSE );
+#ifdef JA2_NATIVE
+			RecordFieldWebLocalTraining(sMapX, sMapY, pTrainer->bSectorZ);
+#endif
 		}
 
 		// the trainer announces to player that he's finished his assignment.	Make his sector flash!
@@ -715,14 +720,12 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Militia2");
 			giTotalCostOfTraining = iMilitiaTrainingCost * iNumberOfSectors;
 			Assert( giTotalCostOfTraining > 0 );
 		}
-		gfAreWeTrainingMobile = FALSE;
 	}
 	// Mobile
 	else 
 	{
 		giTotalCostOfTraining = (iMilitiaTrainingCost*gGameExternalOptions.iMilitiaCostModifier) * iNumberOfSectors;
 		Assert( giTotalCostOfTraining > 0 );
-		gfAreWeTrainingMobile = TRUE;
 	}
 
 	gfYesNoPromptIsForContinue = FALSE;
@@ -1018,7 +1021,6 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Militia3");
 	if( ubMilitiaType == MOBILE_MILITIA )
 	{
 		giTotalCostOfTraining = (iMilitiaTrainingCost*gGameExternalOptions.iMilitiaCostModifier);
-		gfAreWeTrainingMobile = TRUE;
 	}
 
 	else
@@ -1039,7 +1041,6 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Militia3");
 		{
 			giTotalCostOfTraining = (iMilitiaTrainingCost);
 		}
-		gfAreWeTrainingMobile = FALSE;
 	}
 
 	// can player afford to continue training?
@@ -1713,7 +1714,7 @@ void StartTrainingInAllUnpaidTrainableSectors( UINT8 ubMilitiaType )
 		{
 			// convert strategic sector to 0-255 system
 			ubSector = STRATEGIC_INDEX_TO_SECTOR_INFO( gsUnpaidStrategicSector[ iCounter ] );
-			PayForTrainingInSector( ubSector );
+			PayForTrainingInSector( ubSector, ubMilitiaType );
 		}
 	}
 }
@@ -1727,31 +1728,31 @@ void ContinueTrainingInThisSector( UINT8 ubMilitiaType )
 
 	// pay up in the sector where pMilitiaTrainerSoldier is
 	ubSector = SECTOR( pMilitiaTrainerSoldier->sSectorX, pMilitiaTrainerSoldier->sSectorY );
-	PayForTrainingInSector( ubSector );
+	PayForTrainingInSector( ubSector, ubMilitiaType );
 }
 
 
-void PayForTrainingInSector( UINT8 ubSector )
+void PayForTrainingInSector( UINT8 ubSector, UINT8 ubMilitiaType )
 {
+#ifdef JA2_NATIVE
+	const bool recruiting = ubMilitiaType == MOBILE_MILITIA || (!gfAreWePromotingGreen && !gfAreWePromotingRegular);
+#endif
 	INT32 iMilitiaTrainingCost = gGameExternalOptions.iMilitiaTrainingCost;
 DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Militia6");
 
 	INT32 CostMultiplyer = 0;
-	UINT8 ubMilitiaType = 0;
 
 	// spend the money
 	// Kaiden: Roaming Militia Training:
 	// Charging more to train Roaming Militia
 	// Or for promotions.
 
-	if ( gfAreWeTrainingMobile)
+	if ( ubMilitiaType == MOBILE_MILITIA )
 	{
 		Assert( SectorInfo[ ubSector ].fMobileMilitiaTrainingPaid == FALSE );
 		// Mark sector as being paid up
 		SectorInfo[ ubSector ].fMobileMilitiaTrainingPaid = TRUE;
 		CostMultiplyer = gGameExternalOptions.iMilitiaCostModifier;
-		gfAreWeTrainingMobile = FALSE;
-		ubMilitiaType = MOBILE_MILITIA;
 	}
 	else 
 	{
@@ -1772,10 +1773,13 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Militia6");
 		}
 		// Mark sector as having paid
 		SectorInfo[ ubSector ].fMilitiaTrainingPaid = TRUE;
-		ubMilitiaType = TOWN_MILITIA;
 	}
 
 	AddTransactionToPlayersBook( TRAIN_TOWN_MILITIA, ubSector, GetWorldTotalMin(), -( iMilitiaTrainingCost*CostMultiplyer ) );
+
+#ifdef JA2_NATIVE
+	BeginFieldWebMilitiaTraining( ubSector, recruiting, ubMilitiaType == MOBILE_MILITIA );
+#endif
 
 	// reset done flags
 	ResetDoneFlagForAllMilitiaTrainersInSector( ubSector, ubMilitiaType );

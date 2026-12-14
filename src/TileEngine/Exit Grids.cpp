@@ -1,5 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 // Modified 2026-12-02 by the JA2 Native Port contributors: validate exit-grid indices and map section bounds.
+// Modified 2026-12-12 by the JA2 Native Port contributors: find the nearest exit grid leading to a specified sector and retain stair destinations after unloading.
 #ifdef PRECOMPILEDHEADERS
 	#include "TileEngine All.h"
 #else
@@ -24,6 +25,7 @@
 	#include "SaveLoadMap.h"
 	#include "Text.h"
 #endif
+#include "PreBattle Interface.h"
 
 #if 0//dnl ch86 180214
 BOOLEAN gfLoadingExitGrids = FALSE;
@@ -391,23 +393,28 @@ void AttemptToChangeFloorLevel( INT8 bRelativeZLevel )
 		return;
 	}
 	ubLookForLevel = (UINT8)(gbWorldSectorZ + bRelativeZLevel);
+	const INT16 sectorX = gWorldSectorX, sectorY = gWorldSectorY;
 	for( i = 0; i < WORLD_MAX; i++ )
 	{
-		if( GetExitGrid( i, &gExitGrid ) )
+		EXITGRID exit;
+		if( GetExitGrid( i, &exit ) )
 		{
-			if( gExitGrid.ubGotoSectorZ == ubLookForLevel && gExitGrid.ubGotoSectorX == gWorldSectorX
-				&& gExitGrid.ubGotoSectorY == gWorldSectorY )
+			if( exit.ubGotoSectorZ == ubLookForLevel && exit.ubGotoSectorX == sectorX
+				&& exit.ubGotoSectorY == sectorY )
 			{ //found an exit grid leading to the goal sector!
+				// Moving the last group should leave the old map for the tactical load to unload.
+				const BOOLEAN wasTraversing = gfTacticalTraversal;
+				gfTacticalTraversal = TRUE;
+				MoveAllGroupsInCurrentSectorToSector( (UINT8)sectorX, (UINT8)sectorY, ubLookForLevel );
+				gfTacticalTraversal = wasTraversing;
+				gExitGrid = exit;
 				gfOverrideInsertionWithExitGrid = TRUE;
-				//change all current mercs in the loaded sector, and move them
-				//to the new sector.
-				MoveAllGroupsInCurrentSectorToSector( (UINT8)gWorldSectorX, (UINT8)gWorldSectorY, ubLookForLevel );
 				if( ubLookForLevel )
 					ScreenMsg( FONT_YELLOW, MSG_INTERFACE, pMessageStrings[ MSG_ENTERING_LEVEL ], ubLookForLevel );
 				else
 					ScreenMsg( FONT_YELLOW, MSG_INTERFACE, pMessageStrings[ MSG_LEAVING_BASEMENT ] );
 
-				SetCurrentWorldSector( gWorldSectorX, gWorldSectorY, ubLookForLevel );
+				SetCurrentWorldSector( sectorX, sectorY, ubLookForLevel );
 				gfOverrideInsertionWithExitGrid = FALSE;
 				return;
 			}
@@ -525,6 +532,30 @@ INT32 FindGridNoFromSweetSpotCloseToExitGrid( SOLDIERTYPE *pSoldier, INT32 sSwee
 	{
 		return( NOWHERE );
 	}
+}
+
+INT32 FindClosestExitGridToSector( INT32 origin, UINT8 sectorX, UINT8 sectorY, UINT8 sectorZ )
+{
+    if ( TileIsOutOfBounds( origin ) )
+        return NOWHERE;
+
+    INT32 closest = NOWHERE;
+    INT32 closestDistance = MAX_ALLOWED_WORLD_MAX;
+    for ( UINT16 index = 0; index < gusNumExitGrids; ++index )
+    {
+        const EXITGRID &exit = ExitGridTable[index];
+        if ( TileIsOutOfBounds( exit.iMapIndex ) || exit.ubGotoSectorX != sectorX ||
+             exit.ubGotoSectorY != sectorY || exit.ubGotoSectorZ != sectorZ )
+            continue;
+
+        const INT32 distance = PythSpacesAway( origin, exit.iMapIndex );
+        if ( distance < closestDistance )
+        {
+            closest = exit.iMapIndex;
+            closestDistance = distance;
+        }
+    }
+    return closest;
 }
 
 INT32 FindClosestExitGrid( SOLDIERTYPE *pSoldier, INT32 sSrcGridNo, INT8 ubRadius )

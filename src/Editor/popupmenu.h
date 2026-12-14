@@ -85,7 +85,6 @@ typedef struct currentPopupMenuInformation{
 }CurrentPopupMenuInformation;
 
 //A global var that keeps the popup menu information.	
-extern CurrentPopupMenuInformation gPopup;
 extern STR16 popupMenuStrings[5];
 
 //These are the two main functions that outside users would call.

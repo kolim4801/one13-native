@@ -1,6 +1,5 @@
 // JA2 Native Port: local co-op player/controller model (BACKLOG CO-6, D-037; plan docs/plan/coop.md §2).
-// Pure logic, no SDL: the pad layer feeds it SDL instance ids and GUID strings. Not wired into pump() yet
-// (CO-7). With 0 or 1 connected players it is a pass-through: every pad is allowed, play is unchanged.
+// The SDL input layer supplies instance ids and GUID strings.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -20,7 +19,6 @@ struct Player {
   uint16_t color = 0;  // RGB565
   std::string guid;    // SDL_JoystickGetGUIDString; survives unplug/replug, but is per model, not per device
   int instance = -1;   // live SDL instance id, -1 = disconnected (slot kept for restore by GUID)
-  unsigned gone = 0;   // disconnect order stamp: identical pads (same GUID) restore the most recently lost slot
 };
 
 // Save companion <save>.coopmeta (CO-12, D-037c): a text file next to the save, so the .sav stays byte-identical.
@@ -67,16 +65,16 @@ constexpr unsigned kToastMs = 900;    // how long the toast stays up
 
 class Arbiter {
  public:
-  // Hotplug add: a pad whose GUID belongs to a known (disconnected) player gets that player back.
-  // Several disconnected slots with the same GUID (identical pads): the most recently disconnected wins;
-  // players of identical pads can still swap when several are re-plugged in a different order.
-  // Returns the restored player id, or 0 (the pad stays unbound until its first button press).
+  // Restore a disconnected player automatically only when their GUID is unique among known players.
   int pad_added(int instance, const std::string &guid);
+  // A shared GUID requires the returning device to confirm a reserved slot, even if only one is vacant.
+  unsigned reconnect_mask(const std::string &guid) const;
+  bool confirm_reconnect(int instance, const std::string &guid, int id);
   // Hotplug remove: the player keeps its id/colour/GUID for a later re-plug. If it was the holder,
   // keyboard/mouse/touch keep driving that holder (never a null holder).
   void pad_removed(int instance);
   // First button press of an unbound pad: auto-join with the lowest free id. Returns the player id
-  // (existing or new), or 0 when all 6 slots are taken by other GUIDs.
+  // (existing or new), or 0 when confirmation is required or all slots are taken.
   int pad_button(int instance, const std::string &guid);
   // Gate for pad events (CO-7): pass-through with <= 1 connected player; otherwise only the holder's pad.
   // An unbound pad is not allowed in co-op (its first press joins instead).
@@ -105,6 +103,7 @@ class Arbiter {
   void set_owner(int profile, int player) {
     if (profile < 0 || profile > 254) return;
     if (player >= 1 && player <= kMaxPlayers) owners_[profile] = player; else owners_.erase(profile); }
+  bool assign_owner(int profile, int player); // explicit assignment from options, 0 releases the merc
   void clear_owners() { owners_.clear(); }
   // CO-8 owner rules; all are no-ops in pass-through (0-1 connected: normal play, mercs stay unassigned/claimable).
   // A merc was selected (tactical select; a vehicle counts as its driver): an unassigned merc (or one whose owner's
@@ -128,16 +127,16 @@ class Arbiter {
   bool imp_allowed(int filled, int base, int slots, const std::vector<int> &profiles) const;
   size_t owner_count() const { return owners_.size(); }
   Meta save_meta() const;
-  // Loading a save: slots reserved for an earlier save are dropped; pads that are live now keep their slots; a
-  // saved player whose slot is free is reserved (disconnected, GUID kept) so its pad restores it on re-plug (identical
-  // pads in player order); owners are replaced by the saved map; the saved holder is restored if that player is known,
-  // but a disconnected holder gives way to a connected player. Returns the number of reserved slots.
-  int load_meta(const Meta &m);
+  // Loading a save: slots reserved for an earlier save are dropped; live in-game pads keep their slots; a
+  // saved player whose slot is free is reserved (disconnected, GUID kept) so its pad can restore it on re-plug.
+  // Owners are replaced by the saved map; the saved holder is restored if that player is known,
+  // but a disconnected holder gives way to a connected player. On the first load, disregard menu-only seats.
+  // Returns the number of reserved slots.
+  int load_meta(const Meta &m, bool keep_live = true);
 
  private:
   void fix_holder();
   Player p_[kMaxPlayers];
-  unsigned gone_seq_ = 0;
   int holder_ = 1;
   unsigned dialogs_ = 0;  // open modal UIs, one bit per DialogSource
   bool ai_turn_ = false;  // CO-9 enemy/AI turn: all pads locked

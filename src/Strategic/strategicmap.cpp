@@ -1,11 +1,15 @@
-// Modified 2026-12-07 by the JA2 Native Port contributors: sector-entry autosaves use shared AutoSaveToSlot[5], screen and state guards, and Ja2nResetSectorEntryAutosave.
+// Modified 2026-12-07 by the JA2 Native Port contributors: sector-entry autosaves use shared AutoSaveToSlot[5], screen and state guards, and Ja2nResetSectorEntryAutosave. Modified 2026-12-12: preserve NPC insertion positions on large maps and record verified sector returns.
 // Modified 2026-11-17 by the JA2 Native Port contributors: pre-placement apply of queued Lua strategic teleports (E-5-Lang-2a); narrow printf with %S routed to ja2_*_ms (D-003).
+// Modified 2026-12-11 by the JA2 Native Port contributors: bound tactical sector exits, resolve squad paths, regroup freed prisoners, and load the standard map when an alternate is missing.
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
 #define ja2_snprintf_ms _snprintf
 #define ja2_fprintf_ms fprintf
 #endif
 #include "builddefines.h"
+#ifdef JA2_NATIVE
+#include "campaign_map_game.h"
+#endif
 
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -113,7 +117,9 @@
 	#include "GameVersion.h"
 #endif
 
+#include "FieldWeb.h"
 #include "LuaInitNPCs.h"
+#include "Profile Insertion.h"
 #include "Luaglobal.h"
 
 #include "GameInitOptionsScreen.h"
@@ -1960,6 +1966,9 @@ void GetMapFileName(INT16 sMapX,INT16 sMapY, INT8 bSectorZ, STR8 bString, BOOLEA
 		strcpy( bExtensionString, "" );
 	}
 
+	const size_t alternateOffset = strlen( bExtensionString );
+	bool addedAlternate = false;
+
 	// the gfUseAlternateMap flag is set in the loading saved games.  When starting a new game the underground sector
 	//info has not been initialized, so we need the flag to load an alternate sector.
 	if( gfUseAlternateMap | GetSectorFlagStatus( sMapX, sMapY, bSectorZ, SF_USE_ALTERNATE_MAP ) )
@@ -1970,6 +1979,7 @@ void GetMapFileName(INT16 sMapX,INT16 sMapY, INT8 bSectorZ, STR8 bString, BOOLEA
 		if( fAddAlternateMapLetter )
 		{
 			strcat( bExtensionString, "_a" );
+			addedAlternate = true;
 		}
 	}
 
@@ -1992,10 +2002,29 @@ void GetMapFileName(INT16 sMapX,INT16 sMapY, INT8 bSectorZ, STR8 bString, BOOLEA
 	// We will test against this string
 	sprintf( bTestString, "MAPS\\%s", bString );
 
-	if( fUsePlaceholder && !FileExists( bTestString ) )
+	if( (!addedAlternate && !fUsePlaceholder) || FileExists( bTestString ) )
+		return;
+
+	if( addedAlternate )
+	{
+		// A campaign or save may request an alternate that is absent from the installed data.
+		// Keep any underground or meanwhile suffix when trying the standard map.
+		char* alternateSuffix = bExtensionString + alternateOffset;
+		memmove( alternateSuffix, alternateSuffix + 2, strlen( alternateSuffix + 2 ) + 1 );
+		CHAR8 standardFile[150];
+		sprintf( standardFile, "%s%s%s.DAT", pVertStrings[sMapY], pHortStrings[sMapX], bExtensionString );
+		sprintf( bTestString, "MAPS\\%s", standardFile );
+		if( FileExists( bTestString ) )
+		{
+			strcpy( bString, standardFile );
+			return;
+		}
+	}
+
+	if( fUsePlaceholder )
 	{
 		// Debug str
-		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "Map does not exist for %s, using default.", bTestString ) );
+		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "Map does not exist for %s, using default.", bString ) );
 		// Set to a string we know!
 		sprintf(bString, "H10.DAT");
 		ScreenMsg( FONT_YELLOW, MSG_DEBUG, u"Using PLACEHOLDER map!");
@@ -2492,6 +2521,10 @@ BOOLEAN	SetCurrentWorldSector( INT16 sMapX, INT16 sMapY, INT8 bMapZ )
 
 
 			// ATE: Set Flag for being visited...
+#ifndef JA2UB
+			if ( !AreInMeanwhile() && !AreReloadingFromMeanwhile() )
+#endif
+				RecordFieldWebSectorReturn( sMapX, sMapY, bMapZ );
 			SetSectorFlag( sMapX, sMapY, bMapZ, SF_HAS_ENTERED_TACTICAL );
 #ifdef JA2UB			
 			//ja2ub
@@ -3241,8 +3274,10 @@ void UpdateMercsInSector( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ )
 {
 	INT32					cnt;
 	SOLDIERTYPE		*pSoldier;
-	BOOLEAN				fPOWSquadSet = FALSE;
-	UINT8					ubPOWSquad=0;
+	BOOLEAN fAnnouncedPrisoners = FALSE;
+	INT8 bPOWSquad = -1;
+	const bool inInitialPrison = sSectorX == gModSettings.ubInitialPOWSectorX &&
+		sSectorY == gModSettings.ubInitialPOWSectorY && bSectorZ == 0;
 	CHAR16		zTemp[256];
 
 	// Remove from interface slot
@@ -3310,29 +3345,21 @@ void UpdateMercsInSector( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ )
 					{
 						if ( pSoldier->bAssignment == ASSIGNMENT_POW )
 						{
-							if ( !fPOWSquadSet )
+							if ( inInitialPrison )
 							{
-								fPOWSquadSet = TRUE;
-
-								// ATE: If we are in i13 - pop up message!
-								if ( sSectorX == gModSettings.ubInitialPOWSectorX && sSectorY == gModSettings.ubInitialPOWSectorY ) //(13, 9)
+								if ( !fAnnouncedPrisoners )
 								{
+									fAnnouncedPrisoners = TRUE;
 									swprintf( zTemp, TacticalStr[ POW_MERCS_ARE_HERE ], gMercProfiles[ QUEEN ].zNickname );
 									DoMessageBox( MSG_BOX_BASIC_STYLE, zTemp, GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
-								}
-								else
-								{
-									AddCharacterToUniqueSquad( pSoldier );
-									ubPOWSquad = pSoldier->bAssignment;
-									pSoldier->aiData.bNeutral		= FALSE;
 								}
 							}
 							else
 							{
-								if ( sSectorX != gModSettings.ubInitialPOWSectorX && sSectorY != gModSettings.ubInitialPOWSectorY ) //(13, 9)
-								{
-									AddCharacterToSquad( pSoldier, ubPOWSquad );
-								}
+								if ( bPOWSquad < 0 || !AddCharacterToSquad( pSoldier, bPOWSquad ) )
+									bPOWSquad = AddCharacterToUniqueSquad( pSoldier );
+								if ( bPOWSquad >= 0 )
+									pSoldier->aiData.bNeutral = FALSE;
 							}
 
 							// ATE: Call actions based on what POW we are on...
@@ -4084,6 +4111,7 @@ UINT8 GetStrategicInsertionDataFromAdjacentMoveDirection( UINT8 ubTacticalDirect
 
 void JumpIntoAdjacentSector( UINT8 ubTacticalDirection, UINT8 ubJumpCode, INT32 sAdditionalData )//dnl ch56 151009
 {
+	INT32 sExitGrids[TOTAL_SOLDIERS] = {};
 	INT32 cnt;
 	SOLDIERTYPE		*pSoldier;
 	SOLDIERTYPE *pValidSoldier = NULL;
@@ -4132,7 +4160,19 @@ void JumpIntoAdjacentSector( UINT8 ubTacticalDirection, UINT8 ubJumpCode, INT32 
 		}
 
 		// save info for desired squad and and time for all single mercs leaving their squad.
-        Assert(pValidSoldier);
+		Assert(pValidSoldier);
+		if ( !pValidSoldier )
+			return;
+		if ( ubTacticalDirection != 255 )
+		{
+			const INT32 grid = PickGridNoNearestEdge( pValidSoldier, ubTacticalDirection );
+			if ( TileIsOutOfBounds(grid) )
+			{
+				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[NO_PATH_FOR_MERC], pValidSoldier->GetName() );
+				return;
+			}
+			sExitGrids[pValidSoldier->ubID] = grid;
+		}
 		bPrevAssignment = pValidSoldier->bAssignment;
 		ubPrevGroupID = pValidSoldier->ubGroupID;
 
@@ -4194,6 +4234,25 @@ void JumpIntoAdjacentSector( UINT8 ubTacticalDirection, UINT8 ubJumpCode, INT32 
 			AssertMsg( 0, "Attempting to tactically traverse to adjacent sector, despite being unable to do so.");
 	}
 
+	// Resolve the whole squad's exit before queueing movement for any member.
+	if ( ubTacticalDirection != 255 && pGroup->fPlayer &&
+		 (ubJumpCode == JUMP_ALL_LOAD_NEW || ubJumpCode == JUMP_ALL_NO_LOAD) )
+	{
+		for ( PLAYERGROUP *member = pGroup->pPlayerList; member; member = member->next )
+		{
+			SOLDIERTYPE *soldier = member->pSoldier;
+			if ( soldier->bAssignment == VEHICLE || !OK_CONTROLLABLE_MERC(soldier) )
+				continue;
+			const INT32 grid = PickGridNoNearestEdge( soldier, ubTacticalDirection );
+			if ( TileIsOutOfBounds(grid) )
+			{
+				ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[NO_PATH_FOR_MERC], soldier->GetName() );
+				return;
+			}
+			sExitGrids[soldier->ubID] = grid;
+		}
+	}
+
 	// Alrighty, we want to do whatever our omnipotent player asked us to do
 	// this is what the ubJumpCode is for.
 	// Regardless of that we were asked to do, we MUST walk OFF ( Ian loves this... )
@@ -4248,22 +4307,10 @@ void JumpIntoAdjacentSector( UINT8 ubTacticalDirection, UINT8 ubJumpCode, INT32 
 			{
 				if ( ubTacticalDirection != 255 )
 				{
-					sGridNo = PickGridNoNearestEdge( curr->pSoldier, ubTacticalDirection );
-
+					sGridNo = sExitGrids[curr->pSoldier->ubID];
 					curr->pSoldier->sPreTraversalGridNo = curr->pSoldier->sGridNo;
-
-					if (!TileIsOutOfBounds(sGridNo))
-					{
-						// Save wait code - this will make buddy walk off screen into oblivion
-						curr->pSoldier->ubWaitActionToDo = 2;
-						// This will set the direction so we know now to move into oblivion
-						curr->pSoldier->aiData.uiPendingActionData1		 = ubTacticalDirection;
-					}
-					else
-					{
-						AssertMsg( 0, String( "Failed to get good exit location for adjacentmove" ) );
-					}
-
+					curr->pSoldier->ubWaitActionToDo = 2;
+					curr->pSoldier->aiData.uiPendingActionData1 = ubTacticalDirection;
 					curr->pSoldier->EVENT_GetNewSoldierPath( sGridNo, WALKING );
 
 				}
@@ -5599,275 +5646,72 @@ BOOLEAN LoadStrategicInfoFromSavedFile( HWFILE hFile )
 		return(FALSE);
 	}
 
+#ifdef JA2_NATIVE
+	ja2_campaign_map_restore_after_load();
+#endif
 	return( TRUE );
 }
 
 
 INT32 PickGridNoNearestEdge( SOLDIERTYPE *pSoldier, UINT8 ubTacticalDirection )
 {
-	INT32 sGridNo, sStartGridNo, sOldGridNo;
-	INT8			bOdd = 1, bOdd2 = 1;
-	UINT8			bAdjustedDist = 0;
-	UINT32		cnt;
-
-	switch( ubTacticalDirection )
+	INT32 stepX, stepY;
+	switch ( ubTacticalDirection )
 	{
+		case EAST:  stepX = 1;  stepY = -1; break;
+		case WEST:  stepX = -1; stepY = 1;  break;
+		case NORTH: stepX = -1; stepY = -1; break;
+		case SOUTH: stepX = 1;  stepY = 1;  break;
+		default: return NOWHERE;
+	}
+	if ( TileIsOutOfBounds(pSoldier->sGridNo) )
+		return NOWHERE;
 
-		case EAST:
+	const auto onMap = [](INT32 x, INT32 y)
+	{
+		return x >= 0 && x < WORLD_COLS && y >= 0 && y < WORLD_ROWS &&
+			GridNoOnVisibleWorldTile(y * WORLD_COLS + x);
+	};
 
-			sGridNo				 = pSoldier->sGridNo;
-			sStartGridNo	 = pSoldier->sGridNo;
-			sOldGridNo     = pSoldier->sGridNo;
-
-			// Move directly to the right!
-			while( GridNoOnVisibleWorldTile( sGridNo ) )
-			{
-				sOldGridNo = sGridNo;
-
-				if ( bOdd )
-				{
-					sGridNo -= WORLD_COLS;
-				}
-				else
-				{
-					sGridNo++;
-				}
-
-				bOdd = (INT8)!bOdd;
-			}
-
-			sGridNo			 = sOldGridNo;
-			sStartGridNo = sOldGridNo;
-
-			do
-			{
-				// OK, here we go back one, check for OK destination...
-				if ( NewOKDestination( pSoldier, sGridNo, TRUE, pSoldier->pathing.bLevel ) && FindBestPath( pSoldier, sGridNo, pSoldier->pathing.bLevel, WALKING, NO_COPYROUTE, PATH_THROUGH_PEOPLE ) )
-				{
-					return( sGridNo );
-				}
-
-				// If here, try another place!
-				// ( alternate up/down )
-				if ( bOdd2 )
-				{
-					bAdjustedDist++;
-
-					sGridNo = sStartGridNo;
-
-					for ( cnt = 0; cnt < bAdjustedDist; cnt++ )
-					{
-						sGridNo = (sGridNo - WORLD_COLS - 1);
-					}
-				}
-				else
-				{
-					sGridNo = sStartGridNo;
-
-					for ( cnt = 0; cnt < bAdjustedDist; cnt++ )
-					{
-						sGridNo = (sGridNo + WORLD_COLS + 1);
-					}
-				}
-
-				bOdd2 = (INT8)(!bOdd2);
-
-			} while( TRUE );
-
+	INT32 x = pSoldier->sGridNo % WORLD_COLS;
+	INT32 y = pSoldier->sGridNo / WORLD_COLS;
+	if ( !onMap(x, y) )
+		return NOWHERE;
+	for ( bool moveVertically = true; ; moveVertically = !moveVertically )
+	{
+		const INT32 nextX = x + (moveVertically ? 0 : stepX);
+		const INT32 nextY = y + (moveVertically ? stepY : 0);
+		if ( !onMap(nextX, nextY) )
 			break;
-
-		case WEST:
-
-			sGridNo				 = pSoldier->sGridNo;
-			sStartGridNo	 = pSoldier->sGridNo;
-			sOldGridNo     = pSoldier->sGridNo;
-
-			// Move directly to the left!
-			while( GridNoOnVisibleWorldTile( sGridNo ) )
-			{
-				sOldGridNo = sGridNo;
-
-				if ( bOdd )
-				{
-					sGridNo += WORLD_COLS;
-				}
-				else
-				{
-					sGridNo--;
-				}
-
-				bOdd = (INT8)!bOdd;
-			}
-
-			sGridNo			 = sOldGridNo;
-			sStartGridNo = sOldGridNo;
-
-			do
-			{
-				// OK, here we go back one, check for OK destination...
-				if ( NewOKDestination( pSoldier, sGridNo, TRUE, pSoldier->pathing.bLevel ) && FindBestPath( pSoldier, sGridNo, pSoldier->pathing.bLevel, WALKING, NO_COPYROUTE, PATH_THROUGH_PEOPLE ) )
-				{
-					return( sGridNo );
-				}
-
-				// If here, try another place!
-				// ( alternate up/down )
-				if ( bOdd2 )
-				{
-					bAdjustedDist++;
-
-					sGridNo = sStartGridNo;
-
-					for ( cnt = 0; cnt < bAdjustedDist; cnt++ )
-					{
-						sGridNo = (sGridNo - WORLD_COLS - 1);
-					}
-				}
-				else
-				{
-					sGridNo = sStartGridNo;
-
-					for ( cnt = 0; cnt < bAdjustedDist; cnt++ )
-					{
-						sGridNo = (sGridNo + WORLD_COLS + 1);
-					}
-				}
-
-				bOdd2 = (INT8)(!bOdd2);
-
-			} while( TRUE );
-
-			break;
-
-		case NORTH:
-
-			sGridNo				 = pSoldier->sGridNo;
-			sStartGridNo	 = pSoldier->sGridNo;
-			sOldGridNo     = pSoldier->sGridNo;
-
-			// Move directly to the left!
-			while( GridNoOnVisibleWorldTile( sGridNo ) )
-			{
-				sOldGridNo = sGridNo;
-
-				if ( bOdd )
-				{
-					sGridNo -= WORLD_COLS;
-				}
-				else
-				{
-					sGridNo--;
-				}
-
-				bOdd = (INT8)(!bOdd);
-			}
-
-			sGridNo			 = sOldGridNo;
-			sStartGridNo = sOldGridNo;
-
-			do
-			{
-				// OK, here we go back one, check for OK destination...
-				if ( NewOKDestination( pSoldier, sGridNo, TRUE, pSoldier->pathing.bLevel ) && FindBestPath( pSoldier, sGridNo, pSoldier->pathing.bLevel, WALKING, NO_COPYROUTE, PATH_THROUGH_PEOPLE ) )
-				{
-					return( sGridNo );
-				}
-
-				// If here, try another place!
-				// ( alternate left/right )
-				if ( bOdd2 )
-				{
-					bAdjustedDist++;
-
-					sGridNo = sStartGridNo;
-
-					for ( cnt = 0; cnt < bAdjustedDist; cnt++ )
-					{
-						sGridNo = (sGridNo + WORLD_COLS - 1);
-					}
-				}
-				else
-				{
-					sGridNo = sStartGridNo;
-
-					for ( cnt = 0; cnt < bAdjustedDist; cnt++ )
-					{
-						sGridNo = (sGridNo - WORLD_COLS + 1);
-					}
-				}
-
-				bOdd2 = (INT8)(!bOdd2);
-
-			} while( TRUE );
-
-			break;
-
-		case SOUTH:
-
-			sGridNo				 = pSoldier->sGridNo;
-			sStartGridNo	 = pSoldier->sGridNo;
-			sOldGridNo     = pSoldier->sGridNo;
-
-			// Move directly to the left!
-			while( GridNoOnVisibleWorldTile( sGridNo ) )
-			{
-				sOldGridNo = sGridNo;
-
-				if ( bOdd )
-				{
-					sGridNo += WORLD_COLS;
-				}
-				else
-				{
-					sGridNo++;
-				}
-
-				bOdd = (INT8)(!bOdd);
-			}
-
-			sGridNo			 = sOldGridNo;
-			sStartGridNo = sOldGridNo;
-
-			do
-			{
-				// OK, here we go back one, check for OK destination...
-				if ( NewOKDestination( pSoldier, sGridNo, TRUE, pSoldier->pathing.bLevel ) && FindBestPath( pSoldier, sGridNo, pSoldier->pathing.bLevel, WALKING, NO_COPYROUTE, PATH_THROUGH_PEOPLE ) )
-				{
-					return( sGridNo );
-				}
-
-				// If here, try another place!
-				// ( alternate left/right )
-				if ( bOdd2 )
-				{
-					bAdjustedDist++;
-
-					sGridNo = sStartGridNo;
-
-					for ( cnt = 0; cnt < bAdjustedDist; cnt++ )
-					{
-						sGridNo = (sGridNo + WORLD_COLS - 1);
-					}
-				}
-				else
-				{
-					sGridNo = sStartGridNo;
-
-					for ( cnt = 0; cnt < bAdjustedDist; cnt++ )
-					{
-						sGridNo = (sGridNo - WORLD_COLS + 1);
-					}
-				}
-
-				bOdd2 = (INT8)(!bOdd2);
-
-			} while( TRUE );
-
-			break;
-
+		x = nextX;
+		y = nextY;
 	}
 
-	return( NOWHERE );
+	const auto pathOnEdge = [&](INT32 targetX, INT32 targetY) -> INT32
+	{
+		if ( !onMap(targetX, targetY) )
+			return NOWHERE;
+		const INT32 grid = targetY * WORLD_COLS + targetX;
+		if ( NewOKDestination(pSoldier, grid, TRUE, pSoldier->pathing.bLevel) &&
+			 FindBestPath(pSoldier, grid, pSoldier->pathing.bLevel, WALKING, NO_COPYROUTE, PATH_THROUGH_PEOPLE) )
+			return grid;
+		return NOWHERE;
+	};
+	INT32 grid = pathOnEdge(x, y);
+	if ( grid != NOWHERE )
+		return grid;
+	const INT32 alongY = stepX == stepY ? 1 : -1;
+	const INT32 limit = min(WORLD_COLS, WORLD_ROWS);
+	for ( INT32 distance = 1; distance < limit; ++distance )
+	{
+		grid = pathOnEdge(x - distance, y + distance * alongY);
+		if ( grid != NOWHERE )
+			return grid;
+		grid = pathOnEdge(x + distance, y - distance * alongY);
+		if ( grid != NOWHERE )
+			return grid;
+	}
+	return NOWHERE;
 }
 
 
@@ -6697,19 +6541,18 @@ void SetupProfileInsertionDataForSoldier( SOLDIERTYPE *pSoldier )
 			{
 				if ( pSoldier->pathing.sFinalDestination == pSoldier->sGridNo )
 				{
-					gMercProfiles[ pSoldier->ubProfile ].usStrategicInsertionData = pSoldier->sGridNo;
+					SetProfileInsertionGrid( gMercProfiles[ pSoldier->ubProfile ], pSoldier->sGridNo );
 				}				
 				else if (!TileIsOutOfBounds(pSoldier->sAbsoluteFinalDestination))
 				{
-					gMercProfiles[ pSoldier->ubProfile ].usStrategicInsertionData = pSoldier->sAbsoluteFinalDestination;
+					SetProfileInsertionGrid( gMercProfiles[ pSoldier->ubProfile ], pSoldier->sAbsoluteFinalDestination );
 				}
 				else
 				{
-					gMercProfiles[ pSoldier->ubProfile ].usStrategicInsertionData = pSoldier->pathing.sFinalDestination;
+					SetProfileInsertionGrid( gMercProfiles[ pSoldier->ubProfile ], pSoldier->pathing.sFinalDestination );
 				}
 
 				gMercProfiles[ pSoldier->ubProfile ].fUseProfileInsertionInfo = TRUE;
-				gMercProfiles[ pSoldier->ubProfile ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
 				gMercProfiles[ pSoldier->ubProfile ].ubQuoteActionID = pSoldier->ubQuoteActionID;
 				gMercProfiles[ pSoldier->ubProfile ].ubQuoteRecord = pSoldier->ubQuoteActionID;
 			}

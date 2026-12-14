@@ -531,7 +531,7 @@
     "Data-1.13",
     "Data-AIM"
    ],
-   "optional_layers": ["Data-Bigmaps-Complete", "Data-Bigmaps"],
+   "optional_layers": ["Data-Bigmaps", "Data-Bigmaps-Complete"],
    "profile_dir": "Profiles/UserProfile_AIM",
    "vfs_config": "vfs_config.AIM.ini",
    "pin_unified_pool": true,

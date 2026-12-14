@@ -1,4 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
+// Modified 2026-12-11 by the JA2 Native Port contributors: use bounded item and placement readers for editor summaries.
+#include <memory>
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
 #define ja2_snprintf_ms _snprintf
@@ -3492,25 +3494,19 @@ void SetupItemDetailsMode(BOOLEAN fAllowRecursion)
 	BASIC_SOLDIERCREATE_STRUCT basic;
 	SOLDIERCREATE_STRUCT priority;
 
-	//Clear memory for all the item summaries loaded
-	if(gpWorldItemsSummaryArray)
+	const auto clearItemDetails = []()
 	{
 		delete[] gpWorldItemsSummaryArray;
-		gpWorldItemsSummaryArray = NULL;
-		gusWorldItemsSummaryArraySize = 0;
-	}
-	if(gpPEnemyItemsSummaryArray)
-	{
 		delete[] gpPEnemyItemsSummaryArray;
-		gpPEnemyItemsSummaryArray = NULL;
-		gusPEnemyItemsSummaryArraySize = 0;
-	}
-	if(gpNEnemyItemsSummaryArray)
-	{
 		delete[] gpNEnemyItemsSummaryArray;
-		gpNEnemyItemsSummaryArray = NULL;
+		gpWorldItemsSummaryArray = nullptr;
+		gpPEnemyItemsSummaryArray = nullptr;
+		gpNEnemyItemsSummaryArray = nullptr;
+		gusWorldItemsSummaryArraySize = 0;
+		gusPEnemyItemsSummaryArraySize = 0;
 		gusNEnemyItemsSummaryArraySize = 0;
-	}
+	};
+	clearItemDetails();
 	// Don't have one, so generate them
 	if(!gpCurrentSectorSummary->uiNumItemsPosition)
 	{
@@ -3526,40 +3522,45 @@ void SetupItemDetailsMode(BOOLEAN fAllowRecursion)
 	if(!hfile)// The file couldn't be found!
 		return;
 	uiFileSize = FileGetSize(hfile);
-	if(!uiFileSize)
-		return;
-	pBuffer = (INT8*)MemAlloc(uiFileSize);
-	pBufferHead = pBuffer;
-	FileRead(hfile, pBuffer, uiFileSize, &uiBytesRead);
+	const auto releaseBuffer = [](INT8 *buffer) { MemFree(buffer); };
+	std::unique_ptr<INT8, decltype(releaseBuffer)> mapBuffer(
+		uiFileSize ? static_cast<INT8 *>(MemAlloc(uiFileSize)) : nullptr, releaseBuffer);
+	pBufferHead = mapBuffer.get();
+	const bool readOK = pBufferHead && FileRead(hfile, pBufferHead, uiFileSize, &uiBytesRead);
 	FileClose(hfile);
-	dMajorMapVersion = *(FLOAT *)pBuffer;
-	if(dMajorMapVersion >= 4.00)
-		ubMinorMapVersion = pBuffer[sizeof(FLOAT)];
-	else
-		ubMinorMapVersion = 0;
-	uiNumItems = 0;
-	if(gpCurrentSectorSummary->uiNumItemsPosition)
+	if(!readOK || uiBytesRead != uiFileSize || uiBytesRead < sizeof(FLOAT) + sizeof(UINT8))
+		return;
+	memcpy(&dMajorMapVersion, pBufferHead, sizeof(FLOAT));
+	if(!(dMajorMapVersion >= 4.0f && dMajorMapVersion <= MAJOR_MAP_VERSION))
+		return;
+	ubMinorMapVersion = pBufferHead[sizeof(FLOAT)];
+	const INT8 *const end = pBufferHead + uiBytesRead;
+	const auto invalidDetails = [&]()
 	{
-		// Now fileseek directly to the file position where the number of world items are stored
-		SKIPDATA(pBuffer, pBufferHead, gpCurrentSectorSummary->uiNumItemsPosition);
-		if((UINT32)(pBuffer-pBufferHead) > uiFileSize)
+		clearItemDetails();
+		if(fAllowRecursion)
 		{
-L01:
-			if(fAllowRecursion)
-			{
-				gpCurrentSectorSummary->uiNumItemsPosition = 0;
-				SetupItemDetailsMode(FALSE);
-			}
-			return;
+			mapBuffer.reset();
+			gpCurrentSectorSummary->uiNumItemsPosition = 0;
+			SetupItemDetailsMode(FALSE);
 		}
-		// Now load the number of world items from the map
-		LOADDATA(&uiNumItems, pBuffer, sizeof(UINT32));
-		if((UINT32)(pBuffer-pBufferHead) > uiFileSize)
-			goto L01;
+	};
+	uiNumItems = 0;
+	const auto itemOffset = gpCurrentSectorSummary->uiNumItemsPosition;
+	if(itemOffset > uiBytesRead - sizeof(uiNumItems))
+	{
+		invalidDetails();
+		return;
 	}
+	pBuffer = pBufferHead + itemOffset;
+	if(itemOffset)
+		LOADDATA(&uiNumItems, pBuffer, sizeof(UINT32));
 	// Now compare this number with the number the summary thinks we should have.  If they are different, then the summary doesn't match the map.  What we will do is force regenerate the map so that they do match
-	if(uiNumItems != gpCurrentSectorSummary->usNumItems)
-		goto L01;
+	if(uiNumItems != gpCurrentSectorSummary->usNumItems || uiNumItems > static_cast<size_t>(end - pBuffer))
+	{
+		invalidDetails();
+		return;
+	}
 	//Passed the gauntlet, so now allocate memory for it, and load all the world items into this array.
 	ShowButton(iSummaryButton[SUMMARY_SCIFI]);
 	ShowButton(iSummaryButton[SUMMARY_REAL]);
@@ -3567,24 +3568,37 @@ L01:
 	gpWorldItemsSummaryArray = new WORLDITEM[uiNumItems];
 	gusWorldItemsSummaryArraySize = gpCurrentSectorSummary->usNumItems;
 	for(i=0; i<(INT32)uiNumItems; i++)
-		gpWorldItemsSummaryArray[i].Load(&pBuffer, dMajorMapVersion, ubMinorMapVersion);
+		if(!gpWorldItemsSummaryArray[i].Load(&pBuffer, end, dMajorMapVersion, ubMinorMapVersion, false))
+		{
+			invalidDetails();
+			return;
+		}
 	// Now, do the enemy's items! We need to do two passes. The first pass simply processes all the enemies and counts all the droppable items keeping track of two different values.
 	// The first value is the number of droppable items that come off of enemy detailed placements, the other counter keeps track of the number of droppable items that come off of normal enemy placements.
 	// After doing this, the memory is allocated for the tables that will store all the item summary information, then the second pass will repeat the process, except it will record the actual items.
 	// PASS #1
-	SKIPDATA(pBuffer, pBufferHead, gpCurrentSectorSummary->uiEnemyPlacementPosition);
+	const auto placementOffset = gpCurrentSectorSummary->uiEnemyPlacementPosition;
+	if(!placementOffset)
+		return;
+	if(placementOffset >= uiBytesRead)
+	{
+		invalidDetails();
+		return;
+	}
+	const auto loadPlacement = [&]()
+	{
+		return basic.Load(&pBuffer, end, dMajorMapVersion) &&
+			(!basic.fDetailedPlacement || priority.Load(&pBuffer, end, dMajorMapVersion, ubMinorMapVersion));
+	};
+	pBuffer = pBufferHead + placementOffset;
 	for(i=0; i<gpCurrentSectorSummary->MapInfo.ubNumIndividuals; i++)
 	{
-		basic.Load(&pBuffer, dMajorMapVersion);
-		if((UINT32)(pBuffer-pBufferHead) > uiFileSize)
-			goto L01;
-		if(basic.fDetailedPlacement)// skip static priority placement
+		if(!loadPlacement())
 		{
-			priority.Load(&pBuffer, dMajorMapVersion, ubMinorMapVersion);
-			if((UINT32)(pBuffer-pBufferHead) > uiFileSize)
-				goto L01;
+			invalidDetails();
+			return;
 		}
-		else//non detailed placements don't have items, so skip
+		if(!basic.fDetailedPlacement)
 			continue;
 		if(basic.bTeam == ENEMY_TEAM)
 		{
@@ -3610,13 +3624,15 @@ L01:
 	// PASS #2
 	// During this pass, simply copy all the data instead of counting it, now that we have already done so
 	usPEnemyIndex = usNEnemyIndex = 0;
-	SKIPDATA(pBuffer, pBufferHead, gpCurrentSectorSummary->uiEnemyPlacementPosition);
+	pBuffer = pBufferHead + placementOffset;
 	for(i=0; i<gpCurrentSectorSummary->MapInfo.ubNumIndividuals; i++)
 	{
-		basic.Load(&pBuffer, dMajorMapVersion);
-		if(basic.fDetailedPlacement)// skip static priority placement
-			priority.Load(&pBuffer, dMajorMapVersion, ubMinorMapVersion);
-		else// non detailed placements don't have items, so skip
+		if(!loadPlacement())
+		{
+			invalidDetails();
+			return;
+		}
+		if(!basic.fDetailedPlacement)
 			continue;
 		if(basic.bTeam == ENEMY_TEAM)
 		{

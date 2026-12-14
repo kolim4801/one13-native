@@ -1,4 +1,4 @@
-// Modified 2026-10-30 by the JA2 Native Port contributors: New Game Plus hire hook (NG-2); merc ownership hooks (CO-8)
+// Modified 2026-10-30 by the JA2 Native Port contributors: New Game Plus hire hook (NG-2); merc ownership hooks (CO-8) Modified 2026-12-12: preserve NPC insertion positions on large maps.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 	#include "strategic.h"
@@ -54,6 +54,10 @@
 	#include "GameSettings.h"
 	#include "DynamicDialogue.h"// added by Flugente
 #endif
+#ifdef JA2_NATIVE
+#include "campaign_profiles.h"
+#endif
+#include "Profile Insertion.h"
 #include "connect.h"
 
 #ifdef JA2UB
@@ -624,6 +628,11 @@ void MercArrivesCallback(	UINT8	ubSoldierID )
 
 BOOLEAN IsMercHireable( UINT8 ubMercID )
 {
+#ifdef JA2_NATIVE
+	// Urban Chaos has an in-world recruit for the shared M.E.R.C. profile.
+	if ( ubMercID == agencySkitzProfile && UrbanChaosHasSkitzAliases() )
+		return FALSE;
+#endif
 	//If the merc has an .EDT file, is not away on assignment, and isnt already hired (but not arrived yet), he is not DEAD and he isnt returning home
 	if( ( gMercProfiles[ ubMercID ].bMercStatus == MERC_HAS_NO_TEXT_FILE ) ||
 			( gMercProfiles[ ubMercID ].bMercStatus > 0 ) ||
@@ -999,8 +1008,7 @@ void InitJerryMiloInfo()
 
 	gMercProfiles[ JERRY_MILO_UB ].fUseProfileInsertionInfo = TRUE;
 
-	gMercProfiles[ JERRY_MILO_UB ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-	gMercProfiles[ JERRY_MILO_UB ].usStrategicInsertionData = gGameUBOptions.JerryGridNo; //15109;
+	SetProfileInsertionGrid( gMercProfiles[ JERRY_MILO_UB ], gGameUBOptions.JerryGridNo );
 	
 }
 	

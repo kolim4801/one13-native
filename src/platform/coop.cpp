@@ -22,21 +22,48 @@ int Arbiter::connected() const {
 int Arbiter::pad_added(int instance, const std::string &guid) {
   if (instance < 0) return 0;
   if (int id = player_of(instance)) return id;
-  Player *best = nullptr;
+  if (guid.empty()) return 0;
+  Player *match = nullptr;
   for (Player &p : p_)
-    if (p.id && p.instance < 0 && !guid.empty() && p.guid == guid && (!best || p.gone > best->gone)) best = &p;
-  if (!best) return 0;
-  best->instance = instance; fix_holder(); return best->id;
+    if (p.id && p.guid == guid) {
+      if (match) return 0;
+      match = &p;
+    }
+  if (!match || match->instance >= 0) return 0;
+  match->instance = instance;
+  fix_holder();
+  return match->id;
+}
+
+unsigned Arbiter::reconnect_mask(const std::string &guid) const {
+  if (guid.empty()) return 0;
+  unsigned vacant = 0;
+  int matches = 0;
+  for (const Player &p : p_)
+    if (p.id && p.guid == guid) {
+      ++matches;
+      if (p.instance < 0) vacant |= 1u << (p.id - 1);
+    }
+  return matches > 1 ? vacant : 0;
+}
+
+bool Arbiter::confirm_reconnect(int instance, const std::string &guid, int id) {
+  if (instance < 0 || player_of(instance) || id < 1 || id > kMaxPlayers ||
+      !(reconnect_mask(guid) & (1u << (id - 1)))) return false;
+  p_[id - 1].instance = instance;
+  fix_holder();
+  return true;
 }
 
 void Arbiter::pad_removed(int instance) {
   if (instance < 0) return;
-  for (Player &p : p_) if (p.id && p.instance == instance) { p.instance = -1; p.gone = ++gone_seq_; }
+  for (Player &p : p_) if (p.id && p.instance == instance) p.instance = -1;
 }
 
 int Arbiter::pad_button(int instance, const std::string &guid) {
   if (instance < 0) return 0;
   if (int id = player_of(instance)) return id;
+  if (reconnect_mask(guid)) return 0;
   if (int id = pad_added(instance, guid)) return id;  // replug whose add event was missed
   for (int i = 0; i < kMaxPlayers; ++i) {
     Player &p = p_[i];
@@ -155,6 +182,14 @@ int Arbiter::merc_selected(int profile) {
   return holder_;
 }
 
+bool Arbiter::assign_owner(int profile, int id) {
+  if (profile < 0 || profile > 254 || !connected() || dialog() || ai_turn_) return false;
+  const Player *target = player(id);
+  if (id && (!target || target->instance < 0)) return false;
+  set_owner(profile, id);
+  return true;
+}
+
 void Arbiter::merc_joined(int profile) {
   const Player *h = pass_through() ? nullptr : player(holder_);
   set_owner(profile, h && h->instance >= 0 ? holder_ : 0);  // no live holder: unowned, a stale entry is dropped
@@ -194,16 +229,14 @@ Meta Arbiter::save_meta() const {
   return m;
 }
 
-int Arbiter::load_meta(const Meta &m) {
-  for (Player &p : p_) if (p.id && p.instance < 0) p = Player();  // slots reserved for an earlier save give way
+int Arbiter::load_meta(const Meta &m, bool keep_live) {
+  for (Player &p : p_) if (!keep_live || p.instance < 0) p = Player();
   int reserved = 0;
-  gone_seq_ += kMaxPlayers;  // lower ids get newer stamps: identical pads restore P1 first, then P2, ...
   for (const auto &sp : m.players) {
     if (sp.first < 1 || sp.first > kMaxPlayers) continue;
     Player &p = p_[sp.first - 1];
     if (p.id) continue;  // a pad that is live now keeps the slot
     p.id = sp.first; p.color = kColor565[sp.first - 1]; p.guid = sp.second; p.instance = -1;
-    p.gone = gone_seq_ - (unsigned)(sp.first - 1);
     ++reserved;
   }
   owners_.clear();

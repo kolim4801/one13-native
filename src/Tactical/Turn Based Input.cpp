@@ -1,3 +1,5 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: use the shared tactical vehicle entry action.
+// Modified 2026-12-10 by the JA2 Native Port contributors: share native goggle switching with the tactical action strip.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 #include "Tactical All.h"
@@ -77,6 +79,8 @@
 #include	"Options Screen.h"
 #include "Squads.h"
 #include "Interface Panels.h"
+#include "tactical_equipment_game.h"
+#include "tactical_inventory_game.h"
 #include "soldier tile.h"
 #include "Soldier Functions.h"
 #include "Game Events.h"
@@ -5418,67 +5422,15 @@ void CreatePlayerControlledMonster()
 }
 
 
-INT8 CheckForAndHandleHandleVehicleInteractiveClick( SOLDIERTYPE *pSoldier, UINT16 usMapPos, BOOLEAN fMovementMode, UINT8 ubSeatIndex )
+INT8 CheckForAndHandleHandleVehicleInteractiveClick( SOLDIERTYPE *pSoldier, UINT16, BOOLEAN fMovementMode, UINT8 ubSeatIndex )
 {
-	// Look for an item pool
-	INT32 sActionGridNo;
-	UINT8							ubDirection;
-	SOLDIERTYPE		*pTSoldier;
-	INT16							sAPCost = 0;
-
-	if ( gfUIFullTargetFound	)
-	{
-		pTSoldier = MercPtrs[ gusUIFullTargetID ];
-
-		// anv: added condition - make sure we won't put vehicle in another vehicle
-		if ( OK_ENTERABLE_VEHICLE( pTSoldier ) && pTSoldier->bVisible != -1 && OKUseVehicle( pTSoldier->ubProfile ) && !( pSoldier->flags.uiStatusFlags & ( SOLDIER_DRIVER | SOLDIER_PASSENGER | SOLDIER_VEHICLE ) ) )
-		//if ( OK_ENTERABLE_VEHICLE( pTSoldier ) && pTSoldier->bVisible != -1 && OKUseVehicle( pTSoldier->ubProfile ) )
-		{
-			if ( ( GetNumberInVehicle( pTSoldier->bVehicleID ) == 0 ) || !fMovementMode )
-			{
-				// Find a gridno closest to sweetspot...
-				sActionGridNo = FindGridNoFromSweetSpotWithStructDataFromSoldier( pSoldier, pSoldier->usUIMovementMode, 5, &ubDirection, 0, pTSoldier, TRUE );
-				
-				if (!TileIsOutOfBounds(sActionGridNo))
-				{
-					// Calculate AP costs...
-					//sAPCost = GetAPsToBeginFirstAid( pSoldier );
-					sAPCost += PlotPath( pSoldier, sActionGridNo, NO_COPYROUTE, FALSE, TEMPORARY, (UINT16)pSoldier->usUIMovementMode, NOT_STEALTH, FORWARD, pSoldier->bActionPoints);
-
-					if ( EnoughPoints( pSoldier, sAPCost, 0, TRUE ) )
-					{
-						pSoldier->DoMercBattleSound( BATTLE_SOUND_OK1 );
-
-						// CHECK IF WE ARE AT THIS GRIDNO NOW
-						if ( pSoldier->sGridNo != sActionGridNo )
-						{
-							// SEND PENDING ACTION
-							pSoldier->aiData.ubPendingAction = MERC_ENTER_VEHICLE;
-							pSoldier->aiData.sPendingActionData2	= pTSoldier->sGridNo;
-							pSoldier->aiData.bPendingActionData3	= ubDirection;
-							pSoldier->aiData.uiPendingActionData4	= ubSeatIndex;
-							pSoldier->aiData.ubPendingActionAnimCount = 0;
-
-							// WALK UP TO DEST FIRST
-							pSoldier->EVENT_InternalGetNewSoldierPath( sActionGridNo, pSoldier->usUIMovementMode, 3 , pSoldier->flags.fNoAPToFinishMove );
-						}
-						else
-						{
-							pSoldier->EVENT_SoldierEnterVehicle( pTSoldier->sGridNo, ubDirection, ubSeatIndex );
-						}
-
-						// OK, set UI
-						SetUIBusy( pSoldier->ubID );
-						//guiPendingOverrideEvent = A_CHANGE_TO_MOVE;
-
-						return( -1 );
-					}
-				}
-			}
-		}
-	}
-
-	return( 0 );
+	if ( !gfUIFullTargetFound )
+		return 0;
+	auto *vehicle = MercPtrs[gusUIFullTargetID];
+	if ( !vehicle || !(vehicle->flags.uiStatusFlags & SOLDIER_VEHICLE) ||
+		(fMovementMode && GetNumberInVehicle( vehicle->bVehicleID ) != 0) )
+		return 0;
+	return RequestTacticalVehicleEntry( pSoldier, vehicle, ubSeatIndex ) ? -1 : 0;
 }
 
 void HandleHandCursorClick( INT32 usMapPos, UINT32 *puiNewEvent )
@@ -6294,16 +6246,9 @@ bool BadGoggles(SOLDIERTYPE *pTeamSoldier)
 	return false;
 }
 
-void SwapGoggles(SOLDIERTYPE *pTeamSoldier)
+static int FindGogglesFaceSlot(SOLDIERTYPE *pTeamSoldier)
 {
-    // WDS - Smart goggle switching
-	// NOTE: Investigate using GetItemVisionRangeBonus from Items.cpp???
-	// Look through the head slots and find any sort of goggle or an empty spot
-	OBJECTTYPE * pGoggles = 0;
 	int slotToUse = -1;
-	INT8 swapSlot = -1;
-	BOOLEAN isAttach = FALSE;
-
 	for (int headSlot = HEAD1POS; headSlot <= HEAD2POS; ++headSlot) 
 	{
 		if ( (Item[pTeamSoldier->inv[headSlot].usItem].brightlightvisionrangebonus != 0) ) 
@@ -6332,21 +6277,22 @@ void SwapGoggles(SOLDIERTYPE *pTeamSoldier)
 		}
 	}
 	
-	if (slotToUse == -1) 
-	{
-		// No place to swap in a new goggle, give up
-		return;
-	}
+	return slotToUse;
+}
 
+static OBJECTTYPE *FindGoggleReplacement(SOLDIERTYPE *pTeamSoldier, int slotToUse,
+                                         BOOLEAN forDay, INT8 &swapSlot, BOOLEAN &isAttach, bool fitted = false)
+{
+	OBJECTTYPE *pGoggles = NULL;
 	// Find the best goggles for the current time of day anywhere in inventory
 	// silversurfer: also check if underground
-	if (DayTime() && pTeamSoldier->bSectorZ == 0) 
+	if (forDay)
 	{
-		pGoggles = FindSunGogglesInInv( pTeamSoldier, &swapSlot, &isAttach, TRUE );
+		pGoggles = FindSunGogglesInInv( pTeamSoldier, &swapSlot, &isAttach, TRUE, fitted ? slotToUse : NO_SLOT );
 	} 
 	else 
 	{
-		pGoggles = FindNightGogglesInInv( pTeamSoldier, &swapSlot, &isAttach, TRUE );
+		pGoggles = FindNightGogglesInInv( pTeamSoldier, &swapSlot, &isAttach, TRUE, fitted ? slotToUse : NO_SLOT );
 	}
 
 	if (pGoggles)
@@ -6356,6 +6302,19 @@ void SwapGoggles(SOLDIERTYPE *pTeamSoldier)
 		if(pTeamSoldier->inv[otherFaceSlot].exists() == true && !CompatibleFaceItem(pGoggles->usItem, pTeamSoldier->inv[otherFaceSlot].usItem))
 			pGoggles = NULL;
 	}
+
+	return pGoggles;
+}
+
+static void SwapGogglesForLight(SOLDIERTYPE *pTeamSoldier, BOOLEAN forDay, BOOLEAN allowStow)
+{
+	const int slotToUse = FindGogglesFaceSlot(pTeamSoldier);
+	if (slotToUse == -1)
+		return;
+
+	INT8 swapSlot = -1;
+	BOOLEAN isAttach = FALSE;
+	OBJECTTYPE *pGoggles = FindGoggleReplacement(pTeamSoldier, slotToUse, forDay, swapSlot, isAttach);
 
 	if (pGoggles) 
 	{
@@ -6379,7 +6338,7 @@ void SwapGoggles(SOLDIERTYPE *pTeamSoldier)
 			pGoggles->MoveThisObjectTo(pTeamSoldier->inv[slotToUse], 1, pTeamSoldier, slotToUse);
 		}
 	} 
-	else 
+	else if (allowStow)
 	{
 		// No goggles to equip, should the current ones be unequiped?
 		if (pTeamSoldier->inv[slotToUse].exists()) 
@@ -6436,6 +6395,139 @@ void SwapGoggles(SOLDIERTYPE *pTeamSoldier)
 	fInterfacePanelDirty = DIRTYLEVEL2;
 	pTeamSoldier->DeleteSoldierLight( );
 	pTeamSoldier->PositionSoldierLight( );
+}
+
+void SwapGoggles(SOLDIERTYPE *pTeamSoldier)
+{
+	SwapGogglesForLight(pTeamSoldier, DayTime() && pTeamSoldier->bSectorZ == 0, TRUE);
+}
+
+TacticalEquipment ActionStripGoggles(SOLDIERTYPE *actor, bool apply)
+{
+	const int face = FindGogglesFaceSlot(actor);
+	TacticalEquipment result{JA2_GEAR_MISSING, NOTHING, NOTHING, -1, 0};
+	if (face < 0)
+		return result;
+
+	OBJECTTYPE &worn = actor->inv[face];
+	result.equipped = worn.usItem;
+	const bool underground = actor->bSectorZ > 0;
+	const bool forDay = !underground && worn.exists() && Item[worn.usItem].nightvisionrangebonus > 0;
+	INT8 slot = NO_SLOT;
+	BOOLEAN attached = FALSE;
+	OBJECTTYPE *candidate = FindGoggleReplacement(actor, face, forDay, slot, attached, true);
+	const bool allowOtherLight = !worn.exists() && !underground;
+	if (!candidate && allowOtherLight)
+		candidate = FindGoggleReplacement(actor, face, !forDay, slot, attached, true);
+	if (!candidate)
+		candidate = FindGoggleReplacement(actor, face, forDay, slot, attached);
+	if (!candidate && allowOtherLight)
+		candidate = FindGoggleReplacement(actor, face, !forDay, slot, attached);
+	if (!candidate || slot == NO_SLOT || (slot >= HEAD1POS && slot <= HEAD2POS)) {
+		result.status = worn.exists() ? JA2_GEAR_DONE : JA2_GEAR_MISSING;
+		return result;
+	}
+
+	result.item = candidate->usItem;
+	result.source = slot;
+	result.source_entry = (*candidate)[0];
+	result.status = JA2_GEAR_BLOCKED;
+	if (!ja2_tactical_slot_accessible(actor, slot) || !CanItemFitInPosition(actor, candidate, face, FALSE))
+		return result;
+	if ((*candidate)[0]->data.objectStatus < USABLE || (attached && Item[result.item].inseparable)) {
+		result.status = JA2_GEAR_UNUSABLE;
+		return result;
+	}
+
+	// Select a legal destination for the old optics before touching either item.
+	INT8 store = NO_SLOT;
+	if (worn.exists()) {
+		auto fits = [&](INT8 pocket) {
+			return ja2_tactical_slot_accessible(actor, pocket) && CanItemFitInPosition(actor, &worn, pocket, FALSE) &&
+				ItemSlotLimit(&worn, pocket, actor) >= worn.ubNumberOfObjects;
+		};
+		if (!attached && candidate->ubNumberOfObjects == 1 && fits(slot)) {
+			store = slot;
+		} else {
+			const INT8 first = UsingNewInventorySystem() ? GUNSLINGPOCKPOS : BIGPOCK1POS;
+			for (INT8 pocket = first; pocket < NUM_INV_SLOTS; ++pocket) {
+				if (!actor->inv[pocket].exists() && fits(pocket)) {
+					store = pocket;
+					break;
+				}
+			}
+		}
+		if (store == NO_SLOT)
+			return result;
+	}
+
+	const UINT16 movement = GetTacticalInventoryMoveCost(actor, candidate, attached ? NO_SLOT : slot, face) +
+		(store != NO_SLOT ? GetTacticalInventoryMoveCost(actor, &worn, face, store) : 0);
+	int attachmentIndex = -1;
+	int attachmentGate = 0;
+	int detachAP = 0;
+	if (attached) {
+		OBJECTTYPE &parent = actor->inv[slot];
+		for (UINT8 i = 0; i < parent.ubNumberOfObjects && attachmentIndex < 0; ++i) {
+			for (auto &entry : parent[i]->attachments) {
+				if (&entry == candidate) {
+					attachmentIndex = i;
+					break;
+				}
+			}
+		}
+		if (attachmentIndex < 0)
+			return result;
+		attachmentGate = AttachmentAPCost(result.item, &parent, nullptr, attachmentIndex) + APBPConstants[AP_PICKUP_ITEM];
+		if ((gTacticalStatus.uiFlags & (TURNBASED | INCOMBAT)) == (TURNBASED | INCOMBAT))
+			detachAP = AttachmentAPCost(result.item, &parent, actor, attachmentIndex);
+	}
+
+	result.ap = movement + detachAP;
+	if (actor->bActionPoints < movement || !EnoughPoints(actor, result.ap, 0, FALSE) ||
+		(attachmentGate && !EnoughPoints(actor, attachmentGate, 0, FALSE))) {
+		result.status = JA2_GEAR_NO_AP;
+		return result;
+	}
+	result.status = JA2_GEAR_READY;
+	if (!apply)
+		return result;
+
+	if (store == slot) {
+		SwapObjs(actor, face, slot, TRUE);
+	} else {
+		OBJECTTYPE detached;
+		if (attached) {
+			if (!actor->inv[slot].RemoveAttachment(candidate, &detached, attachmentIndex, actor)) {
+				result.status = JA2_GEAR_BLOCKED;
+				return result;
+			}
+			candidate = &detached;
+		}
+		if (store != NO_SLOT)
+			SwapObjs(actor, face, store, TRUE);
+		if (candidate->ubNumberOfObjects == 1) {
+			SwapObjs(actor, face, candidate, TRUE);
+		} else {
+			candidate->MoveThisObjectTo(worn, 1, actor, face);
+			if (worn.usItem != result.item) {
+				if (store != NO_SLOT)
+					SwapObjs(actor, face, store, TRUE);
+				result.status = JA2_GEAR_BLOCKED;
+				return result;
+			}
+		}
+	}
+	DeductTacticalInventoryMoveCost(actor, movement);
+	if (detachAP)
+		DeductPoints(actor, detachAP, 0);
+	fCharacterInfoPanelDirty = TRUE;
+	fTeamPanelDirty = TRUE;
+	fInterfacePanelDirty = DIRTYLEVEL2;
+	actor->DeleteSoldierLight();
+	actor->PositionSoldierLight();
+	result.equipped = worn.usItem;
+	return result;
 }
 
 // HEADROCK HAM B2.8: This function does the same as SwapGoggles, with a twist. It changes all worn goggles in the

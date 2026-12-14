@@ -19,7 +19,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.5.2"
+#define JA2N_VERSION "1.6.0"
 #endif
 
 static void camp_log(const char* msg, void* userdata) {
@@ -139,7 +139,7 @@ static int run_select(const char* game_dir, const char* bin_dir, const Ja2Catalo
             chosen = (size_t)(val - 1);
         }
     }
-    const char* chosen_ngp = ngplus;
+    const char* chosen_ngp = ngplus && ngplus[0] ? ngplus : NULL;
     char ngp_buf[JA2C_MAX_PATH] = "";
     if ((!chosen_ngp || !chosen_ngp[0]) && avail[chosen]->ngplus_compatible && st.carryover_count > 0) {
         printf("Carryover squads available:\n");
@@ -292,7 +292,7 @@ int main(int argc, char** argv) {
             Ja2CampaignState st;
             ja2c_scan_campaigns(game_dir, bin_dir, lang, variant, &cat, &st);
             ja2c_find_engine_binary(bin_dir, cm->engine, lang, variant, st.ai_payload_ok, dummy_bin, sizeof(dummy_bin), &plus_ai);
-            if (!ja2c_prepare_campaign(game_dir, action_id, &cat, plus_ai, artillery, &prefs, vfs_path, sizeof(vfs_path), err, sizeof(err))) {
+            if (!ja2c_prepare_campaign(game_dir, action_id, &cat, lang, plus_ai, artillery, &prefs, vfs_path, sizeof(vfs_path), err, sizeof(err))) {
                 fprintf(stderr, "ja2n-campaign: %s\n", err);
                 rc = 1;
             } else {

@@ -31,6 +31,83 @@ int main(int argc, char **argv) {
   std::string t = write(c); CarryOver r; std::string err;
   CHECK(parse(t, &r, &err) && equal(c, r));
   CHECK(r.mercs[0].name == "Gus Two Words" && r.mercs[0].inv[0].attach.size() == 2 && r.mercs[0].inv[1].n == 3 && r.mercs[1].dead);
+  CHECK(r.mercs[0].arrival_days == 0);
+  {
+    CarryOver journey = c;
+    journey.campaign = "wildfire";
+    CampaignRoster absent;
+    absent.campaign = "aimnas";
+    absent.items = "0123456789abcdef";
+    absent.mercs = {rpc};
+    absent.mercs[0].id = dead.id;  // A different person occupies the same slot in the active roster.
+    absent.mercs[0].arrival_days = 4;
+    absent.mercs[0].inv = {gun};
+    absent.item_names = {{1234, 2, "Source carbine"}, {911, 16, "Source magazine"},
+                         {301, 8, "Sling"}, {302, 8, "Sight"}};
+    journey.waiting.push_back(absent);
+    auto other = absent;
+    other.campaign = "legion";
+    other.item_names[0].name = "Different carbine";
+    journey.waiting.push_back(other);
+    CarryOver next;
+    CHECK(parse(write(journey), &next, &err) && equal(journey, next));
+    CHECK(next.waiting.size() == 2 && next.waiting[0].mercs[0].arrival_days == 4 &&
+          next.waiting[0].mercs[0].inv[0].attach[1].item == 302 &&
+          next.waiting[0].item_names[0].name == "Source carbine" &&
+          next.waiting[1].item_names[0].name == "Different carbine");
+    const std::string start = "format=1\nwaiting-begin\n";
+    CHECK(bad(start, "unterminated reserve"));
+    CHECK(bad(start + "format=1\nwaiting-end\n", "empty reserve"));
+    CHECK(bad(start + "format=1\nwaiting-begin\nwaiting-end\nwaiting-end\n", "nested reserve"));
+    CHECK(bad(write(journey) + "campaign=extra\n", "main headers after reserve"));
+  }
+  {
+    Merc moved; moved.id = 1; moved.name = "Grizzly"; moved.full_name = "Frank \"Grizzly\" Miller";
+    Merc dead_alias; dead_alias.id = 4; dead_alias.name = "Doc"; dead_alias.dead = true;
+    dead_alias.full_name = "Charles Williams";
+    Merc legacy; legacy.id = 2; legacy.name = "Barry";
+    Merc template_merc; template_merc.id = 5; template_merc.imp = true;
+    std::vector<RosterProfile> profiles(6);
+    profiles[1] = {false, "Doc", "Another Doctor"};
+    profiles[2] = {false, "barry", "Barry Unger"};
+    profiles[3] = {false, "Bear", " FRANK \"GRIZZLY\" MILLER "};
+    profiles[4] = {false, "Doc", "Another Doctor"};
+    profiles[5] = {true, "Unnamed", ""};
+    std::vector<Merc> source = {moved, dead_alias, legacy, template_merc};
+    CHECK((match_profiles(source, profiles, false) == std::vector<int>{3, -1, 2, 5}));
+    CHECK((match_profiles(source, profiles, true) == std::vector<int>{3, -1, 2, 5}));
+    profiles[2].nickname = "Someone else";
+    CHECK(match_profiles(source, profiles, true)[2] == -1);
+    profiles[1].full_name = moved.full_name;
+    CHECK(match_profiles(source, profiles, false)[0] == -1);  // two possible destinations
+    CHECK(match_profiles(source, profiles, true)[0] == 1);    // original slot still holds that identity
+    profiles[1].full_name.clear();
+    dead_alias.full_name = moved.full_name;
+    CHECK((match_profiles({moved, dead_alias}, profiles, false) == std::vector<int>{-1, -1}));
+    CHECK(match_profiles({moved}, {{true, moved.name, moved.full_name}}, false)[0] == -1);
+
+    CarryOver named = c;
+    named.mercs[1].full_name = "Éric \"Doc\" René";
+    CarryOver restored;
+    CHECK(parse(write(named), &restored, &err) && equal(named, restored));
+    CHECK(restored.mercs[1].full_name == named.mercs[1].full_name);
+    named.mercs[1].full_name.assign(kMaxFullNameBytes + 1, 'a');
+    CHECK(bad(write(named), "full name exceeds profile size"));
+  }
+  {
+    CarryOver roster = c;
+    roster.mercs[0].arrival_days = 4;
+    roster.mercs[2].arrival_days = 2;
+    CarryOver restored;
+    CHECK(parse(write(roster), &restored, &err) && equal(roster, restored));
+    CHECK(restored.mercs[0].arrival_days == 4 && restored.mercs[1].arrival_days == 0 &&
+          restored.mercs[2].arrival_days == 2);
+    roster.mercs[1].arrival_days = 1;
+    CHECK(bad(write(roster), "a casualty cannot be scheduled to arrive"));
+    roster.mercs[1].arrival_days = 0;
+    roster.mercs[0].arrival_days = kMaxArrivalContractDays + 1;
+    CHECK(bad(write(roster), "arrival contract length exceeds format limit"));
+  }
   // NG-2c chain: export -> import (run+1) -> export, 20 times: data equal, size stable, counter 21
   CarryOver k = c; size_t size0 = write(k).size();
   for (int i = 0; i < 20; ++i) { CarryOver in; CHECK(parse(write(k), &in, &err)); in.run += 1; k = in; }

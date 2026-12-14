@@ -1,3 +1,4 @@
+// Modified 2026-12-10 by the JA2 Native Port contributors: expose the original jam recovery for the tactical shortcut.
 #ifndef __WEAPONS_H
 #define __WEAPONS_H
 
@@ -488,6 +489,8 @@ extern void GetTargetWorldPositions( SOLDIERTYPE *pSoldier, INT32 sTargetGridNo,
 
 extern BOOLEAN	OKFireWeapon( SOLDIERTYPE *pSoldier );
 extern BOOLEAN CheckForGunJam( SOLDIERTYPE * pSoldier );
+extern INT8 FindJammedHeldGun(SOLDIERTYPE *soldier);
+extern BOOLEAN TryUnjamHeldGun(SOLDIERTYPE *soldier, UINT8 hand);
 extern FLOAT   GetGunOverheatDamagePercentage( FLOAT usTemperature, UINT16 usIndx );	// Flugente: Get percentage: temperature/damagethreshold
 extern FLOAT   GetGunOverheatJamPercentage( FLOAT usTemperature, UINT16 usIndx );		// Flugente: Get percentage: temperature/jamthreshold
 

@@ -1,3 +1,4 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: advance the background forum with the strategic clock.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -29,6 +30,7 @@
 #endif
 
 #include "LuaInitNPCs.h"
+#include "FieldWebDaily.h"
 
 //#define DEBUG_GAME_CLOCK
 
@@ -269,6 +271,7 @@ void AdvanceClock( UINT8 ubWarpCode )
 		gfResetAllPlayerKnowsEnemiesFlags = FALSE;
 	}
 
+	FieldWebDailyAdvance(guiGameClock);
 	ForecastDayEvents( );
 
 	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"AdvanceClock done");

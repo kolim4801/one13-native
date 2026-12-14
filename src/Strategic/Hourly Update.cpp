@@ -40,6 +40,8 @@
 // anv: transition to save screen in extreme iron man mode
 #include "gameloop.h" 
 
+#include "FieldWeb.h"
+
 void HourlyQuestUpdate();
 void HourlyLarryUpdate();
 void HourlyStealUpdate();	// Flugente: certain characters might steal equipment (backgrounds)
@@ -79,6 +81,8 @@ CHAR16	zString[128];
 		return;
 	if(is_networked)
 		return;
+
+	ExpireFieldWebPickup();
 
 	// hourly update of town loyalty
 	HandleTownLoyalty();

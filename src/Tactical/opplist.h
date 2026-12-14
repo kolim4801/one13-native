@@ -1,3 +1,4 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: expose a read-only movement noise preview.
 #ifndef _OPPLIST_H
 #define _OPPLIST_H
 
@@ -138,6 +139,7 @@ void DebugSoldierPage3( );
 void DebugSoldierPage4( );
 
 UINT8 MovementNoise( SOLDIERTYPE *pSoldier );
+void PreviewMovementNoise(SOLDIERTYPE *soldier, INT32 grid, UINT8 level, UINT16 animation, UINT8 &minimum, UINT8 &maximum);
 UINT8 DoorOpeningNoise( SOLDIERTYPE *pSoldier );
 void MakeNoise(UINT8 ubNoiseMaker, INT32 sGridNo, INT8 bLevel, UINT8 ubTerrType, UINT8 ubVolume, UINT8 ubNoiseType, STR16 zNoiseMessage = NULL );
 void OurNoise( UINT8 ubNoiseMaker, INT32 sGridNo, INT8 bLevel, UINT8 ubTerrType, UINT8 ubVolume, UINT8 ubNoiseType, STR16 zNoiseMessage = NULL );

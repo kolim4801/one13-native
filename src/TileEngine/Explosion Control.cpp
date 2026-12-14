@@ -1,4 +1,5 @@
 // Modified 2026-12-07 by the JA2 Native Port contributors: optional controller rumble feedback.
+// Modified 2026-12-11 by the JA2 Native Port contributors: use the configured prison for blast-triggered escape checks.
 #ifdef JA2_SDL
 #include "pad.h"
 #endif
@@ -3097,10 +3098,7 @@ void SpreadEffect( INT32 sGridNo, UINT8 ubRadius, UINT16 usItem, UINT8 ubOwner, 
 
 		// if anything has been done to change movement costs and this is a potential POW situation, check
 		// paths for POWs
-		if ( gWorldSectorX == 13 && gWorldSectorY == MAP_ROW_I )
-		{
-			DoPOWPathChecks();
-		}
+		DoPOWPathChecks();
 
 	}
 

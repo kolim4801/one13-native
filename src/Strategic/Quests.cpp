@@ -1,3 +1,4 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: ask Legion 2 to evaluate its photo dialogue conditions.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -673,6 +674,9 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Quests");
 
 BOOLEAN CheckFact( UINT16 usFact, UINT8 ubProfileID )
 {
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+	if (EvaluateLegion2PhotoFact(usFact, ubProfileID)) return gubFact[usFact];
+#endif
 
 
 //	LuaCheckFact ( usFact, ubProfileID, 0 );

@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: initialize map palettes from the active campaign atlas.
 #ifndef _MAP_SCREEN_INTERFACE_MAP_H
 #define _MAP_SCREEN_INTERFACE_MAP_H
 
@@ -76,7 +77,7 @@ extern BOOLEAN SaveHiddenTownToSaveGameFile( HWFILE hFile );
 void GetScreenXYFromMapXY( INT16 sMapX, INT16 sMapY, INT16 *psX, INT16 *psY );
 void GetScreenXYFromMapXYStationary( INT16 sMapX, INT16 sMapY, INT16 *psX, INT16 *psY );
 
-BOOLEAN InitializePalettesForMap( void );
+BOOLEAN InitializePalettesForMap( UINT32 atlas );
 void InitializeMilitiaPopup(void);
 
 void ShutDownPalettesForMap( void );

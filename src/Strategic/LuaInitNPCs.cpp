@@ -1,4 +1,5 @@
-// Modified 2026-12-02 by the JA2 Native Port contributors: StartNPCDialogue core-talk Lua hook + JA2N_LuaRunChunk one-shot chunks (E-5-Lang-2a4c) + MercPtsrTeleportToSector timing/ID fix (E-5-Lang-2a) + strategic teleport map-entry unlock (E-5-Lang-2a2) + r7609 Lua API compat (GetStartingCash<Level>) + Legion 2 Lua registration.
+// Modified 2026-12-13 by the JA2 Native Port contributors: restore Legion 2's legacy inventory and photo dialogue calls.
+// Modified 2026-12-02 by the JA2 Native Port contributors: StartNPCDialogue core-talk Lua hook + JA2N_LuaRunChunk one-shot chunks (E-5-Lang-2a4c) + MercPtsrTeleportToSector timing/ID fix (E-5-Lang-2a) + strategic teleport map-entry unlock (E-5-Lang-2a2) + r7609 Lua API compat (GetStartingCash<Level>) + Legion 2 Lua registration. Modified 2026-12-12: preserve NPC insertion positions on large maps.
 #include <iostream>
 #include <sstream>
 
@@ -65,6 +66,7 @@
 #include "gamescreen.h"
 #include "Arms Dealer Init.h"
 #include "Squads.h"
+#include "Profile Insertion.h"
 
 extern "C" {
 #include "lua.h"
@@ -2003,6 +2005,35 @@ static int l_AddCustomEmail (lua_State *L)
 
 static int l_gMercProfileGearset(lua_State *L)
 {
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+	if (lua_gettop(L) == 7 && IsLegion2Campaign() && lua_tointeger(L, 2) == 0)
+	{
+		const auto profile = lua_tointeger(L, 1);
+		const auto item = lua_tointeger(L, 3);
+		const auto count = lua_tointeger(L, 4);
+		const auto status = lua_tointeger(L, 5);
+		const auto droppable = lua_tointeger(L, 6);
+		auto pocket = lua_tointeger(L, 7);
+		if (profile < 0 || profile >= NUM_PROFILES || item <= NOTHING || item >= MAXITEMS ||
+		    !Item[item].usItemClass || count < 1 || count > STACK_SIZE_LIMIT ||
+		    status < 0 || status > 100 || pocket < 0)
+			return 0;
+
+		auto &npc = gMercProfiles[profile];
+		for (size_t slot = 0; slot < NUM_INV_SLOTS && slot < npc.inv.size(); ++slot)
+		{
+			if (!oldInv[slot] || pocket-- != 0) continue;
+			npc.inv[slot] = static_cast<UINT16>(item);
+			npc.bInvNumber[slot] = static_cast<UINT8>(count);
+			npc.bInvStatus[slot] = static_cast<UINT8>(status);
+			extern UINT8 gubItemDroppableFlag[NUM_INV_SLOTS];
+			if (droppable) npc.ubInvUndroppable &= ~gubItemDroppableFlag[slot];
+			else npc.ubInvUndroppable |= gubItemDroppableFlag[slot];
+			break;
+		}
+		return 0;
+	}
+#endif
 	if ( lua_gettop(L) >= 8 )
 	{
 		UINT8 ID = lua_tointeger(L,1);
@@ -2714,6 +2745,10 @@ BOOLEAN LetLuaGameInit(UINT8 Init)
 
 	if ( Init == 0 )
 	{
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+		// Its new-game script uses the route flags from the original start lottery.
+		if (IsLegion2Campaign()) LuaFunction(_LS.L, "InitStrategicLayer").Call(0);
+#endif
 		LuaFunction(_LS.L, "InitNewGame" ).Call(0);
 	}
 
@@ -2828,6 +2863,8 @@ BOOLEAN LetLuaMyCustomHandleAtNewGridNo(UINT8 bNewSide, UINT8 ProfileId, UINT8 I
 //	lua_register(_LS.L(), "CheckForKingpinsMoneyMissing", l_FunctionCheckForKingpinsMoneyMissing);
 	IniFunction( _LS.L(), TRUE );
 	IniGlobalGameSetting( _LS.L() );
+	// Supply the current mover's sector and position to Overhead.lua.
+	IniGlobal_0(_LS.L());
 
 	SGP_THROW_IFFALSE( _LS.L.EvalFile(filename), _BS("Cannot open file: ") << filename << _BS::cget );
 	
@@ -2840,6 +2877,53 @@ BOOLEAN LetLuaMyCustomHandleAtNewGridNo(UINT8 bNewSide, UINT8 ProfileId, UINT8 I
 }
 
 	
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+static bool RunLegion2DialogScript(const char *file, const char *function, int first, int second, int actionQuote = -1)
+{
+	if (!FileExists(const_cast<STR>(file))) return false;
+
+	try
+	{
+		LuaScopeState script(true);
+		auto *L = script.L();
+		IniFunction(L, TRUE);
+		IniGlobalGameSetting(L);
+		if (!script.L.EvalFile(file)) return false;
+		lua_getglobal(L, function);
+		lua_pushinteger(L, first);
+		lua_pushinteger(L, second);
+		if (actionQuote >= 0) lua_pushinteger(L, actionQuote);
+		if (lua_pcall(L, actionQuote >= 0 ? 3 : 2, 0, 0) == 0) return true;
+		const char *error = lua_tostring(L, -1);
+		std::fprintf(stderr, "[ja2n] legion2-lua: %s: %s\n", file, error ? error : "script error");
+	}
+	catch (const std::exception &error)
+	{
+		std::fprintf(stderr, "[ja2n] legion2-lua: %s: %s\n", file, error.what());
+	}
+	return false;
+}
+
+bool EvaluateLegion2PhotoFact(UINT16 fact, UINT8 profile)
+{
+	// The modern engine reuses some of these IDs for its own features.
+	const bool photoFact = (profile == DIMITRI && (fact == 369 || fact == 479)) ||
+	                       (profile == FATIMA && (fact == 446 || fact == 449));
+	return photoFact && IsLegion2Campaign() &&
+	       RunLegion2DialogScript("scripts\\Quests.lua", "Legion2_CheckFact", fact, profile);
+}
+
+bool HandleLegion2PhotoDialogue(UINT8 profile, UINT16 action, UINT8 quote)
+{
+	const bool photoAction = (profile == DIMITRI && action == 305) || (profile == FATIMA && action == 308);
+	if (!photoAction || !IsLegion2Campaign()) return false;
+	char file[64];
+	snprintf(file, sizeof file, "scripts\\Legion2_HandleNPCDoAction\\%03u.lua", action);
+	RunLegion2DialogScript(file, "LoadScr", profile, action, quote);
+	return true;
+}
+#endif
+
 BOOLEAN LuaIDScripts(UINT8 Init, UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum)
 {
 	CHAR8 filename[255];
@@ -3641,8 +3725,7 @@ UINT32 sGridNo;
 	gMercProfiles[ ubProfileID ].bSectorZ = z;
 	gMercProfiles[ ubProfileID ].sGridNo = sGridNo; 
 	gMercProfiles[ ubProfileID ].fUseProfileInsertionInfo = TRUE;
-	gMercProfiles[ ubProfileID ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-	gMercProfiles[ ubProfileID ].usStrategicInsertionData = sGridNo;
+	SetProfileInsertionGrid( gMercProfiles[ ubProfileID ], sGridNo );
 	
 return 0;
 }
@@ -4195,8 +4278,7 @@ int l_InitMapProfil (lua_State *L)
 		gMercProfiles[ prof ].bSectorZ = z;
 		gMercProfiles[ prof ].sGridNo = gridno; 
 		gMercProfiles[ prof ].fUseProfileInsertionInfo = TRUE;
-		gMercProfiles[ prof ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-		gMercProfiles[ prof ].usStrategicInsertionData = gridno; 	
+		SetProfileInsertionGrid( gMercProfiles[ prof ], gridno );
 	}
 	
 	return 0;	
@@ -4220,8 +4302,7 @@ UINT8 ProfilID = NO_PROFILE;
 	{
 		gMercProfiles[ ProfilID ].sGridNo =  GridNo;
 		gMercProfiles[ ProfilID ].fUseProfileInsertionInfo = TRUE;
-		gMercProfiles[ ProfilID ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-		gMercProfiles[ ProfilID ].usStrategicInsertionData = GridNo;
+		SetProfileInsertionGrid( gMercProfiles[ ProfilID ], GridNo );
 		gMercProfiles[ ProfilID ].ubMiscFlags3 = PROFILE_MISC_FLAG3_PERMANENT_INSERTION_CODE;
 	}
 	

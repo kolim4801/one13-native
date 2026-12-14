@@ -1,3 +1,6 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: restore campaign NPCs shadowed by the common roster, including missing Classic and UB story/companion profiles.
+// Modified 2026-12-11 by the JA2 Native Port contributors: Restore dormant Metavira story profiles when resuming older saves. Modified 2026-12-12: preserve NPC insertion positions on large maps.
+// Modified 2026-12-13 by the JA2 Native Port contributors: preserve Shady Job's original pilot name.
 // Modified 2027-01-21 by the JA2 Native Port contributors: Load playable merc XML gear while preserving campaign NPC inventories.
 // Modified 2026-10-30 by the JA2 Native Port contributors: New Game Plus RecruitRPC/RecruitEPC hooks (NG-2a); merc ownership hooks (CO-8); owner freed when an RPC/EPC leaves (CO-8)
 #ifdef PRECOMPILEDHEADERS
@@ -54,10 +57,28 @@
 	#include "Drugs And Alcohol.h" // added by Flugente
 	#include "Campaign.h"
 #endif
+#ifdef JA2_NATIVE
+#include "campaign_profiles.h"
+#endif
+#include "Profile Insertion.h"
 
 #include "aim.h"
 #include "AimFacialIndex.h"
 #include "mercs.h"
+
+#if defined(JA2_NATIVE) && defined(JA2UB)
+#include <algorithm>
+#endif
+
+#ifdef JA2_NATIVE
+#include "FieldWeb.h"
+#include "NPC.h"
+#include "Soldier Init List.h"
+#ifndef JA2UB
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/vfs_profile.h>
+#endif
+#endif
 
 #ifdef JA2UB
 #include "Ja25_Tactical.h"
@@ -688,6 +709,501 @@ INT8 RandomPercentRange( UINT8 iPRange, BOOLEAN fBellCurve )
 	return( bRPValue );
 }
 
+#ifdef JA2_NATIVE
+// The converted Metavira layer may contain the two original Richards profiles.
+static bool ReadMetaviraStoryProfiles(OLD_MERCPROFILESTRUCT_101 (&profiles)[2])
+{
+	const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+	if (!campaign || strcmp(campaign, "tc-metavira") != 0)
+		return false;
+
+	STR8 path = "BINARYDATA\\MetaviraStoryProfiles.dat";
+	if (!FileExists(path))
+		return false;
+
+	HWFILE file = FileOpen(path, FILE_ACCESS_READ, FALSE);
+	if (!file)
+		return false;
+
+	const UINT32 size = 2 * SIZEOF_OLD_MERCPROFILESTRUCT_101_POD;
+	bool valid = FileGetSize(file) == size;
+	for (auto &profile : profiles)
+	{
+		UINT32 bytes = 0;
+		valid = valid && FileRead(file, &profile, SIZEOF_OLD_MERCPROFILESTRUCT_101_POD, &bytes) &&
+			bytes == SIZEOF_OLD_MERCPROFILESTRUCT_101_POD &&
+			profile.sSectorX == 11 && profile.sSectorY == 7 && profile.bSectorZ == 0 &&
+			profile.bLife > 0;
+	}
+	FileClose(file);
+
+	return valid && profiles[0].ubBodyType == MANCIV && profiles[1].ubBodyType == MINICIV &&
+		memcmp(profiles[0].zNickname, u"Jack", sizeof(u"Jack")) == 0 &&
+		memcmp(profiles[1].zNickname, u"Brenda", sizeof(u"Brenda")) == 0;
+}
+
+void RepairMetaviraStoryProfilesOnLoad()
+{
+	OLD_MERCPROFILESTRUCT_101 profiles[2];
+	if (!ReadMetaviraStoryProfiles(profiles))
+		return;
+
+	const struct {
+		UINT8 id;
+		const CHAR16 *name;
+		const CHAR16 *localizedName;
+	} legacy[] = {
+		{DEREK, u"Derek", u"Дерек"},
+		{OLIVER, u"Oliver", u"Оливер"},
+	};
+
+	for (unsigned i = 0; i < 2; ++i)
+	{
+		const auto &entry = legacy[i];
+		auto &npc = gMercProfiles[entry.id];
+		// Earlier Metavira conversions left these two base profiles unused.
+		if ((_wcsicmp(npc.zNickname, entry.name) != 0 && _wcsicmp(npc.zNickname, entry.localizedName) != 0) ||
+			npc.sSectorX || npc.sSectorY || npc.bSectorZ || npc.bLife <= 0 ||
+			npc.bMercStatus == MERC_IS_DEAD || npc.fUseProfileInsertionInfo ||
+			(npc.ubMiscFlags & (PROFILE_MISC_FLAG_RECRUITED | PROFILE_MISC_FLAG_EPCACTIVE)) ||
+			npc.ubLastDateSpokenTo || npc.bApproached ||
+			HasFieldWebEncounter(entry.id) || FindSoldierByProfileID(entry.id, FALSE))
+			continue;
+
+		npc = profiles[i];
+		gProfilesNPC[entry.id].ProfilId = entry.id;
+		npc.ubFaceIndex = entry.id;
+		npc.bMercStatus = DialogueDataFileExistsForProfile(entry.id, 0, FALSE, NULL) ?
+			MERC_OK : MERC_HAS_NO_TEXT_FILE;
+		npc.sGridNo = 0;
+		npc.sPreCombatGridNo = npc._old_sGridNo;
+		npc.fUseProfileInsertionInfo = FALSE;
+		ReloadQuoteFile(entry.id);
+
+		// The current map may already have been restored from the old save.
+		if (gfWorldLoaded && npc.sSectorX == gWorldSectorX && npc.sSectorY == gWorldSectorY &&
+			npc.bSectorZ == gbWorldSectorZ)
+			AddPlacementToWorldByProfileID(entry.id);
+	}
+}
+#endif
+
+static void ConfigureLegacyApproachFactors(UINT32 id)
+{
+	if (id < FIRST_NPC)
+		return;
+	auto &factors = gMercProfiles[id].usApproachFactor;
+	if (!factors[0] && !factors[1] && !factors[2] && !factors[3])
+		factors[0] = factors[1] = factors[2] = factors[3] = 100;
+}
+
+static void RegisterLegacyMapProfile(UINT32 id)
+{
+	switch (gMercProfiles[id].ubBodyType)
+	{
+	case HUMVEE:
+	case TANK_NW:
+	case TANK_NE:
+	case ELDORADO:
+	case ICECREAMTRUCK:
+	case JEEP:
+		gProfilesVehicle[id].ProfilId = id;
+		break;
+	default:
+		if (id < FIRST_NPC)
+			gProfilesRPC[id].ProfilId = id;
+		else
+			gProfilesNPC[id].ProfilId = id;
+		break;
+	}
+}
+
+#ifdef JA2_NATIVE
+bool UrbanChaosHasSkitzAliases()
+{
+	const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+	return campaign && strcmp(campaign, "tc-urban-chaos") == 0 &&
+		_wcsicmp(gMercProfiles[urbanChaosSkitzProfile].zName, u"Bruce \"Skitz\" Bonner") == 0 &&
+		_wcsicmp(gMercProfiles[agencySkitzProfile].zName, gMercProfiles[urbanChaosSkitzProfile].zName) == 0;
+}
+
+static bool ReadLegacyMapProfile(HWFILE file, UINT8 id, MERCPROFILESTRUCT &profile)
+{
+	return FileSeek(file, id * SIZEOF_OLD_MERCPROFILESTRUCT_101_POD, FILE_SEEK_FROM_START) &&
+		profile.Load(file, true, true, true);
+}
+
+struct LegacyStoryProfile
+{
+	const char *campaign;
+	UINT8 id;
+	const CHAR16 *inheritedName;
+	const CHAR16 *inheritedRussianName;
+	const CHAR16 *name;
+	INT16 x, y;
+	INT8 depth;
+	INT16 inheritedX = 0, inheritedY = 0;
+	INT8 inheritedDepth = 0;
+	bool vacationsXml = false;
+};
+
+static constexpr LegacyStoryProfile legacyStoryProfiles[] = {
+#ifdef JA2UB
+	{"ub-b2b", 66, u"Dynamo", u"Динамо", u"Dynamo", 11, 3, 0, 9, 10, 0},
+	{"ub-sierra-gorda", 69, u"Vince", u"Винс", u"Vince", 11, 7, 0, 8, 6, 0},
+	{"ub-sog69", 66, u"Dynamo", u"Динамо", u"Taylor", 11, 8, 0, 9, 10, 0},
+	{"ub-sierra-gorda", 60, u"Manuel", u"Мануэль", u"Manuel", 13, 12, 0, 9, 9, 0},
+	{"ub-sierra-gorda", 73, u"Betty", u"Бетти", u"Betty", 13, 7, 0, 10, 9, 0},
+	{"ub-sog69", 60, u"Manuel", u"Мануэль", u"Manuel", 13, 12, 0, 9, 9, 0},
+	{"ub-sog69", 69, u"Vince", u"Винс", u"Vince", 11, 7, 0, 8, 6, 0},
+	{"ub-sog69", 118, u"John", u"Джон", u"Fitz", 1, 1, 0, 2, 1, 0},
+	{"ub-hard-to-die", 60, u"Manuel", u"Мануэль", u"Manuel", 11, 4, 0, 9, 9, 0},
+	{"ub-hard-to-die", 66, u"Dynamo", u"Динамо", u"Dynamo", 5, 12, 0, 9, 10, 0},
+	{"ub-hard-to-die", 69, u"Vince", u"Винс", u"Vince", 11, 6, 0, 8, 6, 0},
+	{"ub-hard-to-die", 73, u"Betty", u"Бетти", u"Betty", 10, 7, 0, 10, 9, 0},
+#else
+	{"tc-arulco-vacations", 65, u"RPC65", u"RPC65", u"Betty", 13, 4, 0, 0, 0, 0, true},
+	{"tc-urban-chaos", 57, u"Miguel", u"Мигель", u"Rude Dog", 10, 2, 0},
+	{"tc-urban-chaos", 59, u"Ira", u"Ира", u"Rosebud", 9, 1, 0},
+	{"tc-urban-chaos", 66, u"Dynamo", u"Динамо", u"Skitz", 9, 10, 0},
+	{"tc-urban-chaos", 81, u"Rat", u"Крыса", u"Manager", 9, 1, 0},
+	{"tc-vengeance", 59, u"Ira", u"Ира", u"Sparky", 5, 3, 0},
+	{"tc-renegade-republic", 57, u"Miguel", u"Мигель", u"Ilja", 10, 1, 0},
+	{"tc-renegade-republic", 58, u"Carlos", u"Карлос", u"Iron", 10, 1, 1},
+	{"tc-renegade-republic", 59, u"Ira", u"Ира", u"Irina", 9, 1, 0},
+	{"tc-renegade-republic", 101, u"Fatima", u"Фатима", u"Galya", 9, 1, 0},
+	{"tc-bloody-grounds", 72, u"Maddog", u"Мэддог", u"Reap", 5, 4, 0, 6, 9, 0},
+	{"tc-bloody-grounds", 101, u"Fatima", u"Фатима", u"Fatima", 10, 1, 0, 9, 1, 0},
+	{"tc-san-amaro", 57, u"Miguel", u"Мигель", u"Miguel", 6, 9, 0, 10, 1, 1},
+	{"tc-san-amaro", 59, u"Ira", u"Ира", u"Ira", 6, 9, 0, 10, 1, 1},
+	{"tc-san-amaro", 60, u"Dimitri", u"Димитрий", u"Dimitri", 6, 9, 0, 10, 1, 0},
+	{"tc-san-amaro", 65, u"RPC65", u"RPC65", u"Manuel", 9, 10, 0},
+	{"tc-san-amaro", 66, u"Dynamo", u"Динамо", u"Dynamo", 10, 1, 0, 9, 10, 0},
+	{"tc-san-amaro", 71, u"RPC71", u"RPC71", u"Wildcat", 10, 1, 0},
+#endif
+};
+
+static constexpr size_t legacyStoryProfileCount = sizeof(legacyStoryProfiles) / sizeof(*legacyStoryProfiles);
+
+static bool IsInheritedStoryName(const LegacyStoryProfile &row, const CHAR16 *nickname)
+{
+	return _wcsicmp(nickname, row.inheritedName) == 0 || _wcsicmp(nickname, row.inheritedRussianName) == 0;
+}
+
+template <typename Profile>
+static bool IsInheritedStoryProfile(const LegacyStoryProfile &row, const Profile &npc)
+{
+	if (row.vacationsXml && (_wcsicmp(npc.zName, u"Eskimo - Removed") != 0 ||
+		npc.sSectorX || npc.sSectorY || npc.bSectorZ))
+		return false;
+	return IsInheritedStoryName(row, npc.zNickname) &&
+		(!row.inheritedX || (npc.sSectorX == row.inheritedX &&
+			npc.sSectorY == row.inheritedY && npc.bSectorZ == row.inheritedDepth));
+}
+
+template <typename Profile>
+static bool IsOriginalStoryProfile(const LegacyStoryProfile &row, const Profile &npc)
+{
+	return _wcsicmp(npc.zNickname, row.name) == 0 &&
+		npc.sSectorX == row.x && npc.sSectorY == row.y && npc.bSectorZ == row.depth;
+}
+
+// Agency profiles stay shared. Restore only confirmed replacements of the inherited story slots.
+struct LoadedLegacyStoryProfile
+{
+	const LegacyStoryProfile *row = nullptr;
+	MERCPROFILESTRUCT profile;
+#ifndef JA2UB
+	TEMPPROFILETYPE xml{};
+#endif
+};
+
+#ifndef JA2UB
+static bool IsVacationsFile(vfs::IBaseFile *file, const std::wstring &suffix)
+{
+	vfs::Path origin;
+	if (!file || !file->_getRealPath(origin))
+		return false;
+	auto path = origin();
+	for (auto &character : path)
+		if (character == L'\\')
+			character = L'/';
+	if (path.size() < suffix.size())
+		return false;
+	const auto offset = path.size() - suffix.size();
+	return (offset == 0 || path[offset - 1] == L'/') &&
+		vfs::StrCmp::Equal(path.c_str() + offset, suffix.c_str());
+}
+
+static bool ReadVacationsBetty(const LegacyStoryProfile &row, TEMPPROFILETYPE &result)
+{
+	auto *vfs = getVFS();
+	if (!IsVacationsFile(vfs->getReadFile(vfs::Path("MAPS\\D13.dat")), L"Data-AV/Maps/D13.dat") ||
+		!IsVacationsFile(vfs->getReadFile(vfs::Path("NpcData\\065.NPC")), L"Data-AV/NpcData/065.NPC"))
+		return false;
+
+	// Read the campaign's source row even when UnifiedPool owns the effective roster.
+	char name[] = "TableData\\MercProfiles.xml";
+	for (auto layer = vfs->getProfileStack()->begin(); !layer.end(); layer.next())
+	{
+		auto *profile = layer.value();
+		if (profile->cWritable ||
+			!IsVacationsFile(profile->getFile(vfs::Path(name)), L"Data-AV/TableData/MercProfiles.xml"))
+			continue;
+		auto layerName = profile->cName.utf8();
+		return ReadMercProfileFromXML(name, &layerName[0], row.id, result) &&
+			result.Type == 4 && _wcsicmp(result.zName, u"Betty Fung") == 0 &&
+			result.bLife > 0 && result.bLifeMax >= result.bLife &&
+			IsOriginalStoryProfile(row, result);
+	}
+	return false;
+}
+
+static void ApplyVacationsBetty(UINT8 id, const TEMPPROFILETYPE &profile)
+{
+	// Reuse the normal profile XML overlay while keeping the shared source row intact.
+	const auto inherited = tempProfiles[id];
+	tempProfiles[id] = profile;
+	gProfilesRPC[id].ProfilId = -1;
+	OverwriteMercProfileWithXMLData(id);
+	tempProfiles[id] = inherited;
+}
+#endif
+
+static void ReadLegacyStoryProfiles(LoadedLegacyStoryProfile (&restored)[legacyStoryProfileCount], bool saved)
+{
+	const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+	HWFILE file = 0;
+	for (size_t i = 0; i < legacyStoryProfileCount; ++i)
+	{
+		const auto &row = legacyStoryProfiles[i];
+		if (campaign ? strcmp(campaign, row.campaign) != 0 : !row.vacationsXml)
+			continue;
+		const bool inherited = saved ? IsInheritedStoryProfile(row, gMercProfiles[row.id]) :
+			(gGameExternalOptions.fReadProfileDataFromXML ? IsInheritedStoryProfile(row, tempProfiles[row.id]) : !row.vacationsXml);
+		if (!inherited)
+			continue;
+
+		auto &entry = restored[i];
+#ifndef JA2UB
+		if (row.vacationsXml)
+		{
+			if (ReadVacationsBetty(row, entry.xml))
+				entry.row = &row;
+			continue;
+		}
+#endif
+
+		if (!file)
+		{
+#ifdef JA2UB
+			file = FileOpen("BINARYDATA\\JA25PROF.DAT", FILE_ACCESS_READ, FALSE);
+#else
+			file = FileOpen("BINARYDATA\\Prof.dat", FILE_ACCESS_READ, FALSE);
+#endif
+			if (!file)
+				return;
+			if (FileGetSize(file) != 170 * SIZEOF_OLD_MERCPROFILESTRUCT_101_POD)
+			{
+				FileClose(file);
+				return;
+			}
+		}
+
+		if (ReadLegacyMapProfile(file, row.id, entry.profile) && IsOriginalStoryProfile(row, entry.profile))
+			entry.row = &row;
+	}
+	if (file)
+		FileClose(file);
+}
+
+void RepairLegacyStoryProfilesOnLoad()
+{
+	LoadedLegacyStoryProfile restored[legacyStoryProfileCount];
+	ReadLegacyStoryProfiles(restored, true);
+	for (const auto &entry : restored)
+	{
+		if (!entry.row)
+			continue;
+
+		const auto &row = *entry.row;
+		auto &npc = gMercProfiles[row.id];
+		if (npc.bLife <= 0 || npc.bMercStatus == MERC_IS_DEAD || npc.fUseProfileInsertionInfo ||
+			npc.ubLastDateSpokenTo || npc.bApproached ||
+			(npc.ubMiscFlags & (PROFILE_MISC_FLAG_RECRUITED | PROFILE_MISC_FLAG_EPCACTIVE |
+				PROFILE_MISC_FLAG_WOUNDEDBYPLAYER | PROFILE_MISC_FLAG_TEMP_NPC_QUOTE_DATA_EXISTS |
+				PROFILE_MISC_FLAG_ALREADY_USED_ITEMS)) ||
+			(npc.ubMiscFlags2 & (PROFILE_MISC_FLAG2_DONT_ADD_TO_SECTOR | PROFILE_MISC_FLAG2_LEFT_COUNTRY |
+				PROFILE_MISC_FLAG2_SAID_FIRSTSEEN_QUOTE)) ||
+			HasFieldWebEncounter(row.id))
+			continue;
+
+		auto *soldier = FindSoldierByProfileID(row.id, FALSE);
+		if (soldier && (soldier->bTeam != CIV_TEAM || !IsInheritedStoryName(row, soldier->name) ||
+			soldier->sSectorX != row.x || soldier->sSectorY != row.y || soldier->bSectorZ != row.depth ||
+			soldier->stats.bLife != soldier->stats.bLifeMax))
+			continue;
+
+#ifndef JA2UB
+		if (row.vacationsXml)
+			ApplyVacationsBetty(row.id, entry.xml);
+		else
+#endif
+		{
+			npc = entry.profile;
+			RegisterLegacyMapProfile(row.id);
+		}
+		ConfigureLegacyApproachFactors(row.id);
+		npc.ubFaceIndex = row.id;
+		npc.bMercStatus = DialogueDataFileExistsForProfile(row.id, 0, FALSE, NULL) ?
+			MERC_OK : MERC_HAS_NO_TEXT_FILE;
+		npc.sGridNo = 0;
+		npc.sPreCombatGridNo = npc._old_sGridNo;
+		npc.fUseProfileInsertionInfo = FALSE;
+		ReloadQuoteFile(row.id);
+		if (soldier)
+		{
+			// A saved civilian already occupies the campaign's placement. Keep its saved
+			// physical state and adopt the campaign name without spawning a second actor.
+			wcscpy(soldier->name, npc.zNickname);
+		}
+		else if (gfWorldLoaded && gWorldSectorX == npc.sSectorX && gWorldSectorY == npc.sSectorY && gbWorldSectorZ == npc.bSectorZ)
+			AddPlacementToWorldByProfileID(row.id);
+	}
+}
+#endif
+
+#if defined(JA2_NATIVE) && defined(JA2UB)
+// Profiles placed by the Rubicon maps. Other slots still use the shared roster.
+static constexpr UINT8 rubiconMapProfiles[] = {
+	62, 65, 67, 68, 69, 71, 72, 78, 79, 80, 81, 83, 85, 89, 90, 91, 97, 102, 103,
+	105, 108, 111, 114, 118, 119, 120, 121, 123, 129, 131, 133, 136, 140, 141, 142,
+	143, 144, 150, 161
+};
+static constexpr UINT8 rubiconOskar = 79;
+
+static bool IsRubiconCampaign()
+{
+	const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+	return campaign && strcmp(campaign, "ub-rubicon") == 0;
+}
+
+static constexpr UINT8 shadyJobPilot = 76;
+static constexpr CHAR16 ubPilotName[] = u"Jerry Melo";
+static constexpr CHAR16 ubPilotNickname[] = u"Jerry";
+
+// The shared UB table can rename Shady Job's pilot while keeping his original dialogue.
+static bool RestoreShadyJobPilotProfileName()
+{
+	const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+	if (!campaign || strcmp(campaign, "ub-shady-job") != 0)
+		return false;
+
+	auto &pilot = gMercProfiles[shadyJobPilot];
+	if (memcmp(pilot.zName, ubPilotName, sizeof(ubPilotName)) ||
+		memcmp(pilot.zNickname, ubPilotNickname, sizeof(ubPilotNickname)))
+		return false;
+
+	const STR8 profiles = "BINARYDATA\\JA25PROF.DAT";
+	if (!FileExists(profiles))
+		return false;
+	HWFILE file = FileOpen(profiles, FILE_ACCESS_READ, FALSE);
+	if (!file)
+		return false;
+
+	MERCPROFILESTRUCT original;
+	const bool matches = FileGetSize(file) == 170 * SIZEOF_OLD_MERCPROFILESTRUCT_101_POD &&
+		ReadLegacyMapProfile(file, shadyJobPilot, original) &&
+		memcmp(original.zName, u"Sergei Gromov", sizeof(u"Sergei Gromov")) == 0 &&
+		memcmp(original.zNickname, u"Sergei", sizeof(u"Sergei")) == 0;
+	FileClose(file);
+	if (!matches)
+		return false;
+
+	wcscpy(pilot.zName, original.zName);
+	wcscpy(pilot.zNickname, original.zNickname);
+	return true;
+}
+
+void RepairShadyJobPilotNameOnLoad()
+{
+	if (!RestoreShadyJobPilotProfileName())
+		return;
+	auto *soldier = FindSoldierByProfileID(shadyJobPilot, FALSE);
+	if (soldier && memcmp(soldier->name, ubPilotNickname, sizeof(ubPilotNickname)) == 0)
+		wcscpy(soldier->name, gMercProfiles[shadyJobPilot].zNickname);
+}
+
+static bool IsRubiconProfileFile(HWFILE file)
+{
+	if (FileGetSize(file) != 170 * SIZEOF_OLD_MERCPROFILESTRUCT_101_POD)
+		return false;
+	MERCPROFILESTRUCT oskar;
+	const bool matches = ReadLegacyMapProfile(file, rubiconOskar, oskar) &&
+		(_wcsicmp(oskar.zNickname, u"Oskar") == 0 || _wcsicmp(oskar.zNickname, u"Оскар") == 0) &&
+		oskar.sSectorX == 4 && oskar.sSectorY == 5 && oskar.bSectorZ == 1;
+	return FileSeek(file, 0, FILE_SEEK_FROM_START) && matches;
+}
+
+void RepairRubiconStoryProfilesOnLoad()
+{
+	if (!IsRubiconCampaign())
+		return;
+
+	HWFILE file = FileOpen("BINARYDATA\\JA25PROF.DAT", FILE_ACCESS_READ, FALSE);
+	if (!file)
+		return;
+	if (!IsRubiconProfileFile(file))
+	{
+		FileClose(file);
+		return;
+	}
+
+	for (const UINT8 id : rubiconMapProfiles)
+	{
+		auto &npc = gMercProfiles[id];
+		const auto &replacement = tempProfiles[id];
+		if (wcscmp(npc.zName, replacement.zName) || wcscmp(npc.zNickname, replacement.zNickname) ||
+			npc.sSectorX != replacement.sSectorX || npc.sSectorY != replacement.sSectorY ||
+			npc.bSectorZ != replacement.bSectorZ || npc.bLife <= 0 || npc.bMercStatus == MERC_IS_DEAD ||
+			npc.fUseProfileInsertionInfo || npc.ubLastDateSpokenTo || npc.bApproached ||
+			(npc.ubMiscFlags & (PROFILE_MISC_FLAG_RECRUITED | PROFILE_MISC_FLAG_EPCACTIVE |
+				PROFILE_MISC_FLAG_WOUNDEDBYPLAYER | PROFILE_MISC_FLAG_TEMP_NPC_QUOTE_DATA_EXISTS |
+				PROFILE_MISC_FLAG_ALREADY_USED_ITEMS)) ||
+			(npc.ubMiscFlags2 & (PROFILE_MISC_FLAG2_DONT_ADD_TO_SECTOR | PROFILE_MISC_FLAG2_LEFT_COUNTRY |
+				PROFILE_MISC_FLAG2_SAID_FIRSTSEEN_QUOTE)) ||
+			HasFieldWebEncounter(id) || FindSoldierByProfileID(id, FALSE))
+			continue;
+
+		MERCPROFILESTRUCT original;
+		if (!ReadLegacyMapProfile(file, id, original))
+			continue;
+		if (wcscmp(npc.zName, original.zName) == 0 && wcscmp(npc.zNickname, original.zNickname) == 0 &&
+			npc.sSectorX == original.sSectorX && npc.sSectorY == original.sSectorY && npc.bSectorZ == original.bSectorZ)
+			continue;
+
+		npc = original;
+		gProfilesAIM[id].ProfilId = -1;
+		gProfilesMERC[id].ProfilId = -1;
+		gProfilesNPC[id].ProfilId = -1;
+		gProfilesRPC[id].ProfilId = -1;
+		gProfilesVehicle[id].ProfilId = -1;
+		gProfilesIMP[id].ProfilId = -1;
+		RegisterLegacyMapProfile(id);
+		ConfigureLegacyApproachFactors(id);
+		npc.ubFaceIndex = id;
+		npc.bMercStatus = DialogueDataFileExistsForProfile(id, 0, FALSE, NULL) ? MERC_OK : MERC_HAS_NO_TEXT_FILE;
+		npc.sGridNo = 0;
+		npc.sPreCombatGridNo = npc._old_sGridNo;
+		npc.fUseProfileInsertionInfo = FALSE;
+		ReloadQuoteFile(id);
+		if (gfWorldLoaded && npc.sSectorX == gWorldSectorX && npc.sSectorY == gWorldSectorY && npc.bSectorZ == gbWorldSectorZ)
+			AddPlacementToWorldByProfileID(id);
+	}
+	FileClose(file);
+}
+#endif
+
 // WANNE - BMP: DONE!
 BOOLEAN LoadMercProfiles(void)
 {
@@ -697,6 +1213,10 @@ BOOLEAN LoadMercProfiles(void)
 	STR8 pFileName = "BINARYDATA\\Prof.dat";
 #ifdef JA2UB
 	STR8 pFileName_UB = "BINARYDATA\\JA25PROF.DAT";
+#endif
+#ifdef JA2_NATIVE
+	LoadedLegacyStoryProfile restored[legacyStoryProfileCount];
+	ReadLegacyStoryProfiles(restored, false);
 #endif
 	STR8 pFileName1_Normal = "BINARYDATA\\Prof_Novice_NormalGuns.dat";
 	STR8 pFileName2_Normal = "BINARYDATA\\Prof_Experienced_NormalGuns.dat";
@@ -782,6 +1302,14 @@ BOOLEAN LoadMercProfiles(void)
 		gProfilesIMP[ uiProfileId ].ProfilId = -1;
 	}
 
+#ifdef JA2_NATIVE
+	OLD_MERCPROFILESTRUCT_101 metaviraProfiles[2];
+	const bool hasMetaviraStoryProfiles = ReadMetaviraStoryProfiles(metaviraProfiles);
+#endif
+#if defined(JA2_NATIVE) && defined(JA2UB)
+	const bool hasRubiconMapProfiles = IsRubiconCampaign() && IsRubiconProfileFile(fptr);
+#endif
+
 	int profileIndex = -1;
 
 	for(uiLoop=0; uiLoop< NUM_PROFILES; uiLoop++)
@@ -798,6 +1326,41 @@ BOOLEAN LoadMercProfiles(void)
 			return(FALSE);
 		}
 		
+		bool useOriginalMetaviraProfile = false;
+		bool useOriginalMapProfile = false;
+		bool useOriginalXmlProfile = false;
+#ifdef JA2_NATIVE
+		for (const auto &entry : restored)
+		{
+			if (!entry.row || entry.row->id != uiLoop)
+				continue;
+#ifndef JA2UB
+			if (entry.row->vacationsXml)
+			{
+				ApplyVacationsBetty(entry.row->id, entry.xml);
+				useOriginalXmlProfile = true;
+			}
+			else
+#endif
+			if (!IsOriginalStoryProfile(*entry.row, gMercProfiles[uiLoop]))
+				gMercProfiles[uiLoop] = entry.profile;
+			useOriginalMapProfile = true;
+			break;
+		}
+#endif
+#if defined(JA2_NATIVE) && defined(JA2UB)
+		useOriginalMapProfile = useOriginalMapProfile || (hasRubiconMapProfiles &&
+			std::binary_search(std::begin(rubiconMapProfiles), std::end(rubiconMapProfiles), uiLoop));
+#endif
+#ifdef JA2_NATIVE
+		useOriginalMetaviraProfile = hasMetaviraStoryProfiles && (uiLoop == DEREK || uiLoop == OLIVER);
+		if (useOriginalMetaviraProfile)
+		{
+			gMercProfiles[uiLoop] = metaviraProfiles[uiLoop == OLIVER ? 1 : 0];
+			gProfilesNPC[uiLoop].ProfilId = uiLoop;
+		}
+#endif
+
 		// WANNE: For the new WF merc, there is no entry in prof.dat, so we have to reset some flags manually!		
 		if (uiLoop >= 170)
 		{
@@ -829,7 +1392,7 @@ BOOLEAN LoadMercProfiles(void)
 			for (uiLoop2 = INV_START_POS; uiLoop2 < NUM_INV_SLOTS && !hasXmlGear; ++uiLoop2)
 				hasXmlGear = gMercProfileGear[uiLoop][0].inv[uiLoop2] != NONE;
 		}
-		if (newInventory || hasXmlGear || uiLoop >= 170)
+		if (!useOriginalMapProfile && (newInventory || hasXmlGear || uiLoop >= 170))
 		{
 			// Start by resetting all profile inventory values to 0
 			gMercProfiles[uiLoop].clearInventory();
@@ -934,7 +1497,7 @@ BOOLEAN LoadMercProfiles(void)
 		gMercProfiles[ uiLoop ].bLearnToHateCount = gMercProfiles[ uiLoop ].bLearnToHateTime;
 		gMercProfiles[ uiLoop ].bLearnToLikeCount = gMercProfiles[ uiLoop ].bLearnToLikeTime;
 
-		if (gGameExternalOptions.fReadProfileDataFromXML)
+		if (gGameExternalOptions.fReadProfileDataFromXML && !useOriginalMetaviraProfile && !useOriginalMapProfile)
 		{
 			// HEADROCK PROFEX: Overwrite data read from PROF.DAT with data read from XML
 			OverwriteMercProfileWithXMLData( uiLoop );
@@ -979,24 +1542,12 @@ BOOLEAN LoadMercProfiles(void)
 		}
 
 		// ----- WANNE.PROFILE: New Profile Loading - BEGIN
-		if ( gGameExternalOptions.fReadProfileDataFromXML == FALSE )
+		if (!useOriginalXmlProfile && (!gGameExternalOptions.fReadProfileDataFromXML || useOriginalMapProfile))
 		{	
 			// WANNE: If all 4 (Friendly, Direct, Threaten, Recruit) are not set, set them to 100.
 			// These 4 values cannot be edit in Proedit if Merc Index >= 75.
 			// If we set these to 100 (which means it is equal the leadership of the merc), we fix the bug that the 4 UB Merc (Stogie, Tex, Gaston, Biggins) cannot recruit NPCs or do special quests).
-			if (uiLoop >= FIRST_NPC)
-			{
-				if (gMercProfiles[ uiLoop ].usApproachFactor[0] == 0 &&
-					gMercProfiles[ uiLoop ].usApproachFactor[1] == 0 &&
-					gMercProfiles[ uiLoop ].usApproachFactor[2] == 0 &&
-					gMercProfiles[ uiLoop ].usApproachFactor[3] == 0)
-				{
-					gMercProfiles[ uiLoop ].usApproachFactor[0] = 100;
-					gMercProfiles[ uiLoop ].usApproachFactor[1] = 100;
-					gMercProfiles[ uiLoop ].usApproachFactor[2] = 100;
-					gMercProfiles[ uiLoop ].usApproachFactor[3] = 100;
-				}
-			}
+			ConfigureLegacyApproachFactors(uiLoop);
 
 			// AIM und MERC ( 0 - 51 )
 			if (uiLoop < 51)
@@ -1052,35 +1603,8 @@ BOOLEAN LoadMercProfiles(void)
 					{
 						gProfilesNPC[uiLoop].ProfilId = uiLoop;
 					}
-					// NPC, RPC or Vehicle
 					else
-					{
-						switch (gMercProfiles[ uiLoop ].ubBodyType)
-						{
-							// Vehicle
-							case HUMVEE:
-							case TANK_NW:
-							case TANK_NE:
-							case ELDORADO:
-							case ICECREAMTRUCK:
-							case JEEP:
-								gProfilesVehicle[uiLoop].ProfilId = uiLoop;
-								break;
-							// RPC or NPC
-							default:
-								// RPC
-								if (uiLoop >= FIRST_RPC && uiLoop < FIRST_NPC)
-								{
-									gProfilesRPC[uiLoop].ProfilId = uiLoop;
-								}
-								// NPC
-								else
-								{
-									gProfilesNPC[uiLoop].ProfilId = uiLoop;
-								}
-								break;
-						}
-					}
+						RegisterLegacyMapProfile(uiLoop);
 				}
 			}
 		}
@@ -1097,6 +1621,9 @@ BOOLEAN LoadMercProfiles(void)
 	}
 
 	FileClose( fptr );
+#if defined(JA2_NATIVE) && defined(JA2UB)
+	RestoreShadyJobPilotProfileName();
+#endif
 	//WriteMercStartingGearStats();
 	
 //--------------
@@ -2130,9 +2657,8 @@ BOOLEAN UnRecruitEPC( UINT8 ubCharNum )
 
 	// how do we decide whether or not to set this?
 	gMercProfiles[ ubCharNum ].ubMiscFlags3 |= PROFILE_MISC_FLAG3_PERMANENT_INSERTION_CODE;
-	gMercProfiles[ ubCharNum ].usStrategicInsertionData = pSoldier->sGridNo;
+	SetProfileInsertionGrid( gMercProfiles[ ubCharNum ], pSoldier->sGridNo );
 	gMercProfiles[ ubCharNum ].fUseProfileInsertionInfo = TRUE;
-	gMercProfiles[ ubCharNum ].ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
 
 	// Add this guy to CIV team!
 	pNewSoldier = ChangeSoldierTeam( pSoldier, CIV_TEAM );

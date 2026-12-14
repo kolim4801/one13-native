@@ -1,4 +1,6 @@
-// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log. Modified 2026-12-12: preserve NPC insertion positions on large maps.
+// Modified 2026-12-11 by the JA2 Native Port contributors: validate stored item grids against the map receiving them.
+// Modified 2026-12-12 by the JA2 Native Port contributors: include occupied underground routes in item reachability.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 	#include "Enemy Soldier Save.h"
@@ -48,7 +50,9 @@
 	#include "Queen Command.h"
 	#include "Map Screen Interface Map Inventory.h"
 #endif
+#include "Profile Insertion.h"
 #include "Animation Control.h"
+#include "Exit Grids.h"
 #include <vfs/Core/vfs.h>
 BOOLEAN gfWasInMeanwhile = FALSE;
 
@@ -891,7 +895,8 @@ BOOLEAN AddItemsToUnLoadedSector( INT16 sMapX, INT16 sMapY, INT8 bMapZ, INT32 sG
 
 
 		//Check		
-		if(TileIsOutOfBounds(sGridNo) && !( pWorldItems[ cnt ].usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT ) )
+		if( ( sGridNo < 0 || sGridNo >= MAX_ALLOWED_WORLD_MAX ) &&
+			!( pWorldItems[ cnt ].usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT ) )
 		{
 			pWorldItems[ cnt ].usFlags |= WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT;
 
@@ -1072,33 +1077,56 @@ void HandleAllReachAbleItemsInTheSector( INT16 sSectorX, INT16 sSectorY, INT8 bS
 		return;
 	}
 
-	if ( gMapInformation.sCenterGridNo != -1 )
+	const INT32 entryGrids[] = { gMapInformation.sCenterGridNo, gMapInformation.sNorthGridNo,
+		 gMapInformation.sEastGridNo, gMapInformation.sSouthGridNo, gMapInformation.sWestGridNo };
+	for ( const INT32 entry : entryGrids )
 	{
-		sGridNo = gMapInformation.sCenterGridNo;
+		if ( !TileIsOutOfBounds( entry ) && GridNoOnVisibleWorldTile( entry ) )
+		{
+			sGridNo = entry;
+			break;
+		}
 	}
-	else if ( gMapInformation.sNorthGridNo != -1 )
+
+	// Some underground maps use exit grids as their only connection.
+	if ( TileIsOutOfBounds( sGridNo ) )
 	{
-		// use any!
-		sGridNo = gMapInformation.sNorthGridNo;
+		for ( INT32 grid = 0; grid < WORLD_MAX; ++grid )
+		{
+			if ( ExitGridAtGridNo( grid ) && GridNoOnVisibleWorldTile( grid ) )
+			{
+				sGridNo = grid;
+				break;
+			}
+		}
 	}
-	else if ( gMapInformation.sEastGridNo != -1 )
+
+	// Normal map entries can be behind a locked door from the squad underground.
+	INT32 sOccupiedGridNo = NOWHERE;
+	if ( bSectorZ > 0 || TileIsOutOfBounds( sGridNo ) )
 	{
-		// use any!
-		sGridNo = gMapInformation.sEastGridNo;
+		for ( UINT32 id = gTacticalStatus.Team[ gbPlayerNum ].bFirstID;
+			 id <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++id )
+		{
+			const SOLDIERTYPE *merc = MercPtrs[id];
+			if ( merc && merc->bActive && merc->bInSector && merc->stats.bLife > 0 && merc->pathing.bLevel == 0 &&
+				 merc->sSectorX == sSectorX && merc->sSectorY == sSectorY && merc->bSectorZ == bSectorZ &&
+				 !TileIsOutOfBounds( merc->sGridNo ) && GridNoOnVisibleWorldTile( merc->sGridNo ) )
+			{
+				sOccupiedGridNo = merc->sGridNo;
+				break;
+			}
+		}
 	}
-	else if ( gMapInformation.sSouthGridNo != -1 )
+
+	if ( TileIsOutOfBounds( sGridNo ) )
+		sGridNo = sOccupiedGridNo;
+
+	if ( TileIsOutOfBounds( sGridNo ) )
 	{
-		// use any!
-		sGridNo = gMapInformation.sSouthGridNo;
-	}
-	else if ( gMapInformation.sWestGridNo != -1 )
-	{
-		// use any!
-		sGridNo = gMapInformation.sWestGridNo;
-	}
-	else
-	{
-		AssertMsg( 0, String( "Map %c%d_b%d does not have any entry points!", 'A' + gWorldSectorY - 1, gWorldSectorX, gbWorldSectorZ ) );
+		for ( WORLDITEM &item : gWorldItems )
+			if ( item.fExists )
+				item.usFlags &= ~WORLD_ITEM_REACHABLE;
 		return;
 	}
 
@@ -1125,7 +1153,7 @@ void HandleAllReachAbleItemsInTheSector( INT16 sSectorX, INT16 sSectorY, INT8 bS
 		}
 	}
 
-	GlobalItemsReachableTest( sGridNo, sGridNo2 );
+	GlobalItemsReachableTest( sGridNo, sGridNo2, sOccupiedGridNo );
 
 	for( uiCounter = 0; uiCounter < guiNumWorldItems; ++uiCounter )
 	{
@@ -1547,7 +1575,8 @@ BOOLEAN LoadAndAddWorldItemsFromTempFile( INT16 sMapX, INT16 sMapY, INT8 bMapZ )
 		if( pWorldItems[cnt].fExists )
 		{
 			//Check the flags to see if we have to find a gridno to place the items at
-			if( pWorldItems[cnt].usFlags & WOLRD_ITEM_FIND_SWEETSPOT_FROM_GRIDNO )
+			if( !TileIsOutOfBounds( pWorldItems[cnt].sGridNo ) &&
+				( pWorldItems[cnt].usFlags & WOLRD_ITEM_FIND_SWEETSPOT_FROM_GRIDNO ) )
 			{
 				sNewGridNo = FindNearestAvailableGridNoForItem( pWorldItems[cnt].sGridNo, 5 );
 								
@@ -1561,7 +1590,8 @@ BOOLEAN LoadAndAddWorldItemsFromTempFile( INT16 sMapX, INT16 sMapY, INT8 bMapZ )
 			}
 
 			//If the item has an invalid gridno, use the maps entry point
-			if( pWorldItems[cnt].usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT )
+			if( ( pWorldItems[cnt].usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT ) ||
+				TileIsOutOfBounds( pWorldItems[cnt].sGridNo ) )
 			{
 				pWorldItems[cnt].sGridNo = gMapInformation.sCenterGridNo;
 			}
@@ -1983,36 +2013,21 @@ BOOLEAN AddWorldItemsToUnLoadedSector( INT16 sMapX, INT16 sMapY, INT8 bMapZ, INT
 
 
 		//Check		
-		if(TileIsOutOfBounds(pWorldItem[ uiLoop ].sGridNo) && !( pWorldItems[ uiLastItemPos ].usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT ) )
+		const INT32 grid = pWorldItem[ uiLoop ].sGridNo;
+		if( ( grid < 0 || grid >= MAX_ALLOWED_WORLD_MAX ) &&
+			!( pWorldItems[ uiLastItemPos ].usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT ) )
 		{
 			pWorldItems[ uiLastItemPos ].usFlags |= WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT;
 
 			// Display warning.....
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_BETAVERSION, u"Error: Trying to add item ( %d: %s ) to invalid gridno in unloaded sector. Please Report.", pWorldItems[ uiLoop ].object.usItem, ItemNames[pWorldItems[ uiLoop ].object.usItem] );
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_BETAVERSION, u"Error: Trying to add item ( %d: %s ) to invalid gridno in unloaded sector. Please Report.", pWorldItem[ uiLoop ].object.usItem, ItemNames[pWorldItem[ uiLoop ].object.usItem] );
 		}
 
 
 		pWorldItems[ uiLastItemPos ].object = pWorldItem[ uiLoop ].object;
 	}
 
-	//Save the Items to the the file
-	SaveWorldItemsToTempItemFile( sMapX, sMapY, bMapZ, uiNumberOfItems, pWorldItems );
-
-#if 0
-// The old excruciatingly inefficient code
-	for( uiLoop=0; uiLoop<uiNumberOfItems; uiLoop++)
-	{
-		//If the item exists
-		if( pWorldItem[uiLoop].fExists )
-		{
-			AddItemsToUnLoadedSector( sMapX, sMapY, bMapZ, pWorldItem[uiLoop].sGridNo, 1, &pWorldItem[ uiLoop ].object, pWorldItem[ uiLoop ].ubLevel, pWorldItem[ uiLoop ].usFlags, pWorldItem[ uiLoop ].bRenderZHeightAboveLevel, pWorldItem[ uiLoop ].bVisible, fLoop );
-
-			fLoop = FALSE;
-		}
-	}
-#endif
-
-	return( TRUE );
+	return SaveWorldItemsToTempItemFile( sMapX, sMapY, bMapZ, uiNumberOfItems, pWorldItems );
 }
 
 void SaveNPCInformationToProfileStruct( )
@@ -2056,26 +2071,7 @@ void SaveNPCInformationToProfileStruct( )
 			}
 
 			pProfile->fUseProfileInsertionInfo = TRUE;
-			pProfile->ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-			//if ( gTacticalStatus.uiFlags & LOADING_SAVED_GAME )
-			//{
-				// if we are saving the game, save the NPC's current location
-				pProfile->usStrategicInsertionData = pSoldier->sGridNo;
-			//}
-			/*
-			else
-			{
-				// If the NPC is moving, save the final destination, else save the current location
-				if ( pSoldier->pathing.sFinalDestination != pSoldier->sGridNo )
-				{
-					pProfile->usStrategicInsertionData = pSoldier->pathing.sFinalDestination;
-				}
-				else
-				{
-					pProfile->usStrategicInsertionData = pSoldier->sGridNo;
-				}
-			}
-			*/
+			SetProfileInsertionGrid( *pProfile, pSoldier->sGridNo );
 
 		}
 	}

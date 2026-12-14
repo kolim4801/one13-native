@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: distinguish outside contracts in the A.I.M. roster.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
 #else
@@ -438,8 +439,8 @@ BOOLEAN DrawMercsFaceToScreen(UINT8 ubMercID, UINT16 usPosX, UINT16 usPosY, UINT
 	HVOBJECT	hFaceHandle;
 	SOLDIERTYPE	*pSoldier=NULL;
 
-	//pSoldier = FindSoldierByProfileID( AimMercArray[ubMercID], TRUE );
-	pSoldier = FindSoldierByProfileID( gAimAvailability[AimMercArray[ubMercID + START_MERC]].ProfilId, TRUE );
+	const UINT8 profile = gAimAvailability[AimMercArray[ubMercID + START_MERC]].ProfilId;
+	pSoldier = FindSoldierByProfileID(profile, TRUE);
 	
 	
 
@@ -488,10 +489,11 @@ BOOLEAN DrawMercsFaceToScreen(UINT8 ubMercID, UINT16 usPosX, UINT16 usPosY, UINT
 
 	//if the merc is away, shadow his/her face and blit 'away' over top
 	//else if( !IsMercHireable( AimMercArray[ubMercID] ) )
-	else if( !IsMercHireable( gAimAvailability[AimMercArray[ubMercID + START_MERC ]].ProfilId ) )	
+	else if( !IsMercHireable(profile) )
 	{
 		ShadowVideoSurfaceRect( FRAME_BUFFER, usPosX+AIM_FI_FACE_OFFSET, usPosY+AIM_FI_FACE_OFFSET, usPosX + 48+AIM_FI_FACE_OFFSET, usPosY + 43+AIM_FI_FACE_OFFSET);
-		DrawTextToScreen( AimFiText[AIM_FI_DEAD+1], (UINT16)(usPosX+AIM_FI_AWAY_TEXT_OFFSET_X), (UINT16)(usPosY+AIM_FI_AWAY_TEXT_OFFSET_Y), AIM_FI_AWAY_TEXT_OFFSET_WIDTH, FONT10ARIAL, 145, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED	);
+		const auto status = gMercProfiles[profile].bMercStatus == MERC_WORKING_ELSEWHERE ? AIM_FI_ON_ASSIGN : AIM_FI_AWAY;
+		DrawTextToScreen( AimFiText[status], (UINT16)(usPosX+AIM_FI_AWAY_TEXT_OFFSET_X), (UINT16)(usPosY+AIM_FI_AWAY_TEXT_OFFSET_Y), AIM_FI_AWAY_TEXT_OFFSET_WIDTH, FONT10ARIAL, 145, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED	);
 		//if not enough room use this..
 		//AimFiText[AIM_FI_AWAY]
 	}

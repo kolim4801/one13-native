@@ -1,4 +1,5 @@
 ﻿// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: distinguish outside assignments from an existing hire.
 // WANNE: This pragma should not be needed anymore for Polish version, after we set the encoding to UTF8 
 // WANNE: Yes we need this here exclusivly in Polish version, because we do not have a codepage in the code like for other versions.
 //#pragma setlocale("POLISH")
@@ -5203,7 +5204,7 @@ STR16			AimPopUpText[] =
 
 	// if the merc is not available, one of the following is displayed over the merc's face
 
-	u"Wynajęto",											
+	u"Na misji",
 	u"Proszę zostaw wiadomość",
 	u"Nie żyje",
 
@@ -5280,7 +5281,7 @@ STR16			AimFiText[] =
 
 	u"Wyjechał(a)",
 	u"Nie żyje",						//14
-	u"Wynajęto",
+	u"Na misji",
 };
 
 

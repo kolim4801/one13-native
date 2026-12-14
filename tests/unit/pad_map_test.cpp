@@ -1,6 +1,5 @@
 // Unit test for the controller mapping text format (src/platform/pad.*, BACKLOG I-1/I-2). Own code.
-// Build (VM): c++ -std=c++17 -I src/platform $(sdl2-config --cflags) tests/unit/pad_map_test.cpp
-//             src/platform/pad.cpp src/platform/pad_overlay.cpp src/platform/coop.cpp src/platform/path_ci.cpp $(sdl2-config --libs)
+// Build and run with tests/unit/run.sh.
 #include "pad.h"
 #include "pad_mapper.h"
 #include "pad_overlay.h"
@@ -696,7 +695,26 @@ static void mapper_round_trip() {
   CHECK(ja2n_pad_mapper_view(view) && view.guid.size() == 32);
   const auto guid = view.guid;
   CHECK(view.bindings[0].binding == "key:F2");
-  press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+  const auto tap = [](Ja2nPadMapperRect rect) {
+    const int x = rect.x + rect.w / 2, y = rect.y + rect.h / 2;
+    ja2n_pad_mapper_click(x, y, true);
+    ja2n_pad_mapper_click(x, y, false);
+  };
+  tap(ja2n_pad_mapper_button_rect(JA2N_MAPPER_LAYER));
+  CHECK(ja2n_pad_mapper_view(view) && view.rb);
+  tap(ja2n_pad_mapper_button_rect(JA2N_MAPPER_NEXT_PAGE));
+  CHECK(ja2n_pad_mapper_view(view) && view.first == Ja2nPadMapperView::rows);
+  tap(ja2n_pad_mapper_button_rect(JA2N_MAPPER_PREV_PAGE));
+  tap(ja2n_pad_mapper_binding_rect(1));
+  CHECK(ja2n_pad_mapper_view(view) && view.selected == 1);
+  tap(ja2n_pad_mapper_binding_rect(0));
+  tap(ja2n_pad_mapper_button_rect(JA2N_MAPPER_LAYER));
+  CHECK(ja2n_pad_mapper_view(view) && !view.rb && view.selected == 0);
+  const auto next_value = ja2n_pad_mapper_button_rect(JA2N_MAPPER_NEXT_VALUE);
+  ja2n_pad_mapper_click(next_value.x, next_value.y, true);
+  ja2n_pad_mapper_click(next_value.x + next_value.w, next_value.y, false);
+  CHECK(view_a_is("key:F2", false));
+  tap(next_value);
   CHECK(actions.empty() && view_a_is("none", true));
   press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
   CHECK(actions.empty() && view_a_is("mouse:left", true));
@@ -708,7 +726,7 @@ static void mapper_round_trip() {
   CHECK(mkdir("Controls.ini", 0700) == 0);
   press(SDL_CONTROLLER_BUTTON_X);
   CHECK(actions.empty() && read_controls_fixture("Controls.ini.bak") == shared + other);
-  CHECK(ja2n_pad_mapper_view(view) && view.modified && std::string(view.status) == "Could not save controls.ini.");
+  CHECK(ja2n_pad_mapper_view(view) && view.modified && view.status == Ja2nPadMapperStatus::SaveFailed);
   glob_t leftovers{};
   CHECK(glob("Controls.ini.tmp*", 0, nullptr, &leftovers) == GLOB_NOMATCH);
   globfree(&leftovers);
@@ -717,7 +735,7 @@ static void mapper_round_trip() {
 
   // The old fixed temporary path can exist without blocking the retry.
   CHECK(mkdir("Controls.ini.tmp", 0700) == 0);
-  press(SDL_CONTROLLER_BUTTON_X);
+  tap(ja2n_pad_mapper_button_rect(JA2N_MAPPER_SAVE));
   CHECK(actions.empty() && view_a_is("mouse:right", false));
   CHECK(rmdir("Controls.ini.tmp") == 0);
   const auto saved = read_controls_fixture();
@@ -730,7 +748,7 @@ static void mapper_round_trip() {
   ja2n_pad_mapper_open(0, 0);
   press(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
   CHECK(view_a_is("mouse:left", true));
-  press(SDL_CONTROLLER_BUTTON_START);
+  tap(ja2n_pad_mapper_button_rect(JA2N_MAPPER_RELOAD));
   CHECK(actions.empty() && view_a_is("mouse:right", false));
 
   // Reload must read the file again and apply an external change to this GUID.
@@ -771,7 +789,34 @@ static void mapper_round_trip() {
   free(original);
 }
 
+static void mapper_text_backing() {
+  constexpr std::size_t stride = 648;
+  constexpr uint16_t darkness = 0x2104;
+  constexpr uint16_t warm = 0xfda0;
+  std::vector<uint16_t> background(stride * 480, darkness);
+  const auto pixel = [&](std::size_t x, std::size_t y) -> uint16_t & {
+    return background[y * stride + x];
+  };
+  pixel(24, 8) = pixel(34, 73) = pixel(601, 411) = warm;
+  pixel(23, 8) = pixel(214, 73) = pixel(602, 411) = pixel(270, 412) = warm;
+  ja2n_pad_mapper_shade_text_background(background.data(), stride);
+  const auto shaded = pixel(24, 8);
+  CHECK(shaded != warm && shaded != 0 && (shaded & 31) == 0);
+  CHECK((shaded >> 11) < (warm >> 11));
+  CHECK(pixel(34, 73) == shaded && pixel(601, 411) == shaded);
+  CHECK(pixel(23, 8) == warm && pixel(214, 73) == warm);
+  CHECK(pixel(602, 411) == warm && pixel(270, 412) == warm);
+  CHECK(pixel(100, 100) == darkness);
+
+  std::fill(background.begin(), background.end(), warm);
+  ja2n_pad_mapper_shade_text_background(background.data(), stride);
+  CHECK(pixel(0, 0) < warm);
+  CHECK(pixel(0, 0) > pixel(34, 73));
+  CHECK(pixel(640, 73) == warm);
+}
+
 int main() {
+  mapper_text_backing();
   { Binding h; CHECK(parse_binding("coop:handover", &h) && h.kind == COOP_HANDOVER && format_binding(h) == "coop:handover");
     CHECK(!parse_binding("coop:other", &h)); } // CO-7
   // Deduplicated preset cycling check via mapper DPAD_LEFT/RIGHT from unbound base.back
@@ -817,6 +862,22 @@ int main() {
   CHECK(mi.rb[SDL_CONTROLLER_BUTTON_Y].kind == NONE);                                                     // unbound by its section
   CHECK(load_controls(ini, gB, &mi, &err) == 1 && mi.base[SDL_CONTROLLER_BUTTON_A].code == SDLK_F2);      // unknown GUID -> [default]
   CHECK(load_controls(ini, nullptr, &mi, &err) == 1 && mi.base[SDL_CONTROLLER_BUTTON_A].code == SDLK_F2); // no GUID -> [default]
+  // Two players using identical controllers retain their own changes and inherit shared bindings.
+  const std::string first_profile = std::string("p1:") + gA;
+  const std::string second_profile = std::string("p2:") + gA;
+  const std::string players = std::string(ini) + "[" + first_profile + "]\nbase.a=key:F4\n" +
+      "[" + second_profile + "]\nbase.a=key:F5\n";
+  Map first, second;
+  CHECK(load_controls(players.c_str(), gA, &first, nullptr, first_profile.c_str()) == 4);
+  CHECK(load_controls(players.c_str(), gA, &second, nullptr, second_profile.c_str()) == 4);
+  CHECK(first.base[SDL_CONTROLLER_BUTTON_A].code == SDLK_F4 && first.rb[SDL_CONTROLLER_BUTTON_Y].kind == NONE);
+  CHECK(second.base[SDL_CONTROLLER_BUTTON_A].code == SDLK_F5 && second.rb[SDL_CONTROLLER_BUTTON_Y].kind == NONE);
+  CHECK(parse_binding("key:F6", &first.base[SDL_CONTROLLER_BUTTON_A]));
+  const auto saved_players = save_controls(players.c_str(), first_profile.c_str(), first);
+  CHECK(load_controls(saved_players.c_str(), gA, &second, nullptr, second_profile.c_str()) == 4);
+  CHECK(second.base[SDL_CONTROLLER_BUTTON_A].code == SDLK_F5);
+  load_controls(saved_players.c_str(), gA, &mi, nullptr);
+  CHECK(mi.base[SDL_CONTROLLER_BUTTON_A].code == SDLK_F3);
   // a bad line inside a section is reported and skipped, the rest loads
   err.clear();
   CHECK(load_controls("[default]\nbase.a=bogus\nbase.b=key:F4\n", gA, &mi, &err) == 1); CHECK(!err.empty());

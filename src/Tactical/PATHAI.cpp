@@ -1,3 +1,6 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: clear map-bound path previews when path storage is released.
+// Modified 2026-12-11 by the JA2 Native Port contributors: provide isolated tactical route estimates.
+// Modified 2026-12-12 by the JA2 Native Port contributors: include occupied underground routes in item reachability.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 /*
 	Filename		:		pathai.c
@@ -44,6 +47,10 @@
 	#include "Soldier macros.h"
 #endif
 #include "connect.h"
+#include "tactical_aid_game.h"
+#include <algorithm>
+#include <memory>
+#include <new>
 
 #include "LOS.h"  //ddd
 
@@ -2402,11 +2409,25 @@ bool AStarPathfinder::IsSomeoneInTheWay()
 
 #endif//end ifdef USE_ASTAR_PATHS
 
+static UINT32 movementPreviewRandom = 0;
+static constexpr UINT32 movement_preview_seed = 0x9E3779B9u;
+
+static UINT32 PathQueueRandom()
+{
+	if ( !movementPreviewRandom )
+		return Random(4);
+	// A HUD query must not advance the game's random stream.
+	movementPreviewRandom ^= movementPreviewRandom << 13;
+	movementPreviewRandom ^= movementPreviewRandom >> 17;
+	movementPreviewRandom ^= movementPreviewRandom << 5;
+	return movementPreviewRandom & 3u;
+}
+
 INT8 RandomSkipListLevel( void )
 {
 	INT8 bLevel = 1;
 
-	while( Random( 4 ) == 0 && bLevel < iMaxSkipListLevel - 1)
+	while( PathQueueRandom() == 0 && bLevel < iMaxSkipListLevel - 1)
 	{
 		bLevel++;
 	}
@@ -2458,6 +2479,11 @@ BOOLEAN InitPathAI(void)
 
 void ShutDownPathAI(void)
 {
+	// The displayed footprint and move-grid positions refer to the outgoing world.
+	gusPathShown = FALSE;
+	giPlotCnt = 0;
+	gfUIHandleShowMoveGrid = FALSE;
+
 	MemFree(guiPathingData);
 	MemFree(guiPlottedPath);
 	MemFree(pathQ);
@@ -4271,7 +4297,7 @@ void LocalReachableTest( INT32 sStartGridNo, INT8 bRadius )
 	gubNPCDistLimit = 0;
 }
 
-void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2 )
+void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2, INT32 sOccupiedGridNo )
 {
 	SOLDIERTYPE s;
 	INT32 iCurrentGridNo =0;
@@ -4296,6 +4322,13 @@ void GlobalItemsReachableTest( INT32 sStartGridNo1, INT32 sStartGridNo2 )
 	{
 		s.sGridNo = sStartGridNo2;
 		FindBestPath( &s, GRIDSIZE, 0, WALKING, COPYREACHABLE, PATH_THROUGH_PEOPLE );//dnl ch50 071009
+	}
+
+	if ( !TileIsOutOfBounds( sOccupiedGridNo ) &&
+		 !(gpWorldLevelData[ sOccupiedGridNo ].uiFlags & MAPELEMENT_REACHABLE) )
+	{
+		s.sGridNo = sOccupiedGridNo;
+		FindBestPath( &s, GRIDSIZE, 0, WALKING, COPYREACHABLE, PATH_THROUGH_PEOPLE );
 	}
 	RestorePathAIToDefaults();
 }
@@ -4345,15 +4378,18 @@ void ErasePath(char bEraseOldOne)
 
 	if ( gfUIHandleShowMoveGrid )
 	{
-			gfUIHandleShowMoveGrid					= FALSE;
+		gfUIHandleShowMoveGrid = FALSE;
 
-		RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS4	);
-		RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS9	);
-		RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS2 );
-		RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS13 );
-		RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS15 );
-		RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS19 );
-		RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS20 );
+		if ( !TileIsOutOfBounds( gsUIHandleShowMoveGridLocation ) )
+		{
+			RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS4 );
+			RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS9 );
+			RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS2 );
+			RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS13 );
+			RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS15 );
+			RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS19 );
+			RemoveTopmost( gsUIHandleShowMoveGridLocation, FIRSTPOINTERS20 );
+		}
 	}
 
 	if (!gusPathShown)
@@ -4373,15 +4409,13 @@ void ErasePath(char bEraseOldOne)
 	gusPathShown = FALSE;
 
 
-	for (iCnt=0; iCnt < giPlotCnt; iCnt++)
+	for (iCnt = 0; iCnt < giPlotCnt && iCnt < MAX_PATH_DATA_LENGTH; ++iCnt)
 	{
-		//Grid[PlottedPath[cnt]].fstep = 0;
-
-		RemoveAllObjectsOfTypeRange( guiPlottedPath[iCnt], FOOTPRINTS, FOOTPRINTS );
-
-		RemoveAllOnRoofsOfTypeRange( guiPlottedPath[iCnt], FOOTPRINTS, FOOTPRINTS );
-
-		//RemoveAllObjectsOfTypeRange( guiPlottedPath[iCnt], FIRSTPOINTERS, FIRSTPOINTERS );
+		const UINT32 grid = guiPlottedPath[iCnt];
+		if ( grid >= static_cast<UINT32>( WORLD_MAX ) )
+			continue;
+		RemoveAllObjectsOfTypeRange( grid, FOOTPRINTS, FOOTPRINTS );
+		RemoveAllOnRoofsOfTypeRange( grid, FOOTPRINTS, FOOTPRINTS );
 	}
 
  //for (cnt=0; cnt < GRIDSIZE; cnt++)
@@ -5023,6 +5057,126 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 
  return(sPoints);
 
+}
+
+static INT32 PreviewMovementPath( SOLDIERTYPE *soldier, INT32 destination, INT8 level, UINT16 movement,
+    UINT16 *steps, unsigned capacity, unsigned *length )
+{
+    if ( length )
+        *length = 0;
+	if ( !soldier || soldier->pathing.bLevel != level || TileIsOutOfBounds(destination) ||
+		TileIsOutOfBounds(soldier->sGridNo) || !guiPathingData )
+		return -1;
+	if ( destination == soldier->sGridNo )
+		return 0;
+
+	// Use a separate route buffer. PlotPath's no-plot mode still writes the
+	// tentative path, its length and the engine's first-step AP.
+	static std::unique_ptr<UINT32[]> previewPath;
+	static INT32 previewCapacity = 0;
+	if ( previewCapacity < MAX_PATH_DATA_LENGTH )
+	{
+		std::unique_ptr<UINT32[]> larger(new (std::nothrow) UINT32[MAX_PATH_DATA_LENGTH]);
+		if ( !larger )
+			return -1;
+		previewPath.swap(larger);
+		previewCapacity = MAX_PATH_DATA_LENGTH;
+	}
+
+	const auto route = guiPathingData;
+	const auto size = giPathDataSize;
+	const auto apToMove = gusAPtsToMove;
+	const auto apBudget = gubNPCAPBudget;
+	const auto distanceLimit = gubNPCDistLimit;
+	const auto pathCount = gubNPCPathCount;
+	const auto direct = gfPlotDirectPath;
+	const auto recalculating = gfRecalculatingExistingPathCost;
+	const auto originalGrid = soldier->sPlotSrcGrid;
+
+	guiPathingData = previewPath.get();
+	giPathDataSize = 0;
+	gubNPCAPBudget = 0;
+	gubNPCDistLimit = 0;
+	gfPlotDirectPath = _KeyDown(SHIFT);
+	gfRecalculatingExistingPathCost = FALSE;
+	const auto random = movementPreviewRandom;
+	movementPreviewRandom = movement_preview_seed;
+	const INT32 cost = PlotPath(soldier, destination, NO_COPYROUTE, NO_PLOT, TEMPORARY,
+		movement, NOT_STEALTH, FORWARD, soldier->bActionPoints);
+    const bool found = giPathDataSize > 0 && (!steps || unsigned(giPathDataSize) <= capacity);
+    if ( found && steps )
+    {
+        for (INT32 i = 0; i < giPathDataSize; ++i)
+            steps[i] = guiPathingData[i];
+        if ( length )
+            *length = giPathDataSize;
+    }
+    movementPreviewRandom = random;
+
+	soldier->sPlotSrcGrid = originalGrid;
+	guiPathingData = route;
+	giPathDataSize = size;
+	gusAPtsToMove = apToMove;
+	gubNPCAPBudget = apBudget;
+	gubNPCDistLimit = distanceLimit;
+	gubNPCPathCount = pathCount;
+	gfPlotDirectPath = direct;
+	gfRecalculatingExistingPathCost = recalculating;
+	return found && cost >= 0 ? cost : -1;
+}
+
+INT32 PreviewMovementAPCost( SOLDIERTYPE *soldier, INT32 destination, INT8 level, UINT16 movement )
+{
+    return PreviewMovementPath(soldier, destination, level, movement, nullptr, 0, nullptr);
+}
+
+int ja2_preview_aid_path(SOLDIERTYPE *actor, int destination, uint16_t movement,
+    uint16_t *steps, unsigned capacity, unsigned *length)
+{
+    return PreviewMovementPath(actor, destination, actor->pathing.bLevel, movement, steps, capacity, length);
+}
+
+namespace
+{
+const TacticalAidRoute *confirmed_aid_route = nullptr;
+}
+
+bool ja2_check_aid_path(SOLDIERTYPE *actor)
+{
+    const auto *route = confirmed_aid_route;
+    if ( !route || actor->uiUniqueSoldierIdValue != route->helper_instance )
+        return true;
+    return actor->pathing.usPathDataSize == route->length &&
+        std::equal(route->steps.begin(), route->steps.begin() + route->length, actor->pathing.usPathingData);
+}
+
+bool ja2_commit_aid_path(SOLDIERTYPE *actor, const TacticalAidRoute &route)
+{
+    const auto random = movementPreviewRandom;
+    const auto direct = gfPlotDirectPath;
+    const auto distance = gubNPCDistLimit;
+    const auto budget = gubNPCAPBudget;
+    const auto path = actor->pathing;
+    const auto reverse = actor->bReverse;
+    movementPreviewRandom = movement_preview_seed;
+    gfPlotDirectPath = route.direct;
+    gubNPCDistLimit = 0;
+    gubNPCAPBudget = 0;
+    actor->bReverse = route.reverse;
+    confirmed_aid_route = &route;
+    const bool started = actor->EVENT_InternalGetNewSoldierPath(route.destination, route.movement,
+        TRUE, actor->flags.fNoAPToFinishMove);
+    confirmed_aid_route = nullptr;
+    movementPreviewRandom = random;
+    gfPlotDirectPath = direct;
+    gubNPCDistLimit = distance;
+    gubNPCAPBudget = budget;
+    if ( !started )
+    {
+        actor->pathing = path;
+        actor->bReverse = reverse;
+    }
+    return started;
 }
 
 INT32 UIPlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget)

@@ -14,6 +14,15 @@ std::string line_value(std::string value) {
   return value;
 }
 
+std::string fold_profile_name(std::string name) {
+  for (char &ch : name) {
+    if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+  }
+  const size_t start = name.find_first_not_of(" \t");
+  if (start == std::string::npos) return {};
+  return name.substr(start, name.find_last_not_of(" \t") - start + 1);
+}
+
 bool valid_token(const std::string &s) {
   if (s.empty() || s.size() > 64) return false;
   return s.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") == std::string::npos;
@@ -59,6 +68,32 @@ bool from_hex(const std::string &h, std::string *out) {
 void Fnv::add(const void *p, size_t n) { const unsigned char *b = (const unsigned char *)p; for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; } }
 std::string Fnv::hex() const { char b[17]; snprintf(b, sizeof b, "%016llx", (unsigned long long)h); return b; }
 
+static void write_roster_entries(std::string &s, const CampaignRoster &c) {
+  for (const ItemName &item : c.item_names) {
+    s += "itemname id=" + std::to_string(item.id) + " cls=" + std::to_string(item.cls) + " name=" + line_value(item.name) + "\n";
+  }
+  for (const Merc &m : c.mercs) {
+    s += "merc id=" + std::to_string(m.id) + " status=" + (m.dead ? "dead" : "alive") + " imp=" + (m.imp ? "1" : "0") +
+         " rpc=" + (m.rpc ? "1" : "0") + " level=" + std::to_string(m.level) + " stats=" + ints(m.stats, kStats) +
+         " traits=" + ints(m.traits.data(), m.traits.size()) + " char=" + std::to_string(m.character);
+    if (!m.gain.empty()) s += " gain=" + ints(m.gain.data(), m.gain.size());
+    if (m.days) s += " days=" + std::to_string(m.days);
+    if (!m.rec.empty()) s += " rec=" + line_value(m.rec);
+    if (m.owner) s += " owner=" + std::to_string(m.owner);  // CO-13: co-op player (absent = unowned, as before)
+    if (m.arrival_days) s += " arrival=" + std::to_string(m.arrival_days);
+    if (!m.full_name.empty()) s += " full=" + to_hex(m.full_name.data(), m.full_name.size());
+    s += " name=" + line_value(m.name) + "\n";
+    if (!m.blob.empty()) s += "blob merc=" + std::to_string(m.id) + " ver=" + std::to_string(m.blob_ver) + " hex=" + line_value(m.blob) + "\n";
+    for (const Obj &o : m.inv) {
+      s += "item merc=" + std::to_string(m.id) + " slot=" + std::to_string(o.slot) + " item=" + std::to_string(o.item) +
+           " n=" + std::to_string(o.n) + " status=" + std::to_string(o.status) + " shots=" + std::to_string(o.shots) +
+           " ammo=" + std::to_string(o.ammo) + " attach=";
+      for (size_t i = 0; i < o.attach.size(); ++i) s += (i ? "," : "") + std::to_string(o.attach[i].item) + "@" + std::to_string(o.attach[i].status);
+      s += "\n";
+    }
+  }
+}
+
 std::string write(const CarryOver &c) {
   std::string s = "# JA2 Native Port New Game Plus carry-over (docs/plan/new-game-plus.md)\n";
   s += "format=" + std::to_string(c.format) + "\nrun=" + std::to_string(c.run) + "\nitems=" + line_value(c.items) + "\n";
@@ -72,43 +107,52 @@ std::string write(const CarryOver &c) {
     }
     s += '\n';
   }
-  for (const ItemName &item : c.item_names) {
-    s += "itemname id=" + std::to_string(item.id) + " cls=" + std::to_string(item.cls) + " name=" + line_value(item.name) + "\n";
-  }
-  for (const Merc &m : c.mercs) {
-    s += "merc id=" + std::to_string(m.id) + " status=" + (m.dead ? "dead" : "alive") + " imp=" + (m.imp ? "1" : "0") +
-         " rpc=" + (m.rpc ? "1" : "0") + " level=" + std::to_string(m.level) + " stats=" + ints(m.stats, kStats) +
-         " traits=" + ints(m.traits.data(), m.traits.size()) + " char=" + std::to_string(m.character);
-    if (!m.gain.empty()) s += " gain=" + ints(m.gain.data(), m.gain.size());
-    if (m.days) s += " days=" + std::to_string(m.days);
-    if (!m.rec.empty()) s += " rec=" + line_value(m.rec);
-    if (m.owner) s += " owner=" + std::to_string(m.owner);  // CO-13: co-op player (absent = unowned, as before)
-    s += " name=" + line_value(m.name) + "\n";
-    if (!m.blob.empty()) s += "blob merc=" + std::to_string(m.id) + " ver=" + std::to_string(m.blob_ver) + " hex=" + line_value(m.blob) + "\n";
-    for (const Obj &o : m.inv) {
-      s += "item merc=" + std::to_string(m.id) + " slot=" + std::to_string(o.slot) + " item=" + std::to_string(o.item) +
-           " n=" + std::to_string(o.n) + " status=" + std::to_string(o.status) + " shots=" + std::to_string(o.shots) +
-           " ammo=" + std::to_string(o.ammo) + " attach=";
-      for (size_t i = 0; i < o.attach.size(); ++i) s += (i ? "," : "") + std::to_string(o.attach[i].item) + "@" + std::to_string(o.attach[i].status);
-      s += "\n";
-    }
+  write_roster_entries(s, c);
+  for (const CampaignRoster &roster : c.waiting) {
+    s += "waiting-begin\nformat=" + std::to_string(kFormat) + "\nitems=" + line_value(roster.items) + "\n";
+    if (!roster.campaign.empty()) s += "campaign=" + line_value(roster.campaign) + "\n";
+    write_roster_entries(s, roster);
+    s += "waiting-end\n";
   }
   return s;
 }
 
-bool parse(const std::string &text, CarryOver *c, std::string *err) {
-  *c = CarryOver(); c->format = 0; std::istringstream in(text); std::string line; int n = 0;
+static bool parse_document(std::istream &in, CarryOver *c, std::string *err, bool allow_waiting) {
+  *c = CarryOver(); c->format = 0; std::string line; int n = 0; bool waiting_started = false;
   std::set<int> item_name_ids;
   auto fail = [&](const std::string &why) { *err = "line " + std::to_string(n) + ": " + why; return false; };
   while (std::getline(in, line)) {
     ++n; if (!line.empty() && line.back() == '\r') line.pop_back();
     if (line.empty() || line[0] == '#') continue;
+    if (waiting_started && line != "waiting-begin") return fail("waiting rosters must follow the main roster");
     if (!line.compare(0, 7, "format=")) {
       if (!to_int(line.substr(7), 1, 1000000, &c->format)) return fail("bad format");
       if (c->format > kFormat) return fail("format " + std::to_string(c->format) + " is newer than this build (" + std::to_string(kFormat) + ")");
       continue;
     }
     if (!c->format) return fail("format= must come first");
+    if (line == "waiting-begin") {
+      if (!allow_waiting) return fail("nested waiting roster");
+      const int start = n;
+      std::stringstream document;
+      while (std::getline(in, line)) {
+        ++n;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "waiting-end") break;
+        document << line << '\n';
+      }
+      if (line != "waiting-end") return fail("unterminated waiting roster");
+      CarryOver roster;
+      std::string error;
+      if (!parse_document(document, &roster, &error, false) || roster.mercs.empty() ||
+          roster.run != 1 || roster.money >= 0 || !roster.completed.empty()) {
+        n = start;
+        return fail(error.empty() ? "bad waiting roster" : "waiting roster: " + error);
+      }
+      c->waiting.push_back(std::move(static_cast<CampaignRoster &>(roster)));
+      waiting_started = true;
+      continue;
+    }
     if (!line.compare(0, 4, "run=")) { if (!to_int(line.substr(4), 1, 1000000, &c->run)) return fail("bad run"); continue; }
     if (!line.compare(0, 6, "items=")) { c->items = line.substr(6); continue; }
     if (!line.compare(0, 6, "money=")) { if (c->money >= 0 || !to_int(line.substr(6), 0, kMaxMoney, &c->money)) return fail("bad money"); continue; }
@@ -160,9 +204,9 @@ bool parse(const std::string &text, CarryOver *c, std::string *err) {
     if (merc) { size_t p = rest.find(" name="); if (p != std::string::npos) { name = rest.substr(p + 6); rest.erase(p); has_name = true; } }
     std::istringstream f(rest); std::string kv; Merc m; Obj o; int owner = -1;
     bool got[16] = {};
-    static const char *mk[] = {"id", "status", "imp", "rpc", "level", "stats", "traits", "char", "gain", "days", "rec", "owner"};
+    static const char *mk[] = {"id", "status", "imp", "rpc", "level", "stats", "traits", "char", "gain", "days", "rec", "owner", "arrival", "full"};
     static const char *ik[] = {"merc", "slot", "item", "n", "status", "shots", "ammo", "attach"};
-    const int nk = merc ? 12 : 8;
+    const int nk = merc ? sizeof(mk) / sizeof(*mk) : sizeof(ik) / sizeof(*ik);
     while (f >> kv) {
       size_t e = kv.find('='); if (e == std::string::npos) return fail("expected key=value: " + kv);
       std::string k = kv.substr(0, e), v = kv.substr(e + 1); int idx = -1;
@@ -182,6 +226,8 @@ bool parse(const std::string &text, CarryOver *c, std::string *err) {
         case 9: ok = to_int(v, 0, 65535, &m.days); break;
         case 10: { std::string b; ok = !v.empty() && v.size() <= 4096 && from_hex(v, &b); m.rec = v; break; }
         case 11: ok = to_int(v, 1, kMaxOwner, &m.owner); break;  // CO-13: 0 is "absent", not a value
+        case 12: ok = to_int(v, 1, kMaxArrivalContractDays, &m.arrival_days); break;
+        case 13: ok = !v.empty() && v.size() <= 2 * kMaxFullNameBytes && from_hex(v, &m.full_name); break;
       } else switch (idx) {
         case 0: ok = to_int(v, 0, 254, &owner); break;
         case 1: ok = to_int(v, 0, 255, &o.slot); break;
@@ -199,6 +245,7 @@ bool parse(const std::string &text, CarryOver *c, std::string *err) {
     }
     if (merc) {
       if (!got[0] || !got[1] || !got[5]) return fail("merc needs id, status and stats");
+      if (m.dead && m.arrival_days) return fail("dead merc cannot be scheduled to arrive");
       for (const Merc &x : c->mercs) if (x.id == m.id) return fail("duplicate merc " + std::to_string(m.id));
       if (has_name) m.name = name;
       c->mercs.push_back(m);
@@ -212,7 +259,58 @@ bool parse(const std::string &text, CarryOver *c, std::string *err) {
   return true;
 }
 
+bool parse(const std::string &text, CarryOver *c, std::string *err) {
+  std::istringstream in(text);
+  return parse_document(in, c, err, true);
+}
+
 bool equal(const CarryOver &a, const CarryOver &b) { return write(a) == write(b); }
+
+std::vector<int> match_profiles(const std::vector<Merc> &mercs, const std::vector<RosterProfile> &target,
+                                bool same_campaign) {
+  std::vector<int> matches(mercs.size(), -1);
+  std::vector<int> count(target.size(), 0);
+  std::vector<std::string> full_names;
+  for (const RosterProfile &p : target) full_names.push_back(fold_profile_name(p.full_name));
+
+  for (size_t i = 0; i < mercs.size(); ++i) {
+    const Merc &m = mercs[i];
+    const bool slot_valid = m.id >= 0 && static_cast<size_t>(m.id) < target.size() && target[m.id].imp == m.imp;
+    int match = -1;
+    if (m.imp) {
+      if (slot_valid) match = m.id;
+    } else if (m.full_name.empty()) {
+      // Old exports only identify the original slot and its nickname.
+      const std::string nick = fold_profile_name(m.name);
+      if (slot_valid) {
+        const bool same_identity = nick.empty() ? same_campaign : nick == fold_profile_name(target[m.id].nickname);
+        if (same_identity) match = m.id;
+      }
+    } else {
+      const std::string full = fold_profile_name(m.full_name);
+      if (full.empty()) continue;
+      if (same_campaign && slot_valid && full_names[m.id] == full) {
+        match = m.id;
+      } else {
+        for (size_t id = 0; id < target.size(); ++id) {
+          if (target[id].imp || full_names[id] != full) continue;
+          if (match >= 0) {
+            match = -1;
+            break;
+          }
+          match = static_cast<int>(id);
+        }
+      }
+    }
+    if (match < 0) continue;
+    matches[i] = match;
+    ++count[match];
+  }
+  for (int &id : matches) {
+    if (id >= 0 && count[id] > 1) id = -1;
+  }
+  return matches;
+}
 
 bool parse_choices(const char *money, const char *dead, Choices *c, std::string *err) {
   *c = Choices(); err->clear();

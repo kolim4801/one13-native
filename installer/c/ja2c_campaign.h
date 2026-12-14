@@ -11,11 +11,17 @@ typedef struct {
     char last_campaign[64];
     char last_engine[16];      /* "plus-ai", "classic", or "auto" */
     char plus_ai_artillery[16]; /* "balanced" or "full" */
-    bool mute_unfocused;
     bool sector_autosave;
     bool rumble;
-    char display_mode[16];     /* "linear", "sharp", "integer", "crt" */
+    char display_mode[16];     /* "linear", "sharp", or "xbr" */
+    bool crt_scanlines;
+    bool arcade_curve;
+    bool integer_scale;        /* preserved from older profiles and the legacy CLI preset */
+    bool legacy_xbr_crt_fallback;
     bool first_run_done;
+    bool ngplus_enabled;
+    int ngplus_money;
+    bool ngplus_revive;
     char classic_source[JA2C_MAX_PATH];
     bool classic_source_is_gog;
     char ub_source[JA2C_MAX_PATH];
@@ -42,6 +48,7 @@ typedef struct {
     bool needs_ub_base;
     bool has_engine;
     int save_count;
+    int resolution_slots;
 } Ja2CampaignStatus;
 
 typedef struct {
@@ -67,6 +74,25 @@ void ja2c_load_launcher_prefs(const char* game_dir, Ja2LauncherPrefs* prefs);
 bool ja2c_save_launcher_prefs(const char* game_dir, const Ja2LauncherPrefs* prefs);
 bool ja2c_sync_native_ini_prefs(const char* game_dir, const Ja2LauncherPrefs* prefs);
 
+typedef struct {
+    int id;
+    int width;
+    int height;
+    int slots;
+    bool wide;
+} Ja2LauncherResolution;
+
+const Ja2LauncherResolution* ja2c_launcher_resolutions(size_t* count);
+const Ja2LauncherResolution* ja2c_recommend_resolution(bool wide, int slots);
+Ja2LauncherResolution ja2c_load_launcher_resolution(const char* game_dir);
+bool ja2c_set_launcher_resolution(const char* game_dir, const Ja2LauncherResolution* resolution);
+bool ja2c_set_launcher_xbr_preset(const char* game_dir, const Ja2LauncherPrefs* prefs);
+bool ja2c_is_43_resolution(const Ja2LauncherResolution* resolution);
+bool ja2c_load_launcher_side_panels(const char* game_dir);
+bool ja2c_set_launcher_side_panels(const char* game_dir, bool enabled);
+bool ja2c_select_launcher_filter(Ja2LauncherPrefs* prefs, const char* mode);
+int ja2c_save_resolution_slots(const char* path, uint64_t size);
+
 bool ja2c_find_engine_binary(const char* bin_dir, const char* base_engine,
                              const char* lang, const char* variant,
                              bool ai_payload, char* out_bin, size_t outsz,
@@ -77,12 +103,13 @@ bool ja2c_scan_campaigns(const char* game_dir, const char* bin_dir,
                          const Ja2Catalog* cat, Ja2CampaignState* state);
 
 bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id,
-                           const Ja2Catalog* cat, bool plus_ai,
+                           const Ja2Catalog* cat, const char* lang, bool plus_ai,
                            const char* plus_ai_artillery,
                            const Ja2LauncherPrefs* prefs,
                            char* out_vfs_path, size_t vfs_sz,
                            char* err, size_t errsz);
 
+/* An empty ngplus_path uses the engine's settings. NULL explicitly starts fresh. */
 int ja2c_launch_campaign(const char* game_dir, const char* bin_dir,
                          const char* campaign_id, const Ja2Catalog* cat,
                          const char* lang, const char* variant,

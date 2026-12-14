@@ -1,3 +1,4 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: load Legion 2's scripted item and weapon definitions.
 // Modified 2026-12-02 by the JA2 Native Port contributors: Legion 2 Lua compatibility.
 #include "lua_legion2.h"
 
@@ -5,13 +6,19 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <memory>
 #include <set>
 #include <string>
+#include <type_traits>
 
 #include "lua.hpp"
 #include "Campaign Types.h"
 #include "Dialogue Control.h"
+#include "FieldWeb.h"
+#include "GameSettings.h"
 #include "LuaInitNPCs.h"
 #include "Soldier Control.h"
 #include "World Items.h"
@@ -21,9 +28,14 @@
 #include "Quests.h"
 #include "Soldier Profile.h"
 #include "Strategic Movement.h"
+#include "Store Inventory.h"
+#include "Weapons.h"
 #include "history.h"
 #include "strategic.h"
 #include "worlddef.h"
+#include <vfs/Core/vfs.h>
+#include "lua_state.h"
+#include <vfs/Tools/vfs_property_container.h>
 
 namespace
 {
@@ -44,6 +56,150 @@ double Flag(lua_State *L, int arg)
 bool InRange(double value, double min, double max) { return value >= min && value <= max; }
 int Boolean(lua_State *L, bool value) { lua_pushboolean(L, value); return 1; }
 int Result(lua_State *L, int value) { lua_pushinteger(L, value); return 1; }
+
+struct ScriptItem
+{
+	uint16_t index;
+	INVTYPE item{};
+	WEAPONTYPE weapon{};
+	UINT8 newStock = 0;
+	UINT8 usedStock = 0;
+	INT16 rateOfFire = 0;
+};
+
+template<typename T>
+void ReadNumber(lua_State *L, const char *name, T &destination)
+{
+	lua_getfield(L, 1, name);
+	if (!lua_isnil(L, -1))
+	{
+		const double value = std::is_floating_point<T>::value && lua_isnumber(L, -1)
+			? lua_tonumber(L, -1) : Integer(L, -1);
+		const bool valid = std::is_floating_point<T>::value
+			? InRange(value, std::numeric_limits<T>::lowest(), std::numeric_limits<T>::max())
+			: value >= std::numeric_limits<T>::lowest() && value < std::ldexp(1.0, std::numeric_limits<T>::digits);
+		if (!valid) luaL_error(L, "Invalid Legion 2 numeric field %s", name);
+		destination = static_cast<T>(value);
+	}
+	lua_pop(L, 1);
+}
+
+void ReadFlag(lua_State *L, const char *name, BOOLEAN &destination)
+{
+	lua_getfield(L, 1, name);
+	if (!lua_isnil(L, -1))
+	{
+		const double value = Flag(L, -1);
+		if (!InRange(value, 0, 1)) luaL_error(L, "Invalid Legion 2 boolean field %s", name);
+		destination = static_cast<BOOLEAN>(value);
+	}
+	lua_pop(L, 1);
+}
+
+ScriptItem &ReadScriptIndex(lua_State *L)
+{
+	luaL_checktype(L, 1, LUA_TTABLE);
+	auto &definition = *static_cast<ScriptItem *>(lua_touserdata(L, lua_upvalueindex(1)));
+	uint16_t index = 0;
+	ReadNumber(L, "Index", index);
+	if (index != definition.index) luaL_error(L, "Legion 2 item index differs from its filename");
+	return definition;
+}
+
+int SetNewItem(lua_State *L)
+{
+	auto &definition = ReadScriptIndex(L);
+	INVTYPE item{};
+	item.uiIndex = definition.index;
+#define ITEM_NUMBER(field) ReadNumber(L, #field, item.field)
+	ITEM_NUMBER(usItemClass);
+	ITEM_NUMBER(nasLayoutClass);
+	ITEM_NUMBER(ubClassIndex);
+	ITEM_NUMBER(ubCursor);
+	ITEM_NUMBER(ubGraphicType);
+	ITEM_NUMBER(ubGraphicNum);
+	ITEM_NUMBER(ubWeight);
+	ITEM_NUMBER(ubPerPocket);
+	ITEM_NUMBER(ItemSize);
+	ITEM_NUMBER(usPrice);
+	ITEM_NUMBER(ubCoolness);
+	ITEM_NUMBER(bReliability);
+	ITEM_NUMBER(bRepairEase);
+	ITEM_NUMBER(usOverheatingCooldownFactor);
+#undef ITEM_NUMBER
+#define ITEM_FLAG(field) ReadFlag(L, #field, item.field)
+	ITEM_FLAG(attachment);
+	ITEM_FLAG(biggunlist);
+	ITEM_FLAG(damageable);
+	ITEM_FLAG(electronic);
+	ITEM_FLAG(medical);
+	ITEM_FLAG(medicalkit);
+	ITEM_FLAG(metal);
+	ITEM_FLAG(notbuyable);
+	ITEM_FLAG(repairable);
+	ITEM_FLAG(showstatus);
+	ITEM_FLAG(sinks);
+	ITEM_FLAG(unaerodynamic);
+	ITEM_FLAG(walkman);
+	ITEM_FLAG(waterdamages);
+#undef ITEM_FLAG
+	ReadNumber(L, "BR_NewInventory", definition.newStock);
+	ReadNumber(L, "BR_UsedInventory", definition.usedStock);
+	ReadNumber(L, "BR_ROF", definition.rateOfFire);
+	if (!item.usItemClass) return luaL_error(L, "Missing Legion 2 item class");
+	definition.item = item;
+	return Boolean(L, true);
+}
+
+int SetNewWeapon(lua_State *L)
+{
+	auto &definition = ReadScriptIndex(L);
+	WEAPONTYPE weapon{};
+	weapon.uiIndex = definition.index;
+#define WEAPON_NUMBER(field) ReadNumber(L, #field, weapon.field)
+	WEAPON_NUMBER(ubWeaponClass);
+	WEAPON_NUMBER(ubWeaponType);
+	WEAPON_NUMBER(ubCalibre);
+	WEAPON_NUMBER(ubShotsPer4Turns);
+	WEAPON_NUMBER(ubBulletSpeed);
+	WEAPON_NUMBER(ubImpact);
+	WEAPON_NUMBER(ubDeadliness);
+	WEAPON_NUMBER(ubMagSize);
+	WEAPON_NUMBER(usRange);
+	WEAPON_NUMBER(usReloadDelay);
+	WEAPON_NUMBER(ubAttackVolume);
+	WEAPON_NUMBER(ubHitVolume);
+	WEAPON_NUMBER(sSound);
+	WEAPON_NUMBER(sBurstSound);
+	WEAPON_NUMBER(sSilencedBurstSound);
+	WEAPON_NUMBER(sReloadSound);
+	WEAPON_NUMBER(sLocknLoadSound);
+	WEAPON_NUMBER(bBurstAP);
+	WEAPON_NUMBER(APsToReload);
+	WEAPON_NUMBER(maxdistformessydeath);
+	WEAPON_NUMBER(ManualReloadSound);
+	WEAPON_NUMBER(usOverheatingJamThreshold);
+	WEAPON_NUMBER(usOverheatingDamageThreshold);
+	WEAPON_NUMBER(usOverheatingSingleShotTemperature);
+#undef WEAPON_NUMBER
+	ReadNumber(L, "BurstAniDelay", weapon.sAniDelay);
+	ReadFlag(L, "swapClips", weapon.swapClips);
+	if (!InRange(weapon.ubWeaponClass, HANDGUNCLASS, NUM_WEAPON_CLASSES - 1) ||
+	    !InRange(weapon.ubWeaponType, GUN_PISTOL, GUN_SHOTGUN) || !weapon.ubMagSize || !weapon.ubShotsPer4Turns)
+		return luaL_error(L, "Invalid Legion 2 weapon definition");
+	weapon.bBurstAP = DynamicAdjustAPConstants(weapon.bBurstAP, weapon.bBurstAP);
+	weapon.APsToReload = DynamicAdjustAPConstants(weapon.APsToReload, weapon.APsToReload);
+	definition.weapon = weapon;
+	return Boolean(L, true);
+}
+
+void ReportItemError(lua_State *L, const char *filename)
+{
+	const char *error = lua_tostring(L, -1);
+	std::fprintf(stderr, "[ja2n] legion2-lua: could not load %s%s%s\n",
+		filename, error ? ": " : "", error ? error : "");
+}
+
 int Unsupported(lua_State *L)
 {
 	static std::set<std::string> logged;
@@ -67,7 +223,41 @@ int Profile(lua_State *L, int arg = 1)
 	return InRange(id, 0, NUM_PROFILES - 1) ? static_cast<int>(id) : -1;
 }
 
-SOLDIERTYPE *Soldier(int profile)
+bool LoadNpcIniPlacement(int id, unsigned variant)
+{
+	static const char *const suffixes[] = {"", "_a", "_b", "_c", "_d"};
+	if (id < 0 || id >= NUM_PROFILES || variant >= sizeof suffixes / sizeof *suffixes)
+		return false;
+
+	char filename[64];
+	std::snprintf(filename, sizeof filename, "TableData/Profile/npc/prof%03d%s.ini", id, suffixes[variant]);
+	vfs::PropertyContainer properties;
+	if (!properties.initFromIniFile(vfs::Path(filename))) return false;
+
+	const auto x = properties.getIntProperty("PROF", "SectorX", -1);
+	const auto y = properties.getIntProperty("PROF", "SectorY", -1);
+	const auto z = properties.getIntProperty("PROF", "SectorZ", -1);
+	// The zero tuple is used by the mod to keep a profile off the map.
+	if (!(x == 0 && y == 0 && z == 0) &&
+	    !(InRange(x, MINIMUM_VALID_X_COORDINATE, MAXIMUM_VALID_X_COORDINATE) &&
+	      InRange(y, MINIMUM_VALID_Y_COORDINATE, MAXIMUM_VALID_Y_COORDINATE) && InRange(z, 0, 3)))
+		return false;
+
+	auto &npc = gMercProfiles[id];
+	npc.sSectorX = static_cast<UINT16>(x);
+	npc.sSectorY = static_cast<UINT16>(y);
+	npc.bSectorZ = static_cast<INT8>(z);
+	return true;
+}
+
+int LoadNpcIni(lua_State *L)
+{
+	const double variant = lua_isnoneornil(L, 2) ? 0 : Integer(L, 2);
+	return Boolean(L, InRange(variant, 0, 4) &&
+	                  LoadNpcIniPlacement(Profile(L), static_cast<unsigned>(variant)));
+}
+
+SOLDIERTYPE *FindProfileSoldier(int profile)
 {
 	return profile >= 0 ? FindSoldierByProfileID(static_cast<UINT8>(profile), FALSE) : nullptr;
 }
@@ -75,7 +265,7 @@ SOLDIERTYPE *Soldier(int profile)
 int SetDialogue(lua_State *L)
 {
 	const double quote = Integer(L, 1);
-	auto *merc = Soldier(Profile(L, 2));
+	auto *merc = FindProfileSoldier(Profile(L, 2));
 	if (merc && InRange(quote, 0, std::numeric_limits<UINT16>::max()))
 		TacticalCharacterDialogue(merc, static_cast<UINT16>(quote));
 	return 0;
@@ -206,7 +396,7 @@ int SoldierLife(lua_State *L)
 {
 	const int id = Profile(L);
 	if (id < 0) return Result(L, 0);
-	const auto *merc = Soldier(id);
+	const auto *merc = FindProfileSoldier(id);
 	if (merc) return Result(L, Maximum ? merc->stats.bLifeMax : merc->stats.bLife);
 	return Result(L, Maximum ? gMercProfiles[id].bLifeMax : gMercProfiles[id].bLife);
 }
@@ -223,7 +413,7 @@ int SetSoldierLife(lua_State *L)
 			const int profileMaxLife = std::max<int>(1, profile.bLifeMax);
 			profile.bLife = static_cast<INT8>(std::min<double>(profileMaxLife, std::max(1.0, life)));
 		}
-		auto *merc = Soldier(id);
+		auto *merc = FindProfileSoldier(id);
 		if (merc && merc->stats.bLife > 0)
 		{
 			const int maxLife = std::max<int>(1, merc->stats.bLifeMax);
@@ -235,7 +425,7 @@ int SetSoldierLife(lua_State *L)
 
 int FindMercItem(lua_State *L)
 {
-	SOLDIERTYPE *merc = Soldier(Profile(L));
+	SOLDIERTYPE *merc = FindProfileSoldier(Profile(L));
 	const double item = Integer(L, 2);
 	if (!merc) return Boolean(L, false);
 	if (InRange(item, 1, MAXITEMS - 1))
@@ -268,7 +458,7 @@ int FindProfileItem(lua_State *L)
 
 int AddMercInventory(lua_State *L)
 {
-	auto *merc = Soldier(Profile(L));
+	auto *merc = FindProfileSoldier(Profile(L));
 	const double slot = Integer(L, 2), item = Integer(L, 3), status = Integer(L, 4), count = Integer(L, 5);
 	if (!merc || !InRange(item, 1, MAXITEMS - 1) || item > gMAXITEMS_READ ||
 	    !InRange(status, 1, 100) || !InRange(count, 1, 255))
@@ -286,7 +476,7 @@ int AddMercInventory(lua_State *L)
 
 int DelAllMercInventory(lua_State *L)
 {
-	auto *merc = Soldier(Profile(L));
+	auto *merc = FindProfileSoldier(Profile(L));
 	const double slot = Integer(L, 2), all = Flag(L, 3);
 	if (!merc) return 0;
 	if (std::isfinite(all) && all)
@@ -318,6 +508,76 @@ int SetTacticalStatusGroupAttack(lua_State *L)
 }
 } // namespace
 #endif
+
+bool IsLegion2Campaign()
+{
+#ifndef JA2UB
+	const char *campaign = std::getenv("JA2N_CAMPAIGN_ID");
+	return campaign && std::strcmp(campaign, "tc-legion2") == 0;
+#else
+	return false;
+#endif
+}
+
+std::vector<uint16_t> LoadLegion2Items()
+{
+	std::vector<uint16_t> loaded;
+#ifndef JA2UB
+	if (!IsLegion2Campaign()) return loaded;
+
+	std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), lua_close);
+	if (!state) return loaded;
+	auto *L = state.get();
+	LuaState script(L);
+	ScriptItem definition{};
+	lua_pushlightuserdata(L, &definition);
+	lua_pushcclosure(L, SetNewItem, 1);
+	lua_setglobal(L, "Legion2_SetNewItem");
+	lua_pushlightuserdata(L, &definition);
+	lua_pushcclosure(L, SetNewWeapon, 1);
+	lua_setglobal(L, "Legion2_SetNewWeapon");
+
+	for (auto it = getVFS()->begin("scripts/Legion2_Items/*.lua"); !it.end(); it.next())
+	{
+		const std::string name = it.value()->getName().to_string();
+		const auto suffix = name.find('.');
+		if (suffix == std::string::npos || suffix == 0 || name.find_first_not_of("0123456789") != suffix)
+			continue;
+		const unsigned long index = std::strtoul(name.c_str(), nullptr, 10);
+		if (index == 0 || index >= MAXITEMS) continue;
+
+		definition = ScriptItem{static_cast<uint16_t>(index)};
+		lua_pushnil(L);
+		lua_setglobal(L, "Items");
+		const std::string filename = it.value()->getPath().to_string();
+		if (!script.EvalFile(filename.c_str()))
+		{
+			ReportItemError(L, filename.c_str());
+			lua_settop(L, 0);
+			continue;
+		}
+		lua_getglobal(L, "Items");
+		lua_pushinteger(L, index);
+		if (lua_pcall(L, 1, 0, 0) != 0 ||
+		    !definition.item.usItemClass ||
+		    ((definition.item.usItemClass & IC_GUN) &&
+		     (definition.item.ubClassIndex != index || definition.weapon.uiIndex != index)))
+		{
+			ReportItemError(L, filename.c_str());
+			lua_settop(L, 0);
+			continue;
+		}
+		Item[index] = definition.item;
+		if (definition.weapon.uiIndex) Weapon[index] = definition.weapon;
+		StoreInventory[index][0] = definition.newStock;
+		StoreInventory[index][1] = definition.usedStock;
+		WeaponROF[index] = definition.rateOfFire;
+		gMAXITEMS_READ = std::max(gMAXITEMS_READ, static_cast<UINT32>(index + 1));
+		loaded.push_back(definition.index);
+	}
+#endif
+	return loaded;
+}
 
 void RegisterLegion2LuaFunctions(lua_State *L)
 {
@@ -355,6 +615,7 @@ void RegisterLegion2LuaFunctions(lua_State *L)
 		{"Legion2_DelAllMercInventory", DelAllMercInventory}, {"Legion2_CreateMoney", DropMoney},
 		{"Legion2_SetTacticalStatusGroupAttack", SetTacticalStatusGroupAttack},
 		{"Legion2_SetDialogue", SetDialogue},
+		{"Legion2_LoadNpcIni", LoadNpcIni},
 	};
 	for (const auto &entry : functions) lua_register(L, entry.name, entry.func);
 	const char *const unsupported[] = {
@@ -362,7 +623,7 @@ void RegisterLegion2LuaFunctions(lua_State *L)
 		"Legion2_RemoveAllLightEffectFromTile", "Legion2_SetTimeCursor",
 		"Legion2_SetSmallFace", "Legion2_AddNewSmallFace",
 		"Legion2_SetAltMercName", "Legion2_SetHiddenNames", "Legion2_SetSoundProfile",
-		"Legion2_LoadAimIni", "Legion2_LoadMercIni", "Legion2_LoadNpcIni",
+		"Legion2_LoadAimIni", "Legion2_LoadMercIni",
 		"Legion2_SetNewItem", "Legion2_SetNewWeapon",
 	};
 	for (const char *name : unsupported)
@@ -378,5 +639,24 @@ void RegisterLegion2LuaFunctions(lua_State *L)
 	}
 #else
 	(void)L;
+#endif
+}
+
+void RepairLegion2FatimaPlacement(const char *campaign)
+{
+#ifndef JA2UB
+	if (!campaign || std::strcmp(campaign, "tc-legion2") != 0) return;
+
+	const auto &npc = gMercProfiles[FATIMA];
+	// Older native builds kept the untouched base profile at A9. Do not move an
+	// encountered, recruited or otherwise placed NPC when reading a saved game.
+	if (npc.sSectorX == 9 && npc.sSectorY == 1 && npc.bSectorZ == 0 &&
+	    npc.bLife > 0 && npc.bMercStatus != MERC_IS_DEAD && !npc.fUseProfileInsertionInfo &&
+	    !(npc.ubMiscFlags & (PROFILE_MISC_FLAG_RECRUITED | PROFILE_MISC_FLAG_EPCACTIVE)) &&
+	    !HasFieldWebEncounter(FATIMA) && !FindProfileSoldier(FATIMA) &&
+	    (_wcsicmp(npc.zNickname, u"Fatima") == 0 || _wcsicmp(npc.zNickname, u"Фатима") == 0))
+		LoadNpcIniPlacement(FATIMA, 0);
+#else
+	(void)campaign;
 #endif
 }

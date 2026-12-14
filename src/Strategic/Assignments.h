@@ -1,3 +1,4 @@
+// Modified 2026-12-10 by the JA2 Native Port contributors: expose the native repair target menu.
 #ifndef _ASSIGNMENTS_H
 #define _ASSIGNMENTS_H
 
@@ -152,6 +153,8 @@ BOOLEAN CanCharacterTreatSectorDisease( SOLDIERTYPE *pSoldier );
 
 // can this character be assigned as a repairman?
 BOOLEAN CanCharacterRepair( SOLDIERTYPE *pCharacter );
+void OpenMapRepairAssignmentMenu(SOLDIERTYPE *pSoldier);
+void RunStrategyAssignmentOption(INT32 choice, bool militia);
 
 // can character be patient?
 BOOLEAN CanCharacterPatient( SOLDIERTYPE *pCharacter );

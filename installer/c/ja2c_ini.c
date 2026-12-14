@@ -83,18 +83,12 @@ bool ja2c_ini_get(const char* ini_path, const char* section, const char* key, ch
     return found;
 }
 
-bool ja2c_ini_set(const char* ini_path, const char* section, const char* key, const char* value) {
-    if (!ini_path || !key || !value) return false;
-    const char* sec_name = section ? section : "";
-    size_t orig_len = 0;
-    char* content = ja2c_read_file(ini_path, &orig_len);
-    if (!content && ja2c_file_exists(ini_path)) return false;
-
+static char* ini_set_value(const char* content, size_t* len, const char* sec_name, const char* key, const char* value) {
     Ja2StrBuf sb;
     ja2c_sb_init(&sb);
 
     const char* ptr = content ? content : "";
-    if (content && orig_len >= 3 && (unsigned char)content[0] == 0xEF &&
+    if (content && *len >= 3 && (unsigned char)content[0] == 0xEF &&
         (unsigned char)content[1] == 0xBB && (unsigned char)content[2] == 0xBF) {
         ptr += 3;
         ja2c_sb_append(&sb, "\xEF\xBB\xBF");
@@ -193,13 +187,40 @@ bool ja2c_ini_set(const char* ini_path, const char* section, const char* key, co
         ja2c_sb_append(&sb, eol);
     }
 
-    char pdir[JA2C_MAX_PATH];
-    ja2c_parent_dir(pdir, sizeof(pdir), ini_path);
-    if (pdir[0]) ja2c_mkdir_p(pdir);
-    bool ok = ja2c_write_file_atomic(ini_path, sb.data ? sb.data : "", sb.len);
-    ja2c_sb_free(&sb);
+    *len = sb.len;
+    return sb.data;
+}
+
+static bool ini_set_entries(const char* ini_path, const char* section, const char* const sections[],
+                            const char* const keys[], const char* const values[], size_t count) {
+    if (!ini_path || !count) return false;
+    size_t len = 0;
+    char* content = ja2c_read_file(ini_path, &len);
+    if (!content && ja2c_file_exists(ini_path)) return false;
+    for (size_t i = 0; i < count; ++i) {
+        const char* target = sections ? sections[i] : section;
+        char* updated = keys[i] && values[i] ? ini_set_value(content, &len, target ? target : "", keys[i], values[i]) : NULL;
+        free(content);
+        if (!updated) return false;
+        content = updated;
+    }
+    bool ok = ja2c_write_file_atomic(ini_path, content, len);
     free(content);
     return ok;
+}
+
+bool ja2c_ini_set_entries(const char* ini_path, const char* section,
+                         const char* const keys[], const char* const values[], size_t count) {
+    return ini_set_entries(ini_path, section, NULL, keys, values, count);
+}
+
+bool ja2c_ini_set_entries_in_sections(const char* ini_path, const char* const sections[],
+                                     const char* const keys[], const char* const values[], size_t count) {
+    return ini_set_entries(ini_path, NULL, sections, keys, values, count);
+}
+
+bool ja2c_ini_set(const char* ini_path, const char* section, const char* key, const char* value) {
+    return ja2c_ini_set_entries(ini_path, section, &key, &value, 1);
 }
 
 bool ja2c_ini_remove(const char* ini_path, const char* section, const char* key) {
@@ -412,7 +433,24 @@ bool ja2c_ini_apply_preset(const char* game_dir, const char* preset_path, const 
         const char* prev_val = state_json ? ja2_json_str(state_json, c_key, NULL) : NULL;
 
         const char* final_val = rules[i].value;
-        if (update_mode && prev_val && cur_exists && strcmp(cur_val, prev_val) != 0) {
+        bool resolution_setting = ja2c_strcasecmp(rules[i].rel_file, "Ja2.ini") == 0 &&
+            ja2c_strcasecmp(rules[i].section, "Ja2 Settings") == 0 &&
+            (ja2c_strcasecmp(rules[i].key, "SCREEN_RESOLUTION") == 0 ||
+             ja2c_strcasecmp(rules[i].key, "CUSTOM_SCREEN_RESOLUTION_X") == 0 ||
+             ja2c_strcasecmp(rules[i].key, "CUSTOM_SCREEN_RESOLUTION_Y") == 0);
+        bool display_setting = ja2c_strcasecmp(rules[i].rel_file, "Ja2.ini") == 0 &&
+            ja2c_strcasecmp(rules[i].section, "Native") == 0 &&
+            (ja2c_strcasecmp(rules[i].key, "filter") == 0 ||
+             ja2c_strcasecmp(rules[i].key, "integer_scale") == 0 ||
+             ja2c_strcasecmp(rules[i].key, "xbr_lv2_noblend") == 0 ||
+             ja2c_strcasecmp(rules[i].key, "crt") == 0 ||
+             ja2c_strcasecmp(rules[i].key, "crt_scanlines") == 0 ||
+             ja2c_strcasecmp(rules[i].key, "arcade_curve") == 0);
+        /* Missing screen effects in an older profile can carry legacy meaning. */
+        if (update_mode && display_setting && !cur_exists) continue;
+        if (update_mode && cur_exists && (resolution_setting || display_setting)) {
+            final_val = cur_val;
+        } else if (update_mode && prev_val && cur_exists && strcmp(cur_val, prev_val) != 0) {
             final_val = prev_val;
         } else if (!cur_exists || strcmp(cur_val, rules[i].value) != 0) {
             if (changes_out) (*changes_out)++;

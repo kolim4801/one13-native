@@ -13,13 +13,14 @@
 #include "ja2c_install.h"
 #include "ja2c_ui.h"
 #include "ja2c_zip.h"
+#include "xbr_gl.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.5.2"
+#define JA2N_VERSION "1.6.0"
 #endif
 
 #define CAMP_W 960
@@ -27,6 +28,8 @@
 #define LIST_Y 82
 #define ROW_H 37
 #define VIS_ROWS 8
+
+enum { XBR_INLINE, XBR_COMPARE, XBR_ZOOM, XBR_SAMPLES };
 
 typedef struct {
     char game_dir[JA2C_MAX_PATH];
@@ -37,13 +40,14 @@ typedef struct {
     char engine_variant[16];
     bool engine_explicit;
     char play_id[64];
-    char ngplus_arg[JA2C_MAX_PATH];
     char screenshot[JA2C_MAX_PATH];
     bool dry_run;
     bool select_only;
     bool select_handoff;
     Uint32 exit_after_ms;
     char display_mode[16];
+    int crt_scanlines;
+    int arcade_curve;
     char script[4096];
     bool auto_launch;
     bool launcher_mode;
@@ -60,7 +64,6 @@ typedef struct {
     Ja2CampaignState state;
     size_t selected;
     size_t scroll;
-    size_t carryover_idx; /* 0 = OFF, 1..carryover_count = state.carryovers[idx-1] */
     char* full_credits;
     Ja2CreditsModal credits;
     Ja2FileBrowser browser;
@@ -88,8 +91,16 @@ typedef struct {
     bool auto_detected_once;
     SDL_Texture* tex_linear;
     SDL_Texture* tex_nearest;
+    SDL_Texture* tex_xbr[XBR_SAMPLES];
     bool preview_modal_open;
+    bool preview_zoom;
     bool preview_has_grunty;
+    bool resolution_modal_open;
+    int resolution_slots;
+    Ja2LauncherResolution resolution;
+    const Ja2LauncherResolution* resolution_focus;
+    bool resolution_save_failed;
+    bool resolution_side_panels;
 } CampGui;
 
 static void probe_camp_paths(CampOpts* o) {
@@ -106,10 +117,6 @@ static void probe_camp_paths(CampOpts* o) {
     } else {
         char bc[JA2C_MAX_PATH];
         if (ja2c_canonical_dir(o->bin_dir, bc, sizeof(bc))) snprintf(o->bin_dir, sizeof(o->bin_dir), "%s", bc);
-    }
-    if (o->ngplus_arg[0]) {
-        char nc[JA2C_MAX_PATH];
-        if (ja2c_canonical_file(o->ngplus_arg, nc, sizeof(nc))) snprintf(o->ngplus_arg, sizeof(o->ngplus_arg), "%s", nc);
     }
     if (!o->manifests_dir[0]) {
         const char* roots[3] = {o->game_dir, exe_d[0] ? exe_d : NULL, "."};
@@ -140,30 +147,27 @@ static void load_controller_db(const CampGui* g) {
     }
 }
 
+static const char* carryover_path(const CampGui* g, const char* campaign_id) {
+    const Ja2CampaignMeta* campaign = ja2c_find_campaign(&g->cat, campaign_id);
+    return g->prefs.ngplus_enabled && campaign && campaign->ngplus_compatible && g->state.ngplus_file[0]
+        ? g->state.ngplus_file : NULL;
+}
+
+static const char* resolve_auto_campaign(const CampGui* g);
+
 static void refresh_campaigns(CampGui* g, bool reset_sel) {
+    g->resolution = ja2c_load_launcher_resolution(g->opt.game_dir);
     char prev_id[64] = "";
     if (!reset_sel && g->selected < g->state.count) snprintf(prev_id, sizeof(prev_id), "%s", g->state.campaigns[g->selected].id);
     ja2c_scan_campaigns(g->opt.game_dir, g->opt.bin_dir, g->opt.lang, g->opt.engine_variant, &g->cat, &g->state);
     if (reset_sel) {
         g->selected = 0;
-        bool matched_last = false;
-        if (g->prefs.last_campaign[0]) {
+        const char* startup = resolve_auto_campaign(g);
+        if (startup) {
             for (size_t i = 0; i < g->state.count; ++i) {
-                if (strcmp(g->state.campaigns[i].id, g->prefs.last_campaign) == 0) {
+                if (strcmp(g->state.campaigns[i].id, startup) == 0) {
                     g->selected = i;
-                    matched_last = true;
                     break;
-                }
-            }
-        }
-        if (!matched_last && g->state.count > 0) {
-            bool found = false;
-            for (size_t i = 0; i < g->state.count; ++i) {
-                if (strcmp(g->state.campaigns[i].id, "arulco-revisited") == 0) { g->selected = i; found = true; break; }
-            }
-            if (!found) {
-                for (size_t i = 0; i < g->state.count; ++i) {
-                    if (g->state.campaigns[i].recommended) { g->selected = i; break; }
                 }
             }
         }
@@ -182,7 +186,6 @@ static void refresh_campaigns(CampGui* g, bool reset_sel) {
         if (g->selected < g->scroll) g->scroll = g->selected;
         if (g->scroll > max_scroll) g->scroll = max_scroll;
     }
-    if (g->carryover_idx > g->state.carryover_count) g->carryover_idx = 0;
 }
 
 static void cleanup_launcher_temp_files(const char* game_dir) {
@@ -325,10 +328,6 @@ static void sync_base_paths_to_prefs(CampGui* g) {
     ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
 }
 
-static const char* startup_campaign_id(const CampGui* g) {
-    return g->prefs.last_campaign[0] ? g->prefs.last_campaign : "arulco-revisited";
-}
-
 static void auto_detect_into_base_fields(CampGui* g, bool force) {
     Ja2DetectedSources det;
     ja2c_auto_detect_sources(&det);
@@ -368,7 +367,7 @@ static void open_base_modal(CampGui* g) {
 }
 
 static void set_display_mode(CampGui* g, const char* mode) {
-    snprintf(g->prefs.display_mode, sizeof(g->prefs.display_mode), "%s", mode);
+    if (!ja2c_select_launcher_filter(&g->prefs, mode)) return;
     ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
     ja2c_sync_native_ini_prefs(g->opt.game_dir, &g->prefs);
 }
@@ -503,6 +502,44 @@ static void draw_tiny_str(uint32_t* pix, int pw, int ph, int x0, int y0, const c
 
 enum { JA2_PREVIEW_W = 96, JA2_PREVIEW_H = 43 };
 
+typedef struct {
+    const char* key;
+    const char* label;
+} DisplayMode;
+
+static const DisplayMode display_modes[] = {
+    {"linear", "Linear"},
+    {"xbr", "xBR Lv2 No Blend"},
+    {"sharp", "Sharp"},
+};
+enum { DISPLAY_LINEAR, DISPLAY_XBR, DISPLAY_SHARP, DISPLAY_COUNT };
+
+static int display_index(const char* key) {
+    for (int i = 0; i < DISPLAY_COUNT; ++i) {
+        if (strcmp(key, display_modes[i].key) == 0) return i;
+    }
+    return -1;
+}
+
+static const SDL_Rect sample_inline = {44, 430, 232, 100};
+static const SDL_Rect sample_zoom = {94, 164, 772, 292};
+static const SDL_Rect sample_compare[] = {{94, 190, 244, 208}, {358, 190, 244, 208}, {622, 190, 244, 208}};
+static const SDL_Rect select_inline[] = {
+    {286,456,108,28}, {402,456,166,28}, {576,456,104,28},
+};
+static const SDL_Rect select_modal[] = {
+    {94,476,146,34}, {250,476,172,34}, {432,476,146,34},
+};
+static const SDL_Rect crt_inline = {692,456,96,28};
+static const SDL_Rect curve_inline = {796,456,118,28};
+static const SDL_Rect crt_modal = {284,514,150,28};
+static const SDL_Rect curve_modal = {444,514,214,28};
+static const SDL_Rect compare_button = {94,514,180,28};
+
+static SDL_Rect preview_inner(SDL_Rect box) {
+    return (SDL_Rect){box.x + 2, box.y + 2, box.w - 4, box.h - 4};
+}
+
 static SDL_Rect fit_aspect_centered(SDL_Rect bounds, int sw, int sh) {
     if (bounds.w <= 0 || bounds.h <= 0 || sw <= 0 || sh <= 0) return bounds;
     int dw = bounds.w, dh = bounds.h;
@@ -527,6 +564,39 @@ static SDL_Rect fit_integer_centered(SDL_Rect bounds, int sw, int sh, int* out_s
     int dw = sw * sc, dh = sh * sc;
     if (dw > bounds.w || dh > bounds.h) return fit_aspect_centered(bounds, sw, sh);
     return (SDL_Rect){bounds.x + (bounds.w - dw) / 2, bounds.y + (bounds.h - dh) / 2, dw, dh};
+}
+
+static void clear_xbr_samples(CampGui* g) {
+    for (int i = 0; i < XBR_SAMPLES; ++i) {
+        if (g->tex_xbr[i]) SDL_DestroyTexture(g->tex_xbr[i]);
+        g->tex_xbr[i] = NULL;
+    }
+}
+
+static void build_xbr_samples(CampGui* g, SDL_Renderer* r, const uint32_t* pixels) {
+    clear_xbr_samples(g);
+    SDL_Surface* argb = SDL_CreateRGBSurfaceWithFormatFrom((void*)pixels, JA2_PREVIEW_W, JA2_PREVIEW_H,
+        32, JA2_PREVIEW_W * 4, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Surface* source = argb ? SDL_ConvertSurfaceFormat(argb, SDL_PIXELFORMAT_RGBA32, 0) : NULL;
+    if (argb) SDL_FreeSurface(argb);
+    if (!source) return;
+
+    const SDL_Rect bounds[XBR_SAMPLES] = {sample_inline, sample_compare[0], sample_zoom};
+    SDL_Surface* outputs[XBR_SAMPLES] = {0};
+    for (int i = 0; i < XBR_SAMPLES; ++i) {
+        SDL_Rect dst = fit_aspect_centered(preview_inner(bounds[i]), source->w, source->h);
+        outputs[i] = SDL_CreateRGBSurfaceWithFormat(0, dst.w, dst.h, 32, SDL_PIXELFORMAT_RGBA32);
+    }
+    if (ja2n_xbr_preview(source, outputs, XBR_SAMPLES)) {
+        for (int i = 0; i < XBR_SAMPLES; ++i) {
+            g->tex_xbr[i] = SDL_CreateTextureFromSurface(r, outputs[i]);
+            if (g->tex_xbr[i]) SDL_SetTextureBlendMode(g->tex_xbr[i], SDL_BLENDMODE_NONE);
+        }
+    }
+    for (int i = 0; i < XBR_SAMPLES; ++i) {
+        if (outputs[i]) SDL_FreeSurface(outputs[i]);
+    }
+    SDL_FreeSurface(source);
 }
 
 static void build_preview_textures(CampGui* g, SDL_Renderer* r) {
@@ -585,28 +655,95 @@ static void build_preview_textures(CampGui* g, SDL_Renderer* r) {
         SDL_SetTextureScaleMode(g->tex_nearest, SDL_ScaleModeNearest);
 #endif
     }
+    build_xbr_samples(g, r, pix);
 }
 
-static void render_display_sample(SDL_Renderer* r, const CampGui* g, SDL_Rect box) {
-    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
-    SDL_RenderFillRect(r, &box);
-    SDL_Rect inner = {box.x + 2, box.y + 2, box.w - 4, box.h - 4};
-    SDL_Rect fill_rc = fit_aspect_centered(inner, JA2_PREVIEW_W, JA2_PREVIEW_H);
-    SDL_Rect frame_rc = fill_rc;
-    if (strcmp(g->prefs.display_mode, "linear") == 0) SDL_RenderCopy(r, g->tex_linear, NULL, &fill_rc);
-    else if (strcmp(g->prefs.display_mode, "sharp") == 0) SDL_RenderCopy(r, g->tex_nearest, NULL, &fill_rc);
-    else if (strcmp(g->prefs.display_mode, "integer") == 0) {
-        frame_rc = fit_integer_centered(inner, JA2_PREVIEW_W, JA2_PREVIEW_H, NULL);
-        SDL_RenderCopy(r, g->tex_nearest, NULL, &frame_rc);
-    } else if (strcmp(g->prefs.display_mode, "crt") == 0) {
-        SDL_RenderCopy(r, g->tex_linear, NULL, &fill_rc);
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(r, 0, 0, 0, 140);
-        for (int i = 0; i < fill_rc.h; i += 2) SDL_RenderDrawLine(r, fill_rc.x, fill_rc.y + i, fill_rc.x + fill_rc.w - 1, fill_rc.y + i);
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
-    } else SDL_RenderCopy(r, g->tex_nearest, NULL, &fill_rc);
-    ja2ui_draw_rect(r, frame_rc.x, frame_rc.y, frame_rc.w, frame_rc.h, JA2UI_DIM);
+enum { CURVE_STEPS = 12 };
+
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+static SDL_FPoint curved_point(SDL_Rect dst, float u, float v) {
+    const float x = 2.0f * u - 1.0f;
+    const float y = 2.0f * v - 1.0f;
+    return (SDL_FPoint){dst.x + dst.w * (0.5f + 0.5f * x * (1.0f - 0.09f * y * y)),
+                        dst.y + dst.h * (0.5f + 0.5f * y * (1.0f - 0.12f * x * x))};
+}
+
+static bool draw_curved_sample(SDL_Renderer* r, SDL_Texture* image, SDL_Rect dst) {
+    enum { stride = CURVE_STEPS + 1 };
+    SDL_Vertex vertices[stride * stride];
+    int triangles[CURVE_STEPS * CURVE_STEPS * 6];
+    for (int y = 0; y < stride; ++y) {
+        const float v = (float)y / CURVE_STEPS;
+        for (int x = 0; x < stride; ++x) {
+            const float u = (float)x / CURVE_STEPS;
+            vertices[y * stride + x] = (SDL_Vertex){curved_point(dst, u, v), {255,255,255,255}, {u,v}};
+        }
+    }
+    int count = 0;
+    for (int y = 0; y < CURVE_STEPS; ++y) {
+        for (int x = 0; x < CURVE_STEPS; ++x) {
+            const int a = y * stride + x;
+            triangles[count++] = a;
+            triangles[count++] = a + 1;
+            triangles[count++] = a + stride;
+            triangles[count++] = a + 1;
+            triangles[count++] = a + stride + 1;
+            triangles[count++] = a + stride;
+        }
+    }
+    return SDL_RenderGeometry(r, image, vertices, stride * stride, triangles, count) == 0;
+}
+#endif
+
+static void draw_preview_scanlines(SDL_Renderer* r, SDL_Rect dst, bool curved, int spacing) {
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 140);
+    for (int y = 0; y < dst.h; y += spacing) {
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+        if (curved) {
+            SDL_FPoint points[CURVE_STEPS + 1];
+            for (int x = 0; x <= CURVE_STEPS; ++x)
+                points[x] = curved_point(dst, (float)x / CURVE_STEPS, ((float)y + 0.5f) / dst.h);
+            SDL_RenderDrawLinesF(r, points, CURVE_STEPS + 1);
+            continue;
+        }
+#else
+        (void)curved;
+#endif
+        SDL_RenderDrawLine(r, dst.x, dst.y + y, dst.x + dst.w - 1, dst.y + y);
+    }
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+}
+
+static void render_display_sample(SDL_Renderer* r, const CampGui* g, SDL_Rect box, int mode, int sample) {
+    ja2ui_fill_rect(r, box.x, box.y, box.w, box.h, (SDL_Color){0, 0, 0, 255});
+    SDL_Rect inner = preview_inner(box);
+    SDL_Rect dst = fit_aspect_centered(inner, JA2_PREVIEW_W, JA2_PREVIEW_H);
+    if (mode == DISPLAY_SHARP && g->prefs.integer_scale && sample != XBR_COMPARE)
+        dst = fit_integer_centered(inner, JA2_PREVIEW_W, JA2_PREVIEW_H, NULL);
+    const bool xbr = mode == DISPLAY_XBR && g->tex_xbr[sample];
+    SDL_Texture* texture = xbr ? g->tex_xbr[sample] : mode == DISPLAY_SHARP ? g->tex_nearest : g->tex_linear;
+    bool curved = false;
+    if (texture) {
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+        if (g->prefs.arcade_curve) curved = draw_curved_sample(r, texture, dst);
+#endif
+        if (!curved) SDL_RenderCopy(r, texture, NULL, &dst);
+        if (g->prefs.crt_scanlines || (mode == DISPLAY_XBR && !xbr && g->prefs.legacy_xbr_crt_fallback))
+            draw_preview_scanlines(r, dst, curved, sample == XBR_ZOOM ? 3 : 2);
+    }
+    if (!curved) ja2ui_draw_rect(r, dst.x, dst.y, dst.w, dst.h, JA2UI_DIM);
     ja2ui_draw_rect(r, box.x, box.y, box.w, box.h, JA2UI_GOLD);
+}
+
+static bool preview_button_at(CampGui* g, const SDL_Rect* buttons, int x, int y) {
+    for (int i = 0; i < DISPLAY_COUNT; ++i) {
+        SDL_Rect b = buttons[i];
+        if (!ja2ui_hit_box(x, y, b.x, b.y, b.w, b.h)) continue;
+        set_display_mode(g, display_modes[i].key);
+        return true;
+    }
+    return false;
 }
 
 static void render_preview_zoom_modal(SDL_Renderer* r, const CampGui* g) {
@@ -617,42 +754,32 @@ static void render_preview_zoom_modal(SDL_Renderer* r, const CampGui* g) {
     ja2ui_fill_rect(r, 70, 106, 820, 444, JA2UI_BG);
     ja2ui_draw_rect(r, 70, 106, 820, 444, JA2UI_GOLD);
 
-    SDL_Rect vp = {94, 164, 772, 292};
-    SDL_Rect vp_in = {vp.x + 2, vp.y + 2, vp.w - 4, vp.h - 4};
-    int int_scale = 1;
-    SDL_Rect int_rc = fit_integer_centered(vp_in, JA2_PREVIEW_W, JA2_PREVIEW_H, &int_scale);
-    char int_lbl[48];
-    snprintf(int_lbl, sizeof(int_lbl), "Integer Sharp (%dx)", int_scale);
-    const char* d_mode = (strcmp(g->prefs.display_mode, "linear") == 0) ? "Linear Smooth"
-        : ((strcmp(g->prefs.display_mode, "sharp") == 0) ? "Sharp Pixel"
-        : ((strcmp(g->prefs.display_mode, "integer") == 0) ? int_lbl
-        : ((strcmp(g->prefs.display_mode, "crt") == 0) ? "CRT Scanlines" : "Custom")));
-    char hdr[160];
-    snprintf(hdr, sizeof(hdr), "%s - %s", g->preview_has_grunty ? "Grunty 06.STI" : "Merc Sample", d_mode);
-    ja2ui_draw_text_clip(r, 94, 122, hdr, 2, JA2UI_GOLD, 45);
-    ja2ui_draw_text(r, 94, 144, "Use Left/Right or buttons below to compare modes. Esc / Close to return.", 1, JA2UI_MUTED);
+    int mode = display_index(g->prefs.display_mode);
+    const char* portrait = g->preview_has_grunty ? "Grunty 06.STI" : "Merc Sample";
+    char title[120];
+    snprintf(title, sizeof(title), "%s - %s", portrait,
+        g->preview_zoom && mode >= 0 ? display_modes[mode].label : "Filter Comparison");
+    ja2ui_draw_text_clip(r, 94, 122, title, 2, JA2UI_GOLD, 51);
+    ja2ui_draw_text(r, 94, 144, g->preview_zoom ? "Left/Right changes filter. Tab compares. Esc closes." :
+        "Click an image to zoom. Left/Right selects a filter. Esc closes.", 1, JA2UI_MUTED);
+    if (g->preview_zoom) {
+        render_display_sample(r, g, sample_zoom, mode, XBR_ZOOM);
+    } else {
+        for (int i = 0; i < DISPLAY_COUNT; ++i) {
+            const SDL_Rect box = sample_compare[i];
+            ja2ui_draw_text(r, box.x, box.y - 16, display_modes[i].label, 1, JA2UI_GOLD);
+            render_display_sample(r, g, box, i, XBR_COMPARE);
+            if (i == DISPLAY_XBR && !g->tex_xbr[XBR_COMPARE])
+                ja2ui_draw_text(r, box.x + 10, box.y + box.h - 18, "Linear fallback preview", 1, JA2UI_MUTED);
+        }
+    }
 
-    ja2ui_fill_rect(r, vp.x, vp.y, vp.w, vp.h, (SDL_Color){0, 0, 0, 255});
-    SDL_Rect dst = fit_aspect_centered(vp_in, JA2_PREVIEW_W, JA2_PREVIEW_H);
-    if (strcmp(g->prefs.display_mode, "linear") == 0) SDL_RenderCopy(r, g->tex_linear, NULL, &dst);
-    else if (strcmp(g->prefs.display_mode, "sharp") == 0) SDL_RenderCopy(r, g->tex_nearest, NULL, &dst);
-    else if (strcmp(g->prefs.display_mode, "integer") == 0) {
-        dst = int_rc;
-        SDL_RenderCopy(r, g->tex_nearest, NULL, &dst);
-    } else if (strcmp(g->prefs.display_mode, "crt") == 0) {
-        SDL_RenderCopy(r, g->tex_linear, NULL, &dst);
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(r, 0, 0, 0, 145);
-        for (int i = 0; i < dst.h; i += 3) SDL_RenderDrawLine(r, dst.x, dst.y + i, dst.x + dst.w - 1, dst.y + i);
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
-    } else SDL_RenderCopy(r, g->tex_nearest, NULL, &dst);
-    ja2ui_draw_rect(r, dst.x, dst.y, dst.w, dst.h, JA2UI_DIM);
-    ja2ui_draw_rect(r, vp.x, vp.y, vp.w, vp.h, JA2UI_GOLD);
-
-    ja2ui_draw_button(r, (SDL_Rect){94, 476, 146, 34}, "Linear Smooth", strcmp(g->prefs.display_mode, "linear") == 0, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){250, 476, 146, 34}, "Sharp Pixel", strcmp(g->prefs.display_mode, "sharp") == 0, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){406, 476, 156, 34}, "Integer Sharp", strcmp(g->prefs.display_mode, "integer") == 0, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){572, 476, 156, 34}, "CRT Scanlines", strcmp(g->prefs.display_mode, "crt") == 0, true, false);
+    for (int i = 0; i < DISPLAY_COUNT; ++i) {
+        ja2ui_draw_button(r, select_modal[i], display_modes[i].label, i == mode, true, false);
+    }
+    ja2ui_draw_button(r, compare_button, g->preview_zoom ? "Compare [Tab]" : "Zoom [Tab]", false, true, false);
+    ja2ui_draw_button(r, crt_modal, g->prefs.crt_scanlines ? "CRT: ON [F4]" : "CRT: OFF [F4]", g->prefs.crt_scanlines, true, false);
+    ja2ui_draw_button(r, curve_modal, g->prefs.arcade_curve ? "Arcade Curve: ON [F5]" : "Arcade Curve: OFF [F5]", g->prefs.arcade_curve, true, false);
     ja2ui_draw_button(r, (SDL_Rect){744, 476, 122, 34}, "Close [Esc]", false, true, false);
 }
 
@@ -702,12 +829,199 @@ static void render_base_modal(SDL_Renderer* r, CampGui* g) {
     ja2ui_draw_button(r, (SDL_Rect){766, 516, 120, 34}, "Close [Esc]", false, !busy, !busy && g->base_focus == 10);
 }
 
+static const SDL_Rect resolution_button = {706, 630, 218, 34};
+static const SDL_Rect engine_button = {652, 8, 146, 28};
+static const SDL_Rect ngplus_button = {652, 42, 170, 28};
+static const SDL_Rect ngplus_cash_button = {828, 42, 96, 28};
+static const SDL_Rect ngplus_dead_button = {804, 8, 120, 28};
+static const SDL_Rect resolution_side_panels = {258, 192, 208, 23};
+static const SDL_Rect resolution_xbr = {480, 380, 290, 32};
+static const SDL_Rect resolution_close = {620, 459, 130, 32};
+static const SDL_Rect resolution_target = {210, 459, 275, 32};
+static const SDL_Rect artillery_button = {36, 544, 246, 28};
+static const SDL_Rect autosave_button = {292, 544, 206, 28};
+static const SDL_Rect rumble_button = {508, 544, 158, 28};
+static const SDL_Rect remap_button = {676, 544, 248, 28};
+
+static bool same_resolution(const Ja2LauncherResolution* a, const Ja2LauncherResolution* b) {
+    return a->id == b->id && a->width == b->width && a->height == b->height;
+}
+
+static int campaign_resolution_slots(const CampGui* g) {
+    return g->selected < g->state.count ? g->state.campaigns[g->selected].resolution_slots : 6;
+}
+
+static bool xbr_preset_compatible(const CampGui* g, const Ja2LauncherResolution* choice) {
+    return choice->slots >= g->resolution_slots && choice->slots >= campaign_resolution_slots(g);
+}
+
+static void open_resolution_modal(CampGui* g) {
+    g->resolution_modal_open = true;
+    g->resolution_save_failed = false;
+    g->resolution_side_panels = ja2c_load_launcher_side_panels(g->opt.game_dir);
+    g->resolution_slots = campaign_resolution_slots(g);
+    g->resolution_focus = ja2c_recommend_resolution(g->resolution.wide, g->resolution_slots);
+    size_t count;
+    const Ja2LauncherResolution* choices = ja2c_launcher_resolutions(&count);
+    for (size_t i = 0; i < count; ++i) {
+        if (same_resolution(&choices[i], &g->resolution) && choices[i].slots >= g->resolution_slots) {
+            g->resolution_focus = &choices[i];
+            break;
+        }
+    }
+}
+
+static SDL_Rect resolution_option_rect(const Ja2LauncherResolution* option) {
+    size_t count;
+    const Ja2LauncherResolution* choices = ja2c_launcher_resolutions(&count);
+    (void)count;
+    const Ja2LauncherResolution* first = option->wide ? ja2c_recommend_resolution(true, 6) : choices;
+    return (SDL_Rect){option->wide ? 494 : 210, 220 + 40 * (int)(option - first), 256, 32};
+}
+
+static void render_resolution_modal(SDL_Renderer* r, const CampGui* g) {
+    if (!g->resolution_modal_open) return;
+    ja2ui_fill_rect(r, 184, 141, 592, 368, JA2UI_BG);
+    ja2ui_draw_rect(r, 184, 141, 592, 368, JA2UI_GOLD);
+    ja2ui_draw_text(r, 210, 161, "Internal resolution", 2, JA2UI_GOLD);
+    ja2ui_draw_text(r, 210, 198, "4:3", 1, JA2UI_GOLD);
+    ja2ui_draw_text(r, 494, 198, "16:9", 1, JA2UI_GOLD);
+
+    const Ja2LauncherResolution* rec43 = ja2c_recommend_resolution(false, g->resolution_slots);
+    const Ja2LauncherResolution* rec169 = ja2c_recommend_resolution(true, g->resolution_slots);
+    size_t count;
+    const Ja2LauncherResolution* choices = ja2c_launcher_resolutions(&count);
+    for (size_t i = 0; i < count; ++i) {
+        const Ja2LauncherResolution* option = &choices[i];
+        bool compatible = option->slots >= g->resolution_slots;
+        char label[32];
+        snprintf(label, sizeof(label), "%dx%d%s", option->width, option->height,
+                 !compatible ? "  Too small" : ((option == rec43 || option == rec169) ? "  Recommended" : ""));
+        ja2ui_draw_button(r, resolution_option_rect(option), label,
+                          same_resolution(option, &g->resolution), compatible, option == g->resolution_focus);
+    }
+
+    const bool classic = ja2c_is_43_resolution(&g->resolution);
+    ja2ui_draw_button(r, resolution_side_panels, "Side Panels [S/RB]",
+                      classic && g->resolution_side_panels, classic, false);
+
+    const Ja2LauncherResolution* xbr = ja2c_recommend_resolution(true, 6);
+    bool xbr_compatible = xbr_preset_compatible(g, xbr);
+    ja2ui_draw_button(r, resolution_xbr, "1280x720 + xBR Lv2 No Blend [X]",
+        same_resolution(xbr, &g->resolution) && display_index(g->prefs.display_mode) == DISPLAY_XBR,
+        xbr_compatible, false);
+
+    int need = campaign_resolution_slots(g);
+    char hint[64];
+    if (g->resolution_save_failed) snprintf(hint, sizeof(hint), "Could not save Ja2.ini.");
+    else if (g->resolution.slots < need) {
+        const Ja2LauncherResolution* minimum = ja2c_recommend_resolution(g->resolution.wide, need);
+        snprintf(hint, sizeof(hint), "%d slots require %dx%d or larger.", need, minimum->width, minimum->height);
+    } else if (!xbr_compatible) snprintf(hint, sizeof(hint), "The 1280x720 xBR preset supports up to 8 squad slots.");
+    else if (!g->tex_xbr[XBR_INLINE]) snprintf(hint, sizeof(hint), "xBR uses a Linear preview when the shader is unavailable.");
+    else snprintf(hint, sizeof(hint), "Select the number of squad slots you need.");
+    ja2ui_draw_text(r, 210, 431, hint, 1, g->resolution.slots < need || g->resolution_save_failed ? JA2UI_GOLD : JA2UI_MUTED);
+    char target[40];
+    snprintf(target, sizeof(target), "Squad slots: %d [Y]", g->resolution_slots);
+    ja2ui_draw_button(r, resolution_target, target, false, true, false);
+    ja2ui_draw_button(r, resolution_close, "Close [Esc]", false, true, false);
+}
+
+static void apply_resolution(CampGui* g, const Ja2LauncherResolution* choice) {
+    if (choice->slots < g->resolution_slots) return;
+    g->resolution_save_failed = !ja2c_set_launcher_resolution(g->opt.game_dir, choice);
+    if (!g->resolution_save_failed) {
+        g->resolution = *choice;
+        g->resolution_side_panels = ja2c_load_launcher_side_panels(g->opt.game_dir);
+    }
+}
+
+static void toggle_resolution_side_panels(CampGui* g) {
+    if (!ja2c_is_43_resolution(&g->resolution)) return;
+    const bool enabled = !g->resolution_side_panels;
+    g->resolution_save_failed = !ja2c_set_launcher_side_panels(g->opt.game_dir, enabled);
+    if (!g->resolution_save_failed) g->resolution_side_panels = enabled;
+}
+
+static void apply_xbr_preset(CampGui* g) {
+    const Ja2LauncherResolution* choice = ja2c_recommend_resolution(true, 6);
+    if (!xbr_preset_compatible(g, choice)) return;
+    g->resolution_save_failed = !ja2c_set_launcher_xbr_preset(g->opt.game_dir, &g->prefs);
+    if (g->resolution_save_failed) return;
+    g->resolution = *choice;
+    g->resolution_focus = choice;
+    ja2c_select_launcher_filter(&g->prefs, "xbr");
+    ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
+}
+
+static void resolution_input(CampGui* g, const SDL_Event* ev) {
+    SDL_Keycode key = SDLK_UNKNOWN;
+    if (ev->type == SDL_KEYDOWN) key = ev->key.keysym.sym;
+    else if (ev->type == SDL_CONTROLLERBUTTONDOWN) {
+        switch (ev->cbutton.button) {
+            case SDL_CONTROLLER_BUTTON_DPAD_UP: key = SDLK_UP; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_DOWN: key = SDLK_DOWN; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_LEFT: key = SDLK_LEFT; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: key = SDLK_RIGHT; break;
+            case SDL_CONTROLLER_BUTTON_A: key = SDLK_RETURN; break;
+            case SDL_CONTROLLER_BUTTON_B: key = SDLK_ESCAPE; break;
+            case SDL_CONTROLLER_BUTTON_Y: key = SDLK_y; break;
+            case SDL_CONTROLLER_BUTTON_X: key = SDLK_x; break;
+            case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: key = SDLK_s; break;
+        }
+    }
+
+    size_t count;
+    const Ja2LauncherResolution* choices = ja2c_launcher_resolutions(&count);
+    if (ev->type == SDL_MOUSEBUTTONDOWN && ev->button.button == SDL_BUTTON_LEFT) {
+        SDL_Point point = {ev->button.x, ev->button.y};
+        if (SDL_PointInRect(&point, &resolution_close)) key = SDLK_ESCAPE;
+        else if (SDL_PointInRect(&point, &resolution_target)) key = SDLK_y;
+        else if (SDL_PointInRect(&point, &resolution_xbr)) key = SDLK_x;
+        else if (SDL_PointInRect(&point, &resolution_side_panels)) key = SDLK_s;
+        else for (size_t i = 0; i < count; ++i) {
+            SDL_Rect rect = resolution_option_rect(&choices[i]);
+            if (SDL_PointInRect(&point, &rect) && choices[i].slots >= g->resolution_slots) {
+                g->resolution_focus = &choices[i];
+                apply_resolution(g, g->resolution_focus);
+                return;
+            }
+        }
+    }
+
+    bool wide = g->resolution_focus->wide;
+    if (key == SDLK_ESCAPE || key == SDLK_F3) g->resolution_modal_open = false;
+    else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) apply_resolution(g, g->resolution_focus);
+    else if (key == SDLK_x) apply_xbr_preset(g);
+    else if (key == SDLK_s) toggle_resolution_side_panels(g);
+    else if (key == SDLK_y) {
+        g->resolution_slots = g->resolution_slots == 10 ? 6 : g->resolution_slots + 2;
+        g->resolution_focus = ja2c_recommend_resolution(wide, g->resolution_slots);
+    } else if (key == SDLK_LEFT || key == SDLK_RIGHT) {
+        g->resolution_focus = ja2c_recommend_resolution(key == SDLK_RIGHT, g->resolution_slots);
+    } else if (key == SDLK_UP || key == SDLK_DOWN) {
+        int next = (int)(g->resolution_focus - choices) + (key == SDLK_UP ? -1 : 1);
+        if (next >= 0 && next < (int)count && choices[next].wide == wide && choices[next].slots >= g->resolution_slots)
+            g->resolution_focus = &choices[next];
+    }
+}
+
+static void dump_resolution(const CampGui* g) {
+    const Ja2LauncherResolution* rec43 = ja2c_recommend_resolution(false, campaign_resolution_slots(g));
+    const Ja2LauncherResolution* rec169 = ja2c_recommend_resolution(true, campaign_resolution_slots(g));
+    const char* side = "unavailable";
+    if (ja2c_is_43_resolution(&g->resolution)) side = g->resolution_side_panels ? "on" : "off";
+    printf("RESOLUTION resolution=%dx%d rec43=%dx%d rec169=%dx%d side_panels=%s\n", g->resolution.width, g->resolution.height,
+           rec43->width, rec43->height, rec169->width, rec169->height, side);
+    fflush(stdout);
+}
+
 static void render_gui(SDL_Renderer* r, CampGui* g) {
     size_t inst_cnt = 0;
     (void)inst_cnt;
     ja2ui_fill_rect(r, 0, 0, CAMP_W, CAMP_H, JA2UI_BG);
     bool all_ready = all_campaigns_ready(g, &inst_cnt);
-    const char* start_id = startup_campaign_id(g);
+    const char* start_id = resolve_auto_campaign(g);
 
     SDL_LockMutex(g->mtx);
     bool busy = g->worker_busy;
@@ -718,7 +1032,7 @@ static void render_gui(SDL_Renderer* r, CampGui* g) {
 
     ja2ui_fill_rect(r, 0, 0, CAMP_W, 74, JA2UI_CARD);
     ja2ui_draw_rect(r, 0, 73, CAMP_W, 1, JA2UI_GOLD);
-    ja2ui_draw_text(r, 36, 14, "JA2 NATIVE PORT v" JA2N_VERSION, 2, JA2UI_GOLD);
+    ja2ui_draw_text_clip(r, 36, 14, "JA2 NATIVE PORT v" JA2N_VERSION, 2, JA2UI_GOLD, 22);
 
     bool missing_orig = !g->state.classic_base_ok || !g->state.ub_base_ok;
     const char* sub = missing_orig ? "MISSING ORIGINAL(S): Open Base [B]" : (strcmp(g->opt.engine_variant, "classic") == 0 ? "Classic Engine | Select Mission" : "+AI Tactical Ready | Select Mission");
@@ -731,13 +1045,18 @@ static void render_gui(SDL_Renderer* r, CampGui* g) {
     ja2ui_draw_text(r, 418, 48, g->state.classic_base_ok ? "JA2:OK" : "JA2:MISS", 1, g->state.classic_base_ok ? JA2UI_GREEN : JA2UI_RED);
     ja2ui_draw_text(r, 516, 48, g->state.ub_base_ok ? "UB:OK" : "UB:MISS", 1, g->state.ub_base_ok ? JA2UI_GREEN : JA2UI_RED);
 
-    const char* eng_text = strcmp(g->opt.engine_variant, "classic") == 0 ? "Engine: Classic" : "Engine: +AI Tactical";
-    ja2ui_draw_button(r, (SDL_Rect){652, 8, 272, 28}, eng_text, false, true, false);
+    const char* eng_text = strcmp(g->opt.engine_variant, "classic") == 0 ? "Engine: Classic" : "Engine: +AI";
+    ja2ui_draw_button(r, engine_button, eng_text, false, true, false);
 
-    char carr_text[64];
-    if (g->carryover_idx == 0) snprintf(carr_text, sizeof(carr_text), "NG+ Carryover: OFF (%zu avail)", g->state.carryover_count);
-    else snprintf(carr_text, sizeof(carr_text), "NG+: %.24s", g->state.carryovers[g->carryover_idx - 1].label);
-    ja2ui_draw_button(r, (SDL_Rect){652, 42, 272, 28}, carr_text, g->carryover_idx > 0, true, false);
+    const bool can_carry = g->prefs.ngplus_enabled && g->state.ngplus_file[0];
+    const char* carr_text = !g->prefs.ngplus_enabled ? "NG+: Fresh start" :
+        can_carry ? "NG+ Auto: Chopper" : "NG+: No chopper";
+    char cash_text[24];
+    snprintf(cash_text, sizeof(cash_text), "Cash %d%%", g->prefs.ngplus_money);
+    ja2ui_draw_button(r, ngplus_button, carr_text, can_carry, true, false);
+    ja2ui_draw_button(r, ngplus_cash_button, cash_text, false, true, false);
+    ja2ui_draw_button(r, ngplus_dead_button, g->prefs.ngplus_revive ? "Dead: Revive" : "Dead: Stay",
+                      g->prefs.ngplus_revive, true, false);
 
     for (size_t i = 0; i < VIS_ROWS && (g->scroll + i) < g->state.count; ++i) {
         size_t idx = g->scroll + i;
@@ -750,7 +1069,7 @@ static void render_gui(SDL_Renderer* r, CampGui* g) {
         ja2ui_draw_rect(r, 36, y, CAMP_W - 72, ROW_H - 4, bd);
         ja2ui_draw_text_clip(r, 48, y + 11, cs->name, 1, cs->installed ? JA2UI_INK : JA2UI_MUTED, 36);
 
-        if (strcmp(cs->id, start_id) == 0) ja2ui_draw_text(r, 392, y + 11, "[STARTUP]", 1, JA2UI_GREEN);
+        if (start_id && strcmp(cs->id, start_id) == 0) ja2ui_draw_text(r, 392, y + 11, "[STARTUP]", 1, JA2UI_GREEN);
         else if (cs->recommended) ja2ui_draw_text(r, 392, y + 11, "[RECOMMENDED]", 1, JA2UI_GOLD);
         else if (cs->last_played) ja2ui_draw_text(r, 392, y + 11, "[LAST PLAYED]", 1, JA2UI_GREEN);
 
@@ -780,35 +1099,35 @@ static void render_gui(SDL_Renderer* r, CampGui* g) {
 
     ja2ui_fill_rect(r, 36, 426, 888, 108, JA2UI_CARD);
     ja2ui_draw_rect(r, 36, 426, 888, 108, JA2UI_DIM);
-    render_display_sample(r, g, (SDL_Rect){44, 430, 232, 100});
+    const int mode = display_index(g->prefs.display_mode);
+    render_display_sample(r, g, sample_inline, mode, XBR_INLINE);
+    ja2ui_draw_text(r, 286, 436, "Display filter [V]", 1, JA2UI_GOLD);
+    ja2ui_draw_text(r, 692, 436, "Scanlines", 1, JA2UI_GOLD);
+    ja2ui_draw_text(r, 796, 436, "Arcade Curve", 1, JA2UI_GOLD);
+    for (int i = 0; i < DISPLAY_COUNT; ++i) {
+        ja2ui_draw_button(r, select_inline[i], display_modes[i].label, i == mode, true, false);
+    }
+    ja2ui_draw_button(r, crt_inline, g->prefs.crt_scanlines ? "CRT: ON" : "CRT: OFF", g->prefs.crt_scanlines, true, false);
+    ja2ui_draw_button(r, curve_inline, g->prefs.arcade_curve ? "Curve: ON" : "Curve: OFF", g->prefs.arcade_curve, true, false);
+    const char* description = "";
+    if (mode == DISPLAY_LINEAR) description = "Smoothly filters textures when scaling.";
+    else if (mode == DISPLAY_SHARP) description = g->prefs.integer_scale ? "Sharp pixels at an integer scale." : "Preserves pixel sharpness.";
+    else if (mode == DISPLAY_XBR) description = g->tex_xbr[XBR_INLINE] ?
+        "Smooths edges with original pixel colors." : g->prefs.legacy_xbr_crt_fallback ?
+        "Linear and CRT preview when xBR fails." : "Linear preview. xBR unavailable here.";
+    ja2ui_draw_text(r, 286, 493, description, 1, JA2UI_MUTED);
+    ja2ui_draw_text(r, 286, 510, "Click preview [Z] to compare and zoom.", 1, JA2UI_MUTED);
+    ja2ui_draw_text(r, 722, 493, "[F4]", 1, JA2UI_MUTED);
+    ja2ui_draw_text(r, 837, 493, "[F5]", 1, JA2UI_MUTED);
 
-    const char* d_mode = (strcmp(g->prefs.display_mode, "linear") == 0) ? "Linear Smooth" : ((strcmp(g->prefs.display_mode, "sharp") == 0) ? "Sharp Pixel" : ((strcmp(g->prefs.display_mode, "integer") == 0) ? "Integer Sharp" : ((strcmp(g->prefs.display_mode, "crt") == 0) ? "CRT Scanlines" : "Custom")));
-    char disp_h[128]; snprintf(disp_h, sizeof(disp_h), "Display Mode Sample (Shift+F11 in-game): %s", d_mode);
-    ja2ui_draw_text(r, 286, 436, disp_h, 1, JA2UI_GOLD);
-
-    ja2ui_draw_button(r, (SDL_Rect){286,456,136,28}, "Linear", strcmp(g->prefs.display_mode, "linear") == 0, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){432,456,150,28}, "Sharp Pixel", strcmp(g->prefs.display_mode, "sharp") == 0, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){592,456,162,28}, "Integer Sharp", strcmp(g->prefs.display_mode, "integer") == 0, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){764,456,150,28}, "CRT Scanlines", strcmp(g->prefs.display_mode, "crt") == 0, true, false);
-
-    const char *d1 = "", *d2 = "";
-    if (strcmp(g->prefs.display_mode, "linear") == 0) { d1 = "Smoothly filters textures when scaling."; d2 = "Good for modern resolutions. Click preview [Z] to zoom."; }
-    else if (strcmp(g->prefs.display_mode, "sharp") == 0) { d1 = "Preserves pixel sharpness."; d2 = "Best for standard pixel art. Click preview [Z] to zoom."; }
-    else if (strcmp(g->prefs.display_mode, "integer") == 0) { d1 = "Uses exact integer scaling (zero shimmer)."; d2 = "Best for high-res displays. Click preview [Z] for 6x zoom."; }
-    else if (strcmp(g->prefs.display_mode, "crt") == 0) { d1 = "Simulates vintage CRT scanlines."; d2 = "Retro aesthetic with filter. Click preview [Z] to zoom."; }
-    ja2ui_draw_text(r, 286, 493, d1, 1, JA2UI_MUTED);
-    ja2ui_draw_text(r, 286, 510, d2, 1, JA2UI_MUTED);
-
-    char art_l[48], mute_l[40], auto_l[32], rumb_l[32];
+    char art_l[48], auto_l[32], rumb_l[32];
     snprintf(art_l, sizeof(art_l), "+AI Artil: %s", g->prefs.plus_ai_artillery[0] ? g->prefs.plus_ai_artillery : "balanced");
-    snprintf(mute_l, sizeof(mute_l), "Mute BG: %s", g->prefs.mute_unfocused ? "ON" : "OFF");
     snprintf(auto_l, sizeof(auto_l), "Autosave: %s", g->prefs.sector_autosave ? "ON" : "OFF");
     snprintf(rumb_l, sizeof(rumb_l), "Rumble: %s", g->prefs.rumble ? "ON" : "OFF");
-    ja2ui_draw_button(r, (SDL_Rect){36,544,214,28}, art_l, false, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){258,544,186,28}, mute_l, false, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){452,544,186,28}, auto_l, false, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){646,544,118,28}, rumb_l, false, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){772,544,152,28}, "Remap Controls", false, true, false);
+    ja2ui_draw_button(r, artillery_button, art_l, false, true, false);
+    ja2ui_draw_button(r, autosave_button, auto_l, false, true, false);
+    ja2ui_draw_button(r, rumble_button, rumb_l, false, true, false);
+    ja2ui_draw_button(r, remap_button, "Remap Controls", false, !busy, false);
 
     if (!all_ready) {
         ja2ui_draw_button(r, (SDL_Rect){36,584,174,36}, "Base Games [B]", missing_orig, true, false);
@@ -850,16 +1169,21 @@ static void render_gui(SDL_Renderer* r, CampGui* g) {
         else if (!g->state.classic_base_ok) snprintf(missing_name, sizeof(missing_name), "Classic JA2");
         else snprintf(missing_name, sizeof(missing_name), "Unfinished Business");
         char warn_msg[256];
-        snprintf(warn_msg, sizeof(warn_msg), "WARNING: Missing %s! Click here or press [B] to set path.", missing_name);
-        ja2ui_fill_rect(r, 36, 626, 888, 40, (SDL_Color){56, 22, 22, 255});
-        ja2ui_draw_rect(r, 36, 626, 888, 40, JA2UI_RED);
-        ja2ui_draw_text_clip(r, 46, 638, warn_msg, 1, JA2UI_GOLD, 96);
+        snprintf(warn_msg, sizeof(warn_msg), "Missing %s. Set path in Base [B].", missing_name);
+        ja2ui_fill_rect(r, 36, 626, 660, 40, (SDL_Color){56, 22, 22, 255});
+        ja2ui_draw_rect(r, 36, 626, 660, 40, JA2UI_RED);
+        ja2ui_draw_text_clip(r, 46, 638, warn_msg, 1, JA2UI_GOLD, 71);
     } else {
-        if (st_txt[0]) ja2ui_draw_text_clip(r, 36, 642, st_txt, 1, busy ? JA2UI_GOLD : JA2UI_MUTED, 96);
-        else ja2ui_draw_text_clip(r, 36, 642, "Normal port start boots startup campaign directly. Run ja2-launcher to configure.", 1, JA2UI_MUTED, 96);
+        if (st_txt[0]) ja2ui_draw_text_clip(r, 36, 642, st_txt, 1, busy ? JA2UI_GOLD : JA2UI_MUTED, 73);
+        else ja2ui_draw_text_clip(r, 36, 642, "Normal port start boots the startup campaign directly.", 1, JA2UI_MUTED, 73);
     }
 
+    char resolution_label[32] = "Resolution [F3]";
+    if (g->resolution.width > 0) snprintf(resolution_label, sizeof(resolution_label), "%dx%d [F3]", g->resolution.width, g->resolution.height);
+    ja2ui_draw_button(r, resolution_button, resolution_label, g->resolution.slots < campaign_resolution_slots(g), true, false);
+
     render_preview_zoom_modal(r, g);
+    render_resolution_modal(r, g);
     render_base_modal(r, g);
     ja2ui_browser_render(r, &g->browser, CAMP_W, CAMP_H);
     ja2ui_credits_render(r, &g->credits, CAMP_W, CAMP_H);
@@ -867,8 +1191,43 @@ static void render_gui(SDL_Renderer* r, CampGui* g) {
 
 static void toggle_bool_pref(CampGui* g, bool* field) {
     *field = !*field;
+    if (field == &g->prefs.crt_scanlines) g->prefs.legacy_xbr_crt_fallback = false;
     ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs);
     ja2c_sync_native_ini_prefs(g->opt.game_dir, &g->prefs);
+}
+
+static void toggle_carryover(CampGui* g) {
+    g->prefs.ngplus_enabled = !g->prefs.ngplus_enabled;
+    if (!ja2c_save_launcher_prefs(g->opt.game_dir, &g->prefs))
+        g->prefs.ngplus_enabled = !g->prefs.ngplus_enabled;
+}
+
+static void toggle_ngplus_dead(CampGui* g) {
+    char ini[JA2C_MAX_PATH];
+    ja2c_ci_dst(g->opt.game_dir, "Ja2.ini", ini, sizeof(ini));
+    const bool revive = !g->prefs.ngplus_revive;
+    if (ja2c_ini_set(ini, "Native", "ngplus_dead", revive ? "revive" : "stay"))
+        g->prefs.ngplus_revive = revive;
+}
+
+static void cycle_ngplus_cash(CampGui* g) {
+    static const int percentages[] = {0, 10, 25, 50, 75, 100};
+    int next = 0;
+    for (size_t i = 0; i < sizeof(percentages) / sizeof(*percentages); ++i) {
+        if (percentages[i] > g->prefs.ngplus_money) {
+            next = percentages[i];
+            break;
+        }
+    }
+    char ini[JA2C_MAX_PATH], text[16];
+    ja2c_ci_dst(g->opt.game_dir, "Ja2.ini", ini, sizeof(ini));
+    snprintf(text, sizeof(text), "%d", next);
+    if (ja2c_ini_set(ini, "Native", "ngplus_money", text)) g->prefs.ngplus_money = next;
+    else {
+        SDL_LockMutex(g->mtx);
+        snprintf(g->mod_status, sizeof(g->mod_status), "Could not save NG+ cash preference");
+        SDL_UnlockMutex(g->mtx);
+    }
 }
 
 static void cycle_artillery(CampGui* g) {
@@ -878,21 +1237,16 @@ static void cycle_artillery(CampGui* g) {
     ja2c_sync_native_ini_prefs(g->opt.game_dir, &g->prefs);
 }
 
-static void cycle_display(CampGui* g) {
-    const char* next = "linear";
-    if (strcmp(g->prefs.display_mode, "linear") == 0) next = "sharp";
-    else if (strcmp(g->prefs.display_mode, "sharp") == 0) next = "integer";
-    else if (strcmp(g->prefs.display_mode, "integer") == 0) next = "crt";
-    set_display_mode(g, next);
+static void cycle_display_mode(CampGui* g, int dir) {
+    int current = display_index(g->prefs.display_mode);
+    if (current < 0) current = DISPLAY_LINEAR;
+    int next = (current + DISPLAY_COUNT + dir) % DISPLAY_COUNT;
+    set_display_mode(g, display_modes[next].key);
 }
 
-static void cycle_display_prev(CampGui* g) {
-    const char* prev = "crt";
-    if (strcmp(g->prefs.display_mode, "crt") == 0) prev = "integer";
-    else if (strcmp(g->prefs.display_mode, "integer") == 0) prev = "sharp";
-    else if (strcmp(g->prefs.display_mode, "sharp") == 0) prev = "linear";
-    set_display_mode(g, prev);
-}
+static void cycle_display(CampGui* g) { cycle_display_mode(g, 1); }
+static void cycle_display_prev(CampGui* g) { cycle_display_mode(g, -1); }
+
 static void resolve_src_dir(const CampGui* g, const char* src, char* out, size_t outsz) {
     if (src && src[0]) {
         if (ja2c_is_dir(src)) { snprintf(out, outsz, "%s", src); return; }
@@ -945,13 +1299,17 @@ static SDL_Keycode script_key_from_name(const char* s) {
     if (ja2c_strcasecmp(s, "k") == 0) return SDLK_k;
     if (ja2c_strcasecmp(s, "r") == 0) return SDLK_r;
     if (ja2c_strcasecmp(s, "v") == 0) return SDLK_v;
-    if (ja2c_strcasecmp(s, "m") == 0) return SDLK_m;
     if (ja2c_strcasecmp(s, "s") == 0) return SDLK_s;
     if (ja2c_strcasecmp(s, "u") == 0) return SDLK_u;
     if (ja2c_strcasecmp(s, "c") == 0) return SDLK_c;
     if (ja2c_strcasecmp(s, "y") == 0) return SDLK_y;
+    if (ja2c_strcasecmp(s, "x") == 0) return SDLK_x;
     if (ja2c_strcasecmp(s, "t") == 0) return SDLK_t;
     if (ja2c_strcasecmp(s, "z") == 0) return SDLK_z;
+    if (ja2c_strcasecmp(s, "f3") == 0) return SDLK_F3;
+    if (ja2c_strcasecmp(s, "f4") == 0) return SDLK_F4;
+    if (ja2c_strcasecmp(s, "f5") == 0) return SDLK_F5;
+    if (ja2c_strcasecmp(s, "tab") == 0) return SDLK_TAB;
     if (ja2c_strcasecmp(s, "left") == 0) return SDLK_LEFT;
     if (ja2c_strcasecmp(s, "right") == 0) return SDLK_RIGHT;
     return SDLK_UNKNOWN;
@@ -1037,8 +1395,23 @@ static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char*
                 SDL_Keycode k = script_key_from_name(script + 4);
                 SDL_Event e; memset(&e, 0, sizeof(e)); e.key.type = SDL_KEYDOWN; e.key.keysym.sym = k; e.key.state = SDL_PRESSED; SDL_PushEvent(&e);
             } else if (strncmp(script, "shot:", 5) == 0) snprintf(pending_shot, sizeof(pending_shot), "%s", script + 5);
-            else if (strcmp(script, "dump") == 0) { size_t cnt; all_campaigns_ready(g, &cnt); printf("DUMP sel=%zu id=%s startup=%s engine=%s display=%s ready=%zu modal=%d busy=%d zoom=%d grunty=%d\n", g->selected, g->selected < g->state.count ? g->state.campaigns[g->selected].id : "none", g->prefs.last_campaign, g->opt.engine_variant, g->prefs.display_mode, cnt, g->base_modal_open, g->worker_busy, g->preview_modal_open ? 1 : 0, g->preview_has_grunty ? 1 : 0); fflush(stdout); }
+            else if (strcmp(script, "dump") == 0) {
+                size_t cnt;
+                const char* startup = resolve_auto_campaign(g);
+                all_campaigns_ready(g, &cnt);
+                printf("DUMP sel=%zu id=%s startup=%s engine=%s display=%s ready=%zu modal=%d busy=%d zoom=%d grunty=%d "
+                       "crt=%d curve=%d integer=%d xbr_preview=%d ngplus=%s ngplus_source=%d ngplus_money=%d ngplus_dead=%s\n",
+                       g->selected, g->selected < g->state.count ? g->state.campaigns[g->selected].id : "none",
+                       startup ? startup : "", g->opt.engine_variant, g->prefs.display_mode, cnt, g->base_modal_open,
+                       g->worker_busy, g->preview_modal_open, g->preview_has_grunty, g->prefs.crt_scanlines,
+                       g->prefs.arcade_curve, g->prefs.integer_scale, g->tex_xbr[XBR_INLINE] != NULL,
+                       g->prefs.ngplus_enabled ? "auto" : "off",
+                       g->prefs.ngplus_enabled && g->state.ngplus_file[0], g->prefs.ngplus_money,
+                       g->prefs.ngplus_revive ? "revive" : "stay");
+                fflush(stdout);
+            }
             else if (strcmp(script, "quit") == 0) { out = ACT_QUIT; done = true; }
+            else if (strcmp(script, "resolution-dump") == 0) dump_resolution(g);
             script = next ? next + 1 : NULL;
         }
         if (script_waiting && SDL_GetTicks() >= wait_until) script_waiting = false;
@@ -1108,8 +1481,11 @@ static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char*
                 if (ev.type == SDL_KEYDOWN) {
                     SDL_Keycode pk = ev.key.keysym.sym;
                     if (pk == SDLK_ESCAPE || pk == SDLK_z || pk == SDLK_RETURN || pk == SDLK_KP_ENTER) g->preview_modal_open = false;
+                    else if (pk == SDLK_TAB) g->preview_zoom = !g->preview_zoom;
                     else if (pk == SDLK_LEFT) cycle_display_prev(g);
                     else if (pk == SDLK_RIGHT) cycle_display(g);
+                    else if (pk == SDLK_F4) toggle_bool_pref(g, &g->prefs.crt_scanlines);
+                    else if (pk == SDLK_F5) toggle_bool_pref(g, &g->prefs.arcade_curve);
                 } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
                     Uint8 btn = ev.cbutton.button;
                     if (btn == SDL_CONTROLLER_BUTTON_B || btn == SDL_CONTROLLER_BUTTON_A) g->preview_modal_open = false;
@@ -1117,12 +1493,26 @@ static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char*
                     else if (btn == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) cycle_display(g);
                 } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
                     int mx = ev.button.x, my = ev.button.y;
-                    if (ja2ui_hit_box(mx, my, 94, 476, 146, 34)) set_display_mode(g, "linear");
-                    else if (ja2ui_hit_box(mx, my, 250, 476, 146, 34)) set_display_mode(g, "sharp");
-                    else if (ja2ui_hit_box(mx, my, 406, 476, 156, 34)) set_display_mode(g, "integer");
-                    else if (ja2ui_hit_box(mx, my, 572, 476, 156, 34)) set_display_mode(g, "crt");
-                    else if (ja2ui_hit_box(mx, my, 744, 476, 122, 34) || !ja2ui_hit_box(mx, my, 70, 106, 820, 444)) g->preview_modal_open = false;
+                    if (preview_button_at(g, select_modal, mx, my)) g->preview_zoom = true;
+                    else if (SDL_PointInRect(&(SDL_Point){mx, my}, &crt_modal)) toggle_bool_pref(g, &g->prefs.crt_scanlines);
+                    else if (SDL_PointInRect(&(SDL_Point){mx, my}, &curve_modal)) toggle_bool_pref(g, &g->prefs.arcade_curve);
+                    else if (ja2ui_hit_box(mx, my, compare_button.x, compare_button.y, compare_button.w, compare_button.h))
+                        g->preview_zoom = !g->preview_zoom;
+                    else if (ja2ui_hit_box(mx, my, 744, 476, 122, 34) || !ja2ui_hit_box(mx, my, 70, 106, 820, 444))
+                        g->preview_modal_open = false;
+                    else if (!g->preview_zoom) {
+                        for (int i = 0; i < DISPLAY_COUNT; ++i) {
+                            SDL_Rect b = sample_compare[i];
+                            if (ja2ui_hit_box(mx, my, b.x, b.y, b.w, b.h)) {
+                                set_display_mode(g, display_modes[i].key);
+                                g->preview_zoom = true;
+                                break;
+                            }
+                        }
+                    }
                 }
+            } else if (g->resolution_modal_open) {
+                resolution_input(g, &ev);
             } else {
                 if (ev.type == SDL_MOUSEWHEEL) move_sel(g, ev.wheel.y < 0 ? 1 : -1);
                 else if (ev.type == SDL_KEYDOWN) {
@@ -1132,8 +1522,13 @@ static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char*
                     else if (k == SDLK_UP) move_sel(g, -1); else if (k == SDLK_DOWN) move_sel(g, 1);
                     else if (k == SDLK_PAGEUP) move_sel(g, -VIS_ROWS); else if (k == SDLK_PAGEDOWN) move_sel(g, VIS_ROWS);
                     else if (k == SDLK_b) open_base_modal(g); else if (k == SDLK_r) cycle_artillery(g);
-                    else if (k == SDLK_v) cycle_display(g); else if (k == SDLK_z) g->preview_modal_open = true;
-                    else if (k == SDLK_m) toggle_bool_pref(g, &g->prefs.mute_unfocused);
+                    else if (k == SDLK_v) cycle_display(g); else if (k == SDLK_z) { g->preview_zoom = false; g->preview_modal_open = true; }
+                    else if (k == SDLK_F3) open_resolution_modal(g);
+                    else if (k == SDLK_F4) toggle_bool_pref(g, &g->prefs.crt_scanlines);
+                    else if (k == SDLK_F5) toggle_bool_pref(g, &g->prefs.arcade_curve);
+                    else if (k == SDLK_n) toggle_carryover(g);
+                    else if (k == SDLK_m) cycle_ngplus_cash(g);
+                    else if (k == SDLK_j) toggle_ngplus_dead(g);
                     else if (k == SDLK_s) toggle_bool_pref(g, &g->prefs.sector_autosave); else if (k == SDLK_u) toggle_bool_pref(g, &g->prefs.rumble);
                     else if (k == SDLK_i && !g->worker_busy && !ready) start_mod_install(g, true, "");
                     else if (k == SDLK_t && !g->worker_busy && g->selected < g->state.count && g->state.campaigns[g->selected].installed) set_startup_selected(g);
@@ -1144,9 +1539,12 @@ static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char*
                     Uint8 btn = ev.cbutton.button; size_t cnt; bool ready = all_campaigns_ready(g, &cnt);
                     if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP) move_sel(g, -1); else if (btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN) move_sel(g, 1);
                     else if (btn == SDL_CONTROLLER_BUTTON_B) { out = ACT_QUIT; done = true; }
-                    else if (btn == SDL_CONTROLLER_BUTTON_X) toggle_engine(g); else if (btn == SDL_CONTROLLER_BUTTON_Y) { if (g->state.carryover_count > 0) g->carryover_idx = (g->carryover_idx + 1) % (g->state.carryover_count + 1); }
+                    else if (btn == SDL_CONTROLLER_BUTTON_X) toggle_engine(g);
+                    else if (btn == SDL_CONTROLLER_BUTTON_Y) toggle_carryover(g);
+                    else if (btn == SDL_CONTROLLER_BUTTON_LEFTSTICK) cycle_ngplus_cash(g);
+                    else if (btn == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) toggle_ngplus_dead(g);
                     else if (btn == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) cycle_artillery(g); else if (btn == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) cycle_display(g);
-                    else if (btn == SDL_CONTROLLER_BUTTON_BACK) toggle_bool_pref(g, &g->prefs.mute_unfocused);
+                    else if (btn == SDL_CONTROLLER_BUTTON_RIGHTSTICK) open_resolution_modal(g);
                     else if (btn == SDL_CONTROLLER_BUTTON_START) { if (!g->worker_busy && !ready) start_mod_install(g, true, ""); else open_base_modal(g); }
                     else if (btn == SDL_CONTROLLER_BUTTON_A) handle_play_or_setup(g, &out, &done);
                 } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
@@ -1155,17 +1553,25 @@ static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char*
                     else if (ev.button.button == SDL_BUTTON_LEFT) {
                         if (ja2ui_hit_box(mx, my, 418, 12, 110, 28)) ja2ui_credits_open(&g->credits, "JA2 Native Port - Credits", g->full_credits ? g->full_credits : JA2C_DISCLAIMER);
                         else if (ja2ui_hit_box(mx, my, 536, 12, 108, 28)) open_base_modal(g);
-                        else if (ja2ui_hit_box(mx, my, 652, 8, 272, 28)) toggle_engine(g);
-                        else if (ja2ui_hit_box(mx, my, 652, 42, 272, 28) && g->state.carryover_count > 0) g->carryover_idx = (g->carryover_idx + 1) % (g->state.carryover_count + 1);
-                        else if (ja2ui_hit_box(mx, my, 44, 430, 232, 100)) g->preview_modal_open = true;
-                        else if (ja2ui_hit_box(mx, my, 286, 456, 136, 28)) set_display_mode(g, "linear"); else if (ja2ui_hit_box(mx, my, 432, 456, 150, 28)) set_display_mode(g, "sharp"); else if (ja2ui_hit_box(mx, my, 592, 456, 162, 28)) set_display_mode(g, "integer"); else if (ja2ui_hit_box(mx, my, 764, 456, 150, 28)) set_display_mode(g, "crt");
-                        else if (ja2ui_hit_box(mx, my, 36, 544, 214, 28)) cycle_artillery(g); else if (ja2ui_hit_box(mx, my, 258, 544, 186, 28)) toggle_bool_pref(g, &g->prefs.mute_unfocused); else if (ja2ui_hit_box(mx, my, 452, 544, 186, 28)) toggle_bool_pref(g, &g->prefs.sector_autosave); else if (ja2ui_hit_box(mx, my, 646, 544, 118, 28)) toggle_bool_pref(g, &g->prefs.rumble); else if (ja2ui_hit_box(mx, my, 772, 544, 152, 28) && !g->worker_busy) { out = ACT_REMAP; done = true; }
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &engine_button)) toggle_engine(g);
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &ngplus_dead_button)) toggle_ngplus_dead(g);
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &ngplus_button)) toggle_carryover(g);
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &ngplus_cash_button)) cycle_ngplus_cash(g);
+                        else if (ja2ui_hit_box(mx, my, 44, 430, 232, 100)) { g->preview_zoom = false; g->preview_modal_open = true; }
+                        else if (preview_button_at(g, select_inline, mx, my)) {}
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &crt_inline)) toggle_bool_pref(g, &g->prefs.crt_scanlines);
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &curve_inline)) toggle_bool_pref(g, &g->prefs.arcade_curve);
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &artillery_button)) cycle_artillery(g);
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &autosave_button)) toggle_bool_pref(g, &g->prefs.sector_autosave);
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &rumble_button)) toggle_bool_pref(g, &g->prefs.rumble);
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &remap_button) && !g->worker_busy) { out = ACT_REMAP; done = true; }
                         else if (!ready && ja2ui_hit_box(mx, my, 36, 584, 174, 36)) open_base_modal(g);
                         else if (!ready && ja2ui_hit_box(mx, my, 218, 584, 184, 36) && !g->worker_busy) start_mod_install(g, true, "");
                         else if (!ready && ja2ui_hit_box(mx, my, 410, 584, 148, 36) && !g->worker_busy && g->selected < g->state.count && g->state.campaigns[g->selected].installed) set_startup_selected(g);
                         else if (ready && ja2ui_hit_box(mx, my, 386, 584, 170, 36) && !g->worker_busy) set_startup_selected(g); else if (ja2ui_hit_box(mx, my, 566, 584, 250, 36) && !g->worker_busy) handle_play_or_setup(g, &out, &done);
                         else if (ja2ui_hit_box(mx, my, 826, 584, 98, 36)) { out = ACT_QUIT; done = true; }
-                        else if (ja2ui_hit_box(mx, my, 36, 626, 888, 40) && (!g->state.classic_base_ok || !g->state.ub_base_ok)) open_base_modal(g);
+                        else if (SDL_PointInRect(&(SDL_Point){mx, my}, &resolution_button)) open_resolution_modal(g);
+                        else if (ja2ui_hit_box(mx, my, 36, 626, 660, 40) && (!g->state.classic_base_ok || !g->state.ub_base_ok)) open_base_modal(g);
                         else if (mx >= 36 && mx < CAMP_W - 36 && my >= LIST_Y && my < LIST_Y + VIS_ROWS * ROW_H) {
                             size_t idx = g->scroll + (size_t)((my - LIST_Y) / ROW_H);
                             if (idx < g->state.count) {
@@ -1229,6 +1635,7 @@ static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char*
     SDL_LockMutex(g->mtx); g->worker_busy = false; SDL_UnlockMutex(g->mtx);
     if (g->tex_linear) { SDL_DestroyTexture(g->tex_linear); g->tex_linear = NULL; }
     if (g->tex_nearest) { SDL_DestroyTexture(g->tex_nearest); g->tex_nearest = NULL; }
+    clear_xbr_samples(g);
     if (pad) SDL_GameControllerClose(pad);
     SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit();
     if ((out == ACT_PLAY || out == ACT_REMAP) && script && *script) {
@@ -1247,8 +1654,8 @@ static GuiAction show_selector(CampGui* g, char* chosen_id, size_t cid_sz, char*
             }
         }
         snprintf(chosen_id, cid_sz, "%s", g->state.campaigns[pick].id);
-        if (g->carryover_idx > 0 && g->carryover_idx <= g->state.carryover_count) snprintf(chosen_ngp, ngp_sz, "%s", g->state.carryovers[g->carryover_idx - 1].path);
-        else chosen_ngp[0] = '\0';
+        const char* carryover = carryover_path(g, chosen_id);
+        snprintf(chosen_ngp, ngp_sz, "%s", carryover ? carryover : "");
     }
     return out;
 }
@@ -1264,20 +1671,9 @@ static bool get_handoff_sig(const char* game_dir, char out65[65]) {
 static void select_handoff_carryover(CampGui* g) {
     char p[4096];
     if (!ja2c_ci_find(g->opt.game_dir, "Profiles/Shared/campaign_handoff.ini", p, sizeof(p))) return;
-    char export_path[1024] = {0}, ngplus_file[1024] = {0}, source[1024] = {0}, from[1024] = {0}, recommended_next[1024] = {0};
-    ja2c_ini_get(p, "Handoff", "export_path", export_path, sizeof(export_path));
-    ja2c_ini_get(p, "Handoff", "ngplus_file", ngplus_file, sizeof(ngplus_file));
-    ja2c_ini_get(p, "Handoff", "source", source, sizeof(source));
+    char from[1024] = "", recommended_next[1024] = "";
     ja2c_ini_get(p, "Handoff", "from", from, sizeof(from));
     ja2c_ini_get(p, "Handoff", "recommended_next", recommended_next, sizeof(recommended_next));
-    const char* use_path = export_path[0] ? export_path : ngplus_file;
-    g->carryover_idx = 0;
-    for (size_t i = 0; i < g->state.carryover_count; ++i) {
-        if (strcmp(g->state.carryovers[i].path, use_path) == 0 || strcmp(ja2c_basename(g->state.carryovers[i].path), ja2c_basename(use_path)) == 0 || (strcmp(source, "chopper_extract") == 0 && strcmp(g->state.carryovers[i].kind, "chopper") == 0)) {
-            g->carryover_idx = i + 1; break;
-        }
-    }
-    if (g->carryover_idx == 0 && g->state.carryover_count > 0) g->carryover_idx = 1;
     if (recommended_next[0] && strcmp(recommended_next, "choose") != 0) {
         const char* target_id = (strcmp(recommended_next, "tracona") == 0) ? "tracona-expanded" : recommended_next;
         bool matched = false;
@@ -1318,6 +1714,8 @@ int main(int argc, char** argv) {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) { printf("ja2-campaign-gui %s\n", JA2N_VERSION); return 0; }
     CampGui g;
     memset(&g, 0, sizeof(g));
+    g.opt.crt_scanlines = -1;
+    g.opt.arcade_curve = -1;
     snprintf(g.opt.game_dir, sizeof(g.opt.game_dir), ".");
     snprintf(g.opt.lang, sizeof(g.opt.lang), "en");
     snprintf(g.opt.engine_variant, sizeof(g.opt.engine_variant), "auto");
@@ -1343,10 +1741,11 @@ int main(int argc, char** argv) {
             else if (strcmp(a, "--lang") == 0) { snprintf(g.opt.lang, sizeof(g.opt.lang), "%s", v); lang_explicit = true; }
             else if (strcmp(a, "--engine") == 0) { snprintf(g.opt.engine_variant, sizeof(g.opt.engine_variant), "%s", v); g.opt.engine_explicit = true; }
             else if (strcmp(a, "--play") == 0) snprintf(g.opt.play_id, sizeof(g.opt.play_id), "%s", v);
-            else if (strcmp(a, "--ngplus") == 0) snprintf(g.opt.ngplus_arg, sizeof(g.opt.ngplus_arg), "%s", v);
             else if (strcmp(a, "--screenshot") == 0) snprintf(g.opt.screenshot, sizeof(g.opt.screenshot), "%s", v);
             else if (strcmp(a, "--exit-after-ms") == 0) g.opt.exit_after_ms = (Uint32)strtoul(v, NULL, 10);
             else if (strcmp(a, "--display-mode") == 0) snprintf(g.opt.display_mode, sizeof(g.opt.display_mode), "%s", v);
+            else if (strcmp(a, "--crt-scanlines") == 0 && (strcmp(v, "0") == 0 || strcmp(v, "1") == 0)) g.opt.crt_scanlines = v[0] - '0';
+            else if (strcmp(a, "--arcade-curve") == 0 && (strcmp(v, "0") == 0 || strcmp(v, "1") == 0)) g.opt.arcade_curve = v[0] - '0';
             else if (strcmp(a, "--script") == 0) snprintf(g.opt.script, sizeof(g.opt.script), "%s", v);
         }
     }
@@ -1380,10 +1779,19 @@ int main(int argc, char** argv) {
         snprintf(g.opt.engine_variant, sizeof(g.opt.engine_variant), "%s",
                  (g.prefs.last_engine[0] && strcmp(g.prefs.last_engine, "auto") != 0) ? g.prefs.last_engine : "plus-ai");
     }
-    if (g.opt.display_mode[0] &&
-        (strcmp(g.opt.display_mode, "linear") == 0 || strcmp(g.opt.display_mode, "sharp") == 0 ||
-         strcmp(g.opt.display_mode, "integer") == 0 || strcmp(g.opt.display_mode, "crt") == 0)) {
-        set_display_mode(&g, g.opt.display_mode);
+    bool display_override = ja2c_select_launcher_filter(&g.prefs, g.opt.display_mode);
+    if (g.opt.crt_scanlines >= 0) {
+        g.prefs.crt_scanlines = g.opt.crt_scanlines != 0;
+        g.prefs.legacy_xbr_crt_fallback = false;
+        display_override = true;
+    }
+    if (g.opt.arcade_curve >= 0) {
+        g.prefs.arcade_curve = g.opt.arcade_curve != 0;
+        display_override = true;
+    }
+    if (display_override) {
+        ja2c_save_launcher_prefs(g.opt.game_dir, &g.prefs);
+        ja2c_sync_native_ini_prefs(g.opt.game_dir, &g.prefs);
     }
     g.mtx = SDL_CreateMutex();
     if (!g.mtx) {
@@ -1407,7 +1815,7 @@ int main(int argc, char** argv) {
     int rc = 0;
     if (g.opt.play_id[0]) {
         rc = ja2c_launch_campaign(g.opt.game_dir, g.opt.bin_dir, g.opt.play_id, &g.cat, g.opt.lang,
-                                  g.opt.engine_variant, g.prefs.plus_ai_artillery, g.opt.ngplus_arg, false, g.opt.dry_run, err, sizeof(err));
+                                  g.opt.engine_variant, g.prefs.plus_ai_artillery, carryover_path(&g, g.opt.play_id), false, g.opt.dry_run, err, sizeof(err));
         if (rc != 0 && err[0]) fprintf(stderr, "ja2-campaign-gui: %s\n", err);
         open_selector = false;
     } else if (g.opt.auto_launch && g.prefs.first_run_done && !g.opt.select_only && !g.opt.select_handoff && !g.opt.screenshot[0]) {
@@ -1416,7 +1824,7 @@ int main(int argc, char** argv) {
             char handoff_before[65] = "", handoff_after[65] = "";
             get_handoff_sig(g.opt.game_dir, handoff_before);
             rc = ja2c_launch_campaign(g.opt.game_dir, g.opt.bin_dir, cid, &g.cat, g.opt.lang,
-                                      g.opt.engine_variant, g.prefs.plus_ai_artillery, g.opt.ngplus_arg, false, g.opt.dry_run, err, sizeof(err));
+                                      g.opt.engine_variant, g.prefs.plus_ai_artillery, carryover_path(&g, cid), false, g.opt.dry_run, err, sizeof(err));
             if (rc == 0) {
                 if (g.opt.dry_run) {
                     open_selector = false;
@@ -1468,7 +1876,7 @@ int main(int argc, char** argv) {
             get_handoff_sig(g.opt.game_dir, handoff_before);
             err[0] = '\0';
             rc = ja2c_launch_campaign(g.opt.game_dir, g.opt.bin_dir, chosen_id, &g.cat, g.opt.lang,
-                                      g.opt.engine_variant, g.prefs.plus_ai_artillery, chosen_ngp, false, g.opt.dry_run, err, sizeof(err));
+                                      g.opt.engine_variant, g.prefs.plus_ai_artillery, carryover_path(&g, chosen_id), false, g.opt.dry_run, err, sizeof(err));
             if (rc != 0) {
                 if (err[0]) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "JA2 Launch Error", err, NULL);
                 break;

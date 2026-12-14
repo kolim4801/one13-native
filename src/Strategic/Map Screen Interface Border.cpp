@@ -1,3 +1,5 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: match stock wide border art to the campaign palette.
+#include "strategy_side_game.h"
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""); see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -73,6 +75,8 @@ MOUSE_REGION LevelMouseRegions[ 4 ];
 
 // graphics
 UINT32 guiMapBorder;
+static UINT32 guiMobileMapBorder;
+static bool mapBorderHasMobileFrame;
 
 // scroll direction
 INT32 giScrollButtonState = -1;
@@ -158,6 +162,13 @@ BOOLEAN LoadMapBorderGraphics( void )
 	}
 
 	CHECKF( AddVideoObject( &VObjectDesc, &guiMapBorder ) );
+	ja2_strategy_theme_stock_panel(guiMapBorder, VObjectDesc.ImageFile, "INTERFACE\\MBS.sti");
+	ETRLEObject frame{};
+	mapBorderHasMobileFrame = GetVideoObjectETRLEPropertiesFromIndex(guiMapBorder, &frame, 1);
+	if (gGameExternalOptions.gfAllowMilitiaGroups && !mapBorderHasMobileFrame) {
+	    guiMobileMapBorder = ja2_strategy_load_mobile_border(guiMapBorder, VObjectDesc.ImageFile);
+	    mapBorderHasMobileFrame = guiMobileMapBorder != 0;
+	}
 
 	return ( TRUE );
 }
@@ -167,7 +178,11 @@ void DeleteMapBorderGraphics( void )
 {
 	// procedure will delete graphics loaded for map border
 
-	DeleteVideoObjectFromIndex( guiMapBorder );
+	DeleteVideoObjectFromIndex(guiMapBorder);
+	if (guiMobileMapBorder)
+	    DeleteVideoObjectFromIndex(guiMobileMapBorder);
+	guiMobileMapBorder = 0;
+	mapBorderHasMobileFrame = false;
 
 	return;
 }
@@ -199,17 +214,12 @@ void RenderMapBorder( void )
 		return;
 	}
 
-	// get and blt border
-	GetVideoObject(&hHandle, guiMapBorder );
-	// HEADROCK HAM 4: Load different map border depending on whether we want to display the mobile militia button or not.
-	if (gGameExternalOptions.gfAllowMilitiaGroups)
-	{
-		BltVideoObject( guiSAVEBUFFER , hHandle, 1, xResOffset + MAP_BORDER_X, yResOffset + MAP_BORDER_Y, VO_BLT_SRCTRANSPARENCY,NULL );
-	}
-	else
-	{
-		BltVideoObject( guiSAVEBUFFER , hHandle, 0, xResOffset + MAP_BORDER_X, yResOffset + MAP_BORDER_Y, VO_BLT_SRCTRANSPARENCY,NULL );
-	}
+	// Keep the frame and button coordinates on the same border variant.
+	const bool mobile = gGameExternalOptions.gfAllowMilitiaGroups && mapBorderHasMobileFrame;
+	const UINT32 border = mobile && guiMobileMapBorder ? guiMobileMapBorder : guiMapBorder;
+	GetVideoObject(&hHandle, border);
+	BltVideoObject(guiSAVEBUFFER, hHandle, mobile ? 1 : 0, xResOffset + MAP_BORDER_X,
+	    yResOffset + MAP_BORDER_Y, VO_BLT_SRCTRANSPARENCY, nullptr);
 
 	RestoreExternBackgroundRect( xResOffset + MAP_BORDER_X, yResOffset + MAP_BORDER_Y, SCREEN_WIDTH - MAP_BORDER_X - 2 * xResOffset, SCREEN_HEIGHT - 121 - 2 * yResOffset);
 
@@ -1542,6 +1552,12 @@ void InitMapBorderButtonCoordinates()
 		MAP_BORDER_MOBILE_BTN_X 	= xResOffset + MAP_BORDER_X + ((SCREEN_WIDTH - MAP_BORDER_X - 2 * xResOffset) / 2) + 16;
 		MAP_BORDER_MOBILE_BTN_Y 	= (SCREEN_HEIGHT - yResOffset - buttonOffset);
 
+		if (!mapBorderHasMobileFrame) {
+		    // Keep a separate click target when the base installation has no mobile frame.
+		    MAP_BORDER_MOBILE_BTN_X = MAP_LEVEL_MARKER_X;
+		    MAP_BORDER_MOBILE_BTN_Y -= 33;
+		    return;
+		}
 		// Airspace, Items, ZLevel buttons all moved to the right (+22px, +22px, +10px).
 		MAP_BORDER_AIRSPACE_BTN_X 	= xResOffset + MAP_BORDER_X + ((SCREEN_WIDTH - MAP_BORDER_X - 2 * xResOffset) / 2) + 42;
 		MAP_BORDER_ITEM_BTN_X 		= xResOffset + MAP_BORDER_X + ((SCREEN_WIDTH - MAP_BORDER_X - 2 * xResOffset) / 2) + 85;

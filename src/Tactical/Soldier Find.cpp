@@ -193,7 +193,7 @@ extern BOOLEAN CheckVideoObjectScreenCoordinateInData( HVOBJECT hSrcVObject, UIN
 
 
 // THIS FUNCTION IS CALLED FAIRLY REGULARLY
-BOOLEAN FindSoldier( INT32 sGridNo, UINT16 *pusSoldierIndex, UINT32 *pMercFlags, UINT32 uiFlags )
+BOOLEAN FindSoldierAtPoint( INT32 sGridNo, UINT16 *pusSoldierIndex, UINT32 *pMercFlags, UINT32 uiFlags, INT16 screenX, INT16 screenY )
 {
 	UINT32				cnt;
 	SOLDIERTYPE		*pSoldier;
@@ -288,8 +288,8 @@ BOOLEAN FindSoldier( INT32 sGridNo, UINT16 *pusSoldierIndex, UINT32 *pMercFlags,
 					//CellXYToScreenXY( (INT16)((sXMapPos*CELL_X_SIZE)), (INT16)((sYMapPos*CELL_Y_SIZE)), &sScreenX, &sScreenY);
 
 					// Set mouse stuff
-					sScreenX = gusMouseXPos;
-					sScreenY = gusMouseYPos;
+					sScreenX = screenX;
+					sScreenY = screenY;
 
 					if ( IsPointInScreenRect( sScreenX, sScreenY, &aRect ) )
 					{
@@ -458,6 +458,11 @@ BOOLEAN FindSoldier( INT32 sGridNo, UINT16 *pusSoldierIndex, UINT32 *pMercFlags,
 		}
 	}
 	return( FALSE );
+}
+
+BOOLEAN FindSoldier( INT32 sGridNo, UINT16 *pusSoldierIndex, UINT32 *pMercFlags, UINT32 uiFlags )
+{
+    return FindSoldierAtPoint(sGridNo, pusSoldierIndex, pMercFlags, uiFlags, gusMouseXPos, gusMouseYPos);
 }
 
 BOOLEAN CycleSoldierFindStack( INT32 usMapPos )

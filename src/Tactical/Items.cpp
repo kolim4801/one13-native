@@ -1,4 +1,5 @@
 // Modified 2026-12-01: Validate mod item references, attachment slots, and ammo selection.
+// Modified 2026-12-10 by the JA2 Native Port contributors: apply tactical pocket accessibility to locksmith kit checks.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
@@ -10,6 +11,7 @@
 	#include "Tactical All.h"
 #else
 	#include "Items.h"
+	#include "tactical_inventory_game.h"
 	#include "Action Items.h"
 	#include "Weapons.h"
 	#include "Soldier Control.h"
@@ -70,6 +72,7 @@
 	#include "Map Information.h"
 #endif
 
+#include "Auto Reload.h"
 #ifdef JA2UB
 #include "Ja25_Tactical.h"
 #include "Ja25 Strategic Ai.h"
@@ -3848,9 +3851,36 @@ INT8 FindAmmoToReload( SOLDIERTYPE * pSoldier, INT8 bWeaponIn, INT8 bExcludeSlot
 	}
 }
 
+static bool NeedsAutoChamber(OBJECTTYPE *gun)
+{
+	if (!gun || !gun->exists() ||
+		(Item[gun->usItem].usItemClass != IC_GUN && Item[gun->usItem].usItemClass != IC_LAUNCHER))
+		return false;
+	const auto &rounds = (*gun)[0]->data.gun;
+	return rounds.bGunAmmoStatus >= 0 && rounds.ubGunShotsLeft && !(rounds.ubGunState & GS_CARTRIDGE_IN_CHAMBER);
+}
+
+INT8 FindAutoReloadChamberingSlot(SOLDIERTYPE *soldier)
+{
+	if (NeedsAutoChamber(soldier->GetUsedWeapon(&soldier->inv[HANDPOS])))
+		return HANDPOS;
+	if (soldier->IsValidSecondHandShot() && NeedsAutoChamber(&soldier->inv[SECONDHANDPOS]))
+		return SECONDHANDPOS;
+	return NO_SLOT;
+}
+
+static void ChamberGun(SOLDIERTYPE *soldier, OBJECTTYPE *gun)
+{
+	auto &state = (*gun)[0]->data.gun.ubGunState;
+	state |= GS_CARTRIDGE_IN_CHAMBER;
+	state &= ~GS_WEAPON_BEING_RELOADED;
+	PlayJA2Sample(Weapon[Item[gun->usItem].ubClassIndex].ManualReloadSound, RATE_11025,
+		SoundVolume(HIGHVOLUME, soldier->sGridNo), 1, SoundDir(soldier->sGridNo));
+}
+
 BOOLEAN AutoReload( SOLDIERTYPE * pSoldier )
 {
-	OBJECTTYPE *pObj, *pObj2;
+	OBJECTTYPE *pObj;
 	INT8		bSlot;
 	INT16 bAPCost;
 	BOOLEAN		fRet;
@@ -3860,98 +3890,22 @@ BOOLEAN AutoReload( SOLDIERTYPE * pSoldier )
 	// Flugente: check for underbarrel weapons and use that object if necessary
 	pObj = pSoldier->GetUsedWeapon( &(pSoldier->inv[HANDPOS]) );
 
-//<SB> manual recharge
-	if ((*pObj)[0]->data.gun.ubGunShotsLeft && !((*pObj)[0]->data.gun.ubGunState & GS_CARTRIDGE_IN_CHAMBER) )
+	const INT8 chamberSlot = FindAutoReloadChamberingSlot(pSoldier);
+	if (chamberSlot != NO_SLOT)
 	{
-		(*pObj)[0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
-		(*pObj)[0]->data.gun.ubGunState &= ~GS_WEAPON_BEING_RELOADED;
+		auto *gun = chamberSlot == HANDPOS ? pObj : &pSoldier->inv[SECONDHANDPOS];
+		const INT16 cost = GetAPsToChamberGun(pSoldier, gun);
+		if (!EnoughPoints(pSoldier, cost, 0, TRUE))
+			return FALSE;
 
-		INT16 sModifiedReloadAP = Weapon[Item[(pObj)->usItem].ubClassIndex].APsToReloadManually;
-
-		// modify by ini values
-		if ( Item[ pObj->usItem ].usItemClass == IC_GUN )
-			sModifiedReloadAP *= gItemSettings.fAPtoReloadManuallyModifierGun[ Weapon[ pObj->usItem ].ubWeaponType ];
-		else if ( Item[ pObj->usItem ].usItemClass == IC_LAUNCHER )
-			sModifiedReloadAP *= gItemSettings.fAPtoReloadManuallyModifierLauncher;
-
-		////////////////////////////////////////////////////////////////////////////////////////////////////////
-		// STOMP traits - SANDRO
-		if ( gGameOptions.fNewTraitSystem )
-		{
-			// Sniper trait makes chambering a round faster
-			if (( Weapon[Item[(pObj)->usItem].ubClassIndex].ubWeaponType == GUN_SN_RIFLE || Weapon[Item[(pObj)->usItem].ubClassIndex].ubWeaponType == GUN_RIFLE ) && HAS_SKILL_TRAIT( pSoldier, SNIPER_NT ))
-				DeductPoints(pSoldier, ((sModifiedReloadAP * (100 - gSkillTraitValues.ubSNChamberRoundAPsReduction * NUM_SKILL_TRAITS( pSoldier, SNIPER_NT )))/100), 0);
-			// Ranger trait makes pumping shotguns faster
-			else if (( Weapon[Item[(pObj)->usItem].ubClassIndex].ubWeaponType == GUN_SHOTGUN ) && HAS_SKILL_TRAIT( pSoldier, RANGER_NT ))
-				DeductPoints(pSoldier, ((sModifiedReloadAP * (100 - gSkillTraitValues.ubRAPumpShotgunsAPsReduction * NUM_SKILL_TRAITS( pSoldier, RANGER_NT )))/100), 0);
-			else
-				DeductPoints(pSoldier, sModifiedReloadAP, 0);
-		}
-		else
-		{
-			DeductPoints(pSoldier, sModifiedReloadAP, 0);
-		}
-		////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-		PlayJA2Sample( Weapon[ Item[pObj->usItem].ubClassIndex ].ManualReloadSound, RATE_11025, SoundVolume( HIGHVOLUME, pSoldier->sGridNo ), 1, SoundDir( pSoldier->sGridNo ) );
-
-		if ( pSoldier->IsValidSecondHandShot( ) )
-		{
-			pObj2 = &(pSoldier->inv[SECONDHANDPOS]);
-
-			if ((*pObj2)[0]->data.gun.ubGunShotsLeft && !((*pObj2)[0]->data.gun.ubGunState & GS_CARTRIDGE_IN_CHAMBER) )
-			{
-				(*pObj2)[0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
-				PlayJA2Sample( Weapon[ Item[pObj2->usItem].ubClassIndex ].ManualReloadSound, RATE_11025, SoundVolume( HIGHVOLUME, pSoldier->sGridNo ), 1, SoundDir( pSoldier->sGridNo ) );
-			}
-		}
-
+		ChamberGun(pSoldier, gun);
+		DeductPoints(pSoldier, cost, 0);
+		if (chamberSlot == HANDPOS && pSoldier->IsValidSecondHandShot() &&
+			NeedsAutoChamber(&pSoldier->inv[SECONDHANDPOS]))
+			ChamberGun(pSoldier, &pSoldier->inv[SECONDHANDPOS]);
+		DirtyMercPanelInterface(pSoldier, DIRTYLEVEL2);
 		return TRUE;
 	}
-	else
-	{
-		if ( pSoldier->IsValidSecondHandShot( ) )
-		{
-			pObj2 = &(pSoldier->inv[SECONDHANDPOS]);
-
-			if ((*pObj2)[0]->data.gun.ubGunShotsLeft && !((*pObj2)[0]->data.gun.ubGunState & GS_CARTRIDGE_IN_CHAMBER) )
-			{
-				(*pObj2)[0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
-
-				INT16 sModifiedReloadAP = Weapon[Item[(pObj2)->usItem].ubClassIndex].APsToReloadManually;
-
-				// modify by ini values
-				if ( Item[ pObj2->usItem ].usItemClass == IC_GUN )
-					sModifiedReloadAP *= gItemSettings.fAPtoReloadManuallyModifierGun[ Weapon[ pObj2->usItem ].ubWeaponType ];
-				else if ( Item[ pObj2->usItem ].usItemClass == IC_LAUNCHER )
-					sModifiedReloadAP *= gItemSettings.fAPtoReloadManuallyModifierLauncher;
-
-				////////////////////////////////////////////////////////////////////////////////////////////////////////
-				// STOMP traits - SANDRO
-				if ( gGameOptions.fNewTraitSystem )
-				{
-					// Sniper trait makes chambering a round faster
-					if (( Weapon[Item[(pObj2)->usItem].ubClassIndex].ubWeaponType == GUN_SN_RIFLE || Weapon[Item[(pObj2)->usItem].ubClassIndex].ubWeaponType == GUN_RIFLE ) && HAS_SKILL_TRAIT( pSoldier, SNIPER_NT ))
-						DeductPoints(pSoldier, ((sModifiedReloadAP * (100 - gSkillTraitValues.ubSNChamberRoundAPsReduction * NUM_SKILL_TRAITS( pSoldier, SNIPER_NT )))/100), 0);
-					// Ranger trait makes pumping shotguns faster
-					else if (( Weapon[Item[(pObj2)->usItem].ubClassIndex].ubWeaponType == GUN_SHOTGUN ) && HAS_SKILL_TRAIT( pSoldier, RANGER_NT ))
-						DeductPoints(pSoldier, ((sModifiedReloadAP * (100 - gSkillTraitValues.ubRAPumpShotgunsAPsReduction * NUM_SKILL_TRAITS( pSoldier, RANGER_NT )))/100), 0);
-					else
-						DeductPoints(pSoldier, sModifiedReloadAP, 0);
-				}
-				else
-				{
-					DeductPoints(pSoldier, sModifiedReloadAP, 0);
-				}
-				////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-				PlayJA2Sample( Weapon[ Item[pObj2->usItem].ubClassIndex ].ManualReloadSound, RATE_11025, SoundVolume( HIGHVOLUME, pSoldier->sGridNo ), 1, SoundDir( pSoldier->sGridNo ) );
-
-				return TRUE;
-			}
-		}
-	}
-//</SB>
 
 	if (Item[pObj->usItem].usItemClass == IC_GUN || Item[pObj->usItem].usItemClass == IC_LAUNCHER)
 	{
@@ -3974,8 +3928,8 @@ BOOLEAN AutoReload( SOLDIERTYPE * pSoldier )
 					bAPCost = GetAPsToReloadGunWithAmmo( pSoldier, pObj, &(pSoldier->inv[bSlot] ) );
 					if ( EnoughPoints( pSoldier, (INT16) bAPCost, 0, FALSE ) )
 					{
-						// reload the 2nd gun too
-						fRet = ReloadGun( pSoldier, pObj, &(pSoldier->inv[bSlot]) );
+						// The primary gun already reloaded, even if the second reload fails.
+						ReloadGun( pSoldier, pObj, &(pSoldier->inv[bSlot]) );
 					}
 					else
 					{
@@ -12268,10 +12222,13 @@ INT8 FindLocksmithKit( SOLDIERTYPE * pSoldier )
 	FoundKit = NO_SLOT;
 	bonus = -101;
 
+	const bool tactical_player = pSoldier->bInSector && pSoldier->bTeam == gbPlayerNum;
 	INT8 invsize = (INT8)pSoldier->inv.size();
 	for ( INT8 bLoop = 0; bLoop < invsize; ++bLoop)
 	{
-		if (pSoldier->inv[bLoop].exists() == true)
+		if (tactical_player && !ja2_tactical_slot_accessible(pSoldier, bLoop))
+			continue;
+		if (pSoldier->inv[bLoop].exists() && pSoldier->inv[bLoop][0]->data.objectStatus > 0)
 		{
 			if (Item[pSoldier->inv[bLoop].usItem].locksmithkit )
 			{
@@ -12754,7 +12711,19 @@ UINT16 GetFirstExplosiveOfType(UINT16 expType)
 }
 
 // WDS - Smart goggle switching
-OBJECTTYPE* FindSunGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN * isAttach, BOOLEAN searchAllInventory )
+static bool GogglesFitTacticalFaceSlot(SOLDIERTYPE *soldier, OBJECTTYPE *item, INT8 slot, bool attached, INT8 face)
+{
+    if (face == NO_SLOT)
+        return true;
+    if ((slot >= HEAD1POS && slot <= HEAD2POS) || !ja2_tactical_slot_accessible(soldier, slot) ||
+        (*item)[0]->data.objectStatus < USABLE || (attached && Item[item->usItem].inseparable))
+        return false;
+    const int otherFace = face == HEAD1POS ? HEAD2POS : HEAD1POS;
+    return (!soldier->inv[otherFace].exists() || CompatibleFaceItem(item->usItem, soldier->inv[otherFace].usItem)) &&
+        CanItemFitInPosition(soldier, item, face, FALSE);
+}
+
+OBJECTTYPE* FindSunGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN * isAttach, BOOLEAN searchAllInventory, INT8 fitToFace )
 {
 	INT8	bLoop;
 	INT16	bonusToBeat = 0;
@@ -12766,7 +12735,8 @@ OBJECTTYPE* FindSunGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN *
 		if ( pSoldier->inv[bLoop].exists() == true ) {
 			if ( Item[pSoldier->inv[bLoop].usItem].dayvisionrangebonus > 0 && 
 					( Item[pSoldier->inv[bLoop].usItem].dayvisionrangebonus + Item[pSoldier->inv[bLoop].usItem].brightlightvisionrangebonus ) > bonusToBeat && 
-					  Item[pSoldier->inv[bLoop].usItem].usItemClass == IC_FACE ) {
+					  Item[pSoldier->inv[bLoop].usItem].usItemClass == IC_FACE &&
+				GogglesFitTacticalFaceSlot(pSoldier, &pSoldier->inv[bLoop], bLoop, false, fitToFace) ) {
 				pGoggles = &(pSoldier->inv[bLoop]);
 				*bSlot = bLoop;
 				*isAttach = FALSE;
@@ -12777,7 +12747,8 @@ OBJECTTYPE* FindSunGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN *
 					for (attachmentList::iterator iter = pSoldier->inv[bLoop][loop]->attachments.begin(); iter != pSoldier->inv[bLoop][loop]->attachments.end(); ++iter) {
 						if ( iter->exists() && Item[ iter->usItem ].dayvisionrangebonus > 0 &&
 							( Item[ iter->usItem ].dayvisionrangebonus + Item[ iter->usItem ].brightlightvisionrangebonus ) > bonusToBeat &&
-							   Item[ iter->usItem ].usItemClass == IC_FACE ) {
+							   Item[ iter->usItem ].usItemClass == IC_FACE &&
+								GogglesFitTacticalFaceSlot(pSoldier, &*iter, bLoop, true, fitToFace) ) {
 							pGoggles = &(*iter);
 							*bSlot = bLoop;
 							*isAttach = TRUE;
@@ -12791,7 +12762,7 @@ OBJECTTYPE* FindSunGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN *
 	return( pGoggles );
 }
 
-OBJECTTYPE* FindNightGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN * isAttach, BOOLEAN searchAllInventory )
+OBJECTTYPE* FindNightGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN * isAttach, BOOLEAN searchAllInventory, INT8 fitToFace )
 {
 	INT8	bLoop;
 	INT16	bonusToBeat = 0;
@@ -12802,7 +12773,8 @@ OBJECTTYPE* FindNightGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN
 	{
 		for (bLoop = (searchAllInventory ? HELMETPOS : HANDPOS); bLoop < NUM_INV_SLOTS; bLoop++) {
 			if ( pSoldier->inv[bLoop].exists() == true ) {
-				if (Item[pSoldier->inv[bLoop].usItem].nightvisionrangebonus > bonusToBeat && Item[pSoldier->inv[bLoop].usItem].usItemClass == IC_FACE ) {
+				if (Item[pSoldier->inv[bLoop].usItem].nightvisionrangebonus > bonusToBeat && Item[pSoldier->inv[bLoop].usItem].usItemClass == IC_FACE &&
+				GogglesFitTacticalFaceSlot(pSoldier, &pSoldier->inv[bLoop], bLoop, false, fitToFace) ) {
 					pGoggles = &(pSoldier->inv[bLoop]);
 					*bSlot = bLoop;
 					*isAttach = FALSE;
@@ -12811,7 +12783,8 @@ OBJECTTYPE* FindNightGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN
 				if (searchAllInventory) {
 					for (UINT8 loop = 0; loop < pSoldier->inv[bLoop].ubNumberOfObjects; loop ++){
 						for (attachmentList::iterator iter = pSoldier->inv[bLoop][loop]->attachments.begin(); iter != pSoldier->inv[bLoop][loop]->attachments.end(); ++iter) {
-							if ( iter->exists() && Item[ iter->usItem ].nightvisionrangebonus > bonusToBeat && Item[ iter->usItem ].usItemClass == IC_FACE ) {
+							if ( iter->exists() && Item[ iter->usItem ].nightvisionrangebonus > bonusToBeat && Item[ iter->usItem ].usItemClass == IC_FACE &&
+								GogglesFitTacticalFaceSlot(pSoldier, &*iter, bLoop, true, fitToFace) ) {
 								pGoggles = &(*iter);
 								*bSlot = bLoop;
 								*isAttach = TRUE;
@@ -12828,7 +12801,8 @@ OBJECTTYPE* FindNightGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN
 	{
 		for (bLoop = (searchAllInventory ? HELMETPOS : HANDPOS); bLoop < NUM_INV_SLOTS; bLoop++) {
 			if ( pSoldier->inv[bLoop].exists() == true ) {
-				if (Item[pSoldier->inv[bLoop].usItem].cavevisionrangebonus > bonusToBeat && Item[pSoldier->inv[bLoop].usItem].usItemClass == IC_FACE ) {
+				if (Item[pSoldier->inv[bLoop].usItem].cavevisionrangebonus > bonusToBeat && Item[pSoldier->inv[bLoop].usItem].usItemClass == IC_FACE &&
+				GogglesFitTacticalFaceSlot(pSoldier, &pSoldier->inv[bLoop], bLoop, false, fitToFace) ) {
 					pGoggles = &(pSoldier->inv[bLoop]);
 					*bSlot = bLoop;
 					*isAttach = FALSE;
@@ -12837,7 +12811,8 @@ OBJECTTYPE* FindNightGogglesInInv( SOLDIERTYPE * pSoldier, INT8 * bSlot, BOOLEAN
 				if (searchAllInventory) {
 					for (UINT8 loop = 0; loop < pSoldier->inv[bLoop].ubNumberOfObjects; loop ++){
 						for (attachmentList::iterator iter = pSoldier->inv[bLoop][loop]->attachments.begin(); iter != pSoldier->inv[bLoop][loop]->attachments.end(); ++iter) {
-							if ( Item[ iter->usItem ].cavevisionrangebonus > bonusToBeat && Item[ iter->usItem ].usItemClass == IC_FACE && iter->exists() ) {
+							if ( Item[ iter->usItem ].cavevisionrangebonus > bonusToBeat && Item[ iter->usItem ].usItemClass == IC_FACE && iter->exists() &&
+								GogglesFitTacticalFaceSlot(pSoldier, &*iter, bLoop, true, fitToFace) ) {
 								pGoggles = &(*iter);
 								*bSlot = bLoop;
 								*isAttach = TRUE;

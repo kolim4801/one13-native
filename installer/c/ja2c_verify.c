@@ -190,7 +190,7 @@ bool ja2c_extract_gog_installer(const char* exe_path, const char* dest_dir, Ja2L
 bool ja2c_check_disk_space(const char* prefix_dir, const char* mod_mode, uint64_t* avail_bytes, uint64_t* need_bytes) {
     uint64_t need = 0;
     if (strcmp(mod_mode, "all") == 0) need = 12ULL * 1024 * 1024 * 1024;
-    else if (strcmp(mod_mode, "base") == 0) need = 1200ULL * 1024 * 1024;
+    else if (strcmp(mod_mode, "base") == 0) need = 2560ULL * 1024 * 1024;
     else need = 2ULL * 1024 * 1024 * 1024;
     
     uint64_t avail = ja2c_disk_free_bytes(prefix_dir);

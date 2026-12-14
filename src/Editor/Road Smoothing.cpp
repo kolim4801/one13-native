@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: place road pieces using their two-dimensional offsets on all map sizes.
 #ifdef PRECOMPILEDHEADERS
 	#include "Editor All.h"
 #else
@@ -375,50 +376,44 @@ MACROSTRUCT gRoadMacros[] =
 	{TE, 0	}
 };
 
+static constexpr size_t RoadPieceCount = sizeof(gRoadMacros) / sizeof(gRoadMacros[0]);
 INT16 gsRoadMacroStartIndex[ NUM_ROAD_MACROS ];
 
-//A simple optimization function that calculates the first index in the large database for
-//the particular macro ID.
 void InitializeRoadMacros()
 {
-	INT16 i, end;
-	INT16 sMacro = 0;
-	end = sizeof( gRoadMacros ) / 4;
-	for( i = 0; i < end; i++ )
+	for ( size_t i = 0; i < RoadPieceCount; ++i )
 	{
-		if( i >= sizeof( gRoadMacros ) / sizeof( MACROSTRUCT ) )
-		{
-			i = i;
-		}
-		if( gRoadMacros[ i ].sMacroID == sMacro )
-		{
-			gsRoadMacroStartIndex[ sMacro ] = i;
-			sMacro++;
-		}
+		if ( i == 0 || gRoadMacros[i - 1].sMacroID != gRoadMacros[i].sMacroID )
+			gsRoadMacroStartIndex[gRoadMacros[i].sMacroID] = static_cast<INT16>(i);
 	}
-//	i = ROADPIECES001;
 }
 
-//Road macros vary in size from 3 gridnos to 18 gridnos.	Using the anchor gridno based off of the original
-//road system, this function will place the new macro (consisting of multiple road pieces in multiple
-//gridnos).
 void PlaceRoadMacroAtGridNo( INT32 iMapIndex, INT32 iMacroID )
 {
-	INT32 i;
-	UINT16 usTileIndex;
-	i = gsRoadMacroStartIndex[ iMacroID ];
-	while( gRoadMacros[ i ].sMacroID == iMacroID )
+	if ( iMapIndex < 0 || iMapIndex >= WORLD_MAX || iMacroID < 0 || iMacroID >= NUM_ROAD_MACROS )
+		return;
+	const INT32 anchorX = iMapIndex % WORLD_COLS;
+	const INT32 anchorY = iMapIndex / WORLD_COLS;
+	for ( size_t i = gsRoadMacroStartIndex[iMacroID];
+		  i < RoadPieceCount && gRoadMacros[i].sMacroID == iMacroID; ++i )
 	{
-		// need to recalc MACROSTRUCT::sOffset 'cause it sticked to 160*160 old map size
-		INT32 sdX = gRoadMacros[ i ].sOffset % OLD_WORLD_COLS;
-		INT32 sdY = gRoadMacros[ i ].sOffset / OLD_WORLD_COLS;
-		INT32 sOffset = sdY*WORLD_COLS + sdX;
-		//
-		AddToUndoList( iMapIndex + sOffset );
-		RemoveAllObjectsOfTypeRange( iMapIndex + sOffset, ROADPIECES, ROADPIECES );//dnl this was but is very wrong and leading to stacking tilesets, RemoveAllObjectsOfTypeRange( i, ROADPIECES, ROADPIECES );
-		GetTileIndexFromTypeSubIndex( ROADPIECES, (UINT16)(i+1) , &usTileIndex );
-		AddObjectToHead( iMapIndex + sOffset, usTileIndex );
-		i++;
+		// The old offset stores y * 160 + x, including positive x with negative y.
+		const INT32 offset = gRoadMacros[i].sOffset;
+		const INT32 halfWidth = OLD_WORLD_COLS / 2;
+		const INT32 dx = ((offset % OLD_WORLD_COLS) + OLD_WORLD_COLS + halfWidth) % OLD_WORLD_COLS - halfWidth;
+		const INT32 dy = (offset - dx) / OLD_WORLD_COLS;
+		const INT32 x = anchorX + dx;
+		const INT32 y = anchorY + dy;
+		if ( x < 0 || x >= WORLD_COLS || y < 0 || y >= WORLD_ROWS )
+			continue;
+
+		UINT16 tile;
+		if ( !GetTileIndexFromTypeSubIndex(ROADPIECES, static_cast<UINT16>(i + 1), &tile) )
+			continue;
+		const INT32 grid = y * WORLD_COLS + x;
+		AddToUndoList( grid );
+		RemoveAllObjectsOfTypeRange( grid, ROADPIECES, ROADPIECES );
+		AddObjectToHead( grid, tile );
 	}
 }
 

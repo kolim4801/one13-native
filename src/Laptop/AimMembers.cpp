@@ -1,5 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: NG-2 New Game Plus gear refund (JA2_NATIVE); funds check honours the NG+ gear waiver
 // Modified 2026-12-03 by the JA2 Native Port contributors: guard missing AIM inventory graphics.
+// Modified 2026-12-11 by the JA2 Native Port contributors: show outside contracts separately from other unavailable profiles.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
 	#include "Language Defines.h"
@@ -2087,7 +2088,9 @@ BOOLEAN DisplayMercsFace()
 		{
 			//else if the merc has a text file and the merc is not away
 			ShadowVideoSurfaceRect( FRAME_BUFFER, FACE_X_NSGI, FACE_Y_NSGI, FACE_X_NSGI + FACE_WIDTH_NSGI, FACE_Y_NSGI + FACE_HEIGHT_NSGI);
-			DrawTextToScreen(AimPopUpText[AIM_MEMBER_ON_ASSIGNMENT], FACE_X_NSGI+1, FACE_Y_NSGI+107, FACE_WIDTH_NSGI, FONT14ARIAL, 145, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED	);
+			const STR16 status = gMercProfiles[gbCurrentSoldier].bMercStatus == MERC_WORKING_ELSEWHERE
+				? AimPopUpText[AIM_MEMBER_ON_ASSIGNMENT] : MercInfo[MERC_FILES_MERC_UNAVAILABLE];
+			DisplayWrappedString(FACE_X_NSGI+1, FACE_Y_NSGI+107, FACE_WIDTH_NSGI-2, 1, FONT14ARIAL, 145, status, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED);
 		}
 	}
 	else
@@ -2134,7 +2137,9 @@ BOOLEAN DisplayMercsFace()
 		{
 			//else if the merc has a text file and the merc is not away
 			ShadowVideoSurfaceRect( FRAME_BUFFER, FACE_X, FACE_Y, FACE_X + FACE_WIDTH, FACE_Y + FACE_HEIGHT);
-			DrawTextToScreen(AimPopUpText[AIM_MEMBER_ON_ASSIGNMENT], FACE_X+1, FACE_Y+107, FACE_WIDTH, FONT14ARIAL, 145, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED	);
+			const STR16 status = gMercProfiles[gbCurrentSoldier].bMercStatus == MERC_WORKING_ELSEWHERE
+				? AimPopUpText[AIM_MEMBER_ON_ASSIGNMENT] : MercInfo[MERC_FILES_MERC_UNAVAILABLE];
+			DisplayWrappedString(FACE_X+1, FACE_Y+107, FACE_WIDTH-2, 1, FONT14ARIAL, 145, status, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED);
 		}
 	}
 	DeleteVideoObjectFromIndex(guiFace);

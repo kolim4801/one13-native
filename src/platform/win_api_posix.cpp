@@ -1,5 +1,6 @@
 // win_api_posix.cpp - POSIX / portable MinGW implementations of the Win32 file/time/thread/memory API
 // subset in win_api.h, plus inert Phase-A stubs for windowing, input, clipboard and registry. Own code.
+#include "side_fields.h"
 #include <sys/types.h>
 #include <cstdio>
 #include <cstdlib>
@@ -684,6 +685,8 @@ LONG RegCloseKey(HKEY) { return ERROR_SUCCESS; }
 // ---------------------------------------------------------------- windowing/input: Phase A headless stubs (SDL2 in Phase B)
 namespace { [[maybe_unused]] POINT g_cursor = {0, 0}; HWND g_wnd = (HWND)(ULONG_PTR)0x1; }
 #ifndef JA2_SDL // SDL2 versions in sdl_win.cpp
+unsigned ja2_side_presented_strategy_actions(void) { return 0; }
+bool ja2_side_fits_strategy_canvas(int, int) { return false; }
 ATOM RegisterClassA(const WNDCLASSA *) { return 1; }
 HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID) { return g_wnd; }
 #endif

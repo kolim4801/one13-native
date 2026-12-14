@@ -1,6 +1,13 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: report interrupted shots in the tactical log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: complete scripted NPC punches using their dialogue animation.
 // Modified 2026-12-07 by the JA2 Native Port contributors: optional controller rumble feedback.
+// Modified 2026-12-10 by the JA2 Native Port contributors: share the native roof-climb backpack check.
 #ifdef JA2_SDL
 #include "pad.h"
+#endif
+#ifdef JA2_NATIVE
+#include "hud_log_game.h"
+#include "tactical_aid_game.h"
 #endif
 // Modified 2026-12-03 by the JA2 Native Port contributors: record Plus AI hit, successful attack, and covert action flags and apply AI flashlight range.
 // Modified 2026-11-09 by the JA2 Native Port contributors: GetUniformType loop bound i<NUM_UNIFORMS â€” old i<=NUM_UNIFORMS read one entry past gUniformColors (A-D1d -Wstringop-overread).
@@ -5961,7 +5968,7 @@ void SOLDIERTYPE::EVENT_SoldierGotHit( UINT16 usWeaponIndex, INT16 sDamage, INT1
 		}
 	}
 	// marke added one 'or' for explosive ammo. variation of: AmmoTypes[this->inv[this->ubAttackingHand ][0]->data.gun.ubGunAmmoType].explosionSize > 1
-	//  extracting attacker´s ammo type
+	//  extracting attackerï¿½s ammo type
 	else if ( Item[usWeaponIndex].usItemClass & IC_EXPLOSV || AmmoTypes[MercPtrs[ubAttackerID]->inv[MercPtrs[ubAttackerID]->ubAttackingHand][0]->data.gun.ubGunAmmoType].explosionSize > 1 )
 	{
 		INT8 bDeafValue;
@@ -6962,6 +6969,9 @@ BOOLEAN SOLDIERTYPE::EVENT_InternalGetNewSoldierPath( INT32 sDestGridNo, UINT16 
 	BOOLEAN						fAdvancePath = TRUE;
 	UINT8							fFlags = 0;
 
+#ifdef JA2_NATIVE
+    ja2_tactical_aid_route_replaced(this);
+#endif
 	// Ifd this code, make true if a player
 	if ( fFromUI == 3 )
 	{
@@ -7088,6 +7098,10 @@ BOOLEAN SOLDIERTYPE::EVENT_InternalGetNewSoldierPath( INT32 sDestGridNo, UINT16 
 #endif
 	{
 		iDest = FindBestPath( this, sDestGridNo, this->pathing.bLevel, usMovementAnim, COPYROUTE, fFlags );
+#ifdef JA2_NATIVE
+        if ( iDest && !ja2_check_aid_path(this) )
+            return FALSE;
+#endif
 		fContinue = (iDest != 0);
 	}
 
@@ -7449,19 +7463,39 @@ INT8 MultiTiledTurnDirection( SOLDIERTYPE * pSoldier, INT8 bStartDirection, INT8
 
 
 
+static UINT8 EffectiveTurnDirection(const SOLDIERTYPE *soldier, UINT8 direction, UINT16 animation)
+{
+    if (soldier->bReverse && animation != SIDE_STEP && animation != ROLL_PRONE_R && animation != ROLL_PRONE_L &&
+        animation != SIDE_STEP_WEAPON_RDY && animation != SIDE_STEP_DUAL_RDY && animation != SIDE_STEP_ALTERNATIVE_RDY)
+        return gOppositeDirection[direction];
+    return direction;
+}
+
+static bool ChargeTurningAP(const SOLDIERTYPE *soldier, UINT16 animation, BOOLEAN initial_move)
+{
+    const UINT32 flags = gAnimControl[animation].uiFlags;
+    return ((flags & (ANIM_BREATH | ANIM_OK_CHARGE_AP_FOR_TURN | ANIM_FIREREADY)) ||
+        usForceAnimState != INVALID_ANIMATION) && !initial_move && !soldier->flags.fDontChargeTurningAPs;
+}
+
+INT16 GetAPsForRoofClimbTurn(SOLDIERTYPE *soldier, UINT8 direction, bool down)
+{
+    const UINT16 current = soldier->usAnimState;
+    const UINT16 next = down ? JUMPDOWNWALL : CLIMBUPROOF;
+    // A stance change starts the turn from the transition animation, which has no turn charge.
+    if (gAnimControl[current].ubEndHeight != gAnimControl[next].ubHeight)
+        return 0;
+    const UINT8 heading = down ? gTwoCDirection[direction] : direction;
+    return EffectiveTurnDirection(soldier, heading, current) != soldier->ubDirection &&
+        ChargeTurningAP(soldier, current, FALSE) ? GetAPsToLook(soldier) : 0;
+}
+
 void EVENT_InternalSetSoldierDesiredDirection( SOLDIERTYPE *pSoldier, UINT8	ubNewDirection, BOOLEAN fInitalMove, UINT16 usAnimState )
 {
 	INT16 sAPCost = 0;
 	INT32 iBPCost = 0;
 
-	//if ( usAnimState == WALK_BACKWARDS )
-	if ( pSoldier->bReverse && (usAnimState != SIDE_STEP && usAnimState != ROLL_PRONE_R && usAnimState != ROLL_PRONE_L
-		&& usAnimState != SIDE_STEP_WEAPON_RDY && usAnimState != SIDE_STEP_DUAL_RDY && usAnimState != SIDE_STEP_ALTERNATIVE_RDY) )
-	{
-		// OK, check if we are going to go in the exact opposite than our facing....
-		ubNewDirection = gOppositeDirection[ubNewDirection];
-	}
-
+	ubNewDirection = EffectiveTurnDirection(pSoldier, ubNewDirection, usAnimState);
 
 	pSoldier->pathing.bDesiredDirection = (INT8)ubNewDirection;
 
@@ -7480,7 +7514,7 @@ void EVENT_InternalSetSoldierDesiredDirection( SOLDIERTYPE *pSoldier, UINT8	ubNe
 
 	if ( pSoldier->pathing.bDesiredDirection != pSoldier->ubDirection )
 	{
-		if ( (gAnimControl[usAnimState].uiFlags & (ANIM_BREATH | ANIM_OK_CHARGE_AP_FOR_TURN | ANIM_FIREREADY/* | ANIM_TURNING*/) || usForceAnimState != INVALID_ANIMATION) && !fInitalMove && !pSoldier->flags.fDontChargeTurningAPs )//dnl ch70 160913 //dnl ch73 290913 in some bright future when UIPlotPath will calculate turning cost then ANIM_TURNING should be turn on as this solve many problems when APs was not deducted during turnoff
+		if ( ChargeTurningAP(pSoldier, usAnimState, fInitalMove) )
 		{
 			// SANDRO: hey, we have a function for this around, why not to use it, hm?
 			// silversurfer: we better don't do that. GetAPsToLook( ... ) will charge APs for getting to crouched/prone position
@@ -9343,14 +9377,23 @@ void MoveMercFacingDirection( SOLDIERTYPE *pSoldier, BOOLEAN fReverse, FLOAT dMo
 
 }
 
+bool RoofClimbBlockedByBackpack(SOLDIERTYPE *soldier)
+{
+    if (!UsingNewInventorySystem())
+        return false;
+    auto &pack = soldier->inv[BPACKPOCKPOS];
+    if (!pack.exists())
+        return false;
+    const auto &item = Item[pack.usItem];
+    const auto &options = gGameExternalOptions;
+    return (options.sBackpackWeightToClimb == -1 ||
+            (INT16)pack.GetWeightOfObjectInStack() + item.sBackpackWeightModifier > options.sBackpackWeightToClimb) &&
+        (options.fUseGlobalBackpackSettings || !item.fAllowClimbing);
+}
+
 void SOLDIERTYPE::BeginSoldierClimbUpRoof( void )
 {
-
-	//CHRISL: Disable climbing up to a roof while wearing a backpack
-	if ( (UsingNewInventorySystem( ) == true) && this->inv[BPACKPOCKPOS].exists( ) == true
-		 //JMich.BackpackClimb
-		 && ((gGameExternalOptions.sBackpackWeightToClimb == -1) || (INT16)this->inv[BPACKPOCKPOS].GetWeightOfObjectInStack( ) + Item[this->inv[BPACKPOCKPOS].usItem].sBackpackWeightModifier > gGameExternalOptions.sBackpackWeightToClimb)
-		 && ((gGameExternalOptions.fUseGlobalBackpackSettings == TRUE) || (Item[this->inv[BPACKPOCKPOS].usItem].fAllowClimbing == FALSE)) )
+    if ( RoofClimbBlockedByBackpack( this ) )
 	{
 		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, NewInvMessage[NIV_NO_CLIMB] );
 		return;
@@ -10178,6 +10221,9 @@ UINT8 SOLDIERTYPE::SoldierTakeDamage( INT8 bHeight, INT16 sLifeDeduct, INT16 sPo
 
 
 	// Calculate bleeding
+#ifdef JA2_NATIVE
+	const bool wasBleeding = this->bBleeding > 0;
+#endif
 	if ( ubReason != TAKE_DAMAGE_GAS && !AM_A_ROBOT( this ) )
 	{
 		if ( ubReason == TAKE_DAMAGE_HANDTOHAND )
@@ -10212,6 +10258,11 @@ UINT8 SOLDIERTYPE::SoldierTakeDamage( INT8 bHeight, INT16 sLifeDeduct, INT16 sPo
 		}
 
 	}
+
+#ifdef JA2_NATIVE
+	if ( !wasBleeding && this->bBleeding > 0 && this->stats.bLife > 0 && this->bTeam == gbPlayerNum && this->bInSector )
+		ja2_hud_log_bleeding( *this );
+#endif
 
 	//CHRISL: We need this to dynamically adjust based on maxAP.  Otherwise sLifeDeduct=16 results in a greater effective penalty
 	//	the lower our AP_MAXIMUM value is set to.
@@ -12514,7 +12565,12 @@ void SOLDIERTYPE::EVENT_SoldierBeginPunchAttack( INT32 sGridNo, UINT8 ubDirectio
 			case ANIM_STAND:
 			case ANIM_CROUCH:
 
-				if ( !Item[usItem].crowbar )
+				// Scripted NPC punches must run the animation that completes their dialogue action.
+				if ( this->flags.uiStatusFlags & SOLDIER_NPC_DOING_PUNCH )
+				{
+					this->EVENT_InitNewSoldierAnim( PUNCH, 0, FALSE );
+				}
+				else if ( !Item[usItem].crowbar )
 				{
 					BOOLEAN fCannotKick = (ubDirection & 1);
 					// SANDRO - we will determine here what type of punch we are gonna use
@@ -13558,6 +13614,10 @@ void SOLDIERTYPE::HaultSoldierFromSighting( BOOLEAN fFromSightingEnemy )
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "@@@@@@@ Reducing attacker busy count..., ending fire because saw something" ) );
 			DebugAttackBusy( "@@@@@@@ Reducing attacker busy count..., ending fire because saw something\n" );
 			FreeUpAttacker( );
+#ifdef JA2_NATIVE
+			if ( this->bTeam == gbPlayerNum )
+				ja2_hud_log_shot_interrupted( this->GetName() );
+#endif
 
 		}
 
@@ -13599,6 +13659,9 @@ void SOLDIERTYPE::HaultSoldierFromSighting( BOOLEAN fFromSightingEnemy )
 // HUALT EVENT IS USED TO STOP A MERC - NETWORKING SHOULD CHECK / ADJUST TO GRIDNO?
 void SOLDIERTYPE::EVENT_StopMerc( INT32 sGridNo, INT8 bDirection )
 {
+#ifdef JA2_NATIVE
+    ja2_tactical_aid_route_replaced(this);
+#endif
 	INT16 sX, sY;
 
 	// MOVE GUY TO GRIDNO--- SHOULD BE THE SAME UNLESS IN MULTIPLAYER

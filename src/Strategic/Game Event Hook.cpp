@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: settle mine contribution deadlines.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 	#include "INIReader.h"
@@ -292,6 +293,12 @@ BOOLEAN ExecuteStrategicEvent( STRATEGICEVENT *pEvent )
 		case EVENT_HANDLE_MINE_INCOME:
 			HandleIncomeFromMines( );
 			//ScreenMsg( FONT_MCOLOR_DKRED, MSG_INTERFACE, L"Income From Mines at %d", GetWorldTotalMin( ) );
+			break;
+		case EVENT_MINE_FUND_CONTRIBUTION:
+			SettleMineContribution(pEvent->uiParam, pEvent->uiTimeStamp / 60);
+			break;
+		case EVENT_FIELD_WEB_MAIL_FOLLOWUP:
+			CompleteFieldWebMailReply(pEvent->uiParam, pEvent->uiTimeStamp / 60);
 			break;
 		case EVENT_SETUP_MINE_INCOME:
 			PostEventsForMineProduction();

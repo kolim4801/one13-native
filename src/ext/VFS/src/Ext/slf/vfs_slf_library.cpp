@@ -1,7 +1,7 @@
-/* Modified 2026-11-17 by the JA2 Native Port contributors: SLF dir entries are read with their
+/* Modified 2026-12-13 by the JA2 Native Port contributors: SLF dir entries are read with their
  * on-disk size (v1: 276 bytes, v2.0/iVersion>=0x200: 280 bytes with trailing CRC32) — the unpacked
  * structs padded out to 280/284 and desynced v1 tables, and the first v2 fix (a1cd95e) read
- * sizeof(DIRENTRY_V2)=284 instead of 280, turning unique GOG names into false duplicates (H-14-Vis-F1).
+ * sizeof(DIRENTRY_V2)=284 instead of 280. Read the unversioned French GOG map directory and ignore its overwritten A1 entry. Also remap explicit MOUNT_POINT="Maps" on Campaigns/* MAPS.SLF archives into Maps/ without nesting.
  *
  * bfVFS : vfs/Ext/slf/vfs_slf_library.cpp
  *  - implements Library interface, creates library object from SLF archive files
@@ -142,17 +142,32 @@ bool vfs::CSLFLibrary::init()
 		}
 		else
 		{
-			m_mountPoint += oLibPath;
+			// UB campaign MAPS.SLF archives store "Campaigns\\<Campaign>\\" as sPathToLibrary;
+			// when mounted explicitly at "Maps", remap entries directly into Maps/ instead of
+			// nesting under "Maps\\Campaigns\\..." (or "Maps\\Maps\\").
+			vfs::Path libHead, libTail;
+			oLibPath.splitFirst(libHead, libTail);
+			const vfs::Path mapsPath(L"Maps");
+			if(!(m_mountPoint == mapsPath && (libHead == vfs::Path(L"Campaigns") || oLibPath == mapsPath)))
+			{
+				m_mountPoint += oLibPath;
+			}
 		}
 
-		//place the file pointer at the begining of the file headers ( they are at the end of the file )
-		m_libraryFile->setReadPosition(-( LibFileHeader.iEntries * slf::slfEntrySize(LibFileHeader.iVersion) ), vfs::IBaseFile::SD_END);
+		// French GOG Maps.slf declares version zero but uses the 280-byte directory.
+		const bool unversionedMaps = LibFileHeader.iVersion == 0 && LibFileHeader.iSort == 0 &&
+			LibFileHeader.sLibName[0] == 0 && std::memcmp(LibFileHeader.sPathToLibrary, "maps\\", 6) == 0;
+		const vfs::size_t entrySize = unversionedMaps ? sizeof(slf::DIRENTRY_V2) : slf::slfEntrySize(LibFileHeader.iVersion);
+		const vfs::size_t fileSize = m_libraryFile->getSize();
+		VFS_THROW_IFF(fileSize >= sizeof(LibFileHeader) && LibFileHeader.iEntries >= 0 &&
+			static_cast<vfs::size_t>(LibFileHeader.iEntries) <= (fileSize - sizeof(LibFileHeader)) / entrySize,
+			L"Invalid SLF directory size");
+		m_libraryFile->setReadPosition(fileSize - LibFileHeader.iEntries * entrySize);
 
 		//loop through the library and determine the number of files that are FILE_OK
 		//ie.  so we dont load the old or deleted files
 		slf::DIRENTRY_V2 DirEntryBuf; // v2 layout is a superset; entry size picked by archive version (H-14-Vis-F1)
 		slf::DIRENTRY const& DirEntry = DirEntryBuf;
-		vfs::UInt32 entrySize = slf::slfEntrySize(LibFileHeader.iVersion);
 		vfs::Path oDir, oFile;
 		vfs::Path oDirPath;
 		for(vfs::UInt32 uiLoop=0; uiLoop < (vfs::UInt32)LibFileHeader.iEntries; uiLoop++ )
@@ -164,6 +179,9 @@ bool vfs::CSLFLibrary::init()
 
 			if( DirEntry.ubState == slf::FILE_OK )
 			{
+				// The archive header overwrites the first bytes of A1.DAT.
+				if (unversionedMaps && uiLoop == 0 && DirEntry.uiOffset == 0 &&
+					std::memcmp(DirEntry.sFileName, "A1.DAT", 7) == 0) continue;
 				vfs::Path sPath(vfs::String::as_utf16(DirEntry.sFileName));
 				sPath.splitLast(oDir,oFile);
 				oDirPath = m_mountPoint;

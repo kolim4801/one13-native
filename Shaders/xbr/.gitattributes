@@ -1,0 +1,2 @@
+# Keep the vendored shader byte-for-byte, including upstream whitespace and line endings.
+xbr-lv2-noblend.glsl -text whitespace=-trailing-space

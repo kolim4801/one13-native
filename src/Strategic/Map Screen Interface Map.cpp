@@ -1521,28 +1521,12 @@ void InitializeMilitiaPopup(void)
 	}
 }
 
-BOOLEAN InitializePalettesForMap( void )
+BOOLEAN InitializePalettesForMap( UINT32 atlas )
 {
 	// init palettes
 	HVSURFACE hSrcVSurface;
 	SGPPaletteEntry pPalette[ 256 ];
-	VSURFACE_DESC		vs_desc;
-	UINT32 uiTempMap;
-
-	// load image
-	vs_desc.fCreateFlags = VSURFACE_CREATE_FROMFILE | VSURFACE_SYSTEM_MEM_USAGE;
-
-	if (iResolution >= _640x480 && iResolution < _800x600)
- 		strcpy(vs_desc.ImageFile, "INTERFACE\\b_map.pcx");
-	else if (iResolution < _1024x768)
-		strcpy(vs_desc.ImageFile, "INTERFACE\\b_map_800x600.pcx");
-	else
-		strcpy(vs_desc.ImageFile, "INTERFACE\\b_map_1024x768.pcx");
-
-	CHECKF(AddVideoSurface(&vs_desc, &uiTempMap));
-
-	// get video surface
-	CHECKF( GetVideoSurface( &hSrcVSurface, uiTempMap) );
+	CHECKF( GetVideoSurface( &hSrcVSurface, atlas ) );
 	GetVSurfacePaletteEntries( hSrcVSurface, pPalette );
 
 	// set up various palettes
@@ -1572,9 +1556,6 @@ BOOLEAN InitializePalettesForMap( void )
 
 	pMapPalette[MAP_SHADE_LT_PINK]		= Create16BPPPaletteShaded( pPalette, 200, 40, 175, TRUE );
 	pMapPalette[MAP_SHADE_ORANGE]		= Create16BPPPaletteShaded( pPalette, 255, 127, 40, TRUE );
-
-	// delete image
-	DeleteVideoSurfaceFromIndex(uiTempMap);
 
 	return ( TRUE );
 }

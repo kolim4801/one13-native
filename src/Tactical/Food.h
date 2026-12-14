@@ -1,3 +1,4 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: expose the shared spoiled-food threshold to tactical touch actions.
 #ifndef __FOOD_H
 #define __FOOD_H
 
@@ -31,6 +32,8 @@ typedef enum
 #define FOOD_MERC_START_SHOW_HUNGER_SYMBOL		FOOD_EVEN_LOWER
 #define FOOD_MERC_STOP_FACILITY					FOOD_FULL
 #define FOOD_MERC_REFUSAL						FOOD_VERY_FULL
+
+constexpr float FOOD_BAD_THRESHOLD = 0.5f;
 
 typedef struct
 {

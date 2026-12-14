@@ -27,6 +27,7 @@ Exact paths to remove are in `docs/purge-list.txt`.
 | zlib | 1.2.8 | `src/ext/zlib/` | Zlib | Yes | Prefer system zlib; keep or drop. |
 | zlib (old header copy) | 1.0.4 | `src/Standard Gaming Platform/ZLIB.H` | Zlib | Yes | Obsolete; drop when convenient. |
 | stb_vorbis | 1.22 | `src/ext/stb_vorbis/stb_vorbis.c` | Public domain / MIT (licence text at end of the file) | Yes | Keep. Ogg Vorbis decode for the native SDL2 audio backend (D-041); unmodified upstream file from nothings/stb. |
+| Hyllian xBR Lv2 No Blend | 2011–2016 | `Shaders/xbr/xbr-lv2-noblend.glsl` | MIT | Yes | Shader and notice preserved verbatim from [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders/blob/master/xbr/shaders/xbr-lv2-noblend.glsl). |
 | libsmacker | master 2026-09 (greg-kennedy) | `src/ext/libsmacker/` | LGPL-2.1 (`COPYING`) | Yes | Keep. Smacker (.smk) video decode for the native player (D-043). One local patch: `smk_free` tolerates NULL (upstream assert aborted on a failed open of a corrupt file). Statically linked like bfVFS (LGPL §6, full source shipped). |
 | libpng | 1.2.50 | `src/ext/libpng/` | libpng licence | Yes | Prefer system libpng (1.6); keep `LICENSE`. |
 | Lua (headers only) | 5.1 | `src/lua/lua.h`, `luaconf.h`, `lualib.h`, `lauxlib.h` | MIT | Yes | Build against system Lua 5.1 or vendor full Lua 5.1.5 source (MIT). The other files in `src/lua/` are 1.13 code (SFI-SCLA). |

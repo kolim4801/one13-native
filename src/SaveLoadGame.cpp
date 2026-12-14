@@ -1,8 +1,13 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: normalize native map recipe object padding.
+// Modified 2026-12-12 by the JA2 Native Port contributors: restore unused Rubicon map profiles in older saves.
+// Modified 2026-12-13 by the JA2 Native Port contributors: restore unused campaign story profiles when loading saves.
+// Modified 2026-12-13 by the JA2 Native Port contributors: correct the Shady Job pilot name in older saves.
 // Modified 2026-12-07 by the JA2 Native Port contributors: reset sector-entry autosave state on LoadSavedGame.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003); SOLDIERTYPE POD saved/loaded in the Windows i686 layout; REAL_OBJECT, SOLDIERCREATE_STRUCT PODs too (E-2, D-023); PathSt route nodes in the Windows layout (E-4); load trace points around contract/leave/mail/shipment loaders, per-stage file pos and merc path node counts (E-4). Per-language save profile dir via ja2n_lang_save_dir (D-040, H-11).; bounded save-dir copy; NG+ export hook after LoadSavedGame (NG-1); New Game Plus state saved/restored as <save>.ngplus (NG-2); NG-2 companion write failure fails the save; co-op save companion hooks (CO-12); co-op load guard (CO-8)
 // Modified 2026-11-09 by the JA2 Native Port contributors: implicit narrowing conversions made explicit (A-D1c); runtime values unchanged.
 // Modified 2026-12-01 by the JA2 Native Port contributors: preserve 32-bit disk layouts for legacy soldier placements. Modified 2026-12-03: bound map record allocations and restore LBE ID allocation on inventory load failure; roll back partial LBE nodes on load failure; validate item and LBE headers and suppress item generation for discarded map records.
 // Modified 2026-11-16 by the JA2 Native Port contributors: save-header uiRandom rolled via JA2_RAND_MAX (Windows RNG parity).
+#include "FieldWeb.h"
 #include <unordered_set>
 #include <limits.h>
 #ifndef JA2_NATIVE
@@ -12,6 +17,15 @@
 #endif
 #ifdef JA2_NATIVE
 #include "save_disk_mirrors.h"
+#ifdef JA2EDITOR
+#include "aimnas_sector_recipe.h"
+#endif
+void RepairMetaviraStoryProfilesOnLoad();
+void RepairLegacyStoryProfilesOnLoad();
+#ifdef JA2UB
+void RepairRubiconStoryProfilesOnLoad();
+void RepairShadyJobPilotNameOnLoad();
+#endif
 #endif
 #ifdef JA2_PLUS_AI
 #include "ja2_plus_ai.h"
@@ -603,7 +617,7 @@ void	HandleOldBobbyRMailOrders();
 	void			LoadGameFilePosition( INT32 iPos, STR pMsg );
 
 
-	void WriteTempFileNameToFile( STR pFileName, UINT32 uiSizeOfFile, HFILE hSaveFile );
+	void WriteTempFileNameToFile( STR pFileName, UINT32 uiSizeOfFile, HWFILE hSaveFile );
 	void InitShutDownMapTempFileTest( BOOLEAN fInit, STR pNameOfFile, UINT8 ubSaveGameID	);
 #endif
 
@@ -3339,7 +3353,25 @@ BOOLEAN StackedObjectData::Save( HWFILE hFile, bool fSavingMap )
 		}
 	}
 
-	if ( !FileWrite( hFile, &(this->data), sizeof(ObjectData), &uiNumBytesWritten ) )
+	void *serialized = &data;
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+	unsigned char canonical[sizeof(ObjectData)];
+	if (fSavingMap && ja2n_aimnas_recipe_requested())
+	{
+		std::memcpy(canonical, &data, sizeof canonical);
+		const auto clearAlignment = [&](size_t afterValue, size_t nextField) {
+			std::memset(canonical + afterValue, 0, nextField - afterValue);
+		};
+		clearAlignment(offsetof(ObjectData, ubDirection) + sizeof(ObjectData::ubDirection),
+			offsetof(ObjectData, ubWireNetworkFlag));
+		clearAlignment(offsetof(ObjectData, bDefuseFrequency) + sizeof(ObjectData::bDefuseFrequency),
+			offsetof(ObjectData, sRepairThreshold));
+		clearAlignment(offsetof(ObjectData, bDirtLevel) + sizeof(ObjectData::bDirtLevel),
+			offsetof(ObjectData, sObjectFlag));
+		serialized = canonical;
+	}
+#endif
+	if ( !FileWrite( hFile, serialized, sizeof(ObjectData), &uiNumBytesWritten ) )
 	{
 		return(FALSE);
 	}
@@ -6925,9 +6957,18 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	}
 
 #ifdef JA2_NATIVE
+#ifdef JA2UB
+	RepairShadyJobPilotNameOnLoad();
+#endif
 	ja2n_coop_after_load( zSaveGameName ); // CO-12: restore co-op players/owners (<save>.coopmeta)
 	ja2n_ngplus_after_load( zSaveGameName ); // NG-1/NG-2: restore the NG+ state (<save>.ngplus), optional export
+	RepairMetaviraStoryProfilesOnLoad();
+	RepairLegacyStoryProfilesOnLoad();
+#ifdef JA2UB
+	RepairRubiconStoryProfilesOnLoad();
 #endif
+#endif
+	ResumeFieldWebDailyGame((static_cast<uint64_t>(SaveGameHeader.uiRandom) << 32) | GetWorldTotalSeconds());
 	return( TRUE );
 }
 
@@ -9727,7 +9768,7 @@ void InitShutDownMapTempFileTest( BOOLEAN fInit, STR pNameOfFile, UINT8 ubSaveGa
 	}
 }
 
-void WriteTempFileNameToFile( STR pFileName, UINT32 uiSizeOfFile, HFILE hSaveFile )
+void WriteTempFileNameToFile( STR pFileName, UINT32 uiSizeOfFile, HWFILE hSaveFile )
 {
 	HWFILE	hFile;
 	CHAR8		zTempString[512];

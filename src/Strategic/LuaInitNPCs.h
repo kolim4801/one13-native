@@ -4,6 +4,11 @@
 
 #include "Types.h"
 
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+bool EvaluateLegion2PhotoFact(UINT16 fact, UINT8 profile);
+bool HandleLegion2PhotoDialogue(UINT8 profile, UINT16 action, UINT8 quote);
+#endif
+
 // drops battle flags that sight contact in a world a strategic teleport emptied of the
 // squad re-armed; guarded so normal games never take this path (see LuaInitNPCs.cpp)
 BOOLEAN LuaStrategicTeleportClearStaleBattle( void );

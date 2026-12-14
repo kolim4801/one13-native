@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: align the strategic radar with the map footer.
 // Modified 2026-12-02 by the JA2 Native Port contributors: render a tactical radar fallback; see git log.
 #include "builddefines.h"
 #include <tuple>
@@ -45,6 +46,7 @@
 class OBJECTTYPE;
 class SOLDIERTYPE;
 #include "connect.h"
+#include "Map Screen Interface Bottom.h"
 
 extern INT32 iCurrentMapSectorZ;
 extern BOOLEAN gfRenderFullThisFrame;
@@ -101,7 +103,7 @@ void InitRadarScreenCoords( )
 	RADAR_WINDOW_TM_X 		= xResOffset + (xResSize - 97);
 	RADAR_WINDOW_SM_X 		= xResOffset + (xResSize - 97);
 	RADAR_WINDOW_STRAT_X 	= xResOffset + (xResSize - 97);
-	RADAR_WINDOW_STRAT_Y 	= (SCREEN_HEIGHT - 107);
+	RADAR_WINDOW_STRAT_Y 	= (MapScreenBottomEdge() - 107);
 
 	RADAR_WINDOW_TM_Y = (INTERFACE_START_Y + 13);
 	RADAR_WINDOW_SM_Y = ((UsingNewInventorySystem() == false)) ? (INV_INTERFACE_START_Y + 33) : (INV_INTERFACE_START_Y + 116);

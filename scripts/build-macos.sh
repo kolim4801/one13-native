@@ -3,23 +3,28 @@
 # + graphical setup wizard using Homebrew GNU GCC (NEVER Apple Clang: upstream relies on -fno-delete-null-pointer-checks
 # for ~80 `this == NULL` checks), bundles SDL2 and GCC runtime dylibs inside stage/lib/ with @executable_path/../lib,
 # ad-hoc codesigns everything, and packages .tar.gz + double-clickable .dmg.
-# Usage: scripts/build-macos.sh [--version V] [--out DIR] [--langs "en de fr pl ru"] [--reuse-engines]
+# Usage: scripts/build-macos.sh [--version V] [--out DIR] [--langs "en de fr pl ru"] [--mods-dir DIR] [--hud-atlas ZIP] [--legion2-languages ZIP] [--reuse-engines]
 set -eu
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-ver='' out=dist langs='en de fr pl ru' mods_dir='' reuse_engines=0
+ver='' out=dist langs='en de fr pl ru' mods_dir='' hud_atlas='' hud_atlas_name='' reuse_engines=0
+legion2_languages='' legion2_languages_name=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) ver=${2:?}; shift 2 ;;
     --out) out=${2:?}; shift 2 ;;
     --langs) langs=${2?}; shift 2 ;;
     --mods-dir) mods_dir=${2:?}; shift 2 ;;
+    --hud-atlas) hud_atlas=${2:?}; shift 2 ;;
+    --legion2-languages) legion2_languages=${2:?}; shift 2 ;;
     --reuse-engines) reuse_engines=1; shift ;;
     -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+[ -z "$hud_atlas" ] || hud_atlas_name=$(sh scripts/check-hud-atlas.sh "$hud_atlas")
+[ -z "$legion2_languages" ] || legion2_languages_name=$(sh scripts/check-staged-mod.sh legion2-languages "$legion2_languages")
 case "$langs" in
   *[![:space:]]*) ;;
   *) echo "at least one language is required (--langs)" >&2; exit 2 ;;
@@ -30,7 +35,7 @@ done
 [ -f installer/gamecontrollerdb.txt ] || { echo "missing installer/gamecontrollerdb.txt" >&2; exit 1; }
 [ "$(uname -s)" = Darwin ] || { echo "scripts/build-macos.sh must run on macOS" >&2; exit 2; }
 [ "$(uname -m)" = arm64 ] || { echo "scripts/build-macos.sh requires a native arm64 shell" >&2; exit 2; }
-[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.5.2)
+[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.6.0)
 
 # Find real GNU GCC (never Apple Clang)
 cxx='' cc=''
@@ -93,6 +98,7 @@ if [ "$reuse_engines" -eq 1 ]; then
       [ -f "$stage/bin/$exe-$l" ] || { echo "missing prebuilt engine $stage/bin/$exe-$l for --reuse-engines" >&2; exit 1; }
     done
   done
+  [ -f "$stage/bin/ja2-aimnas-editor" ] || { echo "missing prebuilt AIMNAS editor for --reuse-engines" >&2; exit 1; }
   echo "Reusing prebuilt macOS engine binaries in $stage/bin"
 else
   rm -rf "$stage"
@@ -105,6 +111,22 @@ SDL2_LIB="$SDL2_LIBDIR/libSDL2.dylib"
 [ -d "$SDL2_INC" ] || SDL2_INC=/opt/homebrew/include/SDL2
 [ -f "$SDL2_LIB" ] || SDL2_LIB=/opt/homebrew/lib/libSDL2.dylib
 
+build_macos_engine() (
+  bdir=$1 exe=$2 output=$3 def=$4 ub=$5 plus_ai=$6 editor=$7
+  shift 7
+  CC="$cc" CXX="$cxx" cmake -S . -B "$bdir" -G "$gen" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" \
+    -DJA2_LANGUAGE="$def" -DJA2_STATIC_DEPS=ON -DJA2_UB="$ub" -DJA2_PLUS_AI="$plus_ai" -DJA2_EDITOR="$editor" \
+    -DJA2_LUA51_INCLUDE_DIR="$LUA_INC" -DJA2_LUA51_LIBRARY="$LUA_LIB" \
+    -DJA2_EXPAT_INCLUDE_DIRS="$EXPAT_INC" -DJA2_EXPAT_LIBRARIES="$EXPAT_LIB" \
+    -DJA2_SDL2_INCLUDE_DIRS="$SDL2_INC" -DJA2_SDL2_LIBRARIES="$SDL2_LIB" "$@"
+  cmake --build "$bdir" -j "$jobs"
+  "$bdir/$exe" --version >/dev/null
+  cp -f "$bdir/$exe" "$stage/bin/$output"
+  strip -S "$stage/bin/$output" 2>/dev/null || true
+)
+
 if [ "$reuse_engines" -eq 0 ]; then
   for l in $langs; do
     case "$l" in
@@ -116,19 +138,10 @@ if [ "$reuse_engines" -eq 0 ]; then
       case "$exe" in ja2-ub*) ub=ON ;; esac
       case "$exe" in *-ai) plus_ai=ON ;; esac
       bdir="$PWD/build/release-macos-$l${exe#ja2}"
-      CC="$cc" CXX="$cxx" cmake -S . -B "$bdir" -G "$gen" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" \
-        -DJA2_LANGUAGE="$def" -DJA2_STATIC_DEPS=ON -DJA2_UB="$ub" -DJA2_PLUS_AI="$plus_ai" \
-        -DJA2_LUA51_INCLUDE_DIR="$LUA_INC" -DJA2_LUA51_LIBRARY="$LUA_LIB" \
-        -DJA2_EXPAT_INCLUDE_DIRS="$EXPAT_INC" -DJA2_EXPAT_LIBRARIES="$EXPAT_LIB" \
-        -DJA2_SDL2_INCLUDE_DIRS="$SDL2_INC" -DJA2_SDL2_LIBRARIES="$SDL2_LIB" "$@"
-      cmake --build "$bdir" -j "$jobs"
-      "$bdir/$exe" --version >/dev/null
-      cp -f "$bdir/$exe" "$stage/bin/$exe-$l"
-      strip -S "$stage/bin/$exe-$l" 2>/dev/null || true
+      build_macos_engine "$bdir" "$exe" "$exe-$l" "$def" "$ub" "$plus_ai" OFF "$@"
     done
   done
+  build_macos_engine "$PWD/build/release-macos-aimnas-editor" ja2 ja2-aimnas-editor ENGLISH OFF OFF ON "$@"
 fi
 
 sh scripts/build-installer-c.sh --target macos-arm64 --version "$ver" --out "$stage/bin" \
@@ -304,9 +317,9 @@ export SOURCE_DATE_EPOCH
 
 # Package release tarball (ja2-native-port-<ver>-macos-arm64.tar.gz)
 name="ja2-native-port-$ver-macos-arm64"
-python3 - "$stage" "$out" "$ver" "$name" <<'PY'
+python3 - "$stage" "$out" "$ver" "$name" "$hud_atlas" "$hud_atlas_name" "$legion2_languages" "$legion2_languages_name" <<'PY'
 import gzip, hashlib, io, os, re, sys, tarfile
-stage, out, ver, name = sys.argv[1:5]
+stage, out, ver, name, hud_atlas, hud_atlas_name, legion2_languages, legion2_languages_name = sys.argv[1:9]
 DATA = re.compile(r'\.(slf|sti|smk|bik|wav|ogg|mp3|pcx|jsd|edt|dat|sav|7z|zip|rar|exe|dll|png|jpe?g|bmp|tga)$', re.I)
 ALLOWED = lambda d: (d.startswith('installer/custom_imp_faces/IMPFaces/') and d.lower().endswith('.sti')) or d == 'installer/vim1s/cover.png'
 
@@ -327,6 +340,7 @@ for p in ('tools/unified-item-pool.py', 'tools/ub-sector-audit.py',
           'tools/metavira-to-113.py', 'tools/aimnas-bigmap-complete.py'):
     files.append((p, p, 0o755))
 for p in ('README.md', 'CREDITS.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', 'LEGAL.md', 'docs/user-guide.md',
+          'Shaders/xbr/xbr-lv2-noblend.glsl',
           'src/ext/VFS/COPYING', 'src/ext/libpng/LICENSE', 'src/ext/libsmacker/COPYING',
           'src/ext/zlib/README', 'src/ext/VFS/ext/7z/doc/lzma.txt',
           'docs/third-party/lua-5.1-LICENSE.txt', 'docs/third-party/expat-COPYING.txt',
@@ -335,6 +349,10 @@ for p in ('README.md', 'CREDITS.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', '
 bad = [d for _, d, _ in files if DATA.search(d) and not ALLOWED(d)]
 if bad:
     sys.exit('refusing to package data files: %s' % bad)
+if hud_atlas:
+    files.append((hud_atlas, 'mods/' + hud_atlas_name, 0o644))
+if legion2_languages:
+    files.append((legion2_languages, 'mods/' + legion2_languages_name, 0o644))
 
 mtime = int(os.environ['SOURCE_DATE_EPOCH'])
 def add(t, arc, data, mode, linkname=None):
@@ -434,6 +452,8 @@ def sha256_file(p):
             h.update(chunk)
     return h.hexdigest()
 for c in doc.get('components', []):
+    if c.get('id') in ('hud-scenery', 'legion2-languages'):
+        continue
     arc = c.get('download_archive') or c.get('archive')
     if not arc:
         continue

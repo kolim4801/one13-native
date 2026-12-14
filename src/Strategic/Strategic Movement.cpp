@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: record campaign recovery routes after a noncombat foot crossing.
 // Modified 2026-12-02 by the JA2 Native Port contributors: validate patrol routes and cancel illegal movement.
 // Modified 2026-12-01 by the JA2 Native Port contributors: treat unknown foot traversal types as impassable.
 // Modified 2026-10-30 by the JA2 Native Port contributors: GROUP and WAYPOINT nodes saved/loaded in the Windows i686 layout (E-2, D-023); B-D3 pre-battle interface carried by group id instead of a truncated pointer.
@@ -63,6 +64,7 @@
 #ifdef JA2UB
 #include "Ja25Update.h"
 #include "Ja25 Strategic Ai.h"
+#include "FieldWeb.h"
 //#include "Map Screen Interface Map.h"
 
 //extern JA25_SECTOR_AI	*gJa25AiSectorStruct;
@@ -1967,15 +1969,18 @@ void GroupArrivedAtSector( UINT8 ubGroupID, BOOLEAN fCheckForBattle, BOOLEAN fNe
 						// squad
 						// HEADROCK HAM 3.6: Messages are no longer yellow by default.
 						if ( gGameExternalOptions.fUseXMLSquadNames )
-							ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, pMessageStrings[ MSG_ARRIVE ], SquadNames[ pGroup->pPlayerList->pSoldier->bAssignment ].squadname, pMapVertIndex[ pGroup->pPlayerList->pSoldier->sSectorY ], pMapHortIndex[ pGroup->pPlayerList->pSoldier->sSectorX ]);
+							ScreenMsgAtSector(FONT_MCOLOR_LTGREEN, MSG_INTERFACE, pGroup->ubSectorX, pGroup->ubSectorY, pGroup->ubSectorZ,
+								pMessageStrings[MSG_ARRIVE], SquadNames[pGroup->pPlayerList->pSoldier->bAssignment].squadname, pMapVertIndex[pGroup->ubSectorY], pMapHortIndex[pGroup->ubSectorX]);
 						else
-							ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, pMessageStrings[ MSG_ARRIVE ], pAssignmentStrings[ pGroup->pPlayerList->pSoldier->bAssignment ], pMapVertIndex[ pGroup->pPlayerList->pSoldier->sSectorY ], pMapHortIndex[ pGroup->pPlayerList->pSoldier->sSectorX ]);
+							ScreenMsgAtSector(FONT_MCOLOR_LTGREEN, MSG_INTERFACE, pGroup->ubSectorX, pGroup->ubSectorY, pGroup->ubSectorZ,
+								pMessageStrings[MSG_ARRIVE], pAssignmentStrings[pGroup->pPlayerList->pSoldier->bAssignment], pMapVertIndex[pGroup->ubSectorY], pMapHortIndex[pGroup->ubSectorX]);
 					}
 					else
 					{
 						// a loner
 						// HEADROCK HAM 3.6: Messages are no longer yellow by default.
-						ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, pMessageStrings[ MSG_ARRIVE ], pGroup->pPlayerList->pSoldier->name, pMapVertIndex[ pGroup->pPlayerList->pSoldier->sSectorY	], pMapHortIndex[ pGroup->pPlayerList->pSoldier->sSectorX	] );
+						ScreenMsgAtSector(FONT_MCOLOR_LTGREEN, MSG_INTERFACE, pGroup->ubSectorX, pGroup->ubSectorY, pGroup->ubSectorZ,
+							pMessageStrings[MSG_ARRIVE], pGroup->pPlayerList->pSoldier->name, pMapVertIndex[pGroup->ubSectorY], pMapHortIndex[pGroup->ubSectorX]);
 					}
 				}
 			}
@@ -2062,7 +2067,8 @@ void GroupArrivedAtSector( UINT8 ubGroupID, BOOLEAN fCheckForBattle, BOOLEAN fNe
 				{
 					// HEADROCK HAM 3.6: Messages are no longer yellow by default.
 				//	ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, pMessageStrings[ MSG_ARRIVE ], pVehicleStrings[ pVehicleList[ iVehId ].ubVehicleType ], pMapVertIndex[ pGroup->ubSectorY ], pMapHortIndex[ pGroup->ubSectorX ] );
-					ScreenMsg( FONT_MCOLOR_LTGREEN, MSG_INTERFACE, pMessageStrings[ MSG_ARRIVE ], gNewVehicle[ pVehicleList[ iVehId ].ubVehicleType ].NewVehicleStrings, pMapVertIndex[ pGroup->ubSectorY ], pMapHortIndex[ pGroup->ubSectorX ] );
+					ScreenMsgAtSector(FONT_MCOLOR_LTGREEN, MSG_INTERFACE, pGroup->ubSectorX, pGroup->ubSectorY, pGroup->ubSectorZ,
+						pMessageStrings[MSG_ARRIVE], gNewVehicle[pVehicleList[iVehId].ubVehicleType].NewVehicleStrings, pMapVertIndex[pGroup->ubSectorY], pMapHortIndex[pGroup->ubSectorX]);
 				}
 			}
 		}
@@ -2189,6 +2195,12 @@ void HandleNonCombatGroupArrival( GROUP *pGroup, BOOLEAN fMainGroup, BOOLEAN fNe
 	if( pGroup->fPlayer )
 	{
 		//The group will always exist after the AI was processed.
+
+#ifdef JA2UB
+		if (!fNeverLeft && !pGroup->fVehicle && !pGroup->ubSectorZ && pGroup->pPlayerList)
+			RecordFieldWebGroundArrival(SECTOR(pGroup->ubPrevX, pGroup->ubPrevY),
+				SECTOR(pGroup->ubSectorX, pGroup->ubSectorY));
+#endif
 
 		//Determine if the group should rest, change routes, or continue moving.
 		// if on foot, or in a vehicle other than the helicopter
@@ -3541,7 +3553,7 @@ void HandleArrivalOfReinforcements( GROUP *pGroup )
 			}
 			++cnt;
 		}
-		ScreenMsg( FONT_YELLOW, MSG_INTERFACE, Message[ STR_PLAYER_REINFORCEMENTS ] );
+		ScreenMsgAtSector(FONT_YELLOW, MSG_INTERFACE, pGroup->ubSectorX, pGroup->ubSectorY, pGroup->ubSectorZ, Message[STR_PLAYER_REINFORCEMENTS]);
 
 	}
 	else

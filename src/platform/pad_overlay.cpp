@@ -31,6 +31,8 @@ const char *key_label(int row, int col, bool shift) {
   return key;
 }
 
+} // namespace
+
 std::string button_label(const std::string &name, GlyphStyle style) {
   static const struct { const char *name, *xbox, *playstation, *nintendo; } labels[] = {
     {"a", "A", "Cross", "B"}, {"b", "B", "Circle", "A"},
@@ -53,6 +55,8 @@ std::string button_label(const std::string &name, GlyphStyle style) {
   }
   return name;
 }
+
+namespace {
 
 std::string format_action(const std::string &action, GlyphStyle style) {
   if (action == "mouse:left") return "Left Click";

@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-13 by the JA2 Native Port contributors: define ForceOnRoofToTail.
 #ifdef PRECOMPILEDHEADERS
 	#include "TileEngine All.h"
 #else
@@ -2821,6 +2822,57 @@ LEVELNODE *AddOnRoofToTail( INT32 iMapIndex, UINT16 usIndex )
 				pOnRoof->pNext = pNextOnRoof;
 
 				pNextOnRoof->pNext = NULL;
+				pNextOnRoof->usIndex = usIndex;
+				break;
+			}
+
+			pOnRoof = pOnRoof->pNext;
+
+		}
+
+	}
+
+	ResetSpecificLayerOptimizing( TILES_DYNAMIC_ONROOF );
+	return( pNextOnRoof );
+
+}
+
+
+LEVELNODE *ForceOnRoofToTail( INT32 iMapIndex, UINT16 usIndex )
+{
+	LEVELNODE			*pOnRoof				= NULL;
+	LEVELNODE			*pNextOnRoof		= NULL;
+
+	pOnRoof = gpWorldLevelData[ iMapIndex ].pOnRoofHead;
+
+	// If we're at the head, set here
+	if ( pOnRoof == NULL )
+	{
+		CHECKF( CreateLevelNode( &pOnRoof ) != FALSE );
+
+		pOnRoof->usIndex = usIndex;
+		pOnRoof->pNext = NULL;
+		pOnRoof->pPrevNode = NULL;
+
+		gpWorldLevelData[ iMapIndex ].pOnRoofHead = pOnRoof;
+
+		ResetSpecificLayerOptimizing( TILES_DYNAMIC_ONROOF );
+		return( pOnRoof );
+
+	}
+	else
+	{
+		while( pOnRoof != NULL )
+		{
+
+			if ( pOnRoof->pNext == NULL )
+			{
+				CHECKF( CreateLevelNode( &pNextOnRoof ) != FALSE );
+
+				pOnRoof->pNext = pNextOnRoof;
+
+				pNextOnRoof->pNext = NULL;
+				pNextOnRoof->pPrevNode = pOnRoof;
 				pNextOnRoof->usIndex = usIndex;
 				break;
 			}

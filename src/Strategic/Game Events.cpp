@@ -1,4 +1,6 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: process earlier forum publications before native strategic callbacks.
 // Modified 2026-10-30 by the JA2 Native Port contributors: STRATEGICEVENT nodes saved/loaded in the Windows i686 layout (E-2, D-023).
+#include "FieldWebDaily.h"
 #ifdef JA2_NATIVE
 #include "save_disk_mirrors.h"
 #endif
@@ -114,7 +116,10 @@ CHAR16 gEventName[NUMBER_OF_EVENT_TYPES_PLUS_ONE][40]={
 	u"HelicopterHoverForAMinute",
 	u"HelicopterRefuelForAMinute",
 	u"MilitiaMovementOrder",
+	u"PMCEmail",
 	u"PMCReinforcementArrival",
+	u"MineFundContribution",
+	u"FieldWebMailFollowup",
 };
 
 #endif
@@ -247,6 +252,7 @@ void ProcessPendingGameEvents( UINT32 uiAdjustment, UINT8 ubWarpCode )
 		//BEFORE the start time.	Those events will be processed without influencing the actual time.
 		if( curr->uiTimeStamp > guiGameClock && ubWarpCode != WARPTIME_PROCESS_TARGET_TIME_FIRST )
 		{
+			FieldWebDailyAdvance(curr->uiTimeStamp - 1);
 			AdjustClockToEventStamp( curr, &uiAdjustment );
 		}
 		//Process the event
@@ -258,6 +264,7 @@ void ProcessPendingGameEvents( UINT32 uiAdjustment, UINT8 ubWarpCode )
 		{ //if we are warping to the target time to process that event first,
 			if( !curr->next || curr->next->uiTimeStamp > guiGameClock + uiAdjustment )
 			{ //make sure that we are processing the last event for that second
+				if (curr->uiTimeStamp > guiGameClock) FieldWebDailyAdvance(curr->uiTimeStamp - 1);
 				AdjustClockToEventStamp( curr, &uiAdjustment );
 
 				fDeleteEvent = ExecuteStrategicEvent( curr );

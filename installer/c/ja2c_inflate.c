@@ -141,7 +141,7 @@ bool ja2c_inflate_raw(const uint8_t* src, size_t src_len, uint8_t** out_buf,
             uint16_t len = (uint16_t)(src[bs.byte_pos] | (src[bs.byte_pos + 1] << 8));
             uint16_t nlen = (uint16_t)(src[bs.byte_pos + 2] | (src[bs.byte_pos + 3] << 8));
             bs.byte_pos += 4;
-            if (len != (uint16_t)(~nlen)) goto err_out;
+            if ((uint32_t)len + nlen != UINT16_MAX) goto err_out;
             if (bs.byte_pos + len > bs.size) goto err_out;
             if (!grow_out(&out, &cap, pos + len)) goto err_out;
             memcpy(out + pos, src + bs.byte_pos, len);

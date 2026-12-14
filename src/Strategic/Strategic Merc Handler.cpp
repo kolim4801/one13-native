@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: merc ownership hooks (CO-8)
+// Modified 2026-12-11 by the JA2 Native Port contributors: prevent reassignment of mercs arriving from an NG+ handoff.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 #else
@@ -190,6 +191,10 @@ void StrategicHandlePlayerTeamMercDeath( SOLDIERTYPE *pSoldier )
 	HandleStrategicDeath( pSoldier );
 }
 
+
+#ifdef JA2_NATIVE
+bool ja2n_ngplus_pending_arrival(UINT8 profile);
+#endif
 
 // MercDailyUpdate() gets called every day at midnight.	If something is to happen to a merc that day, add an event for it.
 void MercDailyUpdate()
@@ -436,6 +441,11 @@ void MercDailyUpdate()
 		{
 			continue;
 		}
+
+#ifdef JA2_NATIVE
+		if ( ja2n_ngplus_pending_arrival(static_cast<UINT8>(cnt)) )
+			continue;
+#endif
 
 		// if he's an AIM/M.E.R.C. merc
 		if( IsProfileIdAnAimOrMERCMerc( (UINT8)cnt ) )

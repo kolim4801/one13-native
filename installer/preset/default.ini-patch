@@ -35,3 +35,5 @@ Ja2.ini [Native] scale = fit
 Ja2.ini [Native] filter = linear
 Ja2.ini [Native] integer_scale = 0
 Ja2.ini [Native] crt = 1
+Ja2.ini [Native] crt_scanlines = 1
+Ja2.ini [Native] arcade_curve = 0

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 (2026-12-14)
+
+- **Native Tactical HUD, Action Strip, Terrain & Cover Scenery.** Added campaign-native tactical/strategic UI skins, live directional sight-cover readouts, immediate touch first-aid from bleeding log warnings, and field shortcuts for consumables, binoculars, optics, camouflage, doors, lockpicking, pickup, and roof climbing. Interactive 4:3 HUD side panels use the first-party `Data-HudScenery` atlas with weather and day/night lighting. CRT Scanlines remain the default, joined by Hyllian xBR Lv2 No-Blend, an optional curved CRT monitor mode, and save-aware widescreen launcher presets.
+- **In-Game Laptop Websites, Support Funds & Mercenary Forum.** Added per-campaign Support Fund websites with custom pixel badges, mine pledge reallocation, monthly payout reports, and original email reply exchanges in the mail reader. Expanded the Mercenary Forum past 5,000 unique daily posts per campaign, with 4×4 contextual reactions and story-NPC encounter threads across all 27 campaigns. Restored Jack & Brenda Richards profiles/threads in Metavira with an updated `tc-metavira` pack, added Rosebud/campaign profiles, and introduced a five-locale bitmap-font glyph guard.
+- **Complete 98-Map Native AIMNAS Pipeline & Editor.** Added `ja2-aimnas-editor` and native batch map/radar recipes for all 98 AIMNAS Bigmaps across localized original data, installer v2 incremental upgrades, and maps rebuilt on first launch.
+- **Controller PAD Mapper, 1–6P Co-op & Polish/French Font Fixes.** Restyled the PAD mapper with the active campaign skin, per-player slot mapping splits, controller/touch assignment, and a hotplug reconnect dialog. Restored Polish/French accented bitmap glyphs in Shady Job and Renegade Republic; fixed UB campaign VFS map mounting, SLF Maps remapping, zipped map extraction, and `.nomap` patrol routing; added Legion 2 language pack staging.
+- **Installer & Cross-Platform Hardening.** Added native Linux ARM64 C11 installer build support, shared 1.13 data installation for individual UB/TC campaigns, French unversioned GOG A1 map recovery, Windows workspace AIMNAS recipe support, and Mac AppleDouble metadata filtering.
+
 ## 1.5.3 (2026-12-10)
 
 - Fixed a crash in Tactical AI Plus when handing Enrico’s letter to Fatima or giving other items to NPCs. Item pointers now keep their full width through NPC dialogue on 64-bit builds.

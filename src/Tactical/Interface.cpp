@@ -1,4 +1,6 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: draw turn messages as tactical overlays.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
+// Modified 2026-12-11 by the JA2 Native Port contributors: keep native door actions consistent and menu controls visible.
 // Modified 2026-10-30 by the JA2 Native Port contributors: missing RoleIcons.sti is not fatal; B-D3 movement-menu buttons store the gEvents[] index instead of the 64-bit UI_EVENT pointer.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -82,6 +84,7 @@
 #endif
 
 #include "connect.h"
+#include "tactical_actions_game.h"
 //const UINT32 INTERFACE_START_X			= 0;
 //const UINT32 INTERFACE_START_Y			= ( SCREEN_HEIGHT - INTERFACE_HEIGHT );
 //const UINT32 INV_INTERFACE_START_Y		= ( SCREEN_HEIGHT - INV_INTERFACE_HEIGHT );
@@ -152,16 +155,15 @@ typedef struct
 	UINT32			uiTimeOfLastUpdate;
 	UINT32			uiTimeSinceLastBeep;
 	INT8				bAnimate;
-	INT8				bYPos;
 	BOOLEAN			fCreated;
-	INT16				sWorldRenderX;
-	INT16				sWorldRenderY;
+	SGPRect			source;
 
 } TOP_MESSAGE;
 
 
 TOP_MESSAGE		gTopMessage;
-BOOLEAN				gfTopMessageDirty = FALSE;
+static INT32 topMessageOverlay = -1;
+static constexpr INT16 topMessageInset = 5;
 
 void CreateTopMessage( UINT32 uiSurface, UINT8 ubType, STR16 psString );
 
@@ -181,6 +183,7 @@ UINT16				gusOverlayPopupBoxWidth, gusOverlayPopupBoxHeight;
 MercPopUpBox	gpOverrideMercBox;
 
 INT32					giUIMessageOverlay = -1;
+static Ja2TacticalRect uiMessageBounds{};
 UINT16				gusUIMessageWidth, gusUIMessageHeight;
 MercPopUpBox	gpUIMessageOverrideMercBox;
 UINT32				guiUIMessageTime = 0;
@@ -3785,7 +3788,11 @@ void DirtyMercPanelInterface( SOLDIERTYPE *pSoldier, UINT8 ubDirtyLevel )
 typedef struct
 {
 	SOLDIERTYPE *pSoldier;
-	STRUCTURE		*pStructure;
+	INT32			sDoorGrid;
+	UINT16			usDoorStructure;
+	INT32			sActorGrid;
+	UINT32			uiActorInstance;
+	INT8			bActorLevel;
 	UINT8				ubDirection;
 	INT16				sX;
 	INT16				sY;
@@ -3796,6 +3803,194 @@ typedef struct
 
 OPENDOOR_MENU	gOpenDoorMenu;
 BOOLEAN				gfInOpenDoorMenu = FALSE;
+
+
+static const DOOR *OpenDoorMenuLock()
+{
+    const auto *actor = gOpenDoorMenu.pSoldier;
+    if (!actor || !actor->bActive || !actor->bInSector || actor->ubID != gusSelectedSoldier ||
+        actor->uiUniqueSoldierIdValue != gOpenDoorMenu.uiActorInstance || actor->stats.bLife < OKLIFE ||
+        actor->sGridNo != gOpenDoorMenu.sActorGrid || actor->pathing.bLevel != gOpenDoorMenu.bActorLevel ||
+        gOpenDoorMenu.fClosingDoor || TileIsOutOfBounds(gOpenDoorMenu.sDoorGrid))
+        return nullptr;
+    const STRUCTURE *structure = FindStructureByID(gOpenDoorMenu.sDoorGrid, gOpenDoorMenu.usDoorStructure);
+    if (!structure || !(structure->fFlags & (STRUCTURE_ANYDOOR | STRUCTURE_OPENABLE)) ||
+        (structure->fFlags & (STRUCTURE_OPEN | STRUCTURE_SWITCH)))
+        return nullptr;
+    const auto *status = structure->fFlags & STRUCTURE_ANYDOOR ? GetDoorStatus(gOpenDoorMenu.sDoorGrid) : nullptr;
+    return status && (status->ubFlags & DOOR_BUSY) ? nullptr : FindDoorInfoAtGridNo(gOpenDoorMenu.sDoorGrid);
+}
+
+static bool HasDoorMenuKey(const DOOR *door)
+{
+    auto *soldier = gOpenDoorMenu.pSoldier;
+    if (!door || !door->fLocked || door->ubLockID == LOCK_UNOPENABLE)
+        return false;
+    if (KeyExistsInKeyRing(soldier, door->ubLockID, nullptr))
+        return true;
+    for (size_t slot = 0; slot < soldier->inv.size(); ++slot) {
+        auto &item = soldier->inv[slot];
+        if (item.exists() && Item[item.usItem].usItemClass == IC_KEY &&
+            (item[0]->data.key.ubKeyID == door->ubLockID || door->ubLockID == ANYKEY))
+            return true;
+    }
+    return false;
+}
+
+static bool HasDoorMenuLocksmithKit(const DOOR *door)
+{
+    if (!door || !door->fLocked)
+        return false;
+    auto &inventory = gOpenDoorMenu.pSoldier->inv;
+    for (size_t slot = 0; slot < inventory.size(); ++slot) {
+        auto &item = inventory[slot];
+        if (item.exists() && Item[item.usItem].locksmithkit)
+            return true;
+    }
+    return false;
+}
+
+static bool CanUnlockDoorFromMenu(const DOOR *door)
+{
+    auto *soldier = gOpenDoorMenu.pSoldier;
+    return door && door->fLocked && door->ubLockID != LOCK_UNOPENABLE &&
+        !AM_AN_EPC(soldier) && SoldierHasKey(soldier, door->ubLockID) &&
+        EnoughPoints(soldier, APBPConstants[AP_UNLOCK_DOOR], APBPConstants[BP_UNLOCK_DOOR], FALSE);
+}
+
+static bool CanPickDoorFromMenu(const DOOR *door)
+{
+    auto *soldier = gOpenDoorMenu.pSoldier;
+    return door && door->fLocked && door->ubLockID != LOCK_UNOPENABLE && door->ubLockID < NUM_LOCKS &&
+        LockTable[door->ubLockID].ubPickDifficulty != OPENING_NOT_POSSIBLE &&
+        !AM_AN_EPC(soldier) && soldier->stats.bMechanical > 0 && FindLocksmithKit(soldier) != NO_SLOT &&
+        EnoughPoints(soldier, GetAPsToPicklock(soldier), APBPConstants[BP_PICKLOCK], FALSE);
+}
+
+static void UpdateDoorMenuTool(INT32 index, bool present, bool can_use)
+{
+    GUI_BUTTON *button = GetButtonPtr(index);
+    if (!button)
+        return;
+    const bool shown = (button->Area.uiFlags & MSYS_REGION_ENABLED) != 0;
+    if (!present) {
+        if (shown)
+            HideButton(index);
+        if (button->uiFlags & BUTTON_ENABLED)
+            DisableButton(index);
+        return;
+    }
+    if (!shown)
+        ShowButton(index);
+    if (can_use)
+        EnableButton(index);
+    else
+        DisableButton(index);
+}
+
+static void UpdateDoorMenuTools()
+{
+    const DOOR *door = OpenDoorMenuLock();
+    const bool has_key = HasDoorMenuKey(door);
+    const bool has_kit = HasDoorMenuLocksmithKit(door);
+    UpdateDoorMenuTool(iActionIcons[USE_KEYRING_ICON], has_key, has_key && CanUnlockDoorFromMenu(door));
+    UpdateDoorMenuTool(iActionIcons[LOCKPICK_DOOR_ICON], has_kit, has_kit && CanPickDoorFromMenu(door));
+}
+
+struct DoorToolChoice {
+    const void *entry = nullptr;
+    unsigned menu = 0;
+    int slot = -1;
+    int lock = -1;
+    int ap = 0;
+    unsigned kit = 0;
+    int condition = 0;
+
+    bool operator==(const DoorToolChoice &other) const
+    {
+        return entry && entry == other.entry && menu == other.menu && slot == other.slot &&
+            lock == other.lock && ap == other.ap && kit == other.kit && condition == other.condition;
+    }
+};
+
+static unsigned doorMenuSequence = 0;
+static Ja2TacticalPress doorToolPress{};
+static DoorToolChoice pressedDoorTool{};
+
+static DoorToolChoice DoorMenuTool(int icon)
+{
+    const auto *door = OpenDoorMenuLock();
+    auto *actor = gOpenDoorMenu.pSoldier;
+    if (icon == USE_KEYRING_ICON && CanUnlockDoorFromMenu(door)) {
+        UINT8 slot = 0;
+        const int ap = APBPConstants[AP_UNLOCK_DOOR];
+        if (KeyExistsInKeyRing(actor, door->ubLockID, &slot))
+            return {&actor->pKeyRing[slot], doorMenuSequence, NUM_INV_SLOTS + slot, door->ubLockID, ap};
+        if (KeyExistsInInventory(actor, door->ubLockID, &slot))
+            return {actor->inv[slot][0], doorMenuSequence, slot, door->ubLockID, ap};
+    }
+    if (icon == LOCKPICK_DOOR_ICON && CanPickDoorFromMenu(door)) {
+        const int slot = FindLocksmithKit(actor);
+        auto &kit = actor->inv[slot];
+        return {kit[0], doorMenuSequence, slot, door->ubLockID, GetAPsToPicklock(actor),
+            kit.usItem, kit[0]->data.objectStatus};
+    }
+    return {};
+}
+
+static GUI_BUTTON *DoorToolButton(Ja2TacticalAction action)
+{
+    return gfInOpenDoorMenu && action != JA2_TACTICAL_NONE ? GetButtonPtr(iActionIcons[action - 1]) : nullptr;
+}
+
+void ja2_tactical_cancel_lock_pointer()
+{
+    if (auto *button = DoorToolButton(doorToolPress.held)) {
+        button->uiFlags &= ~BUTTON_CLICKED_ON;
+        MarkAButtonDirty(button->IDNum);
+    }
+    doorToolPress = {};
+    pressedDoorTool = {};
+}
+
+bool ja2_tactical_lock_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
+{
+    if (!gfInOpenDoorMenu && !doorToolPress.captured)
+        return false;
+    auto hit = JA2_TACTICAL_NONE;
+    if (gfInOpenDoorMenu && allowed) {
+        for (const int icon : {USE_KEYRING_ICON, LOCKPICK_DOOR_ICON}) {
+            const auto *button = GetButtonPtr(iActionIcons[icon]);
+            if (button && ((button->Area.uiFlags & MSYS_REGION_ENABLED) || device == JA2_TACTICAL_TOUCH_POINTER) &&
+                button->Area.RegionTopLeftX <= x && x < button->Area.RegionBottomRightX &&
+                button->Area.RegionTopLeftY <= y && y < button->Area.RegionBottomRightY) {
+                hit = static_cast<Ja2TacticalAction>(icon + 1);
+                break;
+            }
+        }
+    }
+
+    const auto held = doorToolPress.held;
+    if (phase == JA2_TACTICAL_DOWN && !doorToolPress.captured && hit != JA2_TACTICAL_NONE)
+        pressedDoorTool = DoorMenuTool(hit - 1);
+    const auto event = ja2_tactical_press(&doorToolPress, phase, hit, device);
+
+    if (held != doorToolPress.held) {
+        if (auto *button = DoorToolButton(held)) {
+            button->uiFlags &= ~BUTTON_CLICKED_ON;
+            MarkAButtonDirty(button->IDNum);
+        }
+        if (pressedDoorTool.entry)
+            if (auto *button = DoorToolButton(doorToolPress.held)) {
+                button->uiFlags |= BUTTON_CLICKED_ON;
+                MarkAButtonDirty(button->IDNum);
+            }
+    }
+    if (event.action != JA2_TACTICAL_NONE && pressedDoorTool == DoorMenuTool(event.action - 1))
+        if (auto *button = DoorToolButton(event.action))
+            BtnDoorMenuCallback(button, MSYS_CALLBACK_REASON_LBUTTON_UP);
+    return event.consumed;
+}
 
 BOOLEAN InitDoorOpenMenu( SOLDIERTYPE *pSoldier, STRUCTURE *pStructure, UINT8 ubDirection, BOOLEAN fClosingDoor )
 {
@@ -3818,8 +4013,14 @@ BOOLEAN InitDoorOpenMenu( SOLDIERTYPE *pSoldier, STRUCTURE *pStructure, UINT8 ub
 	PauseTime( TRUE );
 
 
+	++doorMenuSequence;
 	gOpenDoorMenu.pSoldier		= pSoldier;
-	gOpenDoorMenu.pStructure	= pStructure;
+	gOpenDoorMenu.sActorGrid = pSoldier->sGridNo;
+	gOpenDoorMenu.uiActorInstance = pSoldier->uiUniqueSoldierIdValue;
+	gOpenDoorMenu.bActorLevel = pSoldier->pathing.bLevel;
+	const STRUCTURE *base = pStructure ? FindBaseStructure(pStructure) : nullptr;
+	gOpenDoorMenu.sDoorGrid = base ? base->sGridNo : NOWHERE;
+	gOpenDoorMenu.usDoorStructure = base ? base->usStructureID : 0;
 	gOpenDoorMenu.ubDirection	= ubDirection;
 	gOpenDoorMenu.fClosingDoor	= fClosingDoor;
 
@@ -3841,17 +4042,23 @@ BOOLEAN InitDoorOpenMenu( SOLDIERTYPE *pSoldier, STRUCTURE *pStructure, UINT8 ub
 	{
 		gOpenDoorMenu.sX = ( SCREEN_WIDTH - BUTTON_PANEL_WIDTH );
 	}
-	if ( ( gOpenDoorMenu.sY + BUTTON_PANEL_HEIGHT ) > gsVIEWPORT_WINDOW_END_Y )
-	{
-		gOpenDoorMenu.sY = ( gsVIEWPORT_WINDOW_END_Y - BUTTON_PANEL_HEIGHT );
-	}
 	if ( gOpenDoorMenu.sX < 0 )
 	{
 		gOpenDoorMenu.sX = 0;
 	}
+	const int bottom = ja2_tactical_actions_popup_bottom( gOpenDoorMenu.sX, BUTTON_PANEL_WIDTH, gsVIEWPORT_WINDOW_END_Y );
+	if ( gOpenDoorMenu.sY + BUTTON_PANEL_HEIGHT > bottom )
+	{
+		gOpenDoorMenu.sY = bottom - BUTTON_PANEL_HEIGHT;
+	}
 	if ( gOpenDoorMenu.sY < 0 )
 	{
 		gOpenDoorMenu.sY = 0;
+	}
+	if ( giUIMessageOverlay != -1 )
+	{
+		const Ja2TacticalRect menu{gOpenDoorMenu.sX, gOpenDoorMenu.sY, BUTTON_PANEL_WIDTH, BUTTON_PANEL_HEIGHT};
+		gOpenDoorMenu.sY = ja2_tactical_popup_clear_y(menu, uiMessageBounds, bottom);
 	}
 
 
@@ -3905,18 +4112,6 @@ void PopupDoorOpenMenu( BOOLEAN fClosingDoor )
 	}
 	SetButtonFastHelpText( iActionIcons[ USE_KEYRING_ICON ], zDisp );
 
-	if ( !EnoughPoints(	gOpenDoorMenu.pSoldier, APBPConstants[AP_UNLOCK_DOOR], APBPConstants[BP_UNLOCK_DOOR], FALSE ) || fClosingDoor || AM_AN_EPC( gOpenDoorMenu.pSoldier ) )
-	{
-		DisableButton( iActionIcons[ USE_KEYRING_ICON ] );
-	}
-
-	// Greyout if no keys found...
-	if ( !SoldierHasKey( gOpenDoorMenu.pSoldier, ANYKEY ) )
-	{
-		DisableButton( iActionIcons[ USE_KEYRING_ICON ] );
-	}
-
-
 	iActionIcons[ USE_CROWBAR_ICON ] = QuickCreateButton( iIconImages[ CROWBAR_DOOR_IMAGES ], (INT16)(iMenuAnchorX + 40 ), (INT16)(iMenuAnchorY	),
 										BUTTON_NO_TOGGLE, MSYS_PRIORITY_HIGHEST - 1,
 										DEFAULT_MOVE_CALLBACK, (GUI_CALLBACK)BtnDoorMenuCallback );
@@ -3965,19 +4160,6 @@ void PopupDoorOpenMenu( BOOLEAN fClosingDoor )
 		swprintf( zDisp, u"%s ( %d )", pTacticalPopupButtonStrings[ LOCKPICK_DOOR_ICON ], GetAPsToPicklock( gOpenDoorMenu.pSoldier ) ); // SANDRO
 	}
 	SetButtonFastHelpText( iActionIcons[ LOCKPICK_DOOR_ICON ], zDisp );
-
-	if ( !EnoughPoints(	gOpenDoorMenu.pSoldier, GetAPsToPicklock( gOpenDoorMenu.pSoldier ), APBPConstants[BP_PICKLOCK], FALSE ) || fClosingDoor || AM_AN_EPC( gOpenDoorMenu.pSoldier ) ) // SANDRO
-	{
-		DisableButton( iActionIcons[ LOCKPICK_DOOR_ICON ] );
-	}
-
-
-	// Grayout if no lockpick found....
-	if ( FindLocksmithKit( gOpenDoorMenu.pSoldier ) == NO_SLOT )
-	{
-		DisableButton( iActionIcons[ LOCKPICK_DOOR_ICON ] );
-	}
-
 
 	iActionIcons[ EXPLOSIVE_DOOR_ICON ] = QuickCreateButton( iIconImages[ EXPLOSIVE_DOOR_IMAGES ], (INT16)(iMenuAnchorX + 40 ), (INT16)(iMenuAnchorY + 40 ),
 										BUTTON_NO_TOGGLE, MSYS_PRIORITY_HIGHEST - 1,
@@ -4133,6 +4315,7 @@ void PopupDoorOpenMenu( BOOLEAN fClosingDoor )
 		return;
 	}
 	SetButtonFastHelpText( iActionIcons[ CANCEL_ICON ], pTacticalPopupButtonStrings[ CANCEL_ICON ] );
+	UpdateDoorMenuTools();
 
 	//LockTacticalInterface( );
 
@@ -4183,6 +4366,7 @@ void RenderOpenDoorMenu( )
 {
 	if ( gfInOpenDoorMenu )
 	{
+		UpdateDoorMenuTools();
 		BltVideoObjectFromIndex( FRAME_BUFFER, guiBUTTONBORDER, 0, gOpenDoorMenu.sX, gOpenDoorMenu.sY, VO_BLT_SRCTRANSPARENCY, NULL );
 
 		// Mark buttons dirty!
@@ -4238,42 +4422,12 @@ void BtnDoorMenuCallback(GUI_BUTTON *btn,INT32 reason)
 		// Switch on command....
 		if ( uiBtnID == iActionIcons[ OPEN_DOOR_ICON ] )
 		{
-#ifdef JA2UB		
-			//Handle someone trying to open the door in the tunnel gate`
-			if( HandlePlayerSayingQuoteWhenFailingToOpenGateInTunnel( gOpenDoorMenu.pSoldier, TRUE ) ) //Ja25 UB
-			{
-				// OK, set cancle code!
-				gOpenDoorMenu.fMenuHandled = 2;
-			}
-			else
-			{
-				// Open door normally...
-				// Check APs
-			if ( EnoughPoints(	gOpenDoorMenu.pSoldier, APBPConstants[AP_OPEN_DOOR], APBPConstants[BP_OPEN_DOOR], FALSE ) )
-				{
-				// Set UI
-					SetUIBusy( (UINT8)gOpenDoorMenu.pSoldier->ubID );
-
-					if ( gOpenDoorMenu.fClosingDoor )
-					{
-						gOpenDoorMenu.pSoldier->ChangeSoldierState( GetAnimStateForInteraction( gOpenDoorMenu.pSoldier, TRUE, CLOSE_DOOR ), 0 , FALSE );
-					}
-					else
-					{
-						InteractWithClosedDoor( gOpenDoorMenu.pSoldier, HANDLE_DOOR_OPEN );
-					}
-				}
-				else
-				{
-					// OK, set cancel code!
-					gOpenDoorMenu.fMenuHandled = 2;
-				}
-			}
+#ifdef JA2UB
+			const bool canOpen = !HandlePlayerSayingQuoteWhenFailingToOpenGateInTunnel( gOpenDoorMenu.pSoldier, TRUE );
 #else
-			// Open door normally...
-			// Check APs
-			// SANDRO - changed APs for opening dorrs calc
-			if ( EnoughPoints(	gOpenDoorMenu.pSoldier, GetAPsToOpenDoor( gOpenDoorMenu.pSoldier ), APBPConstants[BP_OPEN_DOOR], FALSE ) )
+			const bool canOpen = true;
+#endif
+			if ( canOpen && EnoughPoints( gOpenDoorMenu.pSoldier, GetAPsToOpenDoor( gOpenDoorMenu.pSoldier ), APBPConstants[BP_OPEN_DOOR], FALSE ) )
 			{
 				// Set UI
 				SetUIBusy( (UINT8)gOpenDoorMenu.pSoldier->ubID );
@@ -4292,7 +4446,6 @@ void BtnDoorMenuCallback(GUI_BUTTON *btn,INT32 reason)
 				// OK, set cancel code!
 				gOpenDoorMenu.fMenuHandled = 2;
 			}
-#endif
 		}
 
 		if ( uiBtnID == iActionIcons[ BOOT_DOOR_ICON ] )
@@ -4315,7 +4468,7 @@ void BtnDoorMenuCallback(GUI_BUTTON *btn,INT32 reason)
 		if ( uiBtnID == iActionIcons[ USE_KEYRING_ICON ] )
 		{
 			// Unlock door
-			if ( EnoughPoints(	gOpenDoorMenu.pSoldier, APBPConstants[AP_UNLOCK_DOOR], APBPConstants[BP_UNLOCK_DOOR], FALSE ) )
+			if ( CanUnlockDoorFromMenu( OpenDoorMenuLock() ) )
 			{
 				// Set UI
 				SetUIBusy( (UINT8)gOpenDoorMenu.pSoldier->ubID );
@@ -4332,7 +4485,7 @@ void BtnDoorMenuCallback(GUI_BUTTON *btn,INT32 reason)
 		if ( uiBtnID == iActionIcons[ LOCKPICK_DOOR_ICON ] )
 		{
 			// Lockpick
-			if ( EnoughPoints(	gOpenDoorMenu.pSoldier, GetAPsToPicklock( gOpenDoorMenu.pSoldier ), APBPConstants[BP_PICKLOCK], FALSE ) ) // SANDRO
+			if ( CanPickDoorFromMenu( OpenDoorMenuLock() ) )
 			{
 				// Set UI
 				SetUIBusy( (UINT8)gOpenDoorMenu.pSoldier->ubID );
@@ -4541,6 +4694,13 @@ void InternalBeginUIMessage( BOOLEAN fUseSkullIcon, STR16 pFontString, ... )
 		// Set Overlay
 		VideoOverlayDesc.sLeft			= ( SCREEN_WIDTH - gusUIMessageWidth ) / 2;
 		VideoOverlayDesc.sTop				= 150;
+		if ( gfInOpenDoorMenu )
+		{
+			const Ja2TacticalRect menu{gOpenDoorMenu.sX, gOpenDoorMenu.sY, BUTTON_PANEL_WIDTH, BUTTON_PANEL_HEIGHT};
+			const Ja2TacticalRect feedback{VideoOverlayDesc.sLeft, VideoOverlayDesc.sTop, gusUIMessageWidth, gusUIMessageHeight};
+			const int bottom = ja2_tactical_actions_popup_bottom(feedback.x, feedback.w, gsVIEWPORT_WINDOW_END_Y);
+			VideoOverlayDesc.sTop = ja2_tactical_popup_clear_y(feedback, menu, bottom);
+		}
 		VideoOverlayDesc.sRight			= VideoOverlayDesc.sLeft + gusUIMessageWidth;
 		VideoOverlayDesc.sBottom		= VideoOverlayDesc.sTop + gusUIMessageHeight;
 		VideoOverlayDesc.sX					= VideoOverlayDesc.sLeft;
@@ -4548,6 +4708,7 @@ void InternalBeginUIMessage( BOOLEAN fUseSkullIcon, STR16 pFontString, ... )
 		VideoOverlayDesc.BltCallback = RenderUIMessage;
 
 		giUIMessageOverlay =	RegisterVideoOverlay( 0, &VideoOverlayDesc );
+		uiMessageBounds = {VideoOverlayDesc.sLeft, VideoOverlayDesc.sTop, gusUIMessageWidth, gusUIMessageHeight};
 	}
 
 	gfUseSkullIconMessage = fUseSkullIcon;
@@ -4617,6 +4778,7 @@ void BeginMapUIMessage( UINT8 ubPosition, STR16 pFontString, ... )
 		VideoOverlayDesc.BltCallback = RenderUIMessage;
 
 		giUIMessageOverlay =	RegisterVideoOverlay( 0, &VideoOverlayDesc );
+		uiMessageBounds = {VideoOverlayDesc.sLeft, VideoOverlayDesc.sTop, gusUIMessageWidth, gusUIMessageHeight};
 	}
 
 }
@@ -4673,10 +4835,8 @@ BOOLEAN AddTopMessage( UINT8 ubType, STR16 pzString )
 
 	// Set flag to animate down...
 	//gTopMessage.bAnimate = -1;
-	//gTopMessage.bYPos		= 2;
 
 	gTopMessage.bAnimate = 0;
-	gTopMessage.bYPos		= 20;
 	gTopMessage.fCreated = TRUE;
 
 	fFound = TRUE;
@@ -4819,6 +4979,7 @@ void CreateTopMessage( UINT32 uiSurface, UINT8 ubType, STR16 psString )
 		AssertMsg(0, zMissing );	
 	}		
 	
+	ColorFillVideoSurfaceArea(uiSurface, 0, 0, SCREEN_WIDTH, HEIGHT_PROGRESSBAR, 0);
 	SetFontDestBuffer( uiSurface , 0, 0, SCREEN_WIDTH , HEIGHT_PROGRESSBAR, FALSE );
 	SetFont( TINYFONT1 );
 
@@ -4914,6 +5075,15 @@ void CreateTopMessage( UINT32 uiSurface, UINT8 ubType, STR16 psString )
 		}
 	}
 
+	// Keep the campaign sprite's width without covering the rest of the map.
+	ETRLEObject frame{};
+	gTopMessage.source = {0, 0, 0, 0};
+	if (GetVideoObjectETRLEPropertiesFromIndex(uiBarToUseInUpDate, &frame, 0))
+	{
+		const int left = xResOffset + frame.sOffsetX;
+		gTopMessage.source = {std::max(0, left), 0, std::min(int(SCREEN_WIDTH), left + frame.usWidth), HEIGHT_PROGRESSBAR};
+	}
+
 	// Delete rect
 	DeleteVideoObjectFromIndex( uiBAR );
 	DeleteVideoObjectFromIndex( uiINTBAR );
@@ -4933,7 +5103,6 @@ void CreateTopMessage( UINT32 uiSurface, UINT8 ubType, STR16 psString )
 	// Done!
 	SetFontShadow( DEFAULT_SHADOW );
 
-	gfTopMessageDirty = TRUE;
 }
 
 void TurnExpiredCallBack( UINT8 bExitValue )
@@ -4968,15 +5137,26 @@ void CheckForAndHandleEndPlayerTimeLimit( )
 }
 
 
+static void RenderTopMessageOverlay(VIDEO_OVERLAY *overlay)
+{
+	if (guiCurrentScreen != GAME_SCREEN || !gTacticalStatus.fInTopMessage ||
+		gTopMessage.source.iRight <= gTopMessage.source.iLeft)
+		return;
+
+	blt_vs_fx blit{};
+	blit.SrcRect = gTopMessage.source;
+	BltVideoSurface(overlay->uiDestBuff, gTopMessage.uiSurface, 0,
+		blit.SrcRect.iLeft, topMessageInset, VS_BLT_SRCSUBRECT, &blit);
+	InvalidateRegion(blit.SrcRect.iLeft, topMessageInset, blit.SrcRect.iRight,
+		topMessageInset + HEIGHT_PROGRESSBAR);
+}
+
 void HandleTopMessages( )
 {
-	//UINT32		uiTime;
-	blt_vs_fx BltFx;
 
 	// OK, is out current count > 0 ?
-		if ( gTacticalStatus.fInTopMessage )
+	if ( gTacticalStatus.fInTopMessage )
 	{
-		//gfTopMessageDirty = TRUE;
 
 
 		// ATE: If we are told to go into top message, but we have not
@@ -4984,7 +5164,6 @@ void HandleTopMessages( )
 		// This is mostly for loading saved games.....
 		if ( !gTopMessage.fCreated )
 		{
-			gfTopMessageDirty = TRUE;
 			AddTopMessage( gTacticalStatus.ubTopMessageType, gTacticalStatus.zTopMessageString );
 		}
 
@@ -5071,115 +5250,33 @@ void HandleTopMessages( )
 			}
 		}
 
-		// Set redner viewport value
-		//* ddd gsVIEWPORT_WINDOW_START_Y = 20;
-		gsVIEWPORT_WINDOW_START_Y = HEIGHT_PROGRESSBAR;
-
-		// Check if we have scrolled...
-		if ( gTopMessage.sWorldRenderX != gsRenderCenterX || gTopMessage.sWorldRenderY != gsRenderCenterY )
+		if (topMessageOverlay == -1)
 		{
-			gfTopMessageDirty = TRUE;
+			VIDEO_OVERLAY_DESC desc{};
+			desc.sLeft = gsVIEWPORT_START_X;
+			desc.sTop = topMessageInset;
+			desc.sRight = gsVIEWPORT_END_X;
+			desc.sBottom = topMessageInset + HEIGHT_PROGRESSBAR;
+			desc.BltCallback = RenderTopMessageOverlay;
+			topMessageOverlay = RegisterVideoOverlay(0, &desc);
 		}
-
-		if ( gfTopMessageDirty )
-		{
-			gTopMessage.sWorldRenderX = gsRenderCenterX;
-			gTopMessage.sWorldRenderY = gsRenderCenterY;
-
-			// Redner!
-			BltFx.SrcRect.iLeft = 0;
-			//* ddd BltFx.SrcRect.iTop	= 20 - gTopMessage.bYPos;
-			if(gGameExternalOptions.fSmallSizeProgressbar)
-				BltFx.SrcRect.iTop  = 0;
-			else
-				BltFx.SrcRect.iTop  = 20 - gTopMessage.bYPos;
-
-			BltFx.SrcRect.iRight = SCREEN_WIDTH ;
-			//*ddd BltFx.SrcRect.iBottom = 20;
-			BltFx.SrcRect.iBottom = HEIGHT_PROGRESSBAR;
-
-			BltVideoSurface( FRAME_BUFFER, gTopMessage.uiSurface, 0,
-																		0, 0,
-																		VS_BLT_SRCSUBRECT, &BltFx );
-
-			// Save to save buffer....
-			BltFx.SrcRect.iLeft = 0;
-			//* ddd BltFx.SrcRect.iTop	= 0;
-			if(gGameExternalOptions.fSmallSizeProgressbar)
-				BltFx.SrcRect.iTop  = 0;
-			else
-				BltFx.SrcRect.iTop  = 20 - gTopMessage.bYPos;
-
-			BltFx.SrcRect.iRight = SCREEN_WIDTH;
-			//*ddd BltFx.SrcRect.iBottom = 20;
-			BltFx.SrcRect.iBottom = HEIGHT_PROGRESSBAR;
-
-			BltVideoSurface( guiSAVEBUFFER, FRAME_BUFFER, 0,
-																		0, 0,
-																		VS_BLT_SRCSUBRECT, &BltFx );
-
-			//*ddd InvalidateRegion( 0, 0, SCREEN_WIDTH, 20 );
-			InvalidateRegion( 0, 0, SCREEN_WIDTH, HEIGHT_PROGRESSBAR );
-
-			gfTopMessageDirty = FALSE;
-		}
-
-	}
-	else
-	{
-		// Set redner viewport value
-	gsVIEWPORT_WINDOW_START_Y = 0;
 	}
 }
-
 
 void EndTopMessage( )
 {
-//	blt_vs_fx BltFx;
-
-
-	// OK, end the topmost message!
-	if ( gTacticalStatus.fInTopMessage )
+	if (topMessageOverlay != -1)
 	{
-		// Are we the last?
-		//if ( gTopMessage.bCurrentMessage == 1 )
-		{
-			// We are....
-			// Re-render our strip and then copy to the save buffer...
-			gsVIEWPORT_WINDOW_START_Y = 0;
-			gTacticalStatus.fInTopMessage = FALSE;
+		RemoveVideoOverlay(topMessageOverlay);
+		topMessageOverlay = -1;
+	}
 
-			SetRenderFlags( RENDER_FLAG_FULL );
-			//RenderStaticWorldRect( 0, 0, 640, 20, TRUE );
-			//gsVIEWPORT_WINDOW_START_Y = 20;
-
-			// Copy into save buffer...
-			//BltFx.SrcRect.iLeft = 0;
-			//BltFx.SrcRect.iTop	= 0;
-			//BltFx.SrcRect.iRight = 640;
-			//BltFx.SrcRect.iBottom = 20;
-
-			//BltVideoSurface( guiSAVEBUFFER, FRAME_BUFFER, 0,
-			//															0, 0,
-			//															VS_BLT_SRCSUBRECT, &BltFx );
-		}
-		//else
-		//{
-			// Render to save buffer
-		//	CreateTopMessage( guiSAVEBUFFER, gTopMessageTypes[ 0 ], gzTopMessageStrings[ 0 ] );
-		//}
-
-		// Animate up...
-		//gTopMessage.bAnimate = 1;
-		// Set time of last update
-		//gTopMessage.uiTimeOfLastUpdate = GetJA2Clock( ) + 150;
-
-		// Handle first frame now...
-		// HandleTopMessages( );
-
+	if (gTacticalStatus.fInTopMessage)
+	{
+		gTacticalStatus.fInTopMessage = FALSE;
+		SetRenderFlags(RENDER_FLAG_FULL);
 	}
 }
-
 
 BOOLEAN InTopMessageBarAnimation( )
 {

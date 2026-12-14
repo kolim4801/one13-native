@@ -2,6 +2,9 @@
 // Phase B replaces this with src/platform/sdl_main.cpp (PLAN). The wide command line is read
 // separately via GetCommandLineW (win_api_posix.cpp).
 #include "win_api.h"
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+#include "aimnas_sector_recipe.h"
+#endif
 #ifdef JA2_SDL
 #include "input_settings.h"
 #include "pad_mapper.h"
@@ -94,6 +97,53 @@ int main(int argc, char **argv)
 	}
 #endif
 	std::string cmd;
+	const bool buildH13 = argc > 1 && !strcmp(argv[1], "--build-aimnas-h13");
+	const bool buildH14 = argc > 1 && !strcmp(argv[1], "--build-aimnas-h14");
+	const bool buildH15 = argc > 1 && !strcmp(argv[1], "--build-aimnas-h15");
+	const bool buildI14 = argc > 1 && !strcmp(argv[1], "--build-aimnas-i14");
+	const bool buildI14B1 = argc > 1 && !strcmp(argv[1], "--build-aimnas-i14-b1");
+	const bool buildBatch = argc > 1 && !strcmp(argv[1], "--build-aimnas-batch");
+	if (buildH13 || buildH14 || buildH15 || buildI14 || buildI14B1 || buildBatch)
+	{
+#if defined(JA2_NATIVE) && defined(JA2EDITOR)
+		if (argc != 3)
+		{
+			if (buildBatch)
+				fprintf(stderr, "usage: ja2 --build-aimnas-batch <staging-directory>\n");
+			else
+				fprintf(stderr, "usage: ja2 %s <output-directory>/%s.dat\n", argv[1],
+					buildH13 ? "H13" : buildH14 ? "H14" : buildH15 ? "H15" : buildI14 ? "I14" : "I14_b1");
+			return 2;
+		}
+		if (buildBatch)
+		{
+			if (!ja2n_prepare_aimnas_batch(argv[2]))
+				return 1;
+		}
+		else
+		{
+			const auto sector = buildH13 ? AimnasRecipeSector::H13 :
+				buildH14 ? AimnasRecipeSector::H14 :
+				buildH15 ? AimnasRecipeSector::H15 :
+				buildI14 ? AimnasRecipeSector::I14 : AimnasRecipeSector::I14B1;
+			if (!ja2n_prepare_aimnas_recipe(sector, argv[2]))
+				return 1;
+		}
+		SetEnvironmentVariableA("JA2N_CAMPAIGN_ID", "tc-aimnas");
+		SetEnvironmentVariableA("SDL_VIDEODRIVER", "dummy");
+		SetEnvironmentVariableA("SDL_AUDIODRIVER", "dummy");
+		SetEnvironmentVariableA("JA2N_RENDER_DRIVER", "software");
+		SetEnvironmentVariableA("JA2N_NO_ERROR_DIALOG", "1");
+		SetEnvironmentVariableA("JA2N_AUTOLOAD", nullptr);
+		SetEnvironmentVariableA("JA2N_INPUT", nullptr);
+		cmd = "-EDITOR";
+		WinMain((HINSTANCE)(ULONG_PTR)0x1, NULL, &cmd[0], 1);
+		return ja2n_aimnas_recipe_exit_status();
+#else
+		fprintf(stderr, "AIMNAS generation requires a native editor build\n");
+		return 2;
+#endif
+	}
 	for (int i = 1; i < argc; ++i)
 	{
 #ifdef JA2_SDL

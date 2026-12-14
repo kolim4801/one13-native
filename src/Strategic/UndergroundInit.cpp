@@ -1,4 +1,4 @@
-// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""); see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: use campaign sector names when there is no localized Lua script.
 #include <iostream>
 #include <string>
 #include <sstream>
@@ -251,6 +251,8 @@ void LuaUnderground::LoadScript(const char * langPrefix)
 	if (langPrefix != NULL)
 		sectornames.append(langPrefix);
 	sectornames.append(sectornamesfile);
+	if (langPrefix != NULL && !FileExists(&sectornames[0]))
+		sectornames = std::string("scripts\\") + sectornamesfile;
 
 	// we don't use L.EvalFile because the lua parser dislikes UTF-8 BOMs (gonna strip them first)
 	RunScript(L, sectornames.c_str());

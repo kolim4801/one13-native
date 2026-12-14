@@ -9,12 +9,12 @@
 # CMakeLists adds -march=armv8-a -mtune=cortex-a35 for aarch64 (D-032, VIM1S baseline), so the binary matches
 # the board ISA. Smoke test runs the binary under qemu-user (qemu-aarch64).
 # Usage: scripts/build-cross-aarch64.sh [--lang en|de|fr|pl|ru] [--type Release|RelWithDebInfo|Debug]
-#                                 [--ub] [--plus-ai] [--jobs N] [--prepare-deps-only] [--refresh-deps] [--no-run] [-- extra cmake args]
+#                                 [--ub] [--plus-ai] [--jobs N] [--build-dir DIR] [--prepare-deps-only] [--refresh-deps] [--no-run] [-- extra cmake args]
 # Output: build/cross/aarch64-<lang>/ja2 (ELF AArch64). Exit 0 ok, 1 build failed, 2 usage, 3 missing dependencies.
 # --ub and --plus-ai add -ub and -ai suffixes to the build directory and binary name.
 set -eu
 cd "$(dirname "$0")/.."
-lang=en type=Release jobs='' prepare_only=0 refresh=0 no_run=0 ub=OFF plus_ai=OFF
+lang=en type=Release jobs='' bdir='' prepare_only=0 refresh=0 no_run=0 ub=OFF plus_ai=OFF
 while [ $# -gt 0 ]; do
   case "$1" in
     --lang) lang=${2:?}; shift 2 ;;
@@ -22,6 +22,7 @@ while [ $# -gt 0 ]; do
     --plus-ai) plus_ai=ON; shift ;;
     --type) type=${2:?}; shift 2 ;;
     --jobs) jobs=${2:?}; shift 2 ;;
+    --build-dir) bdir=${2:?}; shift 2 ;;
     --prepare-deps-only) prepare_only=1; refresh=1; shift ;;
     --refresh-deps) refresh=1; shift ;;
     --no-run) no_run=1; shift ;;
@@ -124,7 +125,7 @@ done
 suffix=''
 [ "$ub" = OFF ] || suffix=-ub
 [ "$plus_ai" = OFF ] || suffix="$suffix-ai"
-bdir="build/cross/aarch64-$lang$suffix"
+[ -n "$bdir" ] || bdir="build/cross/aarch64-$lang$suffix"
 bin_name="ja2$suffix"
 if command -v ccache >/dev/null 2>&1; then
   set -- -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache "$@"
@@ -136,7 +137,7 @@ fi
 # (--no-allow-shlib-undefined) needs -rpath-link to find it; qemu needs the dir on LD_LIBRARY_PATH.
 pulse_priv="$PWD/$sysroot/usr/lib/aarch64-linux-gnu/pulseaudio"
 mkdir -p "$bdir"
-cross_options="$PWD/$bdir/ja2-cross-options.cmake"
+cross_options="$(cd "$bdir" && pwd)/ja2-cross-options.cmake"
 cat >"$cross_options" <<'EOF'
 list(GET CMAKE_FIND_ROOT_PATH 0 ja2_sysroot)
 add_compile_options("SHELL:-isystem \"${ja2_sysroot}/usr/include/aarch64-linux-gnu\"")

@@ -32,6 +32,7 @@ struct Ja2Json {
 };
 
 Ja2Json* ja2_json_parse(const char* text, char* err, size_t errsz);
+Ja2Json* ja2_json_parse_with_comments(const char* text, char* err, size_t errsz);
 Ja2Json* ja2_json_parse_file(const char* path, char* err, size_t errsz);
 void ja2_json_free(Ja2Json* v);
 
@@ -45,6 +46,10 @@ void ja2_json_escape(Ja2StrBuf* sb, const char* s);
 /* INI & preset API */
 bool ja2c_ini_get(const char* ini_path, const char* section, const char* key, char* out, size_t cap);
 bool ja2c_ini_set(const char* ini_path, const char* section, const char* key, const char* value);
+bool ja2c_ini_set_entries(const char* ini_path, const char* section,
+                         const char* const keys[], const char* const values[], size_t count);
+bool ja2c_ini_set_entries_in_sections(const char* ini_path, const char* const sections[],
+                                     const char* const keys[], const char* const values[], size_t count);
 bool ja2c_ini_remove(const char* ini_path, const char* section, const char* key);
 
 typedef struct {

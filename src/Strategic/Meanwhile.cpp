@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-12 by the JA2 Native Port contributors: support authored palace and interrogation scene coordinates.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 #else
@@ -40,8 +41,12 @@
 #endif
 
 #include "GameInitOptionsScreen.h"
+#include "Isometric Utils.h"
+#include "worlddef.h"
 
 #define MAX_MEANWHILE_PROFILES	10
+
+extern NPCQuoteInfo* gpNPCQuoteInfoArray[NUM_PROFILES];
 
 INT8 gzMeanwhileStr[][30] =
 {
@@ -62,29 +67,6 @@ INT8 gzMeanwhileStr[][30] =
 	"AWOL Madlab",
 	"Outskirts Meduna",
 	"Balime Lib.",
-};
-
-
-// the snap to grid nos for meanwhile scenes
-INT32 gusMeanWhileGridNo[]=
-{
-	12248,
-	12248,
-	12248,
-	12248,
-	12248,
-	12248,
-	12248,
-	12248,
-	12248,
-	12248,
-	12248,
-	8075,
-	12248,
-	12248,
-	12248,
-	12248,
-	12248,
 };
 
 
@@ -118,7 +100,6 @@ UINT32								guiNumNPCSaves = 0;
 BOOLEAN								gfReloadingScreenFromMeanwhile = FALSE;
 INT16									gsOldCurInterfacePanel = 0;
 BOOLEAN								gfWorldWasLoaded = FALSE;
-UINT8									ubCurrentMeanWhileId = 0;
 
 void BeginMeanwhileCallBack( UINT8 bExitValue );
 void DoneFadeOutMeanwhile( void );
@@ -323,9 +304,6 @@ void ScheduleMeanwhileEvent( MEANWHILE_DEFINITION *pMeanwhileDef, UINT32 uiTime 
 
 	// set the meanwhile flag for this event
 	SetMeanWhileFlag( pMeanwhileDef->ubMeanwhileID );
-
-	// set the id value
-	ubCurrentMeanWhileId = pMeanwhileDef->ubMeanwhileID;
 
 	// Copy definiaiotn structure into position in global array....
 	memcpy( &(gMeanwhileDef[pMeanwhileDef->ubMeanwhileID]), pMeanwhileDef, sizeof( MEANWHILE_DEFINITION ) );
@@ -943,16 +921,106 @@ void DoneFadeInMeanwhileOnceDone( )
 
 }
 
+static INT32 TranslateLegacySceneGrid( INT32 grid, INT32 origin )
+{
+	if ( grid >= 0 && grid < OLD_WORLD_MAX && !TileIsOutOfBounds( origin ) &&
+		 origin % WORLD_COLS + OLD_WORLD_COLS <= WORLD_COLS &&
+		 origin / WORLD_COLS + OLD_WORLD_ROWS <= WORLD_ROWS )
+	{
+		return origin + ( grid / OLD_WORLD_COLS ) * WORLD_COLS + grid % OLD_WORLD_COLS;
+	}
+	return grid;
+}
+
+static INT32 GetPalaceSceneGridOrigin()
+{
+	const INT32 origin = gModSettings.iMeanwhilePalaceScriptOriginGridNo;
+	if ( TileIsOutOfBounds( origin ) || gbWorldSectorZ != 0 ||
+		 gWorldSectorX != gModSettings.ubMeanwhilePalaceSectorX ||
+		 gWorldSectorY != gModSettings.ubMeanwhilePalaceSectorY )
+	{
+		return NOWHERE;
+	}
+
+	// The override applies to the authored cutscene map. A regular tactical
+	// map or a different fallback map must keep its own coordinates.
+	char sceneMap[16];
+	snprintf( sceneMap, sizeof sceneMap, "%c%d_m.dat", 'A' + gWorldSectorY - 1, gWorldSectorX );
+	return stricmp( gzLastLoadedFile, sceneMap ) == 0 ? origin : NOWHERE;
+}
+
 void LocateMeanWhileGrid( void )
 {
-	INT32 sGridNo = 0;
+	if ( gCurrentMeanwhileDef.ubMeanwhileID == INTERROGATION )
+	{
+		const INT32 configuredGrid = gModSettings.iMeanwhileInterrogateCameraGridNo;
+		const INT32 grid = !TileIsOutOfBounds( configuredGrid ) && GridNoOnVisibleWorldTile( configuredGrid )
+			? configuredGrid : 8075;
+		InternalLocateGridNo( grid, TRUE );
+	}
+	else
+	{
+		const INT32 grid = TranslateLegacySceneGrid( 12248, GetPalaceSceneGridOrigin() );
+		InternalLocateGridNo( grid, TRUE );
+	}
+}
 
-	// go to the approp. gridno
-	sGridNo = gusMeanWhileGridNo[ ubCurrentMeanWhileId ];
+INT32 ResolveMeanwhileScriptGrid( UINT8 profile, INT32 grid )
+{
+	if ( !gfInMeanwhile || ( profile != QUEEN && profile != ELLIOT && profile != JOE ) ||
+		 grid < 0 || grid >= OLD_WORLD_MAX )
+	{
+		return grid;
+	}
 
-	InternalLocateGridNo( sGridNo, TRUE );
+	if ( gCurrentMeanwhileDef.ubMeanwhileID != INTERROGATION )
+	{
+		return TranslateLegacySceneGrid( grid, GetPalaceSceneGridOrigin() );
+	}
 
-	return;
+	// Translate on use so quote records retain their original coordinates.
+	const INT32 destination = TranslateLegacySceneGrid( grid, gModSettings.iMeanwhileInterrogateScriptOriginGridNo );
+	// Some N7 maps have a solid structure on the Queen's final waypoint.
+	// Check the terrain independently of the soldiers moving through the exit.
+	constexpr INT32 queenExitGrid = 10149;
+	if ( profile == QUEEN && grid == queenExitGrid &&
+		 gWorldSectorX == gCurrentMeanwhileDef.sSectorX &&
+		 gWorldSectorY == gCurrentMeanwhileDef.sSectorY && gbWorldSectorZ == 0 &&
+		 destination % WORLD_COLS < WORLD_COLS - 1 &&
+		 GridNoOnVisibleWorldTile( destination ) && GridNoOnVisibleWorldTile( destination + 1 ) )
+	{
+		auto* queen = FindSoldierByProfileID( QUEEN, FALSE );
+		if ( queen && !NewOKDestination( queen, destination, FALSE, 0 ) &&
+			 NewOKDestination( queen, destination + 1, FALSE, 0 ) )
+		{
+			return destination + 1;
+		}
+	}
+	return destination;
+}
+
+bool IsInterrogationScriptDestination( INT32 grid )
+{
+	// The featured prisoners still occupy the three positions used by the dialogue.
+	for ( const INT32 prisonerGrid : gModSettings.iMeanwhileInterrogatePOWGridNo )
+	{
+		if ( grid == prisonerGrid )
+			return false;
+	}
+
+	for ( const UINT8 profile : { QUEEN, ELLIOT, JOE } )
+	{
+		const auto* quotes = gpNPCQuoteInfoArray[profile];
+		if ( !quotes )
+			continue;
+		for ( int i = 0; i < NUM_NPC_QUOTE_RECORDS; ++i )
+		{
+			const INT32 destination = ResolveMeanwhileScriptGrid( profile, quotes[i].usGoToGridNo );
+			if ( !TileIsOutOfBounds( destination ) && SpacesAway( grid, destination ) <= 1 )
+				return true;
+		}
+	}
+	return false;
 }
 
 void LocateToMeanwhileCharacter( )

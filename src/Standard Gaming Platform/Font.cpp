@@ -1,3 +1,6 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: normalize the Renegade Republic legacy bitmap font order.
+// Modified 2026-12-13 by the JA2 Native Port contributors: repair French and Polish glyphs in the Shady Job bitmap fonts.
+// Modified 2026-12-11 by the JA2 Native Port contributors: complete French bitmap fonts with missing glyphs.
 // Modified 2026-11-18 by the JA2 Native Port contributors: E-5-Lang-2a5e JA2N_QUOTEDEBUG runtime witnesses (env-gated, JA2_NATIVE).
 // Modified 2026-10-30 by the JA2 Native Port contributors: Per-language font-set redirect and JA2N_FONTCHECK glyph-count hook (D-040, H-13). Zero the unfilled tail of the English translation table (H-13). Per-font Buka RU glyph-order remap (H-14-Vis-F7).
 // font.c
@@ -383,6 +386,368 @@ INT16 ja2nFontGlyph(INT32 font, INT16 idx)
 #else
 static INT16 ja2nFontGlyph(INT32, INT16 idx) { return idx; } // H-14-Vis-F7: identity without the native build
 #endif
+#if defined(JA2_NATIVE) && (defined(FRENCH) || defined(POLISH) || defined(RUSSIAN))
+#include "STCI.h"
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/vfs_profile.h>
+#include <vfs/Core/Interface/vfs_library_interface.h>
+
+namespace {
+constexpr unsigned legacy_font_glyphs = 202;
+constexpr unsigned extended_font_glyphs = 229;
+
+bool font_path_ends_with(const vfs::Path &path, const std::wstring &suffix)
+{
+    auto normalized = path();
+    for (auto &character : normalized) {
+        if (character == L'\\')
+            character = L'/';
+    }
+    if (normalized.size() < suffix.size())
+        return false;
+    const auto offset = normalized.size() - suffix.size();
+    return (offset == 0 || normalized[offset - 1] == L'/') &&
+        vfs::StrCmp::Equal(normalized.c_str() + offset, suffix.c_str());
+}
+
+// The original BLOCKFONT2 keeps the 100 common positions, then uses its own letter order.
+constexpr char16_t renegade_letters[] =
+    u"АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦШЩЫЬЭЮЯ"
+    u"ÄÀÁÂÇËÈÉÊÏÖÒÓÔÜÙÚÛäàáâçëèéêïöòóôüùúûÌì"
+    u"ĄĆĘŁŃÓŚŻŹąćęłńóśżź";
+constexpr unsigned renegade_identity_frames = 100;
+constexpr unsigned renegade_font_glyphs = 187;
+static_assert(renegade_identity_frames + sizeof renegade_letters / sizeof *renegade_letters - 1 ==
+              renegade_font_glyphs, "Renegade Republic glyph order must describe every legacy frame");
+
+bool font_frame_valid(const ETRLEObject &frame, UINT32 bytes)
+{
+    return frame.uiDataLength && frame.uiDataOffset <= bytes && frame.uiDataLength <= bytes - frame.uiDataOffset;
+}
+
+bool font_frame_palette_matches(const SGPPaletteEntry *palette, const image_type &source, const ETRLEObject &frame)
+{
+    const UINT8 *next = source.pPixData8 + frame.uiDataOffset;
+    const UINT8 *end = next + frame.uiDataLength;
+    while (next < end) {
+        const unsigned run = *next++;
+        if (run & 0x80)
+            continue;
+        if (run > static_cast<unsigned>(end - next))
+            return false;
+        for (unsigned i = 0; i < run; ++i) {
+            const unsigned index = *next++;
+            const auto &active = palette[index];
+            const auto &donor = source.pPalette[index];
+            if (active.peRed != donor.peRed || active.peGreen != donor.peGreen || active.peBlue != donor.peBlue)
+                return false;
+        }
+    }
+    return true;
+}
+
+bool normalize_renegade_glyphs(HVOBJECT font, const image_type &source)
+{
+    if (source.ubBitDepth != 8 || !(source.fFlags & IMAGE_TRLECOMPRESSED) ||
+        source.usNumberOfObjects != extended_font_glyphs || !source.pPalette)
+        return false;
+    const auto &original_a = font->pETRLEObject[0];
+    const auto &donor_a = source.pETRLEObject[0];
+    if (original_a.usHeight != donor_a.usHeight || original_a.usWidth != donor_a.usWidth ||
+        original_a.sOffsetX != donor_a.sOffsetX || original_a.sOffsetY != donor_a.sOffsetY)
+        return false;
+
+    ETRLEObject frames[extended_font_glyphs]{};
+    memcpy(frames, font->pETRLEObject, renegade_identity_frames * sizeof(ETRLEObject));
+    for (unsigned index = renegade_identity_frames; index < renegade_font_glyphs; ++index) {
+        const auto mapped = GetIndex(renegade_letters[index - renegade_identity_frames]);
+        if (mapped >= static_cast<int>(renegade_identity_frames) && mapped < static_cast<int>(extended_font_glyphs))
+            frames[mapped] = font->pETRLEObject[index];
+    }
+    uint64_t size = font->uiSizePixData;
+    for (unsigned index = renegade_identity_frames; index < extended_font_glyphs; ++index) {
+        if (frames[index].uiDataLength)
+            continue;
+        const auto &glyph = source.pETRLEObject[index];
+        if (!font_frame_valid(glyph, source.uiSizePixData) || !font_frame_palette_matches(font->pPaletteEntry, source, glyph))
+            return false;
+        size += glyph.uiDataLength;
+    }
+    if (size > UINT32_MAX)
+        return false;
+
+    auto *new_frames = static_cast<ETRLEObject *>(MemAlloc(sizeof frames));
+    auto *pixels = static_cast<UINT8 *>(MemAlloc(static_cast<UINT32>(size)));
+    if (!new_frames || !pixels) {
+        if (new_frames) MemFree(new_frames);
+        if (pixels) MemFree(pixels);
+        return false;
+    }
+    memcpy(pixels, font->pPixData, font->uiSizePixData);
+    UINT32 next = font->uiSizePixData;
+    for (unsigned index = renegade_identity_frames; index < extended_font_glyphs; ++index) {
+        if (frames[index].uiDataLength)
+            continue;
+        auto &glyph = frames[index];
+        glyph = source.pETRLEObject[index];
+        memcpy(pixels + next, source.pPixData8 + glyph.uiDataOffset, glyph.uiDataLength);
+        glyph.uiDataOffset = next;
+        next += glyph.uiDataLength;
+    }
+    memcpy(new_frames, frames, sizeof frames);
+    MemFree(font->pETRLEObject);
+    MemFree(font->pPixData);
+    font->pETRLEObject = new_frames;
+    font->pPixData = pixels;
+    font->uiSizePixData = next;
+    font->usNumberOfObjects = extended_font_glyphs;
+    return true;
+}
+
+void supplement_renegade_font(HVOBJECT font, const char* filename)
+{
+    const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+    if (!campaign || strcmp(campaign, "tc-renegade-republic") != 0 ||
+        font->ubBitDepth != 8 || font->usNumberOfObjects != renegade_font_glyphs ||
+        !font->pPaletteEntry || font->ppZStripInfo)
+        return;
+    auto *vfs = getVFS();
+    const vfs::Path path(filename);
+    auto *selected = vfs->getReadFile(path);
+    vfs::Path origin;
+    if (!selected || !selected->_getRealPath(origin) ||
+        !font_path_ends_with(origin, L"Data-renegade/Fonts/BLOCKFONT2.STI"))
+        return;
+
+    for (auto layer = vfs->getProfileStack()->begin(); !layer.end(); layer.next()) {
+        auto *profile = layer.value();
+        auto *candidate = profile->getFile(path);
+        vfs::Path real_path;
+        if (profile->cWritable || !candidate || !candidate->_getRealPath(real_path) ||
+            !font_path_ends_with(real_path, L"Data/Fonts/BLOCKFONT2.STI"))
+            continue;
+
+        image_type source{};
+        strcpy(source.ImageFile, filename);
+        const auto profile_name = profile->cName.utf8();
+        if (!LoadSTCIFileToImage(&source, IMAGE_ALLIMAGEDATA, profile_name.c_str()))
+            continue;
+        const bool supplemented = normalize_renegade_glyphs(font, source);
+        ReleaseImageData(&source, IMAGE_ALLIMAGEDATA);
+        if (supplemented)
+            break;
+    }
+}
+
+#ifdef FRENCH
+bool append_french_glyphs(HVOBJECT font, const image_type &source, bool replace_legacy_capitals)
+{
+    if (source.ubBitDepth != 8 || !(source.fFlags & IMAGE_TRLECOMPRESSED) ||
+        source.usNumberOfObjects != extended_font_glyphs)
+        return false;
+
+    const auto &original_a = font->pETRLEObject[0];
+    const auto &source_a = source.pETRLEObject[0];
+    if (original_a.usHeight != source_a.usHeight || original_a.sOffsetY != source_a.sOffsetY)
+        return false;
+
+    // The first seven French capitals have slots in the short Shady Job font, but those slots hold unrelated artwork.
+    constexpr unsigned first_legacy_french_capital = 195;
+    const unsigned first = replace_legacy_capitals && original_a.usWidth == source_a.usWidth
+        ? first_legacy_french_capital : legacy_font_glyphs;
+    uint64_t size = font->uiSizePixData;
+    for (unsigned index = first; index < extended_font_glyphs; ++index) {
+        const auto &glyph = source.pETRLEObject[index];
+        if (!glyph.uiDataLength || glyph.uiDataOffset > source.uiSizePixData ||
+            glyph.uiDataLength > source.uiSizePixData - glyph.uiDataOffset)
+            return false;
+        size += glyph.uiDataLength;
+    }
+    if (size > UINT32_MAX)
+        return false;
+
+    auto *frames = static_cast<ETRLEObject *>(MemAlloc(extended_font_glyphs * sizeof(ETRLEObject)));
+    auto *pixels = static_cast<UINT8 *>(MemAlloc(static_cast<UINT32>(size)));
+    if (!frames || !pixels) {
+        if (frames) MemFree(frames);
+        if (pixels) MemFree(pixels);
+        return false;
+    }
+
+    memcpy(frames, font->pETRLEObject, legacy_font_glyphs * sizeof(ETRLEObject));
+    memcpy(pixels, font->pPixData, font->uiSizePixData);
+    UINT32 next = font->uiSizePixData;
+    for (unsigned index = first; index < extended_font_glyphs; ++index) {
+        const auto &glyph = source.pETRLEObject[index];
+        memcpy(pixels + next, source.pPixData8 + glyph.uiDataOffset, glyph.uiDataLength);
+        frames[index] = glyph;
+        frames[index].uiDataOffset = next;
+        next += glyph.uiDataLength;
+    }
+    MemFree(font->pETRLEObject);
+    MemFree(font->pPixData);
+    font->pETRLEObject = frames;
+    font->pPixData = pixels;
+    font->uiSizePixData = next;
+    font->usNumberOfObjects = extended_font_glyphs;
+    return true;
+}
+
+void supplement_french_font(HVOBJECT font, const char* filename, const char* active, bool explicit_font)
+{
+    // These are the short and extended 1.13 glyph orders. Other orders need their own mapping.
+    if (font->ubBitDepth != 8 || font->usNumberOfObjects != legacy_font_glyphs ||
+        font->ppZStripInfo)
+        return;
+
+    const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+    const bool allow_capital_repair = !explicit_font && campaign && strcmp(campaign, "ub-shady-job") == 0;
+    auto *vfs = getVFS();
+    const auto *selected = vfs->getReadFile(vfs::Path(active));
+    const vfs::Path path(filename);
+    vfs::Path directory, basename;
+    path.splitLast(directory, basename);
+    bool selected_shady_archive = false;
+    for (auto layer = vfs->getProfileStack()->begin(); !layer.end(); layer.next()) {
+        auto *profile = layer.value();
+        auto *candidate = profile->getFile(path);
+        if (profile->cWritable || !candidate)
+            continue;
+        if (candidate == selected) {
+            if (allow_capital_repair) {
+                auto *archive = dynamic_cast<vfs::ILibrary *>(profile->getLocation(directory));
+                selected_shady_archive = archive &&
+                    font_path_ends_with(archive->getName(), L"Data-ShadyJob/fonts.slf");
+            }
+            continue;
+        }
+
+        image_type source{};
+        strcpy(source.ImageFile, filename);
+        const auto profile_name = profile->cName.utf8();
+        if (!LoadSTCIFileToImage(&source, IMAGE_BITMAPDATA, profile_name.c_str()))
+            continue;
+        vfs::Path donor_path;
+        const bool replace_legacy_capitals = selected_shady_archive && candidate->_getRealPath(donor_path) &&
+            font_path_ends_with(donor_path, L"Data/Fonts/" + basename());
+        const bool supplemented = append_french_glyphs(font, source, replace_legacy_capitals);
+        ReleaseImageData(&source, IMAGE_BITMAPDATA);
+        if (supplemented)
+            break;
+    }
+}
+#elif defined(POLISH)
+constexpr CHAR16 polish_accents[] = u"ĄĆĘŁŃÓŚŹŻąćęłńóśźż";
+
+bool replace_polish_glyphs(HVOBJECT font, const image_type &source)
+{
+    if (source.ubBitDepth != 8 || !(source.fFlags & IMAGE_TRLECOMPRESSED) ||
+        source.usNumberOfObjects != extended_font_glyphs)
+        return false;
+
+    const auto &original_a = font->pETRLEObject[0];
+    const auto &source_a = source.pETRLEObject[0];
+    if (original_a.usHeight != source_a.usHeight || original_a.usWidth != source_a.usWidth ||
+        original_a.sOffsetY != source_a.sOffsetY)
+        return false;
+
+    unsigned replacements[sizeof polish_accents / sizeof *polish_accents - 1];
+    unsigned count = 0;
+    uint64_t size = font->uiSizePixData;
+    for (const auto letter : polish_accents) {
+        if (!letter)
+            break;
+        const int index = GetIndex(letter);
+        if (index <= 0 || static_cast<unsigned>(index) >= legacy_font_glyphs)
+            return false;
+        const auto &current = font->pETRLEObject[index];
+        const auto &corrected = source.pETRLEObject[index];
+        if (!font_frame_valid(current, font->uiSizePixData) || !font_frame_valid(corrected, source.uiSizePixData))
+            return false;
+        if (current.usHeight == corrected.usHeight && current.usWidth == corrected.usWidth &&
+            current.sOffsetX == corrected.sOffsetX && current.sOffsetY == corrected.sOffsetY &&
+            current.uiDataLength == corrected.uiDataLength &&
+            memcmp(font->pPixData + current.uiDataOffset, source.pPixData8 + corrected.uiDataOffset,
+                   corrected.uiDataLength) == 0)
+            continue;
+        replacements[count++] = index;
+        size += corrected.uiDataLength;
+    }
+    if (!count)
+        return true;
+    if (size > UINT32_MAX)
+        return false;
+
+    auto *pixels = static_cast<UINT8 *>(MemAlloc(static_cast<UINT32>(size)));
+    if (!pixels)
+        return false;
+    memcpy(pixels, font->pPixData, font->uiSizePixData);
+    UINT32 next = font->uiSizePixData;
+    for (unsigned replacement = 0; replacement < count; ++replacement) {
+        const auto index = replacements[replacement];
+        const auto &corrected = source.pETRLEObject[index];
+        memcpy(pixels + next, source.pPixData8 + corrected.uiDataOffset, corrected.uiDataLength);
+        font->pETRLEObject[index] = corrected;
+        font->pETRLEObject[index].uiDataOffset = next;
+        next += corrected.uiDataLength;
+    }
+    MemFree(font->pPixData);
+    font->pPixData = pixels;
+    font->uiSizePixData = next;
+    return true;
+}
+
+void supplement_shady_polish_font(HVOBJECT font, const char* filename)
+{
+    const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+    if (!campaign || strcmp(campaign, "ub-shady-job") != 0 ||
+        font->ubBitDepth != 8 || font->usNumberOfObjects != legacy_font_glyphs || font->ppZStripInfo)
+        return;
+
+    auto *vfs = getVFS();
+    const vfs::Path path(filename);
+    const auto *selected = vfs->getReadFile(path);
+    if (!selected)
+        return;
+    vfs::Path directory, basename;
+    path.splitLast(directory, basename);
+    bool found_campaign_font = false;
+    for (auto layer = vfs->getProfileStack()->begin(); !layer.end(); layer.next()) {
+        auto *profile = layer.value();
+        auto *candidate = profile->getFile(path);
+        if (!candidate || profile->cWritable)
+            continue;
+        if (!found_campaign_font) {
+            if (candidate != selected)
+                continue;
+            auto *archive = dynamic_cast<vfs::ILibrary *>(profile->getLocation(directory));
+            if (!archive || !font_path_ends_with(archive->getName(), L"Data-ShadyJob/fonts.slf"))
+                return;
+            found_campaign_font = true;
+            continue;
+        }
+
+        // The loose base font files carry the expected 1.13 glyph order.
+        vfs::Path real_path;
+        if (!candidate->_getRealPath(real_path) ||
+            !font_path_ends_with(real_path, L"Data/Fonts/" + basename()))
+            continue;
+
+        image_type source{};
+        strcpy(source.ImageFile, filename);
+        const auto profile_name = profile->cName.utf8();
+        if (!LoadSTCIFileToImage(&source, IMAGE_BITMAPDATA, profile_name.c_str()))
+            continue;
+        const bool supplemented = replace_polish_glyphs(font, source);
+        ReleaseImageData(&source, IMAGE_BITMAPDATA);
+        if (supplemented)
+            break;
+    }
+}
+#endif
+} // namespace
+#endif
+
 INT32 LoadFontFile(const STR8 filename)
 {
 VOBJECT_DESC		vo_desc;
@@ -402,12 +767,18 @@ UINT32					LoadIndex;
 
 	vo_desc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
 	strcpy(vo_desc.ImageFile, filename);
+#if defined(JA2_NATIVE) && (defined(FRENCH) || defined(POLISH) || defined(RUSSIAN))
+	bool explicit_font = false;
+#endif
 #ifdef JA2_NATIVE
 	{	// per-language font set (D-040, H-13): [Native] fontset= / JA2N_FONTSET redirect when the file exists there
 		std::string alt = ja2n_font_candidate(filename);
 		if (!alt.empty() && alt.size() < sizeof(vo_desc.ImageFile) && FileExists((STR)alt.c_str()))
 		{
 			strcpy(vo_desc.ImageFile, alt.c_str());
+#if defined(FRENCH) || defined(POLISH) || defined(RUSSIAN)
+			explicit_font = true;
+#endif
 			fprintf(stderr, "[ja2n] font %s -> %s\n", filename, alt.c_str());
 		}
 	}
@@ -422,6 +793,16 @@ UINT32					LoadIndex;
 			return(-1);
 	}
 
+#if defined(JA2_NATIVE) && (defined(FRENCH) || defined(POLISH) || defined(RUSSIAN))
+	if (!explicit_font)
+		supplement_renegade_font(FontObjs[LoadIndex], filename);
+#endif
+#if defined(JA2_NATIVE) && defined(FRENCH)
+	supplement_french_font(FontObjs[LoadIndex], filename, vo_desc.ImageFile, explicit_font);
+#elif defined(JA2_NATIVE) && defined(POLISH)
+	if (!explicit_font)
+		supplement_shady_polish_font(FontObjs[LoadIndex], filename);
+#endif
 #ifdef JA2_NATIVE
 	{
 		FontTranslationTable *tt = pFManager ? pFManager->pTranslationTable : NULL;

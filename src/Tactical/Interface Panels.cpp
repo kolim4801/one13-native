@@ -1,4 +1,7 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: share the native item and stack actions with the tactical HUD.
+// Modified 2026-12-11 by the JA2 Native Port contributors: preserve campaign roster art and use its material in tactical panels.
 // Modified 2026-10-30 by the JA2 Native Port contributors: CO-8 item rule disables another player's inventory
+// Modified 2026-12-10 by the JA2 Native Port contributors: share manual tactical inventory AP rules.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 #else
@@ -75,6 +78,10 @@
 	#include "Campaign.h"
 	#include "Food.h"	// added by Flugente
 #endif
+
+#include "tactical_roster.h"
+#include "tactical_actions_game.h"
+#include "tactical_inventory_game.h"
 
 //legion by Jazz
 #include "Interface Utils.h"
@@ -455,6 +462,7 @@ UINT32	guiSMObjects;
 UINT32	guiSMObjects2;
 UINT32	guiSecItemHiddenVO;
 UINT32	guiTEAMPanel;
+static UINT32 guiCampaignTeamBacking;
 UINT32	guiTEAMObjects;
 
 // Globals for various mouse regions
@@ -3568,11 +3576,13 @@ BOOLEAN HandleNailsVestFetish( SOLDIERTYPE *pSoldier, UINT32 uiHandPos, UINT16 u
 	return( FALSE );
 }
 
-BOOLEAN UIHandleItemPlacement( UINT8 ubHandPos, UINT16 usOldItemIndex, UINT16 usNewItemIndex, BOOLEAN fDeductPoints )
+static BOOLEAN HandleInventoryPlacement( SOLDIERTYPE *recipient, UINT8 ubHandPos, UINT16 usOldItemIndex, UINT16 usNewItemIndex, BOOLEAN fDeductPoints, bool requireComplete = false )
 {
 	// Try to place here
-	if ( PlaceObject( gpSMCurrentMerc, ubHandPos, gpItemPointer ) )
+	if ( PlaceObject( recipient, ubHandPos, gpItemPointer ) )
 	{
+		if ( requireComplete && gpItemPointer->exists() )
+			return FALSE;
 		if ( fDeductPoints )
 		{
 			// Deduct points
@@ -3580,13 +3590,13 @@ BOOLEAN UIHandleItemPlacement( UINT8 ubHandPos, UINT16 usOldItemIndex, UINT16 us
 			{
 				DeductPoints( gpItemPointerSoldier,	2, 0, UNTRIGGERED_INTERRUPT );
 			}
-			if ( gpSMCurrentMerc->stats.bLife >= CONSCIOUSNESS )
+			if ( recipient->stats.bLife >= CONSCIOUSNESS )
 			{
-				DeductPoints( gpSMCurrentMerc,	2, 0, UNTRIGGERED_INTERRUPT );
+				DeductPoints( recipient,	2, 0, UNTRIGGERED_INTERRUPT );
 			}
 		}
 
-		HandleTacticalEffectsOfEquipmentChange( gpSMCurrentMerc, ubHandPos, usOldItemIndex, usNewItemIndex );
+		HandleTacticalEffectsOfEquipmentChange( recipient, ubHandPos, usOldItemIndex, usNewItemIndex );
 
 		// Dirty
 		fInterfacePanelDirty = DIRTYLEVEL2;
@@ -3597,13 +3607,13 @@ BOOLEAN UIHandleItemPlacement( UINT8 ubHandPos, UINT16 usOldItemIndex, UINT16 us
 			EndItemPointer( );
 		}
 
-		if ( gpItemPointerSoldier != gpSMCurrentMerc )
+		if ( gpItemPointerSoldier != recipient )
 		{
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pMessageStrings[ MSG_ITEM_PASSED_TO_MERC ], ShortItemNames[ usNewItemIndex ], gpSMCurrentMerc->name );
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pMessageStrings[ MSG_ITEM_PASSED_TO_MERC ], ShortItemNames[ usNewItemIndex ], recipient->name );
 		}
 
 		// UPDATE ITEM POINTER.....
-		gpItemPointerSoldier = gpSMCurrentMerc;
+		gpItemPointerSoldier = recipient;
 
 		if ( gpItemPointer != NULL )
 		{
@@ -3621,6 +3631,37 @@ BOOLEAN UIHandleItemPlacement( UINT8 ubHandPos, UINT16 usOldItemIndex, UINT16 us
 		return( FALSE );
 	}
 
+}
+
+BOOLEAN UIHandleItemPlacement( UINT8 ubHandPos, UINT16 usOldItemIndex, UINT16 usNewItemIndex, BOOLEAN fDeductPoints )
+{
+    return HandleInventoryPlacement(gpSMCurrentMerc, ubHandPos, usOldItemIndex, usNewItemIndex, fDeductPoints);
+}
+
+static bool CanPassInventoryItem(SOLDIERTYPE *from, SOLDIERTYPE *to, BOOLEAN feedback)
+{
+    return (from->stats.bLife < CONSCIOUSNESS || EnoughPoints(from, 3, 0, feedback)) &&
+        (to->stats.bLife < CONSCIOUSNESS || EnoughPoints(to, 3, 0, feedback));
+}
+
+bool TacticalInventoryCanPassItem(SOLDIERTYPE *from, SOLDIERTYPE *to)
+{
+    return CanPassInventoryItem(from, to, FALSE);
+}
+
+bool TacticalInventoryPassHeldItem(SOLDIERTYPE *from, SOLDIERTYPE *to, INT8 slot)
+{
+    if (!gpItemPointer || gpItemPointerSoldier != from || gpSMCurrentMerc != from ||
+        !TacticalInventoryCanPassItem(from, to) ||
+        !TacticalInventoryCanReceiveItem(to, gpItemPointer, slot, gpItemPointer->ubNumberOfObjects))
+        return false;
+    const auto old_item = to->inv[slot].usItem;
+    const auto new_item = gpItemPointer->usItem;
+    if (HandleNailsVestFetish(to, slot, new_item) ||
+        !HandleInventoryPlacement(to, slot, old_item, new_item, TRUE, true))
+        return false;
+    to->HandleFlashLights();
+    return true;
 }
 
 //Jenilee
@@ -3771,6 +3812,85 @@ UINT16 GetInvMovementCost(OBJECTTYPE* pObj, INT16 old_pos, INT16 new_pos)
 	return cost;
 }
 
+UINT16 GetTacticalInventoryMoveCost(SOLDIERTYPE *soldier, OBJECTTYPE *item, INT16 from, INT16 to)
+{
+    if (!gGameOptions.fInventoryCostsAP)
+        return 0;
+
+    const UINT16 cost = GetInvMovementCost(item, from, to);
+    return (cost * (100 + soldier->GetBackgroundValue(BG_INVENTORY))) / 100;
+}
+
+void DeductTacticalInventoryMoveCost(SOLDIERTYPE *soldier, UINT16 cost)
+{
+    soldier->bActionPoints -= cost;
+}
+
+extern MOUSE_REGION gSMInvRegion[NUM_INV_SLOTS];
+
+bool TacticalInventorySlotActive(SOLDIERTYPE *actor, uint8_t slot)
+{
+	return actor && actor == gpSMCurrentMerc && gsCurInterfacePanel == SM_PANEL && slot < NUM_INV_SLOTS &&
+		!(guiTacticalInterfaceFlags & (INTERFACE_MAPSCREEN | INTERFACE_SHOPKEEP_INTERFACE)) &&
+		(gSMInvRegion[slot].uiFlags & (MSYS_REGION_EXISTS | MSYS_REGION_ENABLED)) ==
+			(MSYS_REGION_EXISTS | MSYS_REGION_ENABLED);
+}
+
+bool TacticalInventoryShowDetails(SOLDIERTYPE *actor, uint8_t slot)
+{
+	if (!TacticalInventorySlotActive(actor, slot) || !actor->inv[slot].exists() || InItemDescriptionBox())
+		return false;
+	const bool opened = InitItemDescriptionBox(actor, slot, ITEMDESC_START_X, ITEMDESC_START_Y, 0);
+	if (opened)
+		actor->inv.bNewItemCount[slot] = 0;
+	return opened;
+}
+
+static bool OpenSMInventoryStack(SOLDIERTYPE *actor, uint8_t slot)
+{
+	if (InItemStackPopup())
+		return false;
+	const int width = slot >= BIGPOCKSTART && slot < BIGPOCKFINAL ? 531 :
+		slot >= MEDPOCKSTART && slot < MEDPOCKFINAL ? 412 : 314;
+	const int left = (UsingNewInventorySystem() ? 248 : 213) + xResOffset;
+	const bool opened = InitItemStackPopup(actor, slot, left, INV_INTERFACE_START_Y,
+		width, SCREEN_HEIGHT - INV_INTERFACE_START_Y);
+	if (opened)
+		actor->inv.bNewItemCount[slot] = 0;
+	return opened;
+}
+
+bool TacticalInventoryShowStack(SOLDIERTYPE *actor, uint8_t slot)
+{
+	return TacticalInventorySlotActive(actor, slot) && actor->inv[slot].exists() && OpenSMInventoryStack(actor, slot);
+}
+
+bool TacticalInventoryCanUnload(SOLDIERTYPE *actor, uint8_t slot)
+{
+	if (gpItemPointer || !TacticalInventorySlotActive(actor, slot))
+		return false;
+	auto &gun = actor->inv[slot];
+	return gun.exists() && gun.ubNumberOfObjects == 1 && Item[gun.usItem].usItemClass == IC_GUN &&
+		!Item[gun.usItem].singleshotrocketlauncher && gun[0]->data.gun.ubGunShotsLeft > 0 &&
+		gun[0]->data.gun.usGunAmmoItem != NOTHING &&
+		Item[gun[0]->data.gun.usGunAmmoItem].usItemClass == IC_AMMO &&
+		EnoughPoints(actor, APBPConstants[AP_RELOAD_GUN], 0, FALSE);
+}
+
+bool TacticalInventoryUnload(SOLDIERTYPE *actor, uint8_t slot)
+{
+	if (!TacticalInventoryCanUnload(actor, slot))
+		return false;
+	OBJECTTYPE magazine;
+	if (!EmptyWeaponMagazine(&actor->inv[slot], &magazine, 0))
+		return false;
+	iLastHandPos = NO_SLOT;
+	InternalBeginItemPointer(actor, &magazine, NO_SLOT);
+	actor->inv.bNewItemCount[slot] = 0;
+	DrawItemFreeCursor();
+	return true;
+}
+
 void SMInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
 	UINT32 uiHandPos;
@@ -3781,7 +3901,6 @@ void SMInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 	BOOLEAN fNewItem = FALSE;
 	static BOOLEAN	fRightDown = FALSE;
 	static BOOLEAN	fLeftDown = FALSE;
-	BOOLEAN INV_AP_COST = gGameOptions.fInventoryCostsAP;
 
 	uiHandPos = MSYS_GetRegionUserData( pRegion, 0 );
 
@@ -3907,13 +4026,8 @@ void SMInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 			{
 				if(!CanItemFitInPosition(gpSMCurrentMerc, gpItemPointer, (INT8)uiHandPos, FALSE))//dnl ch66 070913
 					return;
-				if (INV_AP_COST)
-					//Jenilee: determine the cost of moving this item around in our inventory
-					usCostToMoveItem = GetInvMovementCost(gpItemPointer, iLastHandPos, uiHandPos);
-				
-				// Flugente: backgrounds
-				usCostToMoveItem = (usCostToMoveItem * (100 + gpSMCurrentMerc->GetBackgroundValue(BG_INVENTORY))) / 100;
-				
+				usCostToMoveItem = GetTacticalInventoryMoveCost(gpSMCurrentMerc, gpItemPointer, iLastHandPos, uiHandPos);
+
 				if ( ( usCostToMoveItem == 0 ) || ( gpSMCurrentMerc->bActionPoints >= usCostToMoveItem ) )
 				{
 					fOKToGo = TRUE;
@@ -3938,37 +4052,9 @@ void SMInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 			}
 			else
 			{
-				// These guys are different....
+				// Pass between mercs using the same AP threshold as the ordinary cursor.
 				fDeductPoints = TRUE;
-
-				// First check points for src guy
-				if ( gpItemPointerSoldier->stats.bLife >= CONSCIOUSNESS )
-				{
-					if ( EnoughPoints( gpItemPointerSoldier, 3, 0, TRUE ) )
-					{
-						fOKToGo = TRUE;
-					}
-				}
-				else
-				{
-					fOKToGo = TRUE;
-				}
-
-				// Should we go on?
-				if ( fOKToGo )
-				{
-					if ( gpSMCurrentMerc->stats.bLife >= CONSCIOUSNESS )
-					{
-						if ( EnoughPoints( gpSMCurrentMerc, 3, 0, TRUE ) )
-						{
-							fOKToGo = TRUE;
-						}
-						else
-						{
-							fOKToGo = FALSE;
-						}
-					}
-				}
+				fOKToGo = CanPassInventoryItem(gpItemPointerSoldier, gpSMCurrentMerc, TRUE);
 			}
 
 			if ( fOKToGo )
@@ -4096,7 +4182,7 @@ void SMInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 					iLastHandPos = uiHandPos;//dnl ch66 070913
 					//Jenilee: pay the price
 					//just make sure to handle that if we are putting it back in the SAME slot, the cost should be 0!!!
-					gpSMCurrentMerc->bActionPoints -= usCostToMoveItem;
+					DeductTacticalInventoryMoveCost(gpSMCurrentMerc, usCostToMoveItem);
 
 					RenderBackpackButtons(ACTIVATE_BUTTON);	/* CHRISL: Needed for new inventory backpack buttons */
 					// it worked!	if we're in the SKI...
@@ -4209,39 +4295,14 @@ void SMInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 		{
 			if ( !InItemDescriptionBox( ) )
 			{
-				if ( _KeyDown(SHIFT) && gpItemPointer == NULL && Item[gpSMCurrentMerc->inv[ uiHandPos ].usItem].usItemClass == IC_GUN && (gpSMCurrentMerc->inv[ uiHandPos ])[uiHandPos]->data.gun.ubGunShotsLeft > 0 && !(Item[gpSMCurrentMerc->inv[ uiHandPos ].usItem].singleshotrocketlauncher) && !( guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE ) )
-				{
-					EmptyWeaponMagazine( &(gpSMCurrentMerc->inv[ uiHandPos ]), &gItemPointer, uiHandPos );
-					gpItemPointer = &gItemPointer;
-					gpItemPointerSoldier = gpSMCurrentMerc;
-				}
-				else
-					InitItemDescriptionBox( gpSMCurrentMerc, (UINT8)uiHandPos, ITEMDESC_START_X, ITEMDESC_START_Y, 0 );
+				if (!_KeyDown(SHIFT) || !TacticalInventoryUnload(gpSMCurrentMerc, uiHandPos))
+					InitItemDescriptionBox(gpSMCurrentMerc, (UINT8)uiHandPos, ITEMDESC_START_X, ITEMDESC_START_Y, 0);
 			}
 		}
 		else
 		{
-			if ( !InItemStackPopup( )	)
-			{
-				//CHRISL: Set popup width based on pocket size
-				INT16	invWidth;
-				if(uiHandPos >= (UINT32)BIGPOCKSTART && uiHandPos < (UINT32)BIGPOCKFINAL)
-					invWidth = 531;
-				else if(uiHandPos >= (UINT32)MEDPOCKSTART && uiHandPos < (UINT32)MEDPOCKFINAL)
-					invWidth = 412;
-				else
-					invWidth = 314;
-
-				//InitItemStackPopup( gpSMCurrentMerc, (UINT8)uiHandPos, SM_ITEMDESC_START_X, SM_ITEMDESC_START_Y, SM_ITEMDESC_WIDTH, SM_ITEMDESC_HEIGHT );
-				//CHRISL: In OIV mode, we don't want to offset the keyring popup.
-				UINT8 inv_interface_start_x;
-				if(UsingNewInventorySystem() == false)
-					inv_interface_start_x = 213;
-				else
-					inv_interface_start_x = 248;
-				InitItemStackPopup( gpSMCurrentMerc, (UINT8)uiHandPos, inv_interface_start_x + xResOffset, INV_INTERFACE_START_Y, invWidth, ( SCREEN_HEIGHT - INV_INTERFACE_START_Y ) );
-
-			}
+			// The native stack popup owns the item and all of its slot actions.
+			OpenSMInventoryStack(gpSMCurrentMerc, uiHandPos);
 		}
 	}
 	else if (iReason & MSYS_CALLBACK_REASON_LOST_MOUSE )
@@ -4251,6 +4312,17 @@ void SMInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 	}
 
 }
+bool TacticalInventoryTake(SOLDIERTYPE *actor, uint8_t slot)
+{
+	if (gpItemPointer || !TacticalInventorySlotActive(actor, slot))
+		return false;
+	SMInvClickCallback(&gSMInvRegion[slot], MSYS_CALLBACK_REASON_LBUTTON_DWN);
+	if (!gpItemPointer || gpItemPointerSoldier != actor)
+		return false;
+	DrawItemFreeCursor();
+	return true;
+}
+
 // CHRISL: Function to adjust zipper backpack button status
 BOOLEAN  ChangeZipperStatus(SOLDIERTYPE *pSoldier, BOOLEAN newStatus)
 {
@@ -5366,6 +5438,8 @@ BOOLEAN InitializeTEAMPanel(	)
 	}
 
 	CHECKF( AddVideoObject( &VObjectDesc, &guiTEAMPanel ) );
+	guiCampaignTeamBacking = ja2_tactical_roster_surface( VObjectDesc.ImageFile, guiTEAMPanel, INTERFACE_WIDTH, gGameOptions.ubSquadSize );
+	ja2_tactical_hud_team_art( VObjectDesc.ImageFile, guiTEAMPanel, guiCampaignTeamBacking );
 
 	VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
 	FilenameForBPP("INTERFACE\\gold_front.sti", VObjectDesc.ImageFile);
@@ -5465,6 +5539,11 @@ BOOLEAN ShutdownTEAMPanel( )
 	// All buttons and regions and video objects and video surfaces will be deleted at shutddown of SGM
 	// We may want to delete them at the interm as well, to free up room for other panels
 	// Delete video objects!
+	if ( guiCampaignTeamBacking )
+	{
+		DeleteVideoSurfaceFromIndex( guiCampaignTeamBacking );
+		guiCampaignTeamBacking = 0;
+	}
 	DeleteVideoObjectFromIndex( guiTEAMPanel );
 	DeleteVideoObjectFromIndex( guiTEAMObjects );
 	DeleteVideoObjectFromIndex( guiBrownBackgroundForTeamPanel );
@@ -5522,7 +5601,8 @@ void RenderTEAMPanel( BOOLEAN fDirty )
 
 
 		// Blit video surface
-		BltVideoObjectFromIndex( guiSAVEBUFFER, guiTEAMPanel, 0, INTERFACE_START_X, INTERFACE_START_Y, VO_BLT_SRCTRANSPARENCY, NULL );
+		if ( !guiCampaignTeamBacking || !BltVideoSurface( guiSAVEBUFFER, guiCampaignTeamBacking, 0, INTERFACE_START_X, INTERFACE_START_Y, VS_BLT_FAST, NULL ) )
+			BltVideoObjectFromIndex( guiSAVEBUFFER, guiTEAMPanel, 0, INTERFACE_START_X, INTERFACE_START_Y, VO_BLT_SRCTRANSPARENCY, NULL );
 		RestoreExternBackgroundRect( INTERFACE_START_X, INTERFACE_START_Y, SCREEN_WIDTH - INTERFACE_START_X , INTERFACE_HEIGHT );
 
 		// LOOP THROUGH ALL MERCS ON TEAM PANEL

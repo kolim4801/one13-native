@@ -1,3 +1,6 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: share the native look action with touch.
+// Modified 2026-12-12 by the JA2 Native Port contributors: share the tactical talk action with touch input.
+// Modified 2026-12-10 by the JA2 Native Port contributors: allow explicit target attacks and quiet stance AP checks for the action strip.
 // Modified 2026-12-02 by the JA2 Native Port contributors: handle maps without a valid entry grid.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #include "connect.h"
@@ -262,7 +265,7 @@ void ResetMultiSelection( );
 
 
 
-BOOLEAN SoldierCanAffordNewStance( SOLDIERTYPE *pSoldier, UINT8 ubDesiredStance );
+BOOLEAN SoldierCanAffordNewStance( SOLDIERTYPE *pSoldier, UINT8 ubDesiredStance, BOOLEAN display = TRUE );
 void SetMovementModeCursor( SOLDIERTYPE *pSoldier );
 void SetConfirmMovementModeCursor( SOLDIERTYPE *pSoldier, BOOLEAN fFromMove );
 void SetUIbasedOnStance( SOLDIERTYPE *pSoldier, INT8 bNewStance );
@@ -2533,7 +2536,7 @@ UINT32 UIHandleCAOnTerrain( UI_EVENT *pUIEvent )
 
 
 
-void UIHandleMercAttack( SOLDIERTYPE *pSoldier , SOLDIERTYPE *pTargetSoldier, INT32 usMapPos )
+static void UIHandleMercAttackImpl( SOLDIERTYPE *pSoldier, SOLDIERTYPE *pTargetSoldier, INT32 usMapPos, INT8 actionStripAim )
 {
 	INT32							iHandleReturn;
 	INT32							sTargetGridNo;
@@ -2564,7 +2567,7 @@ void UIHandleMercAttack( SOLDIERTYPE *pSoldier , SOLDIERTYPE *pTargetSoldier, IN
 	}
 
 	// ATE: Check if we are targeting an interactive tile, and adjust gridno accordingly...
-	pIntNode = GetCurInteractiveTileGridNoAndStructure( &sGridNo, &pStructure );
+	pIntNode = actionStripAim >= 0 ? NULL : GetCurInteractiveTileGridNoAndStructure( &sGridNo, &pStructure );
 
 	if ( pTargetSoldier != NULL )
 	{
@@ -2584,7 +2587,9 @@ void UIHandleMercAttack( SOLDIERTYPE *pSoldier , SOLDIERTYPE *pTargetSoldier, IN
 	}
 
 	// In realtime mode we cannot aim. Assume that max allowed aiming levels will be used.
-	if ( gTacticalStatus.uiFlags & REALTIME || !( gTacticalStatus.uiFlags & INCOMBAT ) )
+	if ( actionStripAim >= 0 )
+		pSoldier->aiData.bAimTime = actionStripAim;
+	else if ( gTacticalStatus.uiFlags & REALTIME || !( gTacticalStatus.uiFlags & INCOMBAT ) )
 		pSoldier->aiData.bAimTime = AllowedAimingLevels(pSoldier, sGridNo);
 	else
 		// Set aim time to one in UI
@@ -2681,6 +2686,19 @@ void UIHandleMercAttack( SOLDIERTYPE *pSoldier , SOLDIERTYPE *pTargetSoldier, IN
 	}
 
 	gfUIForceReExamineCursorData = TRUE;
+}
+
+void UIHandleMercAttack( SOLDIERTYPE *actor, SOLDIERTYPE *target, INT32 grid )
+{
+	UIHandleMercAttackImpl(actor, target, grid, -1);
+}
+
+void UIHandleMercAttackFromActionStrip( SOLDIERTYPE *actor, SOLDIERTYPE *target, INT8 aim )
+{
+	actor->bAimShotLocation = AIM_SHOT_TORSO;
+	actor->bTargetCubeLevel = 0;
+	actor->flags.fDoSpread = FALSE;
+	UIHandleMercAttackImpl(actor, target, target->sGridNo, aim);
 }
 
 void AttackRequesterCallback( UINT8 bExitValue )
@@ -4706,7 +4724,7 @@ BOOLEAN UIOkForItemPickup( SOLDIERTYPE *pSoldier, INT32 sGridNo )
 }
 
 
-BOOLEAN SoldierCanAffordNewStance( SOLDIERTYPE *pSoldier, UINT8 ubDesiredStance )
+BOOLEAN SoldierCanAffordNewStance( SOLDIERTYPE *pSoldier, UINT8 ubDesiredStance, BOOLEAN display )
 {
 	INT8		bCurrentHeight;
 	UINT8		bAP = 0, bBP = 0;
@@ -4763,7 +4781,7 @@ BOOLEAN SoldierCanAffordNewStance( SOLDIERTYPE *pSoldier, UINT8 ubDesiredStance 
 
 	}
 
-	return ( EnoughPoints( pSoldier, bAP, bBP , TRUE ) );
+	return ( EnoughPoints( pSoldier, bAP, bBP, display ) );
 }
 
 void SetUIbasedOnStance( SOLDIERTYPE *pSoldier, INT8 bNewStance )
@@ -5155,15 +5173,10 @@ BOOLEAN MakeSoldierTurn( SOLDIERTYPE *pSoldier, INT16 sXPos, INT16 sYPos )
 }
 
 
-UINT32 UIHandleLCLook( UI_EVENT *pUIEvent )
+void TacticalLookAtPoint( INT16 sXPos, INT16 sYPos )
 {
-	INT16							sXPos, sYPos;
-	SOLDIERTYPE				*pSoldier;
-	INT32						cnt;
-	if ( !GetMouseXY( &sXPos, &sYPos ) )
-	{
-		return( GAME_SCREEN );
-	}
+	SOLDIERTYPE *pSoldier;
+	INT32 cnt;
 
 	if ( gTacticalStatus.fAtLeastOneGuyOnMultiSelect && !( gTacticalStatus.uiFlags & INCOMBAT ) )
 	{
@@ -5185,7 +5198,7 @@ UINT32 UIHandleLCLook( UI_EVENT *pUIEvent )
 		// Get soldier
 		if ( !GetSoldier( &pSoldier, gusSelectedSoldier )	)
 		{
-			return( GAME_SCREEN );
+			return;
 		}
 
 		if ( MakeSoldierTurn( pSoldier, sXPos, sYPos ) )
@@ -5194,6 +5207,14 @@ UINT32 UIHandleLCLook( UI_EVENT *pUIEvent )
 			//SetUIBusy( pSoldier->ubID );		
 		}
 	}
+}
+
+
+UINT32 UIHandleLCLook( UI_EVENT *pUIEvent )
+{
+	INT16 sXPos, sYPos;
+	if ( GetMouseXY( &sXPos, &sYPos ) )
+		TacticalLookAtPoint( sXPos, sYPos );
 	return( GAME_SCREEN );
 }
 
@@ -6079,19 +6100,37 @@ BOOLEAN IsValidTalkableNPC( UINT8 ubSoldierID, BOOLEAN fGive , BOOLEAN fAllowMer
 }
 
 
-BOOLEAN HandleTalkInit(	)
+bool TacticalTalkHasLineOfSight( SOLDIERTYPE *actor, SOLDIERTYPE *target )
+{
+	return actor == target || ( target->bTeam == MILITIA_TEAM && CheckIfRadioIsEquipped() ) ||
+		SoldierTo3DLocationLineOfSightTest( actor, target->sGridNo, target->pathing.bLevel, 3, TRUE, CALC_FROM_ALL_DIRS );
+}
+
+static bool TacticalTalkNeedsApproach( UINT32 range, const SOLDIERTYPE *target )
+{
+	const UINT32 commandRange = target->bTeam == MILITIA_TEAM ? NPC_TALK_RADIUS * 3 : NPC_TALK_RADIUS;
+	return range > commandRange && !CheckIfRadioIsEquipped();
+}
+
+BOOLEAN HandleTalkInit()
+{
+	INT32 grid;
+	if ( gfUIFullTargetFound && GetMouseMapPos( &grid ) )
+		return HandleTalkToSoldier( (UINT8)gusUIFullTargetID, grid );
+	return FALSE;
+}
+
+BOOLEAN HandleTalkToSoldier( UINT8 target, INT32 usMapPos )
 {
 	INT16						sAPCost;
 	SOLDIERTYPE				*pSoldier, *pTSoldier;
 	UINT32						uiRange;
-	INT32 usMapPos;
 	INT32							sGoodGridNo;
 	UINT8							ubNewDirection;
 	UINT8							ubQuoteNum;
 	UINT8							ubDiceRoll;
 	INT32 sActionGridNo;
 	UINT8							ubDirection;
-	UINT32							commandRange; //lal
 
 	// Get soldier
 	if ( !GetSoldier( &pSoldier, gusSelectedSoldier )	)
@@ -6099,40 +6138,26 @@ BOOLEAN HandleTalkInit(	)
 		return( FALSE );
 	}
 
-	if (!GetMouseMapPos( &usMapPos ) )
-	{
-		return( FALSE );
-	}
-
 	// Check if there is a guy here to talk to!
-	if ( gfUIFullTargetFound )
+	if ( target != NOBODY && GetSoldier( &pTSoldier, target ) )
 	{
 		// Is he a valid NPC?
-		if ( IsValidTalkableNPC( (UINT8)gusUIFullTargetID, FALSE, TRUE , FALSE ) )
+		if ( IsValidTalkableNPC( target, FALSE, TRUE , FALSE ) )
 		{
-			GetSoldier( &pTSoldier, gusUIFullTargetID );
-
-			if ( pTSoldier->ubID != pSoldier->ubID )
+			if ( !TacticalTalkHasLineOfSight( pSoldier, pTSoldier ) )
 			{
-				if ( !(( pTSoldier->bTeam == MILITIA_TEAM ) && ( CheckIfRadioIsEquipped() )) ) //lal
+				if ( pTSoldier->ubProfile != NO_PROFILE )
 				{
-					// Check LOS!
-					if ( !SoldierTo3DLocationLineOfSightTest( pSoldier, pTSoldier->sGridNo,  pTSoldier->pathing.bLevel, 3, TRUE, CALC_FROM_ALL_DIRS ) )
-					{
-						if ( pTSoldier->ubProfile != NO_PROFILE )
-						{
-							if (zHiddenNames[pTSoldier->ubProfile].Hidden == TRUE)
-								ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, gzLateLocalizedString[ 45 ], pSoldier->GetName() );
-							else
-								ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, TacticalStr[ NO_LOS_TO_TALK_TARGET ], pSoldier->GetName(), pTSoldier->GetName() );
-						}
-						else
-						{
-							ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, gzLateLocalizedString[ 45 ], pSoldier->GetName() );
-						}
-						return( FALSE );
-					}
+					if (zHiddenNames[pTSoldier->ubProfile].Hidden == TRUE)
+						ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, gzLateLocalizedString[ 45 ], pSoldier->GetName() );
+					else
+						ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, TacticalStr[ NO_LOS_TO_TALK_TARGET ], pSoldier->GetName(), pTSoldier->GetName() );
 				}
+				else
+				{
+					ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, gzLateLocalizedString[ 45 ], pSoldier->GetName() );
+				}
+				return( FALSE );
 			}
 
 			if ( pTSoldier->bCollapsed )
@@ -6229,18 +6254,7 @@ BOOLEAN HandleTalkInit(	)
 				}
 			}
 
-			//lal
-			if ( pTSoldier->bTeam == MILITIA_TEAM )
-			{
-				commandRange = NPC_TALK_RADIUS*3;
-			}
-			else
-			{
-				commandRange = NPC_TALK_RADIUS;
-			}
-
-
-			if ( ( uiRange > commandRange ) && ( !CheckIfRadioIsEquipped() ) ) //lal
+			if ( TacticalTalkNeedsApproach( uiRange, pTSoldier ) )
 			{
 				if( (gTacticalStatus.uiFlags & TURNBASED) && (gTacticalStatus.uiFlags & INCOMBAT) )
 				{

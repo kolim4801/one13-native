@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: inset the merc selection arrow.
 // Modified 2026-10-30 by the JA2 Native Port contributors: co-op item rule between owners (CO-8)
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -1440,7 +1441,7 @@ void HandleDisplayOfSelectedMercArrows( void )
 	HVOBJECT hHandle;
 	UINT8 ubCount = 0;
 
-	UINT16 selectedCharArrowX = xResOffset + 1;
+	const UINT16 selectedCharArrowX = xResOffset + 5;
 
 	// blit an arrow by the name of each merc in a selected list
 	if( bSelectedInfoChar == -1 )

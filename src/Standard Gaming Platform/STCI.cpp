@@ -1,3 +1,4 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: allow loading a bitmap font from a specific VFS profile.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef JA2_PRECOMPILED_HEADERS
 	#include "JA2 SGP ALL.H"
@@ -18,7 +19,7 @@ BOOLEAN STCILoadRGB( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHeader *
 BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHeader * pHeader );
 BOOLEAN STCISetPalette( PTR pSTCIPalette, HIMAGE hImage );
 
-BOOLEAN LoadSTCIFileToImage( HIMAGE hImage, UINT16 fContents )
+BOOLEAN LoadSTCIFileToImage( HIMAGE hImage, UINT16 fContents, const char* profile )
 {
 	HWFILE			hFile;
 	STCIHeader	Header;
@@ -33,7 +34,7 @@ BOOLEAN LoadSTCIFileToImage( HIMAGE hImage, UINT16 fContents )
 	CHECKF( FileExists( TempImage.ImageFile ) );
 
 	// Open the file and read the header
-	hFile = FileOpen( TempImage.ImageFile, FILE_ACCESS_READ, FALSE );
+	hFile = FileOpen( TempImage.ImageFile, FILE_ACCESS_READ, FALSE, const_cast<char*>(profile) );
 	CHECKF( hFile );
 
 	if (!FileRead( hFile, &Header, STCI_HEADER_SIZE, &uiBytesRead ) || uiBytesRead != STCI_HEADER_SIZE || memcmp( Header.cID, STCI_ID_STRING, STCI_ID_LEN ) != 0 )

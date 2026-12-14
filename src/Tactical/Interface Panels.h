@@ -1,4 +1,5 @@
 // Modified 2026-11-15 by the JA2 Native Port contributors: typedef-enum cleanup for the native build warnings (A-D1d); see git log.
+// Modified 2026-12-10 by the JA2 Native Port contributors: share manual tactical inventory AP rules.
 #ifndef __INTERFACE_PANELS
 #define __INTERFACE_PANELS
 
@@ -171,5 +172,7 @@ extern UINT8 gubDescBoxTotalAdvLines;
 
 // Jenilee: determine the cost of moving this item around in our inventory
 UINT16 GetInvMovementCost(OBJECTTYPE* pObj, INT16 old_pos, INT16 new_pos);
+UINT16 GetTacticalInventoryMoveCost(SOLDIERTYPE *soldier, OBJECTTYPE *item, INT16 from, INT16 to);
+void DeductTacticalInventoryMoveCost(SOLDIERTYPE *soldier, UINT16 cost);
 
 #endif

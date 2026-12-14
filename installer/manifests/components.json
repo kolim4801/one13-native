@@ -557,8 +557,8 @@
    "download_layout": "direct_layers",
    "download_archive": "ja2-113-metavira-v1.07b.zip",
    "download_url": "https://goodoldgames.dev/media/ja2-mods/ja2-113-metavira-v1.07b.zip",
-   "download_size": 294516219,
-   "download_sha256": "78d891902fdf13f37344643177e9cf3f7a332359dee1546d0d17044abf3f7546",
+   "download_size": 295122368,
+   "download_sha256": "fdd60c6993a86f9668f0c33215838ee8cdde5c2dc55ff5049f032522185c8d48",
    "default": false,
    "archive_subpath": "JA2 Metavira v1.07b ENG/Metavira",
    "converter": "tools/metavira-to-113.py"
@@ -588,7 +588,25 @@
    "download_size": 47321046,
    "download_sha256": "86f44eb799ef64ee91e34caa172450ae1823c06c98c0763390be39439414110c",
    "default": false,
-   "archive_subpath": "JA2 1.13(7609) Legion 2 v38 ENG/Data-Legion2/Data-Files"
+   "archive_subpath": "JA2 1.13(7609) Legion 2 v38 ENG/Data-Legion2/Data-Files",
+   "extra_subpaths": [
+    {"src": "JA2 1.13(7609) Legion 2 v38 ENG/Data-Legion2/Language", "dst": "Data-Legion2-Language"}
+   ]
+  },
+  {
+   "id": "legion2-languages",
+   "name": "Legion 2 v38 original campaign languages",
+   "authors": ["Legion 2 Team (JACenter.pl)"],
+   "urls": ["https://jagged-alliance.pl/plik575/"],
+   "archive": "ja2-legion2-v38-languages.zip",
+   "size": 6932334,
+   "sha256": "525077863df8e93cd4cec04eddf1acb9b50645f3e5fffcf6458185ba31cfb4cf",
+   "licence": "none",
+   "permission": "granted",
+   "mode": "bundle",
+   "download_layout": "direct_layers",
+   "default": false,
+   "layers": ["Data-Legion2-Language"]
   },
   {
    "id": "mod-hard-to-die",
@@ -723,6 +741,18 @@
    "layers": [
     "Data-Tracona-Expanded"
    ]
+  },
+  {
+   "id": "hud-scenery",
+   "name": "JA2 Native Port HUD Scenery",
+   "authors": ["JA2 Native Port contributors"],
+   "archive": "JA2-Strategie-Rahmen.zip",
+   "size": 58967272,
+   "sha256": "624f43a5e305cdef54f4819aa0094466f69a5d4739deaaf2d77517055355e49f",
+   "permission": "first-party",
+   "mode": "bundle",
+   "download_layout": "direct_layers",
+   "layers": ["Data-HudScenery"]
   }
  ]
 }

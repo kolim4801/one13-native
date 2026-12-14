@@ -1,0 +1,20 @@
+# JA2-Themen-Natur.png — approved scenery windows: role side token x y width height
+landscape left snow                 22  19  92 120
+landscape right snow               441  19  92 120
+landscape left forest              581  19  92 120
+landscape right forest             999  19  92 120
+landscape left tropics            1138  19  92 120
+landscape right tropics           1558  19  90 120
+landscape left mountains            22 333  92 118
+landscape right mountains          441 333  92 118
+landscape left desert              581 333  92 118
+landscape right desert             999 333  92 118
+landscape left coast              1138 333  92 118
+landscape right coast             1558 333  90 118
+landscape left swamp                22 646  92 118
+landscape right swamp              441 646  92 118
+landscape left fields              581 646  92 118
+landscape right fields             999 646  92 118
+landscape left plains             1138 646  92 118
+landscape right plains            1558 646  90 118
+landmark right road               1558 698  90 167

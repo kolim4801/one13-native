@@ -12,6 +12,7 @@ namespace ja2n {
 namespace pad_overlay {
 
 enum GlyphStyle { GLYPH_XBOX, GLYPH_PLAYSTATION, GLYPH_NINTENDO };
+std::string button_label(const std::string &name, GlyphStyle style);
 
 struct BindingSummary {
   std::string input;

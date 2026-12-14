@@ -1,3 +1,4 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: use the shared tactical vehicle entry action.
 // Modified 2026-10-30 by the JA2 Native Port contributors: game text as char16_t, include paths in on-disk case; see git log.
 // anv: totally not a copy of SkillMenu.cpp
 
@@ -153,9 +154,6 @@ VehicleSelection::Setup( UINT32 aVal )
 void
 VehicleSelection::Functions( UINT32 aVal  )
 {
-	INT32 sActionGridNo;
-	UINT8 ubDirection;
-	INT16 sAPCost = 0;
 	INT32 sTempSelectedSoldier;
 
 	Cancel();
@@ -169,46 +167,11 @@ VehicleSelection::Functions( UINT32 aVal  )
 			gusSelectedSoldier = sTempSelectedSoldier;
 		}
 	}
-	else if ( OK_ENTERABLE_VEHICLE( pCurrentVehicle ) && pCurrentVehicle->bVisible != -1 && OKUseVehicle( pCurrentVehicle->ubProfile ) )
+	else
 	{
-		// Find a gridno closest to sweetspot...
-		sActionGridNo = FindGridNoFromSweetSpotWithStructDataFromSoldier( pCurrentSoldier, pCurrentSoldier->usUIMovementMode, 5, &ubDirection, 0, pCurrentVehicle, TRUE );
-				
-		if (!TileIsOutOfBounds(sActionGridNo))
-		{
-			// Calculate AP costs...
-			//sAPCost = GetAPsToBeginFirstAid( pSoldier );
-			sAPCost += PlotPath( pCurrentSoldier, sActionGridNo, NO_COPYROUTE, FALSE, TEMPORARY, (UINT16)pCurrentSoldier->usUIMovementMode, NOT_STEALTH, FORWARD, pCurrentSoldier->bActionPoints);
-
-			if ( EnoughPoints( pCurrentSoldier, sAPCost, 0, TRUE ) )
-			{
-				pCurrentSoldier->DoMercBattleSound( BATTLE_SOUND_OK1 );
-
-				// CHECK IF WE ARE AT THIS GRIDNO NOW
-				if ( pCurrentSoldier->sGridNo != sActionGridNo )
-				{
-					// SEND PENDING ACTION
-					pCurrentSoldier->aiData.ubPendingAction = MERC_ENTER_VEHICLE;
-					pCurrentSoldier->aiData.sPendingActionData2	= pCurrentVehicle->sGridNo;
-					pCurrentSoldier->aiData.bPendingActionData3	= ubDirection;
-					pCurrentSoldier->aiData.uiPendingActionData4	= aVal;
-					pCurrentSoldier->aiData.ubPendingActionAnimCount = 0;
-
-					// WALK UP TO DEST FIRST
-					pCurrentSoldier->EVENT_InternalGetNewSoldierPath( sActionGridNo, pCurrentSoldier->usUIMovementMode, 3 , pCurrentSoldier->flags.fNoAPToFinishMove );
-				}
-				else
-				{
-					pCurrentSoldier->EVENT_SoldierEnterVehicle( pCurrentVehicle->sGridNo, ubDirection, aVal );
-				}
-
-				// OK, set UI
-				SetUIBusy( pCurrentSoldier->ubID );
-				//guiPendingOverrideEvent = A_CHANGE_TO_MOVE;
-			}
-		}
+		RequestTacticalVehicleEntry( pCurrentSoldier, pCurrentVehicle, aVal );
 	}
-	
+
 	Cancel();
 	gVehicleSelection.Cancel();
 }

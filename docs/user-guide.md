@@ -43,7 +43,7 @@ installs anyway (unsupported). `--quick-verify` checks sizes only. Your original
 
 - **Light Installer:** Fetches pinned SHA-256-verified `.zip` mod archives over HTTPS `GET` directly from `goodoldgames.dev/media/ja2-mods/` (no Python, no 7-Zip required).
 - **Full Offline All-Mods Installer:** Bundles all **25 verified `.zip` mod archives** (`4.16 GiB`, unlocking all **27 campaigns**) offline; use one-click GUI or `--offline`.
-- **Defaults & flags:** `--all-mods` (default: all 27 campaigns), `--ar` (Arulco Revisited 1.4 only), `--base-only` / `--no-mods` (plain 1.13 on base data), `--mod ID[=PATH]`, `--without ID`, `--original-title`, and `--credits` to inspect full engine & mod author credits.
+- **Defaults & flags:** `--all-mods` (default: all 27 campaigns), `--ar` (Arulco Revisited 1.4 only), `--base-only` / `--no-mods` (JA2 v1.13 Vanilla), `--mod ID[=PATH]`, `--without ID`, `--original-title`, and `--credits` to inspect full engine & mod author credits. The installer takes the shared 1.13 files from the verified `ja2-113-r7609-ar14.zip` archive. For a fresh offline Vanilla installation with the Light installer, provide the archive via `--mods-dir`. The Full Offline installer already includes it.
 
 ## 4. Options chosen at install time
 

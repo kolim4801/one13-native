@@ -1,3 +1,6 @@
+// Modified 2026-12-12 by the JA2 Native Port contributors: match stock sector inventory art to the campaign palette.
+#include "strategy_side_game.h"
+// Modified 2026-12-10 by the JA2 Native Port contributors: preserve live object lists during sector inventory sorting.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-10-30 by the JA2 Native Port contributors: game text as char16_t, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
@@ -302,7 +305,6 @@ void ReBuildWorldItemStashForLoadedSector( INT32 iNumberSeenItems, INT32 iNumber
 BOOLEAN IsMapScreenWorldItemVisibleInMapInventory( WORLDITEM *pWorldItem );
 BOOLEAN IsMapScreenWorldItemInvisibleInMapInventory( WORLDITEM *pWorldItem );
 void CheckGridNoOfItemsInMapScreenMapInventory();
-INT32 MapScreenSectorInventoryCompare( const void *pNum1, const void *pNum2);
 void SortSectorInventory( std::vector<WORLDITEM>& pInventory, UINT32 uiSizeOfArray );
 BOOLEAN CanPlayerUseSectorInventory( SOLDIERTYPE *pSelectedSoldier );
 
@@ -414,10 +416,12 @@ BOOLEAN LoadInventoryPoolGraphic( void )
 
 	// add to V-object index
 	CHECKF(AddVideoObject(&VObjectDesc, &guiMapInventoryPoolBackground));
+	ja2_strategy_theme_stock_panel(guiMapInventoryPoolBackground, VObjectDesc.ImageFile, "INTERFACE\\sector_inventory.sti");
 
 	// HEADROCK HAM 5: Load individual slot pics.
 	sprintf( VObjectDesc.ImageFile, "INTERFACE\\sector_inventory_slot.sti" );
 	CHECKF(AddVideoObject(&VObjectDesc, &guiMapInventoryPoolSlot));
+	ja2_strategy_theme_stock_panel(guiMapInventoryPoolSlot, VObjectDesc.ImageFile, "INTERFACE\\sector_inventory.sti");
 
 	// HEADROCK HAM 5: Take this opportunity to load BigItem asterisks.
 	sprintf( VObjectDesc.ImageFile, "INTERFACE\\Attachment_Asterisks.sti" );
@@ -3662,57 +3666,17 @@ void SortSectorInventory( std::vector<WORLDITEM>& pInventory, UINT32 uiSizeOfArr
 		}
 	}
 #else
-#if _ITERATOR_DEBUG_LEVEL > 1//dnl ch75 061113 under debug VS2010 throws exceptions after qsort but not under VS2005 and VS2008, all release version seems to work fine
-	std::sort(pInventory.begin(), pInventory.begin() + uiSizeOfArray);
-#else
-	qsort((LPVOID)&pInventory.front(), (size_t)uiSizeOfArray, sizeof(WORLDITEM), MapScreenSectorInventoryCompare);
+	// WORLDITEM owns a linked object stack. Sorting raw bytes breaks its internal links.
+	const auto end = pInventory.begin() + min(pInventory.size(), size_t(uiSizeOfArray));
+	std::sort(pInventory.begin(), end, [](const WORLDITEM &first, const WORLDITEM &second) {
+		const bool firstHasItems = first.object.ubNumberOfObjects != 0;
+		const bool secondHasItems = second.object.ubNumberOfObjects != 0;
+		if (!firstHasItems || !secondHasItems)
+			return firstHasItems && !secondHasItems;
+		return CompareItemsForSorting(first.object.usItem, second.object.usItem,
+			first.object[0]->data.objectStatus, second.object[0]->data.objectStatus) < 0;
+	});
 #endif
-#endif
-}
-
-INT32 MapScreenSectorInventoryCompare( const void *pNum1, const void *pNum2)
-{
-	WORLDITEM *pFirst = (WORLDITEM *)pNum1;
-	WORLDITEM *pSecond = (WORLDITEM *)pNum2;
-	UINT16	usItem1Index;
-	UINT16	usItem2Index;
-	UINT16		ubItem1Quality;
-	UINT16		ubItem2Quality;
-
-	//dnl ch75 071113 without below fix sort will create mess when use empty slots because fExists remain TRUE after item is removed from inventory so decide to rather check ubNumberOfObjects
-#if 0
-	if(!(pFirst->fExists && pFirst->object.ubNumberOfObjects && pFirst->object.usItem) && (pFirst->fExists | pFirst->object.ubNumberOfObjects | pFirst->object.usItem))
-	{
-		pFirst->fExists = FALSE;
-		pFirst->object.ubNumberOfObjects = 0;
-		pFirst->object.usItem = NONE;
-		return(1);
-	}
-	if(!(pSecond->fExists && pSecond->object.ubNumberOfObjects && pSecond->object.usItem) && (pSecond->fExists | pSecond->object.ubNumberOfObjects | pSecond->object.usItem))
-	{
-		pSecond->fExists = FALSE;
-		pSecond->object.ubNumberOfObjects = 0;
-		pSecond->object.usItem = NONE;
-		return(-1);
-	}
-	if(!pFirst->fExists)
-		return(1);
-	if(!pSecond->fExists)
-		return(-1);
-#else
-	if(!pFirst->object.ubNumberOfObjects)
-		return(1);
-	if(!pSecond->object.ubNumberOfObjects)
-		return(-1);
-#endif
-
-	usItem1Index = pFirst->object.usItem;
-	usItem2Index = pSecond->object.usItem;
-
-	ubItem1Quality = pFirst->object[0]->data.objectStatus;
-	ubItem2Quality = pSecond->object[0]->data.objectStatus;
-
-	return( CompareItemsForSorting( usItem1Index, usItem2Index, ubItem1Quality, ubItem2Quality ) );
 }
 
 BOOLEAN CanPlayerUseSectorInventory( SOLDIERTYPE *pSelectedSoldier )

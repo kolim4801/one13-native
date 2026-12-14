@@ -1,12 +1,16 @@
+// Modified 2026-12-10 by the JA2 Native Port contributors: add the in-game field web directory.
 // Modified 2026-10-30 by the JA2 Native Port contributors: LaptopSaveInfoStruct saved/loaded in the Windows i686 layout (E-2, D-023).
+// Modified 2026-12-11 by the JA2 Native Port contributors: clear residual tactical buttons on laptop entry.
 #ifdef JA2_NATIVE
 #include "save_disk_mirrors.h"
+#include "Interface.h"
 #endif
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
 	#include "HelpScreen.h"
 	#include "BrokenLink.h"
 	#include "BobbyRShipments.h"
+	#include "FieldWeb.h"
 #else
 	#include "sgp.h"
 	#include "Utilities.h"
@@ -81,6 +85,7 @@
 	#include "Multi Language Graphic Utils.h"
 	#include "BrokenLink.h"
 	#include "BobbyRShipments.h"
+	#include "FieldWeb.h"
 	#include "Dialogue Control.h"
 	#include "HelpScreen.h"
 	#include "Cheats.h"
@@ -732,6 +737,7 @@ UINT32 LaptopScreenInit()
 {
 	//Memset the whole structure, to make sure of no 'JUNK'
 	memset( &LaptopSaveInfo, 0, sizeof( LaptopSaveInfoStruct ) );
+	InitFieldWebRunId();
 
 	LaptopSaveInfo.gfNewGameLaptop = TRUE;
 
@@ -895,6 +901,11 @@ INT32 EnterLaptop()
 
 		return ( TRUE );
 	}
+
+#ifdef JA2_NATIVE
+	// Buttons live in one shared list. Remove any tactical panel left by the previous screen.
+	ShutdownCurrentPanel();
+#endif
 
 	//if the radar map mouse region is still active, disable it.
 	if( gRadarRegion.uiFlags & MSYS_REGION_ENABLED )
@@ -1438,7 +1449,11 @@ void RenderLaptop()
 		case( LAPTOP_MODE_WWW ):
 			DrawDeskTopBackground( );
 			RenderWWWProgramTitleBar( );
+			RenderFieldWebHomeLink();
 		break;
+		case LAPTOP_MODE_FIELD_WEB:
+			RenderFieldWeb();
+			break;
 		case( LAPTOP_MODE_BROKEN_LINK ):
 			RenderBrokenLink();
 		break;
@@ -1895,6 +1910,12 @@ void EnterNewLaptopMode()
 		case LAPTOP_MODE_EMAIL:
 			EnterEmail();
 			break;
+		case LAPTOP_MODE_WWW:
+			EnterFieldWebHomeLink();
+			break;
+		case LAPTOP_MODE_FIELD_WEB:
+			EnterFieldWeb();
+			break;
 		case LAPTOP_MODE_BROKEN_LINK:
 			EnterBrokenLink();
 			break;
@@ -2166,6 +2187,9 @@ void HandleLapTopHandles()
 			break;
 		case LAPTOP_MODE_EMAIL:
 			HandleEmail();
+			break;
+		case LAPTOP_MODE_FIELD_WEB:
+			HandleFieldWeb();
 			break;
 
 		case LAPTOP_MODE_BROKEN_LINK:
@@ -2749,6 +2773,12 @@ UINT32 ExitLaptopMode(UINT32 uiMode)
 			break;
 		case LAPTOP_MODE_EMAIL:
 			ExitEmail();
+			break;
+		case LAPTOP_MODE_WWW:
+			ExitFieldWebHomeLink();
+			break;
+		case LAPTOP_MODE_FIELD_WEB:
+			ExitFieldWeb();
 			break;
 		case LAPTOP_MODE_BROKEN_LINK:
 			ExitBrokenLink();
@@ -6469,6 +6499,10 @@ BOOLEAN RenderWWWProgramTitleBar( void )
 	{
 		mprintf(iScreenWidthOffset + 140 , iScreenHeightOffset + 33 ,pWebTitle[0]);
 	}
+	else if (guiCurrentLaptopMode == LAPTOP_MODE_FIELD_WEB)
+	{
+		mprintf(iScreenWidthOffset + 140, iScreenHeightOffset + 33, u"%s - %s", pWebTitle[0], FieldWebTitle());
+	}
 	else
 	{
 		iIndex = guiCurrentLaptopMode - LAPTOP_MODE_WWW-1;
@@ -6988,6 +7022,7 @@ BOOLEAN SaveLaptopInfoToSavedGame( HWFILE hFile )
 		unsigned char *pDisk = (unsigned char *) MemAlloc( JA2N_DISK_SIZE_LaptopSaveInfoStruct );
 		if( !pDisk )
 			return( FALSE );
+		SaveFieldWebDailyGame();
 		ja2n_pack_LaptopSaveInfoStruct( &LaptopSaveInfo, pDisk );
 		FileWrite( hFile, pDisk, JA2N_DISK_SIZE_LaptopSaveInfoStruct, &uiNumBytesWritten );
 		MemFree( pDisk );

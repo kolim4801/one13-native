@@ -1,6 +1,6 @@
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-10-30 by the JA2 Native Port contributors: NG-2 New Game Plus gear refund (JA2_NATIVE)
-// WANNE 3 <changed some lines>
+// Modified 2026-12-11 by the JA2 Native Port contributors: show active outside contracts in M.E.R.C. files.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
 #else
@@ -873,11 +873,13 @@ BOOLEAN DisplayMercFace( UINT8 ubMercID)
 		DisplayWrappedString(MERC_FACE_X, MERC_FACE_Y+MERC_PORTRAIT_TEXT_OFFSET_Y, MERC_FACE_WIDTH, 2, FONT14ARIAL, 145, MercInfo[MERC_FILES_ALREADY_HIRED], FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED);
 	}
 
-	//if the merc is away on another assignemnt, say the merc is unavailable
+	// Show the known reason when the merc is working on an outside contract.
 	else if( !IsMercHireable( ubMercID ) )
 	{
 		ShadowVideoSurfaceRect( FRAME_BUFFER, MERC_FACE_X, MERC_FACE_Y, MERC_FACE_X + MERC_FACE_WIDTH, MERC_FACE_Y + MERC_FACE_HEIGHT);
-		DisplayWrappedString(MERC_FACE_X, MERC_FACE_Y+MERC_PORTRAIT_TEXT_OFFSET_Y, MERC_FACE_WIDTH, 2, FONT14ARIAL, 145, MercInfo[MERC_FILES_MERC_UNAVAILABLE], FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED);
+		const STR16 status = pMerc->bMercStatus == MERC_WORKING_ELSEWHERE
+			? AimPopUpText[AIM_MEMBER_ON_ASSIGNMENT] : MercInfo[MERC_FILES_MERC_UNAVAILABLE];
+		DisplayWrappedString(MERC_FACE_X, MERC_FACE_Y+MERC_PORTRAIT_TEXT_OFFSET_Y, MERC_FACE_WIDTH, 2, FONT14ARIAL, 145, status, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED);
 	}
 
 	//if the merc not paid yet, dont hire

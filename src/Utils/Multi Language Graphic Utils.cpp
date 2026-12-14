@@ -1,4 +1,4 @@
-// Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+// Modified 2026-12-11 by the JA2 Native Port contributors: let missing localized multiplayer menu art use the shared graphic.
 #ifdef PRECOMPILEDHEADERS
 #include "Utils All.h"
 #else
@@ -384,7 +384,7 @@ BOOLEAN GetMLGFilename( SGPFILENAME filename, UINT16 usMLGGraphicID )
 				break;
 			case MLG_TITLETEXT_MP:
 				sprintf( filename, "%s\\titletext_mp_%s.sti", zLanguage, zLanguage );
-				return TRUE;
+				break;
 			case MLG_TOALUMNI:
 				sprintf( filename, "%s\\ToAlumni_%s.sti", zLanguage, zLanguage );
 				break;

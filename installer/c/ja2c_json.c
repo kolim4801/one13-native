@@ -12,6 +12,8 @@ typedef struct {
     char* err;
     size_t errsz;
     int depth;
+    bool allow_comments;
+    bool unterminated_comment;
 } Parser;
 
 static void set_err(Parser* ctx, const char* msg) {
@@ -21,8 +23,27 @@ static void set_err(Parser* ctx, const char* msg) {
 }
 
 static void skip_ws(Parser* ctx) {
-    while (*ctx->p == ' ' || *ctx->p == '\t' || *ctx->p == '\n' || *ctx->p == '\r') {
-        ctx->p++;
+    for (;;) {
+        while (*ctx->p == ' ' || *ctx->p == '\t' || *ctx->p == '\n' || *ctx->p == '\r')
+            ctx->p++;
+        if (!ctx->allow_comments || *ctx->p != '/')
+            return;
+        if (ctx->p[1] == '/') {
+            ctx->p += 2;
+            while (*ctx->p && *ctx->p != '\n' && *ctx->p != '\r')
+                ctx->p++;
+        } else if (ctx->p[1] == '*') {
+            const char* end = strstr(ctx->p + 2, "*/");
+            if (!end) {
+                ctx->unterminated_comment = true;
+                set_err(ctx, "Unterminated comment");
+                ctx->p += strlen(ctx->p);
+                return;
+            }
+            ctx->p = end + 2;
+        } else {
+            return;
+        }
     }
 }
 
@@ -489,17 +510,17 @@ void ja2_json_free(Ja2Json* v) {
     free(v);
 }
 
-Ja2Json* ja2_json_parse(const char* text, char* err, size_t errsz) {
+static Ja2Json* parse_document(const char* text, char* err, size_t errsz, bool allow_comments) {
     if (err && errsz > 0) err[0] = '\0';
     if (!text) {
         if (err && errsz > 0) snprintf(err, errsz, "Null input string");
         return NULL;
     }
-    Parser ctx = { text, err, errsz, 0 };
+    Parser ctx = { .p = text, .err = err, .errsz = errsz, .allow_comments = allow_comments };
     Ja2Json* root = parse_value(&ctx);
     if (!root) return NULL;
     skip_ws(&ctx);
-    if (*ctx.p != '\0') {
+    if (*ctx.p != '\0' || ctx.unterminated_comment) {
         set_err(&ctx, "Trailing non-whitespace characters");
         ja2_json_free(root);
         return NULL;
@@ -507,6 +528,15 @@ Ja2Json* ja2_json_parse(const char* text, char* err, size_t errsz) {
     return root;
 }
 
+Ja2Json* ja2_json_parse(const char* text, char* err, size_t errsz) {
+    return parse_document(text, err, errsz, false);
+}
+
+Ja2Json* ja2_json_parse_with_comments(const char* text, char* err, size_t errsz) {
+    return parse_document(text, err, errsz, true);
+}
+
+#ifndef JA2_JSON_PARSE_ONLY
 Ja2Json* ja2_json_parse_file(const char* path, char* err, size_t errsz) {
     if (err && errsz > 0) err[0] = '\0';
     size_t sz = 0;
@@ -518,7 +548,7 @@ Ja2Json* ja2_json_parse_file(const char* path, char* err, size_t errsz) {
         return NULL;
     }
     if (sz > 0 && memchr(text, '\0', sz) != NULL) {
-        set_err(&(Parser){ text, err, errsz, 0 }, "Embedded null character in JSON file");
+        set_err(&(Parser){ .err = err, .errsz = errsz }, "Embedded null character in JSON file");
         free(text);
         return NULL;
     }
@@ -526,6 +556,7 @@ Ja2Json* ja2_json_parse_file(const char* path, char* err, size_t errsz) {
     free(text);
     return json;
 }
+#endif
 
 const Ja2Json* ja2_json_get(const Ja2Json* obj, const char* key) {
     if (!obj || !key || obj->type != JA2J_OBJ || !obj->keys) return NULL;
@@ -561,6 +592,7 @@ uint64_t ja2_json_u64(const Ja2Json* obj, const char* key, uint64_t defval) {
     return defval;
 }
 
+#ifndef JA2_JSON_PARSE_ONLY
 void ja2_json_escape(Ja2StrBuf* sb, const char* s) {
     if (!sb) return;
     ja2c_sb_append_n(sb, "\"", 1);
@@ -594,3 +626,4 @@ void ja2_json_escape(Ja2StrBuf* sb, const char* s) {
     }
     ja2c_sb_append_n(sb, "\"", 1);
 }
+#endif

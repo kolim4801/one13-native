@@ -43,11 +43,18 @@ int main() {
   CHECK(h.handover() == 2 && h.handover() == 3 && h.handover() == 1);
   h.pad_removed(2);
   CHECK(h.handover() == 3 && h.handover() == 1);
-  // identical pads (same GUID): the most recently disconnected slot is restored first
+  // Identical GUIDs do not identify a device. Slot selection keeps ownership on the chosen player.
   ja2n::coop::Arbiter b;
   CHECK(b.pad_button(1, "same") == 1 && b.pad_button(2, "same") == 2);
-  b.pad_removed(1); b.pad_removed(2);
-  CHECK(b.pad_added(3, "same") == 2 && b.pad_added(4, "same") == 1);
+  b.set_owner(51, 2);
+  b.pad_removed(1);
+  CHECK(b.reconnect_mask("same") == 1u && !b.pad_added(3, "same") && !b.pad_button(3, "same"));
+  CHECK(!b.confirm_reconnect(3, "same", 2) && !b.confirm_reconnect(3, "other", 1));
+  b.pad_removed(2);
+  CHECK(b.reconnect_mask("same") == 3u && b.owner(51) == 2);
+  CHECK(b.confirm_reconnect(3, "same", 2) && b.player_of(3) == 2 && b.holder() == 2);
+  CHECK(!b.confirm_reconnect(3, "same", 1) && b.confirm_reconnect(4, "same", 1));
+  CHECK(b.player_of(4) == 1 && b.reconnect_mask("same") == 0 && b.owner(51) == 2);
   // holder's pad leaves with 3 joined: pad.cpp hands over to the next connected player, who is then allowed
   Arbiter r; r.pad_button(10, "g"); r.pad_button(11, "g"); r.pad_button(12, "g");
   CHECK(r.holder() == 1 && !r.pad_allowed(11));
@@ -81,19 +88,21 @@ int main() {
     Meta m; std::string err, warn;
     CHECK(parse_meta("# save=abc\n" + t, &m, &err, &warn) && warn.empty() && m.holder == 2 && m.players.size() == 3);
     CHECK(m.players[2].first == 3 && m.players[2].second.empty() && m.owners.size() == 2 && m.owners[52] == 2);
-    // load into a fresh session where only gB's pad is live (as P1): P1 kept, P2/P3 reserved, owners back; the saved
-    // holder P2 is disconnected, so the connected P1 holds
-    Arbiter l; l.pad_button(9, "gB"); l.set_owner(99, 1);
-    CHECK(l.load_meta(m) == 2 && l.player(1)->guid == "gB" && l.player(1)->instance == 9);
+    // Load into a running session where gA's pad is live as P1: keep the seat and restore saved owners.
+    Arbiter l; l.pad_button(9, "gA"); l.set_owner(99, 1);
+    CHECK(l.load_meta(m) == 2 && l.player(1)->guid == "gA" && l.player(1)->instance == 9);
     CHECK(l.player(2) && l.player(2)->instance == -1 && l.player(2)->guid == "gB" && l.player(3) && l.holder() == 1);
     CHECK(l.owner(99) == 0 && l.owner(51) == 1 && l.owner(52) == 2 && l.connected() == 1 && l.pass_through());
-    CHECK(l.pad_added(10, "gB") == 2 && l.connected() == 2);  // the second gB pad gets the reserved P2 back
+    CHECK(l.pad_added(10, "gB") == 2 && l.connected() == 2);  // unique GUID gets the reserved P2 back
     CHECK(l.holder() == 1 && l.pad_allowed(9) && !l.pad_allowed(10));
     // a later load drops the slots reserved for the earlier save (P3), live pads keep theirs
     { Meta b; b.players = {{2, "gD"}}; CHECK(l.load_meta(b) == 0 && !l.player(3) && l.player(2)->instance == 10); }
-    // identical pads (same GUID) restore in player order
-    { Meta q; q.players = {{1, "s"}, {2, "s"}}; q.holder = 2; Arbiter g; CHECK(g.load_meta(q) == 2 && g.holder() == 2);
-      CHECK(g.pad_added(5, "s") == 1 && g.holder() == 1 && g.pad_added(6, "s") == 2 && g.holder() == 1); }
+    // A controller that had the provisional P1 menu seat must still confirm its slot from the first save.
+    { Meta q; q.players = {{1, "s"}, {2, "s"}}; q.holder = 2; Arbiter g;
+      CHECK(g.pad_button(6, "s") == 1 && g.load_meta(q, false) == 2 && g.holder() == 2);
+      CHECK(!g.pad_added(5, "s") && !g.pad_added(6, "s") && !g.connected());
+      CHECK(g.confirm_reconnect(6, "s", 2) && g.confirm_reconnect(5, "s", 1) && g.holder() == 2);
+      CHECK(g.load_meta(q) == 0 && g.player_of(6) == 2 && g.player_of(5) == 1); }
     // a saved holder that is disconnected never locks out two live pads
     { Meta q; q.players = {{3, "c"}}; q.holder = 3; Arbiter h; h.pad_button(1, "a"); h.pad_button(2, "b");
       CHECK(h.load_meta(q) == 1 && !h.pass_through() && h.player(h.holder())->instance >= 0 && h.pad_allowed(1));
@@ -116,6 +125,25 @@ int main() {
     CHECK(!parse_meta("JA2NCOOP\nholder=99999999999\n", &m, &err));
   }
   // CO-8 owner rules
+  {
+    Arbiter team;
+    CHECK(!team.assign_owner(42, 0));
+    CHECK(team.pad_button(1, "same") == 1 && team.pad_button(2, "same") == 2);
+    CHECK(team.assign_owner(42, 2) && team.owner(42) == 2 && team.holder() == 1);
+    CHECK(!team.assign_owner(255, 1) && !team.assign_owner(42, 6));
+    team.set_dialog(true);
+    CHECK(!team.assign_owner(42, 1) && team.owner(42) == 2);
+    team.set_dialog(false);
+    team.set_ai_turn(true);
+    CHECK(!team.assign_owner(42, 0) && team.owner(42) == 2);
+    team.set_ai_turn(false);
+    team.pad_removed(2);
+    CHECK(!team.assign_owner(43, 2) && team.owner(43) == 0);
+    Meta state;
+    std::string err;
+    CHECK(parse_meta(write_meta(team.save_meta()), &state, &err) && state.owners[42] == 2);
+    CHECK(team.assign_owner(42, 0) && team.owner(42) == 0);
+  }
   {
     Arbiter a; a.pad_button(1, "a");
     CHECK(a.merc_selected(50) == 1 && a.owner(50) == 0);  // pass-through: no claim

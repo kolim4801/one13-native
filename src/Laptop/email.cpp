@@ -1,3 +1,5 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: original mail replies, mine correspondence and forum-admin notices.
+// Modified 2026-12-13 by the JA2 Native Port contributors: render rotating mine contribution usage reports.
 // Modified 2026-12-02 by the JA2 Native Port contributors: reject unreadable EDT subjects and bound email subject copies.
 // Modified 2026-10-30, 2026-11-09 by the JA2 Native Port contributors: game text as char16_t, wide string literals as char16_t (u""), include paths in on-disk case; A-D1b subject/nickname empty-checks are pointer null-checks (now != NULL, identical semantics); see git log.
 #ifdef PRECOMPILEDHEADERS
@@ -28,6 +30,17 @@
 #endif
 #include "soldier profile type.h"
 #include "strategicmap.h"
+#include "FieldWebAdminMail.h"
+#include "FieldWebMineMail.h"
+#include "FieldWebMineReplies.h"
+#include "FieldWeb.h"
+#include "EmailReplies.h"
+#include "EmailCampaignReplies.h"
+#include "EmailReplySignature.h"
+#include "Game Event Hook.h"
+#include "Game Events.h"
+#include <cstdlib>
+#include <cstring>
 
 #ifdef JA2UB
 #include "Ja25_Tactical.h"
@@ -215,6 +228,29 @@ enum{
 #define DELETE_BUTTON_X						NEXT_PAGE_BUTTON_X
 #define LOWER_BUTTON_Y						BUTTON_Y + 299
 
+enum EmailReplyMode { EMAIL_REPLY_ORIGINAL, EMAIL_REPLY_CHOICES, EMAIL_REPLY_DRAFT, EMAIL_REPLY_SENT };
+enum EmailReplyAction { EMAIL_REPLY_OPEN = 4, EMAIL_REPLY_BACK, EMAIL_REPLY_SEND, EMAIL_REPLY_CLOSE };
+enum { EMAIL_REPLY_WIDTH = 414, EMAIL_REPLY_ROW = 38, EMAIL_REPLY_BODY_Y = 72 };
+
+static EmailReplyMode emailReplyMode = EMAIL_REPLY_ORIGINAL;
+static EmailReplyMode drawnReplyMode = EMAIL_REPLY_ORIGINAL;
+static INT32 emailReplyMail = -1;
+static INT32 emailReplyButtonY = -1;
+static INT32 emailReplyButtons[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+static MOUSE_REGION emailReplyMask;
+static MOUSE_REGION emailReplyRows[FIELD_WEB_CONDUCT_TONE_COUNT];
+static int emailReplyChoice = 0;
+static bool emailReplyMaskActive = false;
+static bool emailReplySaveError = false;
+static uint64_t emailReplyKey = 0;
+static const EmailReplyOptions *emailReply = nullptr;
+static const CHAR16 *emailReplySender = nullptr;
+static FieldWebMailReceipt emailReplyReceipt{-1, 0};
+static UINT32 emailReplyFollowupDate = 0;
+
+static void ResetEmailReply();
+static void ClearOriginalMailCache();
+
 
 BOOLEAN fSortDateUpwards = FALSE;
 BOOLEAN fSortSenderUpwards = FALSE;
@@ -333,7 +369,7 @@ void BtnNextEmailPageCallback(GUI_BUTTON *btn,INT32 reason);
 void ViewMessageRegionCallBack( MOUSE_REGION * pRegion, INT32 iReason );
 void DisplayEmailList();
 void ClearOutEmailMessageRecordsList( void );
-void AddEmailRecordToList( STR16 pString );
+void AddEmailRecordToList(const CHAR16 *pString);
 void UpDateMessageRecordList( void );
 void HandleAnySpecialEmailMessageEvents(INT32 iMessageId );
 BOOLEAN HandleMailSpecialMessages( UINT16 usMessageId, INT32 *iResults,	EmailPtr pMail );
@@ -462,6 +498,7 @@ BOOLEAN EnterEmail()
 	giMessagePage = 0;
 
 	// render email background and text
+	ClearOriginalMailCache();
 	RenderEmail();
 
 
@@ -569,7 +606,7 @@ void HandleEmail( void )
 
 
 	// if new message is being displayed...check to see if it's buttons need to be created or destroyed
-	AddDeleteRegionsToMessageRegion( 0 );
+	AddDeleteRegionsToMessageRegion( iViewerPositionY );
 
 	// same with delete notice
 	CreateDestroyDeleteNoticeMailButton();
@@ -704,6 +741,99 @@ static BOOLEAN LoadEmailRecord(STR file, CHAR16 (&destination)[N], UINT32 offset
 	wcsncpy(destination, record, N - 1);
 	destination[N - 1] = 0;
 	return TRUE;
+}
+
+struct OriginalMailCacheEntry {
+	const OriginalEmailReply *rule;
+	bool verified;
+	CHAR16 title[EMAIL_SUBJECT_LENGTH];
+};
+static constexpr size_t originalMailRules = sizeof campaignEmailReplies / sizeof *campaignEmailReplies
+#ifndef JA2UB
+	+ sizeof originalEmailReplies / sizeof *originalEmailReplies
+#endif
+	;
+static OriginalMailCacheEntry originalMailCache[originalMailRules] = {};
+
+static void ClearOriginalMailCache()
+{
+	for (auto &entry : originalMailCache) entry.rule = nullptr;
+}
+
+static void ReadOriginalMailIdentity(OriginalMailCacheEntry &entry)
+{
+	auto *fileName = const_cast<CHAR8 *>("BINARYDATA\\Email.edt");
+#ifdef JA2UB
+	if (FileExists(EMAIL_EDT_FILE_JA25)) fileName = const_cast<CHAR8 *>(EMAIL_EDT_FILE_JA25);
+#endif
+	entry.verified = false;
+	const auto *rule = entry.rule;
+	const UINT32 offset = static_cast<UINT32>(rule->offset) * JA2_MAIL_EDT_RECORD_BYTES;
+	const auto archive = FileOpen(fileName, FILE_ACCESS_READ, FALSE);
+	if (!archive) return;
+	uint64_t signature = FileSeek(archive, offset, FILE_SEEK_FROM_START) ? JA2_MAIL_SIGNATURE_START : 0;
+	for (unsigned i = 0; signature && i < rule->length; ++i) {
+		UINT8 record[JA2_MAIL_EDT_RECORD_BYTES];
+		UINT32 bytes = 0;
+		if (!FileRead(archive, record, sizeof record, &bytes) || bytes != sizeof record) signature = 0;
+		else signature = ja2_mail_signature_record(signature, record);
+	}
+	FileClose(archive);
+	entry.verified = signature && (signature == rule->signature || signature == rule->alternateSignature) &&
+	                 LoadEmailRecord(fileName, entry.title, offset, JA2_MAIL_EDT_RECORD_BYTES);
+}
+
+static bool MatchesOriginalMail(const Email &mail, const OriginalEmailReply &rule)
+{
+	if (mail.usOffset != rule.offset || mail.usLength != rule.length || !mail.pSubject) return false;
+	for (auto &entry : originalMailCache) {
+		if (entry.rule && entry.rule != &rule) continue;
+		if (!entry.rule) {
+			entry.rule = &rule;
+			ReadOriginalMailIdentity(entry);
+		}
+		return entry.verified && wcscmp(entry.title, mail.pSubject) == 0;
+	}
+	return false;
+}
+
+static const OriginalEmailReply *FindOriginalMailRule(const Email &mail, const CHAR16 *&sender)
+{
+	sender = nullptr;
+	if (mail.EmailVersion != TYPE_EMAIL_EMAIL_EDT || mail.ubSender != MAIL_ENRICO) return nullptr;
+	const auto *campaign = std::getenv("JA2N_CAMPAIGN_ID");
+#ifdef JA2UB
+	if (!campaign || !*campaign || !std::strcmp(campaign, "tracona-expanded")) campaign = "tracona-ub";
+#else
+	if (!campaign || !*campaign) campaign = "ja2-113";
+#endif
+	for (const auto &row : campaignEmailReplies)
+		if (!std::strcmp(campaign, row.campaign) && MatchesOriginalMail(mail, row.original)) {
+			sender = row.sender;
+			return &row.original;
+		}
+#ifndef JA2UB
+	static constexpr const char *classicArulco[] = {
+		"ja2-113", "arulco-revisited", "tc-afs", "tc-aimnas", "tc-arulco-vacations",
+		"tc-biohazard", "tc-night-ops", "tc-wildfire"
+	};
+	for (const auto *id : classicArulco)
+		if (std::strcmp(id, campaign) == 0) {
+			for (const auto &reply : originalEmailReplies)
+				if (MatchesOriginalMail(mail, reply)) return &reply;
+			break;
+		}
+#endif
+	return nullptr;
+}
+
+static const CHAR16 *OriginalSenderOverride(const Email &mail)
+{
+	if (mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_ORIGINAL_FOLLOWUP && mail.usOffset < ORIGINAL_FOLLOWUP_COUNT)
+		return originalFollowups[mail.usOffset].sender;
+	const CHAR16 *sender;
+	FindOriginalMailRule(mail, sender);
+	return sender;
 }
 
 void AddCustomEmail(INT32 iMessageOffset, INT32 iMessageLength, UINT8 ubSender, INT32 iDate, INT32 iCurrentIMPPosition, INT16 iCurrentShipmentDestinationID, UINT8 EmailType )
@@ -1182,6 +1312,222 @@ void AddEmailMessage(INT32 iMessageOffset, INT32 iMessageLength,STR16 pSubject, 
 }
 
 
+static Email *FindAdminNotice(uint64_t key)
+{
+    const auto upper = static_cast<UINT32>(key >> 32);
+    const auto lower = static_cast<UINT32>(key);
+    for (auto *mail = pEmailList; mail; mail = mail->Next)
+        if (mail->EmailVersion == TYPE_EMAIL_FIELD_WEB_ADMIN &&
+            static_cast<UINT32>(mail->iFirstData) == upper && mail->uiSecondData == lower)
+            return mail;
+    return nullptr;
+}
+
+static BOOLEAN AddAdminNotice(uint64_t noticeKey, FieldWebAdminNotice notice, UINT32 minute)
+{
+    static_assert(sizeof fieldWebAdminMail / sizeof fieldWebAdminMail[0] ==
+                      FIELD_WEB_ADMIN_NOTICE_COUNT, "one localized message per forum notice");
+    if (static_cast<unsigned>(notice) >= FIELD_WEB_ADMIN_NOTICE_COUNT)
+        return FALSE;
+
+    // Both existing special-data fields are saved and restored for every message.
+    const UINT32 upper = static_cast<UINT32>(noticeKey >> 32);
+    const UINT32 lower = static_cast<UINT32>(noticeKey);
+    if (FindAdminNotice(noticeKey)) return TRUE;
+    for (const auto *mail = pEmailList; mail; mail = mail->Next)
+        if (mail->iId >= EMAIL_VAL - 1) return FALSE;
+
+    INT32 firstData;
+    std::memcpy(&firstData, &upper, sizeof firstData);
+    CHAR16 subject[EMAIL_SUBJECT_LENGTH];
+    wcscpy(subject, fieldWebAdminMail[notice].subject);
+    AddEmailMessage(notice, 3, subject, minute, 0, FALSE, firstData, lower,
+                    -1, -1, TYPE_EMAIL_FIELD_WEB_ADMIN, TYPE_E_NONE);
+    return TRUE;
+}
+
+BOOLEAN AddFieldWebAdminEmail(uint64_t noticeKey, FieldWebAdminNotice notice)
+{
+    return AddAdminNotice(noticeKey, notice, GetWorldTotalMin());
+}
+
+static bool IsDrassenAdminNotice(const Email &mail)
+{
+    return mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_ADMIN && mail.usOffset == FIELD_WEB_ADMIN_DRASSEN_MISSED;
+}
+
+static bool IsCriticalEdgeAdminNotice(const Email &mail)
+{
+    return mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_ADMIN && mail.usOffset == FIELD_WEB_ADMIN_CE_MISSED;
+}
+
+static const CHAR16 *MineMailSender(UINT8 sender)
+{
+    if (sender != UINT8_MAX && sender < NUM_PROFILES && gMercProfiles[sender].zNickname[0])
+        return gMercProfiles[sender].zNickname;
+    return FW_TEXT("Mine Office", "Minenbüro", "Bureau minier", "Biuro kopalni", "Контора шахты");
+}
+
+static bool IsMineMail(UINT8 version)
+{
+    return version == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT || version == TYPE_EMAIL_FIELD_WEB_MINE_FOLLOWUP;
+}
+
+void AddFieldWebMineReceipt(UINT8 mine, UINT8 sector, UINT8 sender, UINT32 due, INT32 amount, UINT8 goal)
+{
+    if (goal > FIELD_WEB_MINE_TRAINING || amount <= 0) return;
+    const UINT32 id = mine | (static_cast<UINT32>(sector) << 8);
+    for (const Email *message = pEmailList; message; message = message->Next)
+        if (message->iId >= EMAIL_VAL - 1 ||
+            (message->EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT &&
+             message->iDate == due && message->uiSecondData == id))
+            return;
+    CHAR16 subject[EMAIL_SUBJECT_LENGTH];
+    swprintf(subject, FW_TEXT("Contribution from %c%u", "Minenabgabe aus %c%u", "Don de la mine %c%u",
+                             "Wpłata z kopalni %c%u", "Взнос шахты %c%u"),
+             u'A' + sector / 16, 1 + sector % 16);
+    AddEmailMessage(goal, 3, subject, due, sender, FALSE, amount, id, -1, -1,
+                    TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT, TYPE_E_NONE);
+}
+
+static bool MineMailSenderAvailable(UINT8 sender)
+{
+    return sender == UINT8_MAX || (sender < NUM_PROFILES && gMercProfiles[sender].bLife > 0 &&
+                                  gMercProfiles[sender].bMercStatus != MERC_IS_DEAD);
+}
+
+static uint64_t MailReplyKey(const Email &mail)
+{
+    if (IsDrassenAdminNotice(mail) || IsCriticalEdgeAdminNotice(mail))
+        return (static_cast<uint64_t>(static_cast<UINT32>(mail.iFirstData)) << 32) | mail.uiSecondData;
+    if (mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT)
+        return UINT64_C(0x8000000000000000) | (static_cast<uint64_t>(mail.iDate) << 16) | (mail.uiSecondData & 65535);
+    return (static_cast<uint64_t>(mail.usOffset) << 32) | mail.iDate;
+}
+
+static UINT8 MailFollowupVersion(const Email &source)
+{
+    return source.EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT ?
+        TYPE_EMAIL_FIELD_WEB_MINE_FOLLOWUP : TYPE_EMAIL_FIELD_WEB_ORIGINAL_FOLLOWUP;
+}
+
+static UINT16 MailFollowupThread(const Email &source)
+{
+    return source.EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT ? source.uiSecondData : source.usOffset;
+}
+
+// Third data is saved on the source message. Keep intentional deletions deleted.
+static bool DrassenFollowupDelivered(const Email &source)
+{
+    return IsDrassenAdminNotice(source) && source.iThirdData != 0;
+}
+
+static uint64_t DrassenFollowupKey(const Email &source)
+{
+    return MailReplyKey(source) ^ field_web_hash("drassen-admin-followup");
+}
+
+static Email *FindMailFollowup(const Email &source)
+{
+    if (IsDrassenAdminNotice(source))
+        return FindAdminNotice(DrassenFollowupKey(source));
+    const auto version = MailFollowupVersion(source);
+    const auto thread = MailFollowupThread(source);
+    for (auto *mail = pEmailList; mail; mail = mail->Next)
+        if (mail->EmailVersion == version && mail->ubSender == source.ubSender &&
+            static_cast<UINT32>(mail->iFirstData) == source.iDate &&
+            (mail->uiSecondData & 65535) == thread)
+            return mail;
+    return nullptr;
+}
+
+struct MailFollowupSpec {
+    UINT16 offset;
+    UINT32 delay;
+};
+
+static MailFollowupSpec MailFollowupFor(const Email &source, int choice)
+{
+    if (choice < 0 || choice >= FIELD_WEB_CONDUCT_TONE_COUNT) return {};
+    if (IsDrassenAdminNotice(source)) {
+        static_assert(FIELD_WEB_ADMIN_DRASSEN_APOLOGY - FIELD_WEB_ADMIN_DRASSEN_ACK + 1 ==
+                      FIELD_WEB_CONDUCT_TONE_COUNT, "one answer per Drassen mail reply");
+        return {static_cast<UINT16>(FIELD_WEB_ADMIN_DRASSEN_ACK + choice), 2 * 60};
+    }
+    if (source.EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT) {
+        if (source.usOffset <= FIELD_WEB_MINE_TRAINING && MineMailSenderAvailable(source.ubSender) &&
+            mineEmailConversations[source.usOffset].followup[choice])
+            return {source.usOffset, 6 * 60};
+        return {};
+    }
+
+    const CHAR16 *sender;
+    const auto *rule = FindOriginalMailRule(source, sender);
+    if (!rule || originalFollowups[rule->followup].choice != choice) return {};
+    return {static_cast<UINT16>(rule->followup), originalFollowups[rule->followup].delay};
+}
+
+static const CHAR16 *MailFollowupText(const Email &mail)
+{
+    if (mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_ADMIN &&
+        mail.usOffset >= FIELD_WEB_ADMIN_DRASSEN_ACK && mail.usOffset <= FIELD_WEB_ADMIN_DRASSEN_APOLOGY)
+        return fieldWebAdminMail[mail.usOffset].body;
+    if (mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_FOLLOWUP) {
+        const auto choice = mail.uiSecondData >> 16;
+        if (mail.usOffset <= FIELD_WEB_MINE_TRAINING && choice < FIELD_WEB_CONDUCT_TONE_COUNT)
+            return mineEmailConversations[mail.usOffset].followup[choice];
+    } else if (mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_ORIGINAL_FOLLOWUP && mail.usOffset < ORIGINAL_FOLLOWUP_COUNT) {
+        return originalFollowups[mail.usOffset].text;
+    }
+    return nullptr;
+}
+
+static void ScheduleMailFollowup(const Email &source, const FieldWebMailReceipt &reply)
+{
+    const auto spec = MailFollowupFor(source, reply.choice);
+    if (!spec.delay || reply.minute > UINT32_MAX / 60 - spec.delay)
+        return;
+    const UINT32 due = reply.minute + spec.delay;
+    if (DrassenFollowupDelivered(source) || FindMailFollowup(source)) return;
+    if (GetWorldTotalMin() >= due) {
+        if (IsDrassenAdminNotice(source)) CompleteFieldWebMailReply(source.iId, due);
+        return;
+    }
+    for (const auto *event = gpEventList; event; event = event->next)
+        if (event->ubCallbackID == EVENT_FIELD_WEB_MAIL_FOLLOWUP && event->uiParam == static_cast<UINT32>(source.iId) &&
+            !(event->ubFlags & SEF_DELETION_PENDING) &&
+            event->uiTimeStamp == due * 60)
+            return;
+    AddStrategicEvent(EVENT_FIELD_WEB_MAIL_FOLLOWUP, due, source.iId);
+}
+
+void CompleteFieldWebMailReply(UINT32 message_id, UINT32 due)
+{
+    if (message_id >= EMAIL_VAL || GetWorldTotalMin() < due) return;
+    auto *source = GetEmailMessage(message_id);
+    FieldWebMailReceipt reply{-1, 0};
+    if (!source || (source->EmailVersion != TYPE_EMAIL_EMAIL_EDT &&
+                    source->EmailVersion != TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT && !IsDrassenAdminNotice(*source)) ||
+        DrassenFollowupDelivered(*source) || FindMailFollowup(*source) ||
+        !ReadFieldWebMailReply(MailReplyKey(*source), reply))
+        return;
+    const auto spec = MailFollowupFor(*source, reply.choice);
+    if (!spec.delay || due < spec.delay || due - spec.delay != reply.minute) return;
+    if (IsDrassenAdminNotice(*source)) {
+        if (AddAdminNotice(DrassenFollowupKey(*source), static_cast<FieldWebAdminNotice>(spec.offset), due))
+            source->iThirdData = 1;
+        return;
+    }
+    for (const auto *mail = pEmailList; mail; mail = mail->Next)
+        if (mail->iId >= EMAIL_VAL - 1) return;
+
+    CHAR16 subject[EMAIL_SUBJECT_LENGTH];
+    swprintf(subject, sizeof(subject) / sizeof(*subject), u"Re: %s", source->pSubject);
+    const auto thread = MailFollowupThread(*source) | (static_cast<UINT32>(reply.choice) << 16);
+    AddEmailMessage(spec.offset, 2, subject, due, source->ubSender, FALSE, source->iDate, thread,
+                    -1, -1, MailFollowupVersion(*source), TYPE_E_NONE);
+}
+
 void RemoveEmailMessage(INT32 iId)
 {
 	// run through list and remove message, update everyone afterwards
@@ -1478,15 +1824,22 @@ void SortMessages(INT32 iCriteria)
 				pB = pA->Next;
 				while(pB)
 				{
-			// lesser string?...need sorting
+					const auto sender = [](const Email &mail) -> const CHAR16 * {
+						if (mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_ADMIN) return fieldWebAdminSender;
+						if (IsMineMail(mail.EmailVersion)) return MineMailSender(mail.ubSender);
+						if (const auto *name = OriginalSenderOverride(mail)) return name;
+						return pSenderNameList[mail.ubSender];
+					};
+					const CHAR16 *senderA = sender(*pA);
+					const CHAR16 *senderB = sender(*pB);
 					if( fSortSenderUpwards )
 					{
-					if(( wcscmp( pSenderNameList[pA->ubSender] , pSenderNameList[pB->ubSender] ) ) < 0 )
+					if(( wcscmp( senderA, senderB ) ) < 0 )
 						SwapMessages(pA->iId, pB->iId);
 					}
 					else
 					{
-						if(( wcscmp( pSenderNameList[pA->ubSender] , pSenderNameList[pB->ubSender] ) ) > 0 )
+						if(( wcscmp( senderA, senderB ) ) > 0 )
 						SwapMessages(pA->iId, pB->iId);
 					}
 					// next in B's list
@@ -1691,8 +2044,10 @@ void DrawSubject(INT32 iCounter, STR16 pSubject, BOOLEAN fRead)
 	return;
 }
 
-void DrawSender(INT32 iCounter, UINT8 ubSender, BOOLEAN fRead, UINT8 EmailType)
+void DrawSender(INT32 iCounter, const Email &mail)
 {
+	const auto ubSender = mail.ubSender;
+	const auto EmailType = mail.EmailVersion;
 
 	// draw name of sender in mail viewer
 	SetFontShadow(NO_SHADOW);
@@ -1701,7 +2056,7 @@ void DrawSender(INT32 iCounter, UINT8 ubSender, BOOLEAN fRead, UINT8 EmailType)
 	SetFontForeground( FONT_BLACK );
 	SetFontBackground( FONT_BLACK );
 
-	if( fRead )
+	if( mail.fRead )
 	{
 		SetFont( MESSAGE_FONT );
 	}
@@ -1710,14 +2065,20 @@ void DrawSender(INT32 iCounter, UINT8 ubSender, BOOLEAN fRead, UINT8 EmailType)
 		SetFont( FONT10ARIALBOLD );
 	}
 
-	if ( EmailType == TYPE_EMAIL_AIM_AVAILABLE || EmailType == TYPE_EMAIL_MERC_LEVEL_UP )
+	if (EmailType == TYPE_EMAIL_FIELD_WEB_ADMIN)
+		mprintf(SENDER_X, static_cast<UINT16>(4 + MIDDLE_Y + iCounter * MIDDLE_WIDTH), u"%s", fieldWebAdminSender);
+	else if (IsMineMail(EmailType))
+		mprintf(SENDER_X, static_cast<UINT16>(4 + MIDDLE_Y + iCounter * MIDDLE_WIDTH), u"%s", MineMailSender(ubSender));
+	else if (const auto *sender = OriginalSenderOverride(mail))
+		mprintf(SENDER_X, static_cast<UINT16>(4 + MIDDLE_Y + iCounter * MIDDLE_WIDTH), u"%s", sender);
+	else if ( EmailType == TYPE_EMAIL_AIM_AVAILABLE || EmailType == TYPE_EMAIL_MERC_LEVEL_UP )
 	{
 		if (gMercProfiles[ ubSender ].zNickname != NULL)
 		mprintf(SENDER_X,(( UINT16 )( 4 + MIDDLE_Y + iCounter * MIDDLE_WIDTH ) ) ,gMercProfiles[ ubSender ].zNickname);
 		else
 		mprintf(SENDER_X,(( UINT16 )( 4 + MIDDLE_Y + iCounter * MIDDLE_WIDTH ) ) ,u"None");
 	}
-	else if ( EmailType == TYPE_EMAIL_EMAIL_EDT || EmailType == TYPE_EMAIL_BOBBY_R || EmailType == TYPE_EMAIL_BOBBY_R_EMAIL_JA2_EDT ||  EmailType == TYPE_EMAIL_INSURANCE_COMPANY_EMAIL_JA2_EDT || EmailType == TYPE_EMAIL_DEAD_MERC_AIM_SITE_EMAIL_JA2_EDT ) //|| EmailType == TYPE_EMAIL_OTHER )
+	else if ( EmailType == TYPE_EMAIL_FIELD_WEB_ORIGINAL_FOLLOWUP || EmailType == TYPE_EMAIL_EMAIL_EDT || EmailType == TYPE_EMAIL_BOBBY_R || EmailType == TYPE_EMAIL_BOBBY_R_EMAIL_JA2_EDT ||  EmailType == TYPE_EMAIL_INSURANCE_COMPANY_EMAIL_JA2_EDT || EmailType == TYPE_EMAIL_DEAD_MERC_AIM_SITE_EMAIL_JA2_EDT ) //|| EmailType == TYPE_EMAIL_OTHER )
 	{
 		mprintf(SENDER_X,(( UINT16 )( 4 + MIDDLE_Y + iCounter * MIDDLE_WIDTH ) ) ,pSenderNameList[ubSender]);
 	}
@@ -1813,10 +2174,12 @@ void DisplayEmailList()
 		DrawLetterIcon(iCounter,pEmail->fRead );
 		DrawSubject(iCounter, pEmail->pSubject, pEmail->fRead );
 		
-		if ( pEmail->EmailVersion == TYPE_EMAIL_AIM_AVAILABLE || pEmail->EmailVersion == TYPE_EMAIL_MERC_LEVEL_UP )
-			DrawSender(iCounter, pEmail->ubSender, pEmail->fRead, pEmail->EmailVersion);
+		if (pEmail->EmailVersion == TYPE_EMAIL_FIELD_WEB_ADMIN || IsMineMail(pEmail->EmailVersion) ||
+		    pEmail->EmailVersion == TYPE_EMAIL_FIELD_WEB_ORIGINAL_FOLLOWUP ||
+		    pEmail->EmailVersion == TYPE_EMAIL_AIM_AVAILABLE || pEmail->EmailVersion == TYPE_EMAIL_MERC_LEVEL_UP)
+			DrawSender(iCounter, *pEmail);
 		else if ( pEmail->EmailVersion == TYPE_EMAIL_EMAIL_EDT || pEmail->EmailVersion == TYPE_EMAIL_EMAIL_EDT_NAME_MERC || pEmail->EmailVersion == TYPE_EMAIL_BOBBY_R || pEmail->EmailVersion == TYPE_EMAIL_BOBBY_R_EMAIL_JA2_EDT || pEmail->EmailVersion == TYPE_EMAIL_INSURANCE_COMPANY_EMAIL_JA2_EDT || pEmail->EmailVersion == TYPE_EMAIL_DEAD_MERC_AIM_SITE_EMAIL_JA2_EDT) //|| pEmail->EmailVersion == TYPE_EMAIL_OTHER )
-			DrawSender(iCounter, pEmail->ubSender, pEmail->fRead, pEmail->EmailVersion);
+			DrawSender(iCounter, *pEmail);
 			
 		DrawDate(iCounter, pEmail->iDate, pEmail->fRead );
 
@@ -2021,6 +2384,281 @@ void SetUnNewMessages()
 	return;
 }
 
+static const EmailReplyOptions *FindEmailReply(const Email &mail, const CHAR16 *&sender)
+{
+    if (IsCriticalEdgeAdminNotice(mail)) {
+        sender = fieldWebAdminSender;
+        return &criticalEdgeAdminReply;
+    }
+    if (IsDrassenAdminNotice(mail)) {
+        sender = fieldWebAdminSender;
+        return &drassenAdminReply;
+    }
+	if (mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT && mail.usOffset <= FIELD_WEB_MINE_TRAINING) {
+		sender = MineMailSender(mail.ubSender);
+		return &mineEmailConversations[mail.usOffset].options;
+	}
+	const auto *rule = FindOriginalMailRule(mail, sender);
+	if (rule && !sender) sender = pSenderNameList[mail.ubSender];
+	return rule ? &rule->options : nullptr;
+}
+
+static void SetEmailViewerButtonsVisible(bool visible)
+{
+	if (!fOldDisplayMessageFlag) return;
+	const auto set = visible ? ShowButton : HideButton;
+	set(giMessageButton[0]);
+	set(giMailMessageButtons[2]);
+	if (gfPageButtonsWereCreated) {
+		set(giMailMessageButtons[0]);
+		set(giMailMessageButtons[1]);
+	}
+}
+
+static void RemoveEmailReplyControls()
+{
+	for (auto &id : emailReplyButtons) {
+		if (id >= 0) RemoveButton(id);
+		id = -1;
+	}
+	if (emailReplyMaskActive) {
+		if (drawnReplyMode == EMAIL_REPLY_CHOICES)
+			for (auto &row : emailReplyRows) MSYS_RemoveRegion(&row);
+		MSYS_RemoveRegion(&emailReplyMask);
+		emailReplyMaskActive = false;
+		SetEmailViewerButtonsVisible(true);
+	}
+	emailReplyButtonY = -1;
+}
+
+static void ResetEmailReply()
+{
+	RemoveEmailReplyControls();
+	emailReplyMail = -1;
+	emailReplyMode = EMAIL_REPLY_ORIGINAL;
+	emailReply = nullptr;
+	emailReplySender = nullptr;
+	emailReplyReceipt = {-1, 0};
+	emailReplyFollowupDate = 0;
+	emailReplySaveError = false;
+}
+
+static void ApplyEmailReplyAction(int action)
+{
+	if (!fDisplayMessageFlag || fNewMailFlag || fDeleteMailFlag || giMessageId != emailReplyMail || !emailReply)
+		return;
+	switch (action) {
+	case EMAIL_REPLY_OPEN:
+		emailReplyMode = emailReplyReceipt.choice >= 0 ? EMAIL_REPLY_SENT : EMAIL_REPLY_CHOICES;
+		break;
+	case EMAIL_REPLY_BACK:
+		emailReplyMode = emailReplyMode == EMAIL_REPLY_DRAFT ? EMAIL_REPLY_CHOICES : EMAIL_REPLY_ORIGINAL;
+		emailReplySaveError = false;
+		break;
+	case EMAIL_REPLY_CLOSE:
+		fDisplayMessageFlag = FALSE;
+		giMessagePage = 0;
+		break;
+	case EMAIL_REPLY_SEND:
+		if (emailReplyMode == EMAIL_REPLY_DRAFT &&
+		    RecordFieldWebMailReply(emailReplyKey, emailReply->conduct, emailReplyChoice, emailReplyReceipt)) {
+			emailReplyMode = EMAIL_REPLY_SENT;
+			emailReplySaveError = false;
+			if (const auto *source = GetEmailMessage(emailReplyMail))
+				ScheduleMailFollowup(*source, emailReplyReceipt);
+		} else {
+			emailReplySaveError = true;
+		}
+		break;
+	default:
+		if (emailReplyMode != EMAIL_REPLY_CHOICES || action < 0 || action >= FIELD_WEB_CONDUCT_TONE_COUNT)
+			return;
+		emailReplyChoice = action;
+		emailReplyMode = EMAIL_REPLY_DRAFT;
+		break;
+	}
+	fReDrawScreenFlag = TRUE;
+	fReDrawMessageFlag = fDisplayMessageFlag;
+}
+
+static void EmailReplyButtonCallback(GUI_BUTTON *button, INT32 reason)
+{
+	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP)
+		ApplyEmailReplyAction(MSYS_GetBtnUserData(button, 0));
+}
+
+static void EmailReplyRowCallback(MOUSE_REGION *row, INT32 reason)
+{
+	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP)
+		ApplyEmailReplyAction(MSYS_GetRegionUserData(row, 0));
+}
+
+static void CreateEmailReplyButton(int slot, int action, INT16 x, INT16 y, INT16 width, const CHAR16 *label)
+{
+	const auto id = CreateTextButton(const_cast<CHAR16 *>(label), MESSAGE_FONT, FONT_BLACK, NO_SHADOW,
+	                                 BUTTON_USE_DEFAULT, x, y, width, 19, BUTTON_NO_TOGGLE,
+	                                 MSYS_PRIORITY_HIGHEST - 1, BtnGenericMouseMoveButtonCallback,
+	                                 EmailReplyButtonCallback);
+	if (id < 0) return;
+	emailReplyButtons[slot] = id;
+	MSYS_SetBtnUserData(id, 0, action);
+	SetButtonCursor(id, CURSOR_LAPTOP_SCREEN);
+}
+
+static INT16 EmailReplyPanelY() { return VIEWER_Y + 16; }
+
+static INT16 EmailReplyFooterY()
+{
+	return EmailReplyPanelY() + (emailReplyMode == EMAIL_REPLY_CHOICES ? 234 :
+	                            emailReplyMode == EMAIL_REPLY_SENT && emailReplyFollowupDate ? 216 : 156);
+}
+
+static bool UpdateEmailReplyControls(const Email &mail, INT32 viewerY)
+{
+	if (emailReplyMail != mail.iId) {
+		ResetEmailReply();
+		emailReplyMail = mail.iId;
+		emailReply = FindEmailReply(mail, emailReplySender);
+		if (emailReply) {
+			const bool mine = mail.EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT;
+			emailReplyKey = MailReplyKey(mail);
+			ReadFieldWebMailReply(emailReplyKey, emailReplyReceipt);
+			if (emailReplyReceipt.choice >= 0)
+				ScheduleMailFollowup(mail, emailReplyReceipt);
+			else if (mine && !MineMailSenderAvailable(mail.ubSender))
+				emailReply = nullptr;
+		}
+	}
+	if (!emailReply || fNewMailFlag || fDeleteMailFlag) {
+		if (emailReplyButtonY >= 0) RemoveEmailReplyControls();
+		return false;
+	}
+	const bool compose = emailReplyMode != EMAIL_REPLY_ORIGINAL;
+	const INT16 y = compose ? EmailReplyPanelY() : VIEWER_Y + viewerY + 3;
+	const auto *followup = emailReplyMode == EMAIL_REPLY_SENT ? FindMailFollowup(mail) : nullptr;
+	const UINT32 previousFollowupDate = emailReplyFollowupDate;
+	emailReplyFollowupDate = followup ? followup->iDate : 0;
+	if (y == emailReplyButtonY && emailReplyMode == drawnReplyMode && emailReplyFollowupDate == previousFollowupDate)
+		return compose;
+	RemoveEmailReplyControls();
+	emailReplyButtonY = y;
+	drawnReplyMode = emailReplyMode;
+	if (!compose) {
+		const auto label = emailReplyReceipt.choice < 0 ?
+			FW_TEXT("Reply", "Antworten", "Répondre", "Odpowiedz", "Ответить") :
+			FW_TEXT("Sent reply", "Gesendet", "Réponse envoyée", "Wysłana odpowiedź", "Отправленный ответ");
+		CreateEmailReplyButton(0, EMAIL_REPLY_OPEN, VIEWER_X + 260, y, 128, label);
+		return false;
+	}
+
+	SetEmailViewerButtonsVisible(false);
+	MSYS_DefineRegion(&emailReplyMask, VIEWER_X, y, VIEWER_X + EMAIL_REPLY_WIDTH,
+	                   EmailReplyFooterY() + 28, MSYS_PRIORITY_HIGHEST - 2, CURSOR_LAPTOP_SCREEN,
+	                   MSYS_NO_CALLBACK, MSYS_NO_CALLBACK);
+	MSYS_AddRegion(&emailReplyMask);
+	emailReplyMaskActive = true;
+
+	const auto close = QuickCreateButton(giMessageButtonImage[0], VIEWER_X + 398, y + 4, BUTTON_NO_TOGGLE,
+	                                     MSYS_PRIORITY_HIGHEST - 1, BtnGenericMouseMoveButtonCallback,
+	                                     EmailReplyButtonCallback);
+	if (close >= 0) {
+		emailReplyButtons[6] = close;
+		MSYS_SetBtnUserData(close, 0, EMAIL_REPLY_CLOSE);
+		SetButtonCursor(close, CURSOR_LAPTOP_SCREEN);
+	}
+	const auto remove = QuickCreateButton(giMailMessageButtonsImage[2], VIEWER_X + 395, y + 27, BUTTON_NO_TOGGLE,
+	                                      MSYS_PRIORITY_HIGHEST - 1, BtnGenericMouseMoveButtonCallback, nullptr);
+	if (remove >= 0) {
+		emailReplyButtons[7] = remove;
+		SpecifyDisabledButtonStyle(remove, DISABLED_STYLE_SHADED);
+		DisableButton(remove);
+	}
+	if (emailReplyMode == EMAIL_REPLY_CHOICES) {
+		static const CHAR16 *const number[] = {u"1", u"2", u"3", u"4"};
+		for (int i = 0; i < FIELD_WEB_CONDUCT_TONE_COUNT; ++i) {
+			const INT16 rowY = y + EMAIL_REPLY_BODY_Y + EMAIL_REPLY_ROW * i;
+			CreateEmailReplyButton(i, i, VIEWER_X + 12, rowY + 3, 25, number[i]);
+			MSYS_DefineRegion(&emailReplyRows[i], VIEWER_X + 39, rowY, VIEWER_X + 398,
+			                   rowY + EMAIL_REPLY_ROW - 1, MSYS_PRIORITY_HIGHEST - 1, CURSOR_LAPTOP_SCREEN,
+			                   MSYS_NO_CALLBACK, EmailReplyRowCallback);
+			MSYS_SetRegionUserData(&emailReplyRows[i], 0, i);
+			MSYS_AddRegion(&emailReplyRows[i]);
+		}
+	}
+	CreateEmailReplyButton(4, EMAIL_REPLY_BACK, VIEWER_X + 12, EmailReplyFooterY(), 94,
+	                       FW_TEXT("Back", "Zurück", "Retour", "Wróć", "Назад"));
+	if (emailReplyMode == EMAIL_REPLY_DRAFT)
+		CreateEmailReplyButton(5, EMAIL_REPLY_SEND, VIEWER_X + 306, EmailReplyFooterY(), 94,
+		                       FW_TEXT("Send", "Senden", "Envoyer", "Wyślij", "Отправить"));
+	return true;
+}
+
+static void DrawEmailReply(const Email &mail)
+{
+	const INT16 x = VIEWER_X;
+	const INT16 y = EmailReplyPanelY();
+	const auto fontHeight = GetFontHeight(MESSAGE_FONT);
+	HVOBJECT art;
+	GetVideoObject(&art, guiEmailMessage);
+	BltVideoObject(FRAME_BUFFER, art, 0, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
+	INT16 bottom = y + EMAIL_REPLY_BODY_Y;
+	for (; bottom < EmailReplyFooterY() + 19; bottom += fontHeight)
+		BltVideoObject(FRAME_BUFFER, art, 1, x, bottom, VO_BLT_SRCTRANSPARENCY, nullptr);
+	BltVideoObject(FRAME_BUFFER, art, 2, x, bottom, VO_BLT_SRCTRANSPARENCY, nullptr);
+
+	GetVideoObject(&art, guiTITLEBARICONS);
+	BltVideoObject(FRAME_BUFFER, art, 0, x + 5, y + 2, VO_BLT_SRCTRANSPARENCY, nullptr);
+	SetFont(EMAIL_HEADER_FONT);
+	SetFontForeground(FONT_WHITE);
+	SetFontBackground(FONT_BLACK);
+	SetFontShadow(NO_SHADOW);
+	const bool sent = emailReplyMode == EMAIL_REPLY_SENT;
+	mprintf(x + 30, y + 8, u"%s", sent ?
+	        FW_TEXT("Sent reply", "Gesendete Antwort", "Réponse envoyée", "Wysłana odpowiedź", "Отправленный ответ") :
+	        FW_TEXT("Reply", "Antworten", "Répondre", "Odpowiedz", "Ответить"));
+	SetFont(MESSAGE_FONT);
+	SetFontForeground(FONT_BLACK);
+	mprintf(x + 12, y + 28, u"%s",
+	        FW_TEXT("To:", "An:", "À :", "Do:", "Кому:"));
+	const auto *name = emailReplySender;
+	mprintf(x + 49, y + 28, u"%s", name);
+	const auto minute = sent ? emailReplyReceipt.minute : GetWorldTotalMin();
+	mprintf(x + 205, y + 28, u"%s",
+	        FW_TEXT("Day:", "Tag:", "Jour :", "Dzień:", "День:"));
+	mprintf(x + 241, y + 28, u"%d", minute / 1440);
+	if (sent) mprintf(x + 282, y + 28, u"%02d:%02d", minute / 60 % 24, minute % 60);
+	mprintf(x + 12, y + 44, u"%s", pEmailHeaders[SUBJECT_HEADER]);
+	IanDisplayWrappedString(x + 49, y + 44, 224, MESSAGE_GAP, MESSAGE_FONT, MESSAGE_COLOR,
+	                        mail.pSubject, FONT_BLACK, FALSE, IAN_WRAP_NO_SHADOW);
+
+	if (emailReplyMode == EMAIL_REPLY_CHOICES) {
+		for (int i = 0; i < FIELD_WEB_CONDUCT_TONE_COUNT; ++i)
+			IanDisplayWrappedString(x + 46, y + EMAIL_REPLY_BODY_Y + 3 + EMAIL_REPLY_ROW * i,
+			                        351, MESSAGE_GAP, MESSAGE_FONT, MESSAGE_COLOR,
+			                        const_cast<CHAR16 *>(emailReply->choice[i]), FONT_BLACK, FALSE, IAN_WRAP_NO_SHADOW);
+	} else {
+		const int i = sent ? emailReplyReceipt.choice : emailReplyChoice;
+		IanDisplayWrappedString(x + 12, y + EMAIL_REPLY_BODY_Y + 8, 389, MESSAGE_GAP, MESSAGE_FONT, MESSAGE_COLOR,
+		                        const_cast<CHAR16 *>(emailReply->choice[i]), FONT_BLACK, FALSE, IAN_WRAP_NO_SHADOW);
+		if (sent && emailReplyFollowupDate) {
+			const auto when = emailReplyFollowupDate;
+			mprintf(x + 12, y + 125, u"%s   %s %u  %02u:%02u", name, FW_TEXT("Day", "Tag", "Jour", "Dzień", "День"),
+			        when / 1440, when / 60 % 24, when % 60);
+			if (auto *followup = FindMailFollowup(mail)) {
+				if (const auto *response = MailFollowupText(*followup))
+					IanDisplayWrappedString(x + 12, y + 144, 389, MESSAGE_GAP, MESSAGE_FONT, MESSAGE_COLOR,
+					                        const_cast<CHAR16 *>(response), FONT_BLACK, FALSE, IAN_WRAP_NO_SHADOW);
+				followup->fRead = TRUE;
+			}
+		}
+		if (emailReplySaveError)
+			mprintf(x + 12, y + 126, u"%s", FW_TEXT("Could not save your reply.", "Antwort konnte nicht gespeichert werden.",
+			        "Impossible d'enregistrer la réponse.", "Nie udało się zapisać odpowiedzi.", "Не удалось сохранить ответ."));
+	}
+	SetFontShadow(DEFAULT_SHADOW);
+	InvalidateRegion(x, y, x + EMAIL_REPLY_WIDTH, bottom + 20);
+}
+
 INT32 DisplayEmailMessage(EmailPtr pMail)
 {
 	HVOBJECT hHandle;
@@ -2074,6 +2712,10 @@ INT32 DisplayEmailMessage(EmailPtr pMail)
 	
 	PreProcessEmail( pMail );
 
+	if (UpdateEmailReplyControls(*pMail, iViewerPositionY)) {
+		DrawEmailReply(*pMail);
+		return iViewerPositionY;
+	}
 
 	pTempRecord = pMessageRecordList;
 
@@ -2353,6 +2995,7 @@ void AddDeleteRegionsToMessageRegion(INT32 iViewerY)
 	}
 	else if((!fDisplayMessageFlag)&&(fOldDisplayMessageFlag))
 	{
+		ResetEmailReply();
 		// delete region
 		fOldDisplayMessageFlag=FALSE;
 		RemoveButton(giMessageButton[0] );
@@ -3304,14 +3947,20 @@ void DisplayEmailMessageSubjectDateFromLines( EmailPtr pMail , INT32 iViewerY)
 	mprintf( usX, MESSAGE_FROM_Y + (UINT16)iViewerY, pEmailHeaders[0]);
 
 	// the actual from info
-	if ( pMail->EmailVersion == TYPE_EMAIL_AIM_AVAILABLE || pMail->EmailVersion == TYPE_EMAIL_MERC_LEVEL_UP )
+	if (pMail->EmailVersion == TYPE_EMAIL_FIELD_WEB_ADMIN)
+		mprintf(MESSAGE_HEADER_X+MESSAGE_HEADER_WIDTH-13, MESSAGE_FROM_Y + iViewerY, u"%s", fieldWebAdminSender);
+	else if (IsMineMail(pMail->EmailVersion))
+		mprintf(MESSAGE_HEADER_X+MESSAGE_HEADER_WIDTH-13, MESSAGE_FROM_Y + iViewerY, u"%s", MineMailSender(pMail->ubSender));
+	else if (const auto *sender = OriginalSenderOverride(*pMail))
+		mprintf(MESSAGE_HEADER_X+MESSAGE_HEADER_WIDTH-13, MESSAGE_FROM_Y + iViewerY, u"%s", sender);
+	else if ( pMail->EmailVersion == TYPE_EMAIL_AIM_AVAILABLE || pMail->EmailVersion == TYPE_EMAIL_MERC_LEVEL_UP )
 	{
 		if (gMercProfiles[ pMail->ubSender ].zNickname != NULL)
 		mprintf( MESSAGE_HEADER_X+MESSAGE_HEADER_WIDTH-13, MESSAGE_FROM_Y + iViewerY, gMercProfiles[ pMail->ubSender ].zNickname);
 		else
 		mprintf( MESSAGE_HEADER_X+MESSAGE_HEADER_WIDTH-13, MESSAGE_FROM_Y + iViewerY, u"None");
 	}		
-	else if ( pMail->EmailVersion == TYPE_EMAIL_EMAIL_EDT || pMail->EmailVersion == TYPE_EMAIL_BOBBY_R || pMail->EmailVersion == TYPE_EMAIL_BOBBY_R_EMAIL_JA2_EDT || pMail->EmailVersion == TYPE_EMAIL_INSURANCE_COMPANY_EMAIL_JA2_EDT || pMail->EmailVersion == TYPE_EMAIL_DEAD_MERC_AIM_SITE_EMAIL_JA2_EDT ) //|| pMail->EmailVersion == TYPE_EMAIL_OTHER )
+	else if ( pMail->EmailVersion == TYPE_EMAIL_FIELD_WEB_ORIGINAL_FOLLOWUP || pMail->EmailVersion == TYPE_EMAIL_EMAIL_EDT || pMail->EmailVersion == TYPE_EMAIL_BOBBY_R || pMail->EmailVersion == TYPE_EMAIL_BOBBY_R_EMAIL_JA2_EDT || pMail->EmailVersion == TYPE_EMAIL_INSURANCE_COMPANY_EMAIL_JA2_EDT || pMail->EmailVersion == TYPE_EMAIL_DEAD_MERC_AIM_SITE_EMAIL_JA2_EDT ) //|| pMail->EmailVersion == TYPE_EMAIL_OTHER )
 	{
 		mprintf( MESSAGE_HEADER_X+MESSAGE_HEADER_WIDTH-13, MESSAGE_FROM_Y + iViewerY, pSenderNameList[pMail->ubSender]);
 	}
@@ -3411,7 +4060,7 @@ void ClearOutEmailMessageRecordsList( void )
 	return;
 }
 
-void AddEmailRecordToList( STR16 pString )
+void AddEmailRecordToList(const CHAR16 *pString)
 {
 	RecordPtr pTempRecord;
 
@@ -5654,7 +6303,36 @@ void PreProcessEmail( EmailPtr pMail )
 	}
 	*/
 	// list doesn't exist, reload
-	if( !pTempRecord )
+	if (!pTempRecord && pMail->EmailVersion == TYPE_EMAIL_FIELD_WEB_ADMIN)
+	{
+		const UINT16 notice = pMail->usOffset < FIELD_WEB_ADMIN_NOTICE_COUNT ?
+			pMail->usOffset : static_cast<UINT16>(FIELD_WEB_ADMIN_WARNING);
+		AddEmailRecordToList(pMail->pSubject);
+		AddEmailRecordToList(fieldWebAdminMail[notice].body);
+		AddEmailRecordToList(fieldWebAdminSender);
+		giPrevMessageId = giMessageId;
+	}
+	else if (!pTempRecord && pMail->EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT)
+	{
+		const unsigned goal = pMail->usOffset <= FIELD_WEB_MINE_TRAINING ? pMail->usOffset : 0;
+		CHAR16 receipt[MAIL_STRING_SIZE];
+		swprintf(receipt, FW_TEXT("Received $%d for %s.", "$%d für %s sind eingegangen.",
+		           "Nous avons reçu %d $ pour %s.", "Otrzymaliśmy %d $ na %s.", "Получено %d $ на %s."),
+		         pMail->iFirstData, field_web_mine_purposes[goal]);
+		AddEmailRecordToList(pMail->pSubject);
+		AddEmailRecordToList(receipt);
+		AddEmailRecordToList(field_web_mine_usage_report(goal, pMail->uiSecondData & 255u, static_cast<uint32_t>(pMail->iDate)));
+		giPrevMessageId = giMessageId;
+	}
+	else if (!pTempRecord && (pMail->EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_FOLLOWUP ||
+	         pMail->EmailVersion == TYPE_EMAIL_FIELD_WEB_ORIGINAL_FOLLOWUP))
+	{
+		AddEmailRecordToList(pMail->pSubject);
+		if (const auto *response = MailFollowupText(*pMail))
+			AddEmailRecordToList(response);
+		giPrevMessageId = giMessageId;
+	}
+	else if( !pTempRecord )
 	{
 		while(pMail->usLength > iCounter)
 		{

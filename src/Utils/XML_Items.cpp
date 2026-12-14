@@ -1,4 +1,10 @@
+// Modified 2026-12-13 by the JA2 Native Port contributors: support Legion 2's separate localized item names.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+#include <algorithm>
+#include <climits>
+#include <cstdlib>
+#include <vector>
+
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 #else
@@ -51,6 +57,11 @@ struct
 	INVTYPE *	curArray;
 	UINT32			maxArraySize;
 	INT8		curStance;
+	const UINT16 *namedItemsBegin;
+	const UINT16 *namedItemsEnd;
+	INVTYPE *namedItemText;
+	UINT16 *namedItemIds;
+	UINT32 namedItemOrdinal;
 	
 	UINT32			currentDepth;
 	UINT32			maxReadDepth;
@@ -70,7 +81,7 @@ itemStartElementHandle(void *userData, const XML_Char *name, const XML_Char **at
 	//DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("itemStartElementHandle: at element (%d), name = %s, depth = %d, maxdepth = %d, jar? = %d",pData->curElement,name,pData->currentDepth,pData->maxReadDepth,strcmp(name, "Jar") ) );
 	if(pData->currentDepth <= pData->maxReadDepth) //are we reading this element?
 	{
-		if(strcmp(name, "ITEMLIST") == 0 && pData->curElement == ELEMENT_NONE)
+		if(strcmp(name, pData->namedItemsBegin ? "ITEMS_NAMES" : "ITEMLIST") == 0 && pData->curElement == ELEMENT_NONE)
 		{
 			pData->curElement = ELEMENT_LIST;
 
@@ -83,8 +94,9 @@ itemStartElementHandle(void *userData, const XML_Char *name, const XML_Char **at
 		{
 			pData->curElement = ELEMENT;
 
-			if ( !localizedTextOnly )
+			if ( !localizedTextOnly || pData->namedItemsBegin )
 				memset(&pData->curItem,0,sizeof(INVTYPE));
+			pData->namedItemOrdinal = MAXITEMS;
 
 			// HEADROCK HAM 4: With the new stance-based variables, it is necessary to set vars to have an impossible
 			// value. That way when they are later recorded in the item structs, a parent->child inheritence can occur
@@ -109,6 +121,17 @@ itemStartElementHandle(void *userData, const XML_Char *name, const XML_Char **at
 			}
 
 			pData->maxReadDepth++; //we are not skipping this element
+		}
+		else if (pData->curElement == ELEMENT && pData->namedItemsBegin)
+		{
+			if (strcmp(name, "ItemIndex") == 0 || strcmp(name, "uiIndex") == 0 ||
+			    strcmp(name, "szItemName") == 0 ||
+			    strcmp(name, "szLongItemName") == 0 || strcmp(name, "szItemDesc") == 0 ||
+			    strcmp(name, "szBRName") == 0 || strcmp(name, "szBRDesc") == 0)
+			{
+				pData->curElement = ELEMENT_PROPERTY;
+				++pData->maxReadDepth;
+			}
 		}
 		else if(pData->curElement == ELEMENT &&
 				(strcmp(name, "uiIndex") == 0 ||
@@ -369,7 +392,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 
 	if(pData->currentDepth <= pData->maxReadDepth) //we're at the end of an element that we've been reading
 	{
-		if(strcmp(name, "ITEMLIST") == 0)
+		if(strcmp(name, pData->namedItemsBegin ? "ITEMS_NAMES" : "ITEMLIST") == 0)
 		{
 			pData->curElement = ELEMENT_NONE;
 		}
@@ -379,7 +402,20 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 
 			if(pData->curItem.uiIndex < pData->maxArraySize) 
 			{
-				if ( pData->curItem.usItemClass != 0 )
+				if (pData->namedItemsBegin)
+				{
+					const auto &in = pData->curItem;
+					const auto ordinal = pData->namedItemOrdinal;
+					UINT16 id = in.uiIndex;
+					if (!id && ordinal < MAXITEMS) id = pData->namedItemIds[ordinal];
+					const auto *named = std::find(pData->namedItemsBegin, pData->namedItemsEnd, id);
+					if (named != pData->namedItemsEnd)
+					{
+						pData->namedItemText[named - pData->namedItemsBegin] = in;
+						if (in.uiIndex && ordinal < MAXITEMS) pData->namedItemIds[ordinal] = id;
+					}
+				}
+				else if ( pData->curItem.usItemClass != 0 )
 				{
 					// HEADROCK HAM 4: Inherit stance-base modifiers upwards.
 					InheritStanceModifiers( pData );
@@ -399,7 +435,12 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 				}
 			}
 		}
-		else if(strcmp(name, "uiIndex") == 0)
+		else if(pData->namedItemsBegin && strcmp(name, "uiIndex") == 0)
+		{
+			pData->curElement = ELEMENT;
+			pData->namedItemOrdinal = std::strtoul(pData->szCharData, nullptr, 10);
+		}
+		else if(strcmp(name, pData->namedItemsBegin ? "ItemIndex" : "uiIndex") == 0)
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.uiIndex = atol(pData->szCharData);
@@ -1493,69 +1534,91 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 
 
 
-BOOLEAN ReadInItemStats(STR fileName, BOOLEAN localizedVersion )
+static BOOLEAN ReadItemFile(STR fileName, BOOLEAN localizedVersion, const UINT16 *namedItemsBegin,
+                            const UINT16 *namedItemsEnd, UINT16 *namedItemIds)
 {
-	HWFILE		hFile;
-	UINT32		uiBytesRead;
-	UINT32		uiFSize;
-	CHAR8 *		lpcBuffer;
+	// An optional translation may be absent.
+	HWFILE file = FileOpen(fileName, FILE_ACCESS_READ, FALSE);
+	if (!file) return localizedVersion;
 
-	XML_Parser	parser = XML_ParserCreate(NULL);
-	
-	itemParseData pData;
-	
-	localizedTextOnly = localizedVersion;
-	
-	DebugMsg(TOPIC_JA2, DBG_LEVEL_3, "Loading Items.xml" );
-
-	// Open items file
-	hFile = FileOpen( fileName, FILE_ACCESS_READ, FALSE );
-	if ( !hFile )
-		return( localizedVersion );
-	
-	uiFSize = FileGetSize(hFile);
-	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize+1);
-
-	//Read in block
-	if ( !FileRead( hFile, lpcBuffer, uiFSize, &uiBytesRead ) )
+	const UINT32 size = FileGetSize(file);
+	if (size == 0 || size > INT_MAX)
 	{
-		MemFree(lpcBuffer);
-		return( FALSE );
-	}
-
-	lpcBuffer[uiFSize] = 0; //add a null terminator
-
-	FileClose( hFile );
-	
-	XML_SetElementHandler(parser, itemStartElementHandle, itemEndElementHandle);
-	XML_SetCharacterDataHandler(parser, itemCharacterDataHandle);
-	
-	memset(&pData,0,sizeof(pData));
-	pData.curArray = Item;
-	pData.maxArraySize = MAXITEMS; 
-	
-	XML_SetUserData(parser, &pData);
-
-    if(!XML_Parse(parser, lpcBuffer, uiFSize, TRUE))
-	{
-		CHAR8 errorBuf[511];
-
-		sprintf(errorBuf, "XML Parser Error in Items.xml: %s at line %d", XML_ErrorString(XML_GetErrorCode(parser)), XML_GetCurrentLineNumber(parser));
-		LiveMessage(errorBuf);
-
-		MemFree(lpcBuffer);
+		FileClose(file);
 		return FALSE;
 	}
-	
-	// item read was x -> x+1 items
-	++gMAXITEMS_READ;
+	auto *buffer = static_cast<CHAR8 *>(MemAlloc(size));
+	UINT32 read = 0;
+	const bool complete = FileRead(file, buffer, size, &read) && read == size;
+	FileClose(file);
+	if (!complete)
+	{
+		MemFree(buffer);
+		return FALSE;
+	}
 
-	MemFree(lpcBuffer);
+	XML_Parser parser = XML_ParserCreate(nullptr);
+	if (!parser)
+	{
+		MemFree(buffer);
+		return FALSE;
+	}
+	localizedTextOnly = localizedVersion;
+	itemParseData data{};
+	data.curArray = Item;
+	data.maxArraySize = MAXITEMS;
+	data.namedItemsBegin = namedItemsBegin;
+	data.namedItemsEnd = namedItemsEnd;
+	data.namedItemIds = namedItemIds;
+	std::vector<INVTYPE> itemText(namedItemsBegin ? namedItemsEnd - namedItemsBegin : 0);
+	data.namedItemText = itemText.data();
+	XML_SetElementHandler(parser, itemStartElementHandle, itemEndElementHandle);
+	XML_SetCharacterDataHandler(parser, itemCharacterDataHandle);
+	XML_SetUserData(parser, &data);
+
+	const bool parsed = XML_Parse(parser, buffer, size, TRUE) == XML_STATUS_OK;
+	if (!parsed)
+	{
+		char error[511];
+		snprintf(error, sizeof error, "XML Parser Error in %s: %s at line %lu", fileName,
+		         XML_ErrorString(XML_GetErrorCode(parser)), static_cast<unsigned long>(XML_GetCurrentLineNumber(parser)));
+		LiveMessage(error);
+	}
+	else if (namedItemsBegin)
+	{
+		for (size_t i = 0; i < itemText.size(); ++i)
+		{
+			const auto &in = itemText[i];
+			auto &out = Item[namedItemsBegin[i]];
+			if (*in.szItemName) wcscpy(out.szItemName, in.szItemName);
+			if (*in.szLongItemName) wcscpy(out.szLongItemName, in.szLongItemName);
+			if (*in.szItemDesc) wcscpy(out.szItemDesc, in.szItemDesc);
+			if (*in.szBRName) wcscpy(out.szBRName, in.szBRName);
+			if (*in.szBRDesc) wcscpy(out.szBRDesc, in.szBRDesc);
+		}
+	}
+	else ++gMAXITEMS_READ;
 
 	XML_ParserFree(parser);
-
-	return( TRUE );
+	MemFree(buffer);
+	return parsed;
 }
+
+BOOLEAN ReadInItemStats(STR fileName, BOOLEAN localizedVersion)
+{
+	return ReadItemFile(fileName, localizedVersion, nullptr, nullptr, nullptr);
+}
+
+void ReadInLegion2ItemNames(STR fileName, STR translatedName, const UINT16 *begin, const UINT16 *end)
+{
+	// The common file maps each language table's uiIndex to its real ItemIndex.
+	std::vector<UINT16> ids(MAXITEMS);
+	if (!ReadItemFile(fileName, TRUE, begin, end, ids.data()))
+		std::fill(ids.begin(), ids.end(), 0);
+	if (translatedName && FileExists(translatedName))
+		ReadItemFile(translatedName, TRUE, begin, end, ids.data());
+}
+
 BOOLEAN WriteItemStats()
 {
 	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"writeitemstats");

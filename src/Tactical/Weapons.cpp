@@ -53,6 +53,7 @@
 	#include "CampaignStats.h"	// added by Flugente
 	#include "environment.h"	// added by silversurfer
 #endif
+#include "tactical_actions_game.h"
 #ifdef JA2_PLUS_AI
 	#include "ja2_plus_ai.h"
 #endif
@@ -1274,6 +1275,57 @@ void AdjustImpactByHitLocation( INT32 iImpact, UINT8 ubHitLocation, INT32 * piNe
 //rain
 extern INT8 gbCurrentRainIntensity;
 //end rain
+static BOOLEAN RecoverJammedGun(SOLDIERTYPE *soldier, OBJECTTYPE *gun, UINT8 hand)
+{
+	if (!EnoughPoints(soldier, APBPConstants[AP_UNJAM], APBPConstants[BP_UNJAM], FALSE))
+		return FALSE;
+
+	DeductPoints(soldier, APBPConstants[AP_UNJAM], APBPConstants[BP_UNJAM]);
+	const INT8 modifier = Weapon[soldier->inv[hand].usItem].EasyUnjam ? 100 : static_cast<INT8>(GetReliability(gun) * 4);
+	if (SkillCheck(soldier, UNJAM_GUN_CHECK, modifier) <= 0)
+		return FALSE;
+
+	(*gun)[0]->data.gun.bGunAmmoStatus *= -1;
+	if (modifier < 100) {
+		StatChange(soldier, MECHANAMT, 5, FALSE);
+		StatChange(soldier, DEXTAMT, 5, FALSE);
+	}
+	DirtyMercPanelInterface(soldier, DIRTYLEVEL2);
+	return TRUE;
+}
+
+static OBJECTTYPE *JammedHeldGun(SOLDIERTYPE *soldier, UINT8 hand)
+{
+	if (!soldier || !(soldier->flags.uiStatusFlags & SOLDIER_PC) ||
+		(hand != HANDPOS && hand != SECONDHANDPOS) || !soldier->inv[hand].exists() ||
+		soldier->bWeaponMode == WM_ATTACHED_GL || soldier->bWeaponMode == WM_ATTACHED_GL_BURST ||
+		soldier->bWeaponMode == WM_ATTACHED_GL_AUTO)
+		return NULL;
+
+	OBJECTTYPE *gun = soldier->GetUsedWeapon(&soldier->inv[hand]);
+	if (!gun || !gun->exists() || Item[gun->usItem].usItemClass != IC_GUN ||
+		EXPLOSIVE_GUN(gun->usItem) || (*gun)[0]->data.gun.bGunAmmoStatus >= 0 ||
+		(hand == SECONDHANDPOS && !soldier->IsValidSecondHandShotForReloadingPurposes()))
+		return NULL;
+
+	return gun;
+}
+
+INT8 FindJammedHeldGun(SOLDIERTYPE *soldier)
+{
+	if (JammedHeldGun(soldier, HANDPOS))
+		return HANDPOS;
+	if (JammedHeldGun(soldier, SECONDHANDPOS))
+		return SECONDHANDPOS;
+	return NO_SLOT;
+}
+
+BOOLEAN TryUnjamHeldGun(SOLDIERTYPE *soldier, UINT8 hand)
+{
+	OBJECTTYPE *gun = JammedHeldGun(soldier, hand);
+	return gun ? RecoverJammedGun(soldier, gun, hand) : FALSE;
+}
+
 BOOLEAN CheckForGunJam( SOLDIERTYPE * pSoldier ) 
 { 
 	OBJECTTYPE * pObj; 
@@ -1380,47 +1432,10 @@ BOOLEAN CheckForGunJam( SOLDIERTYPE * pSoldier )
 					return( TRUE ); 
 				} 
 			} 
-			else if ((*pObj)[0]->data.gun.bGunAmmoStatus < 0) 
-			{ 
-			// try to unjam gun 
-				if(EnoughPoints(pSoldier, APBPConstants[AP_UNJAM], APBPConstants[BP_UNJAM], FALSE))
-				{
-					DeductPoints(pSoldier, APBPConstants[AP_UNJAM], APBPConstants[BP_UNJAM] );
-					INT8 bChanceMod;
-					
-					if ( Weapon[pSoldier->inv[pSoldier->ubAttackingHand].usItem].EasyUnjam )
-						bChanceMod = 100;
-					else
-						bChanceMod = (INT8) (GetReliability( pObj )* 4);
-					
-					int iResult = SkillCheck( pSoldier, UNJAM_GUN_CHECK, bChanceMod); 
-					
-					if (iResult > 0) 
-					{ 
-						// yay! unjammed the gun 
-						(*pObj)[0]->data.gun.bGunAmmoStatus *= -1; 
-					 
-						// MECHANICAL/DEXTERITY GAIN: Unjammed a gun 
-						
-						if (bChanceMod < 100) // don't give exp for unjamming an easily unjammable gun
-						{
-							StatChange( pSoldier, MECHANAMT, 5, FALSE ); 
-							StatChange( pSoldier, DEXTAMT, 5, FALSE ); 
-						}
-					 
-						DirtyMercPanelInterface( pSoldier, DIRTYLEVEL2 ); 
-					 
-						// We unjammed gun, return appropriate value! 
-						return( 255 ); 
-					} 
-					else 
-					{ 
-						return( TRUE ); 
-					} 
-				}
-				else
-					return( TRUE );
-			} 
+			else if ((*pObj)[0]->data.gun.bGunAmmoStatus < 0)
+			{
+				return RecoverJammedGun(pSoldier, pObj, pSoldier->ubAttackingHand) ? 255 : TRUE;
+			}
 		} 
 	} 
 	return( FALSE ); 
@@ -11320,6 +11335,7 @@ void HandleTacticalEffectsOfEquipmentChange( SOLDIERTYPE *pSoldier, UINT32 uiInv
 		// If this is our main hand
 		if ( uiInvPos == HANDPOS || uiInvPos == SECONDHANDPOS )
 		{
+			ja2_tactical_cancel_reload_for(pSoldier->uiUniqueSoldierIdValue);
 			// check if we need to change animation!
 			pSoldier->ReLoadSoldierAnimationDueToHandItemChange( usOldItem, usNewItem );
 		}

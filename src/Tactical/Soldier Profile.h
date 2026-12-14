@@ -425,6 +425,10 @@ typedef struct
 
 extern TEMPPROFILETYPE tempProfiles[NUM_PROFILES+1];
 
+#if defined(JA2_NATIVE) && !defined(JA2UB)
+bool ReadMercProfileFromXML(STR fileName, STR layer, UINT32 id, TEMPPROFILETYPE &result);
+#endif
+
 extern BOOLEAN WriteMercProfiles();
 extern BOOLEAN WriteMercOpinions();
 

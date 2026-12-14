@@ -1,3 +1,5 @@
+// Modified 2026-12-11 by the JA2 Native Port contributors: expose voluntary mine contributions.
+// Modified 2026-12-13 by the JA2 Native Port contributors: support reallocating active mine pledges.
 #ifndef __STRATEGIC_MINES_H
 #define __STRATEGIC_MINES_H
 
@@ -141,6 +143,12 @@ void PostEventsForMineProduction(void);
 
 // the periodic checking for income from mines
 void HandleIncomeFromMines( void );
+bool MineCanPledgeContribution(int mine);
+bool PledgeMineContribution(int mine, unsigned rate, unsigned goal);
+bool CancelMineContribution(int mine);
+bool ReallocateMineContribution(int mine, unsigned rate, unsigned goal);
+void PauseMineContribution(int mine);
+void SettleMineContribution(unsigned mine, UINT32 due);
 
 // predict income from mines
 INT32 PredictIncomeFromPlayerMines( BOOLEAN fIncludeFacilities );

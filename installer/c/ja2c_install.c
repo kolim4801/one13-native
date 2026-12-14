@@ -3,7 +3,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.5.2"
+#define JA2N_VERSION "1.6.0"
 #endif
 
 const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one13-native)\n"
@@ -169,6 +169,72 @@ static void restore_ini_backup(const char* game, const char* rel_name, const cha
     ja2c_copy_file_atomic(bak_path, dst);
 }
 
+static bool has_base_113(const char* root) {
+    char path[JA2C_MAX_PATH];
+    return ja2c_ci_find(root, "Data-1.13/TableData/Items/Items.xml", path, sizeof(path)) &&
+        ja2c_file_exists(path) &&
+        ja2c_ci_find(root, "Data-1.13/Scripts/Intro.lua", path, sizeof(path)) && ja2c_file_exists(path);
+}
+
+static bool install_base_113(const Ja2InstallOpts* opts, const Ja2Catalog* cat,
+                             const Ja2SearchDirs* dirs, const Ja2HashSet* hashes,
+                             const char* cache_dir, const char* game, char* err, size_t errsz) {
+    char source[JA2C_MAX_PATH], destination[JA2C_MAX_PATH];
+    if (has_base_113(game)) return true;
+
+    prog_set(opts, 12, "Installing shared JA2 v1.13 data...");
+    const Ja2Component* component = ja2c_find_component(cat, "sci-7609-ar");
+    if (!component) {
+        if (err && errsz) snprintf(err, errsz, "The JA2 v1.13 data archive is missing from the catalog");
+        return false;
+    }
+
+    char stage[JA2C_MAX_PATH];
+    if (snprintf(stage, sizeof(stage), "%s/.ja2n-base.XXXXXX", game) >= (int)sizeof(stage) ||
+        !ja2c_mkdtemp(stage)) {
+        if (err && errsz) snprintf(err, errsz, "Cannot stage the JA2 v1.13 base data");
+        return false;
+    }
+    bool ok = ja2c_install_mod_component(component, stage, dirs, cache_dir, opts->offline_only,
+                                         hashes, NULL, NULL, opts->log_cb, opts->userdata, err, errsz);
+    if (ok) {
+        ok = has_base_113(stage);
+        const char* const layers[] = {"Data", "Data-1.13"};
+        for (size_t i = 0; ok && i < sizeof(layers) / sizeof(layers[0]); ++i) {
+            if (!ja2c_ci_find(stage, layers[i], source, sizeof(source))) continue;
+            ja2c_ci_dst(game, layers[i], destination, sizeof(destination));
+            if (i == 1 && !ja2c_is_dir(destination)) {
+                ok = rename(source, destination) == 0;
+            } else {
+                ok = ja2c_copy_tree_filtered(source, destination, true, i == 0, true, false, NULL);
+            }
+        }
+        if (!ok && err && errsz) snprintf(err, errsz, "Cannot install the shared JA2 v1.13 data");
+    }
+    ja2c_remove_tree(stage);
+    return ok;
+}
+
+static bool selected_campaign_needs_base_113(const Ja2Catalog* cat,
+                                             const Ja2Component* const* selected, size_t count) {
+    if (!ja2c_find_campaign(cat, "ja2-113")) return false;
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(selected[i]->id, "sci-7609-ar") == 0) return false;
+    }
+
+    for (size_t c = 0; c < cat->camp_count; ++c) {
+        const Ja2CampaignMeta* campaign = &cat->campaigns[c];
+        const Ja2Component* component = ja2c_find_component_by_campaign(cat, campaign->id);
+        for (size_t i = 0; i < count; ++i) {
+            if (selected[i] != component) continue;
+            for (size_t layer = 0; layer < campaign->mod_layer_count; ++layer) {
+                if (ja2c_strcasecmp(campaign->mod_layers[layer], "Data-1.13") == 0) return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     if (!opts || !opts->prefix[0]) {
         if (err && errsz) snprintf(err, errsz, "Missing install prefix");
@@ -327,11 +393,23 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     }
 
     /* Copy/install order (Bug #11): verified mods FIRST -> GOG base SLFs/lang -> loose base */
+    const Ja2Component* hud_scenery = has_cat ? ja2c_find_component(&cat, JA2C_HUD_SCENERY_COMPONENT) : NULL;
+    const Ja2Component* legion_languages = has_cat ? ja2c_find_component(&cat, JA2C_LEGION2_LANGUAGE_COMPONENT) : NULL;
+    if (has_cat && strcmp(mode, "base") == 0 && ja2c_find_campaign(&cat, "ja2-113")) {
+        if (!install_base_113(&eff, &cat, &sdirs, &hashes, cache_dir, game, err, errsz)) {
+            ja2c_free_hash_set(&hashes);
+            ja2c_catalog_free(&cat);
+            goto cleanup;
+        }
+    }
     if (has_cat && strcmp(mode, "base") != 0) {
         const Ja2Component* sel[64];
         size_t sel_n = 0;
         if (strcmp(mode, "all") == 0) {
-            for (size_t i = 0; i < cat.comp_count && sel_n < 64; ++i) sel[sel_n++] = &cat.components[i];
+            for (size_t i = 0; i < cat.comp_count && sel_n < 64; ++i) {
+                if (&cat.components[i] != hud_scenery && &cat.components[i] != legion_languages)
+                    sel[sel_n++] = &cat.components[i];
+            }
         } else if (strcmp(mode, "ar14") == 0) {
             const Ja2Component* c = ja2c_find_component(&cat, "sci-7609-ar");
             if (c) sel[sel_n++] = c;
@@ -345,7 +423,13 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
                     ja2c_catalog_free(&cat);
                     goto cleanup;
                 }
-                sel[sel_n++] = c;
+                if (c != legion_languages) sel[sel_n++] = c;
+            }
+            if (selected_campaign_needs_base_113(&cat, sel, sel_n) &&
+                !install_base_113(&eff, &cat, &sdirs, &hashes, cache_dir, game, err, errsz)) {
+                ja2c_free_hash_set(&hashes);
+                ja2c_catalog_free(&cat);
+                goto cleanup;
             }
         }
         for (size_t i = 0; i < sel_n; ++i) {
@@ -363,12 +447,19 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
                 goto cleanup;
             }
             const char* rsha = rsha_buf[0] ? rsha_buf : (sel[i]->download_sha256[0] ? sel[i]->download_sha256 : sel[i]->sha256);
+            if (sel[i] == hud_scenery) hud_scenery = NULL;
             for (size_t j = 0; j < cat.camp_count; ++j) {
                 if (strcmp(cat.campaigns[j].component_id, sel[i]->id) == 0) {
                     ja2c_record_installed_mod(game, cat.campaigns[j].id, rsha);
                 }
             }
         }
+    }
+    if (!ja2c_install_staged_hud_scenery(hud_scenery, game, &sdirs, &hashes, eff.log_cb, eff.userdata, err, errsz) ||
+        !ja2c_install_staged_legion2_languages(legion_languages, game, &sdirs, &hashes, eff.log_cb, eff.userdata, err, errsz)) {
+        ja2c_free_hash_set(&hashes);
+        ja2c_catalog_free(&cat);
+        goto cleanup;
     }
     ja2c_free_hash_set(&hashes);
     if (has_cat) ja2c_catalog_free(&cat);
@@ -421,7 +512,20 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     snprintf(extra[2].key, sizeof(extra[2].key), "adult_content");
     snprintf(extra[2].value, sizeof(extra[2].value), "%s", eff.adult_content ? "1" : "0");
     ja2c_ini_apply_preset(game, strcmp(mode, "base") == 0 ? NULL : eff.preset_path,
-                          extra, 3, eff.update_mode, false, NULL);
+                          extra, sizeof(extra) / sizeof(extra[0]), eff.update_mode, false, NULL);
+    if (!eff.update_mode) {
+        /* Base-only installs and custom presets may omit display settings. */
+        const char* sections[] = {"Native", "Native", "Native", "Native", "Native", "Native"};
+        const char* keys[] = {"filter", "integer_scale", "xbr_lv2_noblend", "crt", "crt_scanlines", "arcade_curve"};
+        const char* values[] = {"linear", "0", "0", "1", "1", "0"};
+        char path[JA2C_MAX_PATH], value[64];
+        ja2c_ci_dst(game, "Ja2.ini", path, sizeof(path));
+        size_t configured = 0;
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i)
+            configured += ja2c_ini_get(path, sections[i], keys[i], value, sizeof(value));
+        if (!configured)
+            ja2c_ini_set_entries_in_sections(path, sections, keys, values, sizeof(keys) / sizeof(keys[0]));
+    }
 
     prog_set(&eff, 92, "Copying binaries, manifests & credits...");
     char dst_bin[JA2C_MAX_PATH], dst_lib[JA2C_MAX_PATH], dst_inst[JA2C_MAX_PATH];
