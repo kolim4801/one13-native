@@ -245,7 +245,7 @@ INT8 PanicAI(SOLDIERTYPE *pSoldier, UINT8 ubCanMove)
 {
 	BOOLEAN		fFoundRoute = FALSE;
 	INT8		bSlot;
-	INT32		iPathCost;
+	INT32		iPathCost = 0;
 	INT8		bPanicTrigger;
 	INT32		sPanicTriggerGridNo;
 	UINT16		usMovementMode;

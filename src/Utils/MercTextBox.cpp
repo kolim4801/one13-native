@@ -403,9 +403,9 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 
 #ifdef SINGLE_CHAR_WORDS
 		// match the single-char word wrap function DisplayWrappedString() picks for these languages
-		pWrappedLine = LineWrapForSingleCharWords( TEXT_POPUP_FONT, usTextWidth, &usLineWidthIfWordIsWiderThenWidth,	pString );
+		pWrappedLine = LineWrapForSingleCharWords( TEXT_POPUP_FONT, usTextWidth, &usLineWidthIfWordIsWiderThenWidth, u"%s", pString );
 #else
-		pWrappedLine = LineWrap( TEXT_POPUP_FONT, usTextWidth, &usLineWidthIfWordIsWiderThenWidth,	pString );
+		pWrappedLine = LineWrap( TEXT_POPUP_FONT, usTextWidth, &usLineWidthIfWordIsWiderThenWidth, u"%s", pString );
 #endif
 
 		while( pWrappedLine != NULL )

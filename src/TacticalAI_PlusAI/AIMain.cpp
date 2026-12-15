@@ -2690,7 +2690,7 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
 					bombobj[0]->data.misc.ubBombOwner = 1;
 					bombobj[0]->data.misc.bDelay = 1 + Random(2);
 					//pSoldier->inv[HANDPOS][0]->data.bTrap = EffectiveExplosive(pSoldier) / 20 + EffectiveExpLevel(pSoldier, TRUE) / 2;
-					pSoldier->inv[HANDPOS][0]->data.bTrap = 6 + SoldierDifficultyLevel(pSoldier);
+					bombobj[0]->data.bTrap = 6 + SoldierDifficultyLevel(pSoldier);
 					AddItemToPool(sSpot, &bombobj, INVISIBLE, pSoldier->pathing.bLevel, WORLD_ITEM_ARMED_BOMB, 0);
 					NotifySoldiersToLookforItems();
 					DeductPoints(pSoldier, APBPConstants[AP_INVENTORY_ARM] + APBPConstants[AP_DROP_BOMB], APBPConstants[BP_INVENTORY_ARM] + APBPConstants[BP_DROP_BOMB]);

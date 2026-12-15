@@ -46,6 +46,7 @@ unsigned ja2_tactical_sidebar_update(int width, int height);
 bool ja2_tactical_sidebar_render(uint32_t surface);
 bool ja2_tactical_sidebar_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed, bool over_game);
 void ja2_tactical_sidebar_hide();
-bool ja2_tactical_command_sidebar_pointer(Ja2TacticalPointer phase);
+void ja2_tactical_sidebar_cancel_pointer();
+bool ja2_tactical_command_sidebar_pointer(Ja2TacticalPointer phase, uintptr_t device);
 
 #endif

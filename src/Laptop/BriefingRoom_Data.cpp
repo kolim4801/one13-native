@@ -631,12 +631,12 @@ BOOLEAN  RenderMap()
 {
 #ifdef ENABLE_BRIEFINGROOM
   VOBJECT_DESC	VObjectDesc;
-  char fileName[500];
+  char fileName[500] = "";
   CHAR8	zImage[MAX_ENCYCLOPEDIA_CHARS];
   
   BOOLEAN bImage = TRUE;
 
-    VObjectDesc.fCreateFlags = VSURFACE_CREATE_FROMFILE;	
+    VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;	
 	
 	if ( IDimage > -1  )
 	{
@@ -656,7 +656,7 @@ BOOLEAN  RenderMap()
 	if (IDimage == -1 ) IDimage = 0;
 	
 	
-	if( !FileExists(fileName) )
+	if( !fileName[0] || !FileExists(fileName) )
 	{
 		IDimage = -1;
 	}	

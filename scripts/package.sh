@@ -54,7 +54,7 @@ for exe in ja2n-install ja2n-campaign ja2-setup-gui ja2-campaign-gui ja2-aimnas-
   [ ! -f "$stage/bin/$exe" ] || set -- "$@" "$stage/bin/$exe"
 done
 case "$arch" in x86_64|aarch64|'') ;; *) echo "unsupported arch: $arch" >&2; exit 2 ;; esac
-[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.6.0)
+[ -n "$ver" ] || ver=$(git describe --always --dirty 2>/dev/null || echo 1.6.2)
 [ -n "${SOURCE_DATE_EPOCH:-}" ] || SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null || echo 0)
 export SOURCE_DATE_EPOCH
 mkdir -p "$out"

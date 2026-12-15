@@ -186,7 +186,7 @@ void MineShutdownIsPermanent( INT8 bMineIndex );
 
 BOOLEAN IsMineShutDown( INT8 bMineIndex );
 
-UINT8 GetHeadMinerIndexForMine( INT8 bMineIndex );
+INT16 GetHeadMinerIndexForMine( INT8 bMineIndex );
 //UINT16 GetHeadMinerProfileIdForMine( INT8 bMineIndex );
 
 // Find the sector location of a mine

@@ -3,7 +3,10 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <atomic>
+#include <cstddef>
 #include <mutex>
+#include <vector>
 #include "win_types.h"
 #include "wstr16.h"
 #include "win_api.h"
@@ -20,17 +23,139 @@ void OutputDebugStringA(LPCSTR s) { // newline added so the next stderr line (e.
 
 // Win32 tolerates use of a never-initialised or already-deleted CRITICAL_SECTION (the game's
 // atexit shutdown does this, e.g. ClearTimerNotifyCallbacks), so the mutex is created on demand.
-static std::recursive_mutex *cs_get(CRITICAL_SECTION *cs) {
-	static std::mutex create;
-	std::lock_guard<std::mutex> g(create);
-	if (!cs->impl) cs->impl = new std::recursive_mutex;
-	return (std::recursive_mutex *)cs->impl;
+struct CsImpl {
+	std::recursive_mutex mu;
+	std::atomic<int> refs{1};
+};
+
+static std::mutex &cs_table_mu() {
+	static auto *m = new std::mutex;
+	return *m;
 }
-void InitializeCriticalSection(CRITICAL_SECTION *cs) { cs->impl = new std::recursive_mutex; }
-void DeleteCriticalSection(CRITICAL_SECTION *cs) { delete (std::recursive_mutex *)cs->impl; cs->impl = nullptr; }
-void EnterCriticalSection(CRITICAL_SECTION *cs) { cs_get(cs)->lock(); }
-void LeaveCriticalSection(CRITICAL_SECTION *cs) { if (cs->impl) ((std::recursive_mutex *)cs->impl)->unlock(); }
-BOOL TryEnterCriticalSection(CRITICAL_SECTION *cs) { return cs_get(cs)->try_lock(); }
+
+static CsImpl *cs_acquire(CRITICAL_SECTION *cs) {
+	std::lock_guard<std::mutex> g(cs_table_mu());
+	if (!cs->impl) {
+		cs->impl = new CsImpl;
+	}
+	auto *p = static_cast<CsImpl *>(cs->impl);
+	p->refs.fetch_add(1, std::memory_order_relaxed);
+	return p;
+}
+
+static void cs_release(CsImpl *p) {
+	if (p && p->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+		delete p;
+	}
+}
+
+struct CsHeldEntry {
+	CRITICAL_SECTION *cs;
+	CsImpl *impl;
+};
+
+static constexpr size_t CS_INLINE_CAP = 16;
+struct CsHeldInline {
+	CsHeldEntry entries[CS_INLINE_CAP];
+	size_t count;
+};
+
+// Trivially-destructible POD TLS slots stay valid during atexit() after __call_tls_dtors().
+static thread_local CsHeldInline tl_cs_inline = {};
+static thread_local std::vector<CsHeldEntry> *tl_cs_overflow = nullptr;
+static thread_local bool tl_cs_tls_destroyed = false;
+
+struct CsOverflowCleanup {
+	bool armed = false;
+	~CsOverflowCleanup() {
+		delete tl_cs_overflow;
+		tl_cs_overflow = nullptr;
+		tl_cs_tls_destroyed = true;
+	}
+};
+
+static thread_local CsOverflowCleanup tl_cs_overflow_cleanup;
+
+static void cs_held_push(CRITICAL_SECTION *cs, CsImpl *p) {
+	if (!tl_cs_overflow && tl_cs_inline.count < CS_INLINE_CAP) {
+		tl_cs_inline.entries[tl_cs_inline.count++] = {cs, p};
+		return;
+	}
+	if (!tl_cs_overflow) {
+		tl_cs_overflow = new std::vector<CsHeldEntry>();
+		if (!tl_cs_tls_destroyed) {
+			tl_cs_overflow_cleanup.armed = true;
+		}
+	}
+	tl_cs_overflow->push_back({cs, p});
+}
+
+void InitializeCriticalSection(CRITICAL_SECTION *cs) {
+	if (!cs) return;
+	auto *p = new CsImpl;
+	std::lock_guard<std::mutex> g(cs_table_mu());
+	cs->impl = p;
+}
+
+void DeleteCriticalSection(CRITICAL_SECTION *cs) {
+	if (!cs) return;
+	CsImpl *p = nullptr;
+	{
+		std::lock_guard<std::mutex> g(cs_table_mu());
+		p = static_cast<CsImpl *>(cs->impl);
+		cs->impl = nullptr;
+	}
+	cs_release(p);
+}
+
+void EnterCriticalSection(CRITICAL_SECTION *cs) {
+	if (!cs) return;
+	CsImpl *p = cs_acquire(cs);
+	p->mu.lock();
+	cs_held_push(cs, p);
+}
+
+void LeaveCriticalSection(CRITICAL_SECTION *cs) {
+	if (!cs) return;
+	if (tl_cs_overflow) {
+		for (auto it = tl_cs_overflow->rbegin(); it != tl_cs_overflow->rend(); ++it) {
+			if (it->cs == cs) {
+				CsImpl *p = it->impl;
+				tl_cs_overflow->erase(std::next(it).base());
+				if (tl_cs_overflow->empty()) {
+					delete tl_cs_overflow;
+					tl_cs_overflow = nullptr;
+				}
+				p->mu.unlock();
+				cs_release(p);
+				return;
+			}
+		}
+	}
+	for (size_t i = tl_cs_inline.count; i > 0; --i) {
+		if (tl_cs_inline.entries[i - 1].cs == cs) {
+			CsImpl *p = tl_cs_inline.entries[i - 1].impl;
+			for (size_t j = i; j < tl_cs_inline.count; ++j) {
+				tl_cs_inline.entries[j - 1] = tl_cs_inline.entries[j];
+			}
+			--tl_cs_inline.count;
+			p->mu.unlock();
+			cs_release(p);
+			return;
+		}
+	}
+}
+
+BOOL TryEnterCriticalSection(CRITICAL_SECTION *cs) {
+	if (!cs) return 0;
+	CsImpl *p = cs_acquire(cs);
+	if (p->mu.try_lock()) {
+		cs_held_push(cs, p);
+		return 1;
+	}
+	cs_release(p);
+	return 0;
+}
 
 int MessageBoxA(HWND, LPCSTR text, LPCSTR caption, UINT) { fprintf(stderr, "[MessageBox] %s: %s\n", caption ? caption : "", text ? text : ""); return IDOK; }
 int MessageBoxW(HWND h, LPCWSTR text, LPCWSTR caption, UINT t) { return MessageBoxA(h, ja2_narrow(text).c_str(), ja2_narrow(caption).c_str(), t); }

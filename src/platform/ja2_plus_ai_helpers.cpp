@@ -778,6 +778,7 @@ UINT8 StructureDensity(INT32 sSpot, INT8 bLevel)
 {
 	STRUCTURE	*pCurrent;
 	INT16	sDesiredLevel;
+	UINT8	ubMax = 0;
 
 	if (bLevel > 0)
 		sDesiredLevel = STRUCTURE_ON_ROOF;
@@ -786,21 +787,26 @@ UINT8 StructureDensity(INT32 sSpot, INT8 bLevel)
 
 	if (!TileIsOutOfBounds(sSpot))
 	{
-		pCurrent = gpWorldLevelData[sSpot].pStructureHead;
-
-		if (pCurrent != NULL && pCurrent->sCubeOffset == sDesiredLevel)
+		for (pCurrent = gpWorldLevelData[sSpot].pStructureHead; pCurrent != NULL; pCurrent = pCurrent->pNext)
 		{
-			return pCurrent->pDBStructureRef->pDBStructure->ubDensity;
+			if (pCurrent->sCubeOffset == sDesiredLevel &&
+				pCurrent->pDBStructureRef != NULL &&
+				pCurrent->pDBStructureRef->pDBStructure != NULL &&
+				pCurrent->pDBStructureRef->pDBStructure->ubDensity > ubMax)
+			{
+				ubMax = pCurrent->pDBStructureRef->pDBStructure->ubDensity;
+			}
 		}
 	}
 
-	return 0;
+	return ubMax;
 }
 
 UINT8 StructureArmour(INT32 sSpot, INT8 bLevel)
 {
 	STRUCTURE	*pCurrent;
 	INT16	sDesiredLevel;
+	UINT8	ubMax = 0;
 
 	if (bLevel > 0)
 		sDesiredLevel = STRUCTURE_ON_ROOF;
@@ -809,15 +815,19 @@ UINT8 StructureArmour(INT32 sSpot, INT8 bLevel)
 
 	if (!TileIsOutOfBounds(sSpot))
 	{
-		pCurrent = gpWorldLevelData[sSpot].pStructureHead;
-
-		if (pCurrent != NULL && pCurrent->sCubeOffset == sDesiredLevel)
+		for (pCurrent = gpWorldLevelData[sSpot].pStructureHead; pCurrent != NULL; pCurrent = pCurrent->pNext)
 		{
-			return pCurrent->pDBStructureRef->pDBStructure->ubArmour;
+			if (pCurrent->sCubeOffset == sDesiredLevel &&
+				pCurrent->pDBStructureRef != NULL &&
+				pCurrent->pDBStructureRef->pDBStructure != NULL &&
+				pCurrent->pDBStructureRef->pDBStructure->ubArmour > ubMax)
+			{
+				ubMax = pCurrent->pDBStructureRef->pDBStructure->ubArmour;
+			}
 		}
 	}
 
-	return 0;
+	return ubMax;
 }
 
 INT32 FindClosestBuildingClimbPoint( SOLDIERTYPE *pSoldier, INT32 sStartGridNo, INT32 sDesiredGridNo, BOOLEAN fClimbUp )

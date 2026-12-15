@@ -34,6 +34,8 @@ BOOLEAN		gAimProfiles[ NUM_PROFILES ];
 #define		AIM_FI_NUM_MUGSHOTS_X		8
 #define		AIM_FI_NUM_MUGSHOTS_Y		5
 
+BOOLEAN		gAimSlotCreated[ AIM_FI_NUM_MUGSHOTS_X * AIM_FI_NUM_MUGSHOTS_Y ];
+
 UINT8 START_MERC =0;
 UINT8 END_MERC =0;
 
@@ -177,6 +179,8 @@ BOOLEAN EnterAimFacialIndex()
 	
 	UINT8 p = 0;
 
+	memset( gAimSlotCreated, 0, sizeof(gAimSlotCreated) );
+
 	for(i=0; i<MAX_NUMBER_MERCS; i++)
 	{
 		gAimProfiles[i] = TRUE;
@@ -207,7 +211,7 @@ BOOLEAN EnterAimFacialIndex()
 		for(x=0; x<AIM_FI_NUM_MUGSHOTS_X; x++)
 		{
 		
-			if ( gAimProfiles[i+START_MERC] == TRUE ) //new profiles
+			if ( i + START_MERC < MAX_NUMBER_MERCS && i + START_MERC < NUM_PROFILES && gAimProfiles[i+START_MERC] == TRUE ) //new profiles
 			{
 			
 				MSYS_DefineRegion( &gMercFaceMouseRegions[ i ], usPosX, usPosY, (INT16)(usPosX + AIM_FI_PORTRAIT_WIDTH), (INT16)(usPosY + AIM_FI_PORTRAIT_HEIGHT), MSYS_PRIORITY_HIGH,
@@ -231,7 +235,14 @@ BOOLEAN EnterAimFacialIndex()
 			VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
 			FilenameForBPP(sTemp, VObjectDesc.ImageFile);
 			if( !AddVideoObject(&VObjectDesc, &guiAimFiFace[i]) )
-				return( FALSE );
+			{
+				MSYS_RemoveRegion( &gMercFaceMouseRegions[ i ] );
+				gAimSlotCreated[ i ] = FALSE;
+			}
+			else
+			{
+				gAimSlotCreated[ i ] = TRUE;
+			}
 			}
 			
 			usPosX += AIM_FI_PORTRAIT_WIDTH + AIM_FI_MUGSHOT_GAP_X;
@@ -264,16 +275,18 @@ void ExitAimFacialIndex()
 	DeleteVideoObjectFromIndex(guiMugShotBorder);
 
 
-	for(i=0; i<NUM_PROFILES; i++) //MAX_NUMBER_MERCS
+	for(i=0; i<(AIM_FI_NUM_MUGSHOTS_X * AIM_FI_NUM_MUGSHOTS_Y); i++) //MAX_NUMBER_MERCS
 	{
-		if ( gAimProfiles[i] == TRUE )
+		if ( gAimSlotCreated[i] == TRUE )
 		{
-			DeleteVideoObjectFromIndex( guiAimFiFace[i]);
-			MSYS_RemoveRegion( &gMercFaceMouseRegions[ i ]);
+			DeleteVideoObjectFromIndex( guiAimFiFace[i] );
+			MSYS_RemoveRegion( &gMercFaceMouseRegions[ i ] );
+			gAimSlotCreated[i] = FALSE;
 		}
 	}
 	
 	RemoveButton( PAGE_BUTTON );
+	UnloadButtonImage( guiPreviousNewProfilesNextButtonImage );
 	
 	
 	ExitAimMenuBar();
@@ -327,7 +340,7 @@ BOOLEAN RenderAimFacialIndex()
 	{
 		for(x=0; x<AIM_FI_NUM_MUGSHOTS_X; x++)
 		{
-			if ( gAimProfiles[i+START_MERC] == TRUE ) //new profiles
+			if ( gAimSlotCreated[i] == TRUE && i + START_MERC < MAX_NUMBER_MERCS && i + START_MERC < NUM_PROFILES && gAimProfiles[i+START_MERC] == TRUE ) //new profiles
 			{
 				DrawMercsFaceToScreen(i, usPosX, usPosY, 1);
 			//	DrawTextToScreen(gMercProfiles[AimMercArray[i]].zNickname, (UINT16)(usPosX - AIM_FI_NNAME_OFFSET_X), (UINT16)(usPosY + AIM_FI_NNAME_OFFSET_Y), AIM_FI_NNAME_WIDTH, AIM_FONT12ARIAL, AIM_FONT_MCOLOR_WHITE, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED	);

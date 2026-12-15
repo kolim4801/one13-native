@@ -1260,7 +1260,7 @@ void InitStrategicAI()
 		gArmyComp[ LEVEL3_DEFENCE ].bStartPopulation = 0;
 	}
 	
-	if (zDeffSetting[gGameOptions.ubDifficultyLevel].iDesiredPopulationL3 == FALSE && zDeffSetting[gGameOptions.ubDifficultyLevel].iDesiredPopulationL3 == FALSE) 
+	if (zDeffSetting[gGameOptions.ubDifficultyLevel].iDesiredPopulationL2 == FALSE && zDeffSetting[gGameOptions.ubDifficultyLevel].iDesiredPopulationL3 == FALSE) 
 	{	
 		for( i = 0; i < NUM_ARMY_COMPOSITIONS; ++i )
 		{

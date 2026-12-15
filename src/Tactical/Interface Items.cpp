@@ -1,4 +1,4 @@
-// Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
+// Modified 2026-12-14 by the JA2 Native Port contributors: allow free-pickup held items to be dropped without AP.
 // Modified 2026-10-30 by the JA2 Native Port contributors: co-op item rule between owners (CO-8); CO-8 item rule on merc pass and catch
 // Modified 2026-12-02 by the JA2 Native Port contributors: render a placeholder for missing inventory graphics.
 // Modified 2026-12-12 by the JA2 Native Port contributors: keep tactical inventory available without localized scope icons and share the own-tile drop.
@@ -8992,7 +8992,7 @@ bool TacticalInventoryCanDrop(SOLDIERTYPE *actor)
 {
 	return actor && !SelectedGuyInBusyAnimation() && giUIMessageOverlay == -1 &&
 		!actor->pTempObject && !AM_AN_EPC(actor) && actor->stats.bLife >= OKLIFE &&
-		!actor->MercInDeepWater() && EnoughPoints(actor, GetBasicAPsToPickupItem(actor), 0, FALSE);
+		!actor->MercInDeepWater() && ((gpItemPointer && gpItemPointerSoldier == actor && gfDontChargeAPsToPickup) || EnoughPoints(actor, GetBasicAPsToPickupItem(actor), 0, FALSE));
 }
 
 bool TacticalInventoryDropHeld(SOLDIERTYPE *actor)

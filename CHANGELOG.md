@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.2 (2026-12-15)
+
+- **Tactical HUD, Side Panels & SDL2 Present Hardening.** Scoped pointer-cancel handling cleanly across HUD aid previews, compact action bars, route lists, and strategy side panels; cleared stale cross-edge drags and scheduled `g_present_pending` on critical-section contention.
+- **Tactical AI, Combat & Utility Bounds.** Hardened `TacticalAI` and `TacticalAI_PlusAI` grenade/toss and combat checks; guarded `Text Input`, `WordWrap`, `MercTextBox`, and `message` buffer/pointer bounds; added `tests/unit/critsec_test.cpp`.
+- **Inventory, Profile Gear, Lua, Editor & Co-op Fixes.** Eliminated `gTempObject` self-aliasing, guarded `PlaceObject` against occupied slots, and rescued partial-move / two-handed displaced stacks in `CopyProfileItems`; fixed stack duplication/overwrites and small-pocket filtering in `DistributeInitialGear` / `AnyFreeBigEnoughPocket`; hardened `Tactical Save`, `XML_ExtraItems`, `LuaInitNPCs`, `Assignments` militia-gear counters, `Items`/`Keys`/`Handle Items` key rings and pool bounds, `Quest Debug System`, `EditorItems`, `editscreen`, and multiplayer item drops.
+- **Version Bump & Release Compliance.** Bumped pure-C11 launcher, installer, CLI, NSIS, and packaging scripts to `1.6.2` and verified 5-engine builds, release unit tests, ASan+UBSan+LSan checks, and upstream dated change notices.
+
+## 1.6.1 (2026-12-14)
+
+- **AIMNAS Batch & v2 Upgrade Hardening.** Preserved atomic backup and rollback across filesystems on map layer upgrade failures; blocked symlink and Windows reparse-point escapes using handle-pinned `FileRenameInfo` and POSIX `openat` device/inode checks. Added Base85 `uint64_t` and delta overflow checks, `WORLD_MAX` tile-grid and template-index bounds, and schedule-ID bounds (`< 255`).
+- **Pure-C11 Launcher & Installer Fixes.** Enforced saved campaign resolution slot minimums during `[Y]` cycling; added `.ja2n-base113-incomplete` and `.ja2n-legion2-lang-incomplete` recovery markers, recursive destination symlink checks, and manifest download-pin guards. Enabled zipped sector extraction for `Campaigns/Unfinished Business` without `Campaign.ini` and `Current Campaign/MAPS.SLF` mounting; made `scripts/embed-glsl.sh` staging atomic with `mktemp`.
+- **Engine, Mail, Forum & Tactical Stability.** Validated GLES2 output-effects FBO completeness on resize; persisted delivered mail follow-ups across saves and deletion; prevented duplicate `FIELD_WEB_FORUM_REPLY_TIME` keys; and supported legacy `source=chopper_extract` NG+ handoffs. Preserved converted Metavira Derek & Oliver inventories under New Inventory and unloaded wounded inherited NPC HP; added `lua_legion2` item bounds, preserved global `fTracer` during shot previews, honored `gfDontChargeAPsToPickup` in `TacticalInventoryCanDrop`, and guarded `Vehicles` seats, `PATHAI`/`opplist` null and grid bounds, and `XML_Items` allocation failures.
+
 ## 1.6.0 (2026-12-14)
 
 - **Native Tactical HUD, Action Strip, Terrain & Cover Scenery.** Added campaign-native tactical/strategic UI skins, live directional sight-cover readouts, immediate touch first-aid from bleeding log warnings, and field shortcuts for consumables, binoculars, optics, camouflage, doors, lockpicking, pickup, and roof climbing. Interactive 4:3 HUD side panels use the first-party `Data-HudScenery` atlas with weather and day/night lighting. CRT Scanlines remain the default, joined by Hyllian xBR Lv2 No-Blend, an optional curved CRT monitor mode, and save-aware widescreen launcher presets.

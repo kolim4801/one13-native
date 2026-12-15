@@ -126,6 +126,94 @@ int main() {
     for (int x = 2; x < 10; x++)
       assert(get_px(self, x, y) == 0xABCD);
 
+  // 5. Overlapping self-blits in all 4 shift directions (unkeyed & keyed)
+  {
+    const int W = 20, H = 20;
+    DDCOLORKEY ck{0xF81F, 0xF81F};
+    struct Case {
+      const char *name;
+      LONG sx, sy, sw, sh, dx, dy;
+    };
+    Case cases[] = {
+      {"shift_left",  5, 5, 10, 10, 2, 5},
+      {"shift_right", 5, 5, 10, 10, 8, 5},
+      {"shift_up",    5, 5, 10, 10, 5, 2},
+      {"shift_down",  5, 5, 10, 10, 5, 8}
+    };
+
+    for (int keyed_mode = 0; keyed_mode < 2; ++keyed_mode) {
+      bool keyed = (keyed_mode == 1);
+      for (const auto &c : cases) {
+        LPDIRECTDRAWSURFACE2 surf = make_surface(dd, W, H);
+        if (keyed) {
+          assert(IDirectDrawSurface2_SetColorKey(surf, 0, &ck) == DD_OK);
+        }
+        fill_surface(surf, keyed ? 0xF81F : 0x0000);
+
+        for (int y = c.sy; y < c.sy + c.sh; ++y) {
+          for (int x = c.sx; x < c.sx + c.sw; ++x) {
+            uint16_t val = (keyed && ((x + y) % 3 == 0)) ? 0xF81F : (uint16_t)(0x1000 + x + y * 16);
+            set_px(surf, x, y, val);
+          }
+        }
+
+        LPDIRECTDRAWSURFACE2 src_ref = make_surface(dd, W, H);
+        LPDIRECTDRAWSURFACE2 ref = make_surface(dd, W, H);
+        if (keyed) {
+          assert(IDirectDrawSurface2_SetColorKey(src_ref, 0, &ck) == DD_OK);
+        }
+        fill_surface(src_ref, keyed ? 0xF81F : 0x0000);
+        fill_surface(ref, keyed ? 0xF81F : 0x0000);
+        for (int y = c.sy; y < c.sy + c.sh; ++y) {
+          for (int x = c.sx; x < c.sx + c.sw; ++x) {
+            uint16_t val = get_px(surf, x, y);
+            set_px(src_ref, x, y, val);
+            set_px(ref, x, y, val);
+          }
+        }
+
+        RECT sr{c.sx, c.sy, c.sx + c.sw, c.sy + c.sh};
+        DWORD trans = keyed ? DDBLTFAST_SRCCOLORKEY : DDBLTFAST_NOCOLORKEY;
+        assert(IDirectDrawSurface2_BltFast(surf, c.dx, c.dy, surf, &sr, trans) == DD_OK);
+        assert(IDirectDrawSurface2_BltFast(ref, c.dx, c.dy, src_ref, &sr, trans) == DD_OK);
+
+        for (int y = 0; y < H; ++y) {
+          for (int x = 0; x < W; ++x) {
+            assert(get_px(surf, x, y) == get_px(ref, x, y));
+          }
+        }
+
+        IDirectDrawSurface2_Release(ref);
+        IDirectDrawSurface2_Release(src_ref);
+        IDirectDrawSurface2_Release(surf);
+      }
+    }
+
+    // Check ja2_ddraw_present_primary dirty bbox on a keyed dx > sr.left self-blit on prim
+    {
+      fill_surface(prim, 0xF81F);
+      assert(IDirectDrawSurface2_SetColorKey(prim, 0, &ck) == DD_OK);
+      PrimarySnapshot clear_snap{};
+      assert(ja2_ddraw_present_primary(capture_present, &clear_snap) == 1);
+
+      for (int y = 20; y < 40; ++y) {
+        for (int x = 20; x < 40; ++x) {
+          set_px(prim, x, y, 0x07E0);
+        }
+      }
+      PrimarySnapshot pre_snap{};
+      assert(ja2_ddraw_present_primary(capture_present, &pre_snap) == 1);
+
+      RECT sr_prim{20, 20, 40, 40};
+      LONG dx_prim = 25, dy_prim = 20;
+      assert(IDirectDrawSurface2_BltFast(prim, dx_prim, dy_prim, prim, &sr_prim, DDBLTFAST_SRCCOLORKEY) == DD_OK);
+
+      PrimarySnapshot post_snap{};
+      assert(ja2_ddraw_present_primary(capture_present, &post_snap) == 1);
+      assert(post_snap.dw > 0 && post_snap.dh > 0);
+    }
+  }
+
   IDirectDrawSurface2_Release(self);
   IDirectDrawSurface2_Release(dst12);
   IDirectDrawSurface2_Release(src4);
@@ -134,6 +222,7 @@ int main() {
   IDirectDrawSurface2_Release(src48);
   IDirectDrawSurface2_Release(prim);
   IDirectDraw2_Release(dd);
+  IDirectDraw_Release(raw_dd);
   printf("ddraw_blit_test: all passed\n");
   return 0;
 }

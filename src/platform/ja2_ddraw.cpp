@@ -165,7 +165,12 @@ static bool copy_rect(JA2DDSurface *d, LONG dx, LONG dy, JA2DDSurface *s, RECT s
   if (chRect) *chRect = RECT{0, 0, 0, 0};
   if (!clip(d, s, dx, dy, sr)) return false; uint16_t key = (uint16_t)s->key.dwColorSpaceLowValue; bool ch = false;
   LONG cl = 0, ct = 0, cr = 0, cb = 0; bool any = false; // changed bbox in dest pixels
-  for (LONG y = sr.top; y < sr.bottom; ++y) {
+  bool same_buf = (d == s || (!d->px.empty() && d->px.data() == s->px.data()));
+  bool rev_y = same_buf && dy > sr.top;
+  bool rev_x = same_buf && dy == sr.top && dx > sr.left;
+  LONG h = sr.bottom - sr.top;
+  for (LONG row = 0; row < h; ++row) {
+    LONG y = rev_y ? (sr.bottom - 1 - row) : (sr.top + row);
     LONG ddy = dy + y - sr.top;
     uint16_t *dp = &d->px[(size_t)ddy * d->w + dx]; const uint16_t *sp = &s->px[(size_t)y * s->w + sr.left];
     LONG n = sr.right - sr.left;
@@ -177,7 +182,10 @@ static bool copy_rect(JA2DDSurface *d, LONG dx, LONG dy, JA2DDSurface *s, RECT s
       memmove(dp, sp, n * 2);
     } else {
       LONG rl = -1, rr = -1;
-      for (LONG i = 0; i < n; ++i) if (sp[i] != key) { if (dp[i] != sp[i]) { ch = true; if (rl < 0) rl = i; rr = i; } dp[i] = sp[i]; }
+      for (LONG step = 0; step < n; ++step) {
+        LONG i = rev_x ? (n - 1 - step) : step;
+        if (sp[i] != key) { if (dp[i] != sp[i]) { ch = true; if (rl < 0 || i < rl) rl = i; if (rr < 0 || i > rr) rr = i; } dp[i] = sp[i]; }
+      }
       if (chRect && rl >= 0) { LONG a = dx + rl, b = dx + rr + 1; if (!any) { cl = a; cr = b; ct = ddy; cb = ddy + 1; any = true; } else { if (a < cl) cl = a; if (b > cr) cr = b; if (ddy < ct) ct = ddy; if (ddy + 1 > cb) cb = ddy + 1; } }
     } }
   if (chRect && any) *chRect = RECT{cl, ct, cr, cb};

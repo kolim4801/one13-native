@@ -399,12 +399,14 @@ void RenderInsuranceContract()
 	{
 		sMercID = gubInsuranceMercArray[ sNextMercID ];
 
-		pSoldier = &Menptr[ GetSoldierIDFromMercID( (UINT8) sMercID ) ];
-
-		if( ( sMercID != -1 ) && MercIsInsurable( pSoldier ) )
+		if( sMercID != -1 )
 		{
-			DisplayOrderGrid( ubCount, (UINT8)sMercID );
-			ubCount++;
+			INT16 bSolID = GetSoldierIDFromMercID( (UINT8) sMercID );
+			if( ( bSolID != -1 ) && MercIsInsurable( &Menptr[ bSolID ] ) )
+			{
+				DisplayOrderGrid( ubCount, (UINT8)sMercID );
+				ubCount++;
+			}
 		}
 
 		sNextMercID++;
@@ -1785,14 +1787,15 @@ BOOLEAN AreAnyAimMercsOnTeam( )
 	BOOLEAN fIsThereAnyAimMercs = FALSE;
 	SOLDIERTYPE *pSoldier = NULL;
 
-	for( sNextMercID = 0; sNextMercID <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; sNextMercID++ )
+	for( sNextMercID = gTacticalStatus.Team[ gbPlayerNum ].bFirstID; sNextMercID <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; sNextMercID++ )
 	{
-		pSoldier = &Menptr[ GetSoldierIDFromMercID( (UINT8) sNextMercID ) ];
+		pSoldier = MercPtrs[ sNextMercID ];
 
 		//check to see if any of the mercs are AIM mercs
-		if( pSoldier->ubWhatKindOfMercAmI == MERC_TYPE__AIM_MERC )
+		if( pSoldier && pSoldier->bActive && pSoldier->ubWhatKindOfMercAmI == MERC_TYPE__AIM_MERC )
 		{
 			fIsThereAnyAimMercs = TRUE;
+			break;
 		}
 	}
 

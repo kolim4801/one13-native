@@ -1,3 +1,4 @@
+// Modified 2026-12-15: Hardening fixes; see git log.
 /** 
  * @file
  * @author feynman (bears-pit.com)
@@ -47,9 +48,9 @@ namespace AI
             {
                 std::stringstream slot_index;
                 slot_index<<"Factory_"<<i;
-                std::string factory_name = ini_reader.ReadString("Modularized Tactical AI", const_cast<char*>(slot_index.str().c_str()), "LegacyAIFactory");
+                std::string factory_name = ini_reader.ReadString("Modularized Tactical AI", const_cast<char*>(slot_index.str().c_str()), "LegacyAIPlanFactory");
                 ai_index_to_factory_mapping_.push_back(registred_factories_[factory_name]);
-                if(!ai_index_to_factory_mapping_.back()->initialize_called())
+                if(ai_index_to_factory_mapping_.back() && !ai_index_to_factory_mapping_.back()->initialize_called())
                     ai_index_to_factory_mapping_.back()->initialize();
             }
         }

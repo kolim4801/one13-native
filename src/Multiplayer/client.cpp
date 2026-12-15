@@ -1832,7 +1832,7 @@ void DropOffItemsInSector( UINT8 ubOrderNum )
 	uiCount = 0;
 
 	//loop through the number of purchases
-	for( i=0; i< gpNewBobbyrShipments->ubNumberPurchases; i++)
+	for( i=0; i< gpNewBobbyrShipments[ ubOrderNum ].ubNumberPurchases; i++)
 	{
 		ubItemsDelivered = gpNewBobbyrShipments[ ubOrderNum ].BobbyRayPurchase[i].ubNumberPurchased;
 		usItem = gpNewBobbyrShipments[ ubOrderNum ].BobbyRayPurchase[i].usItemIndex;
@@ -3153,48 +3153,53 @@ void recievePLANTEXPLOSIVE (RPCParameters *rpcParameters)
 #endif
 
 			// this is a bit of a hack until we do the inventory sync
-			OBJECTTYPE* newObj = new OBJECTTYPE();
-			CreateItem( exp->usItem, exp->ubItemStatus, newObj );
-			INT32 iNewItemIndex;
-			OBJECTTYPE* pObj = AddItemToPoolAndGetIndex( exp->sGridNo, newObj, VISIBLE, exp->ubLevel, exp->usFlags,0, exp->ubID ,&iNewItemIndex);
-			// need to save Item Type metadata agaist the world item
-			(*pObj)[0]->data.misc.ubBombOwner = exp->ubID + 2; // this is a hack the designers put into the game, storing the side as well (which isnt relevant in MP, but still have to do it)
-			(*pObj)[0]->data.misc.usBombItem = exp->usItem;
-			(*pObj)[0]->data.misc.bDetonatorType = exp->bDetonatorType;
-			if (exp->bDetonatorType == BOMB_REMOTE)
-				(*pObj)[0]->data.misc.bFrequency = exp->bDelayFreq;
-			else
-				(*pObj)[0]->data.misc.bDelay = exp->bDelayFreq;
-
-			(*pObj)[0]->data.ubDirection = DIRECTION_IRRELEVANT;
-			(*pObj)[0]->data.ubWireNetworkFlag = (TRIPWIRE_NETWORK_OWNER_ENEMY|TRIPWIRE_NETWORK_NET_1|TRIPWIRE_NETWORK_LVL_1);
-			(*pObj)[0]->data.bDefuseFrequency = 0;
-			
-			// save old clients WorldID if we can
-			// loop through world bombs and find the one linked to the item we just created
-			UINT32 uiCount;
-			bool bFound = false;
-			for(uiCount=0; uiCount < guiNumWorldBombs; uiCount++)
+			OBJECTTYPE newObj;
+			if ( CreateItem( exp->usItem, exp->ubItemStatus, &newObj ) )
 			{
-				if ( gWorldBombs[ uiCount ].fExists == TRUE && gWorldBombs[ uiCount ].iItemIndex == iNewItemIndex)
+				INT32 iNewItemIndex = -1;
+				OBJECTTYPE* pObj = AddItemToPoolAndGetIndex( exp->sGridNo, &newObj, VISIBLE, exp->ubLevel, exp->usFlags, 0, exp->ubID, &iNewItemIndex );
+				if ( pObj != NULL )
 				{
-					bFound = true;
-					gWorldBombs[uiCount].iMPWorldItemIndex = exp->uiWorldIndex;
-					gWorldBombs[uiCount].ubMPTeamIndex = pSoldier->bTeam;
-					gWorldBombs[uiCount].bIsFromRemotePlayer = true;
-					break;
-				}
-			}
+					// need to save Item Type metadata agaist the world item
+					(*pObj)[0]->data.misc.ubBombOwner = exp->ubID + 2; // this is a hack the designers put into the game, storing the side as well (which isnt relevant in MP, but still have to do it)
+					(*pObj)[0]->data.misc.usBombItem = exp->usItem;
+					(*pObj)[0]->data.misc.bDetonatorType = exp->bDetonatorType;
+					if (exp->bDetonatorType == BOMB_REMOTE)
+						(*pObj)[0]->data.misc.bFrequency = exp->bDelayFreq;
+					else
+						(*pObj)[0]->data.misc.bDelay = exp->bDelayFreq;
 
-			if (!bFound)
-			{
+					(*pObj)[0]->data.ubDirection = DIRECTION_IRRELEVANT;
+					(*pObj)[0]->data.ubWireNetworkFlag = (TRIPWIRE_NETWORK_OWNER_ENEMY|TRIPWIRE_NETWORK_NET_1|TRIPWIRE_NETWORK_LVL_1);
+					(*pObj)[0]->data.bDefuseFrequency = 0;
+					
+					// save old clients WorldID if we can
+					// loop through world bombs and find the one linked to the item we just created
+					UINT32 uiCount;
+					bool bFound = false;
+					for(uiCount=0; uiCount < guiNumWorldBombs; uiCount++)
+					{
+						if ( gWorldBombs[ uiCount ].fExists == TRUE && gWorldBombs[ uiCount ].iItemIndex == iNewItemIndex)
+						{
+							bFound = true;
+							gWorldBombs[uiCount].iMPWorldItemIndex = exp->uiWorldIndex;
+							gWorldBombs[uiCount].ubMPTeamIndex = pSoldier->bTeam;
+							gWorldBombs[uiCount].bIsFromRemotePlayer = true;
+							break;
+						}
+					}
+
+					if (!bFound)
+					{
 #ifdef JA2BETAVERSION
-				// this is a local failure really and will probably NEVER happen
-				char tmpMsg1[128];
-				sprintf(tmpMsg1,"ERROR! - Couldnt link our local WorldBomb to the ID sent remotely from Team %i in recievePLANTEXPLOSIVE()", pSoldier->bTeam );
-				//ScreenMsg(FONT_RED,MSG_MPSYSTEM,tmpMsg);
-				MPDebugMsg(tmpMsg1);
+						// this is a local failure really and will probably NEVER happen
+						char tmpMsg1[128];
+						sprintf(tmpMsg1,"ERROR! - Couldnt link our local WorldBomb to the ID sent remotely from Team %i in recievePLANTEXPLOSIVE()", pSoldier->bTeam );
+						//ScreenMsg(FONT_RED,MSG_MPSYSTEM,tmpMsg);
+						MPDebugMsg(tmpMsg1);
 #endif
+					}
+				}
 			}
 		}
 	}

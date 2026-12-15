@@ -141,6 +141,10 @@ BOOLEAN EnterBobbyRShipments()
 	FilenameForBPP("LAPTOP\\BobbyRay_OnOrder.sti", VObjectDesc.ImageFile);
 	CHECKF(AddVideoObject(&VObjectDesc, &guiBobbyRShipmentGrid));
 
+	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
+	FilenameForBPP("LAPTOP\\BobbyOrderGrid.sti", VObjectDesc.ImageFile);
+	CHECKF(AddVideoObject(&VObjectDesc, &guiBobbyROrderGrid));
+
 	// Gold Arrow for the scroll area
 	VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
 	FilenameForBPP( "LAPTOP\\GoldArrows.sti", VObjectDesc.ImageFile );
@@ -241,6 +245,7 @@ void ExitBobbyRShipments()
 	DestroyBobbyROrderTitle();
 
 	DeleteVideoObjectFromIndex(guiBobbyRShipmentGrid);
+	DeleteVideoObjectFromIndex(guiBobbyROrderGrid);
 	DeleteVideoObjectFromIndex(guiGoldArrowImages);
 
 	UnloadButtonImage( guiBobbyRShipmentBackImage );
@@ -422,14 +427,10 @@ void BtnBobbyRShipmentHomeCallback(GUI_BUTTON *btn,INT32 reason)
 void DisplayShipmentGrid()
 {
 	HVOBJECT hPixHandle, hPixGrid;
-	VOBJECT_DESC	VObjectDesc;
 	GetVideoObject(&hPixHandle, guiBobbyRShipmentGrid);
 	// Shipment Order Grid
 	BltVideoObject(FRAME_BUFFER, hPixHandle, 0, BOBBYR_SHIPMENT_DELIVERY_GRID_X, BOBBYR_SHIPMENT_DELIVERY_GRID_Y, VO_BLT_SRCTRANSPARENCY,NULL);
 
-	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
-	FilenameForBPP("LAPTOP\\BobbyOrderGrid.sti", VObjectDesc.ImageFile);
-	AddVideoObject(&VObjectDesc, &guiBobbyROrderGrid);
 	GetVideoObject(&hPixGrid, guiBobbyROrderGrid);
 	BltVideoObject(FRAME_BUFFER, hPixGrid, 0, BOBBYR_SHIPMENT_ORDER_GRID_X, BOBBYR_SHIPMENT_ORDER_GRID_Y, VO_BLT_SRCTRANSPARENCY,NULL);
 
@@ -546,6 +547,8 @@ void RemovePreviousShipmentsMouseRegions()
 	//UINT32	uiNumItems = CountNumberOfBobbyPurchasesThatAreInTransit();
 	UINT32	uiNumItems = gPostalService.GetShipmentCount(SHIPMENT_INTRANSIT);
 
+	if (uiNumItems > MAX_SHIPMENTS_THAT_FIT_ON_SCREEN)
+		uiNumItems = MAX_SHIPMENTS_THAT_FIT_ON_SCREEN;
 
 	for( uiCnt=0; uiCnt<uiNumItems; uiCnt++ )
 	{

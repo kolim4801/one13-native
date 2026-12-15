@@ -1172,6 +1172,11 @@ INT8 CreatureDecideActionBlack( SOLDIERTYPE * pSoldier )
 									#endif
 									// then make decision as if at alert status RED, but make sure
 									// we don't try to SEEK OPPONENT the unconscious guy!
+									if (bWeaponIn != HANDPOS)
+									{
+										DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"creaturedecideactionblack: swapping gun into holster");
+										RearrangePocket(pSoldier,HANDPOS,bWeaponIn,TEMPORARILY);
+									}
 									return(DecideActionRed(pSoldier,FALSE));
 								}
 								// else kill the guy, he could be the last opponent alive in this sector
@@ -1276,19 +1281,19 @@ INT8 CreatureDecideActionBlack( SOLDIERTYPE * pSoldier )
 				NPCDoesAct(pSoldier);
 		}
 
-			// if it was in his holster, swap it back into his holster for now
-			if (bWeaponIn != HANDPOS)
-			{
-				DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"creaturedecideactionblack: swapping knife into holster");
-				RearrangePocket(pSoldier,HANDPOS,bWeaponIn,TEMPORARILY);
-			}
-
 			if (CurrStab.iAttackValue > BestStab.iAttackValue)
 			{
 				CurrStab.bWeaponIn = bWeaponIn;
 				memcpy(&BestStab,&CurrStab,sizeof(BestStab));
 			}
 
+		}
+
+		// if it was in his holster, swap it back into his holster for now
+		if (bWeaponIn != HANDPOS)
+		{
+			DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"creaturedecideactionblack: swapping knife into holster");
+			RearrangePocket(pSoldier,HANDPOS,bWeaponIn,TEMPORARILY);
 		}
 
 	}

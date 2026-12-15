@@ -824,9 +824,9 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 morale, INT32 *piPercentB
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = min(iSearchRange,(pSoldier->sGridNo / MAXROW));
+	sMaxUp   = min(iSearchRange,(pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 
 	iRoamRange = RoamingRange(pSoldier,&sOrigin);
@@ -1281,9 +1281,9 @@ INT32 FindSpotMaxDistFromOpponents(SOLDIERTYPE *pSoldier)
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 
 	// Call FindBestPath to set flags in all locations that we can
@@ -1441,9 +1441,9 @@ INT32 FindNearestUngassedLand(SOLDIERTYPE *pSoldier)
 		//NumMessage("sMaxRight = ",sMaxRight);
 
 		// determine maximum vertical limits
-		sMaxUp   = min(iSearchRange,(pSoldier->sGridNo / MAXROW));
+		sMaxUp   = min(iSearchRange,(pSoldier->sGridNo / MAXCOL));
 		//NumMessage("sMaxUp = ",sMaxUp);
-		sMaxDown = min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+		sMaxDown = min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 		//NumMessage("sMaxDown = ",sMaxDown);
 
 		// Call FindBestPath to set flags in all locations that we can
@@ -1554,9 +1554,9 @@ INT16 FindNearbyDarkerSpot( SOLDIERTYPE *pSoldier )
 		//NumMessage("sMaxRight = ",sMaxRight);
 
 		// determine maximum vertical limits
-		sMaxUp   = min(iSearchRange,(pSoldier->sGridNo / MAXROW));
+		sMaxUp   = min(iSearchRange,(pSoldier->sGridNo / MAXCOL));
 		//NumMessage("sMaxUp = ",sMaxUp);
-		sMaxDown = min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+		sMaxDown = min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 		//NumMessage("sMaxDown = ",sMaxDown);
 
 		// Call FindBestPath to set flags in all locations that we can
@@ -1732,9 +1732,9 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 
 	// Call FindBestPath to set flags in all locations that we can
@@ -1918,9 +1918,9 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 										{
 											iTempValue = 200 + EffectiveArmour( pObj );
 										}
-										else if ( EffectiveArmour( &(pSoldier->inv[HELMETPOS]) ) > EffectiveArmour( pObj ) )
+										else if ( EffectiveArmour( &(pSoldier->inv[HELMETPOS]) ) < EffectiveArmour( pObj ) )
 										{
-											iTempValue = 100 * EffectiveArmour( pObj ) / EffectiveArmour( &(pSoldier->inv[HELMETPOS]) );
+											iTempValue = 100 + (EffectiveArmour( pObj ) - EffectiveArmour( &(pSoldier->inv[HELMETPOS]) ));
 										}
 										else
 										{
@@ -1932,9 +1932,9 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 										{
 											iTempValue = 200 + EffectiveArmour( pObj );
 										}
-										else if ( EffectiveArmour( &(pSoldier->inv[HELMETPOS]) ) > EffectiveArmour( pObj ) )
+										else if ( EffectiveArmour( &(pSoldier->inv[VESTPOS]) ) < EffectiveArmour( pObj ) )
 										{
-											iTempValue = 100 * EffectiveArmour( pObj ) / EffectiveArmour( &(pSoldier->inv[VESTPOS]) );
+											iTempValue = 100 + (EffectiveArmour( pObj ) - EffectiveArmour( &(pSoldier->inv[VESTPOS]) ));
 										}
 										else
 										{
@@ -1946,9 +1946,9 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 										{
 											iTempValue = 200 + EffectiveArmour( pObj );
 										}
-										else if ( EffectiveArmour( &(pSoldier->inv[HELMETPOS]) ) > EffectiveArmour( pObj ) )
+										else if ( EffectiveArmour( &(pSoldier->inv[LEGPOS]) ) < EffectiveArmour( pObj ) )
 										{
-											iTempValue = 100 * EffectiveArmour( pObj ) / EffectiveArmour( &(pSoldier->inv[LEGPOS]) );
+											iTempValue = 100 + (EffectiveArmour( pObj ) - EffectiveArmour( &(pSoldier->inv[LEGPOS]) ));
 										}
 										else
 										{
@@ -2055,9 +2055,9 @@ INT32 FindClosestDoor( SOLDIERTYPE * pSoldier )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 	// SET UP DOUBLE-LOOP TO STEP THROUGH POTENTIAL GRID #s
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -2228,9 +2228,9 @@ INT32 FindNearbyPointOnEdgeOfMap( SOLDIERTYPE * pSoldier, INT8 * pbDirection )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	// reset the "reachable" flags in the region we're looking at
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -2334,9 +2334,9 @@ INT32 FindClosestBoxingRingSpot( SOLDIERTYPE * pSoldier, BOOLEAN fInRing )
 	}
 
 	// determine maximum vertical limits
-	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
 	{
@@ -2382,9 +2382,9 @@ INT32 FindNearestOpenableNonDoor( INT32 sStartGridNo )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = min( iSearchRange, (sStartGridNo / MAXROW));
+	sMaxUp   = min( iSearchRange, (sStartGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min( iSearchRange, MAXROW - ((sStartGridNo / MAXROW) + 1));
+	sMaxDown = min( iSearchRange, MAXROW - ((sStartGridNo / MAXCOL) + 1));
 
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
 	{
@@ -2489,9 +2489,9 @@ INT32 FindFlankingSpot(SOLDIERTYPE *pSoldier, INT32 sPos, INT8 bAction )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 
 	// Call FindBestPath to set flags in all locations that we can
@@ -2651,9 +2651,9 @@ INT32 FindClosestClimbPoint (SOLDIERTYPE *pSoldier, BOOLEAN fClimbUp )
 		//NumMessage("sMaxRight = ",sMaxRight);
 
 		// determine maximum vertical limits
-		sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+		sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 		//NumMessage("sMaxUp = ",sMaxUp);
-		sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+		sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 		//NumMessage("sMaxDown = ",sMaxDown);
 
 		//DebugMsg( TOPIC_JA2AI , DBG_LEVEL_3 , String("Max: Left %d Right %d Up %d Down %d", sMaxLeft, sMaxRight, sMaxUp, sMaxDown ) );
@@ -2738,8 +2738,8 @@ BOOLEAN CanClimbFromHere (SOLDIERTYPE * pSoldier, BOOLEAN fUp )
 	sMaxRight = min( iSearchRange, MAXCOL - ((pSoldier->sGridNo % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXROW));
-	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxUp   = min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
+	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	INT32 sGridNo=NOWHERE;
 
@@ -2920,8 +2920,8 @@ INT32 FindNearestPassableSpot( INT32 sGridNo, UINT8 usSearchRadius )
 	sMaxRight = min( usSearchRadius, MAXCOL - ((sGridNo % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp   = min( usSearchRadius, (sGridNo / MAXROW));
-	sMaxDown = min( usSearchRadius, MAXROW - ((sGridNo / MAXROW) + 1));
+	sMaxUp   = min( usSearchRadius, (sGridNo / MAXCOL));
+	sMaxDown = min( usSearchRadius, MAXROW - ((sGridNo / MAXCOL) + 1));
 
 	// SET UP DOUBLE-LOOP TO STEP THROUGH POTENTIAL GRID #s
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)

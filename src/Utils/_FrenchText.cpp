@@ -1506,8 +1506,8 @@ STR16 pApologizeOverrideAndForceUpdateEverythingText[] =
 //selectwin.cpp
 STR16 pDisplaySelectionWindowGraphicalInformationText[] =
 {
-	u"%S[%d] appartient à tileset def %s (%S)",
-	u"Fichier :  %S, sousindex :  %d (%S)",
+	u"%S[%d] appartient à tileset def %s (%d, %S)",
+	u"Fichier :  %S, sousindex :  %d (%d, %S)",
 	u"Tileset utilisé :  %s",
 };
 
@@ -3162,7 +3162,7 @@ CHAR16 TacticalStr[][ MED_STRING_LENGTH ] =
 	// In the next 2 strings, %s is a name
 
 	u"%s a été payé(e).",
-	u"%d dus à %s.",
+	u"%s doit encore recevoir %d.",
 	u"Choisir la fréquence :",  	//in this case, frequency refers to a radio signal
 	u"Nombre de tours avant explosion :",	//how much time, in turns, until the bomb blows
 	u"Régler la fréquence :", 	//in this case, frequency refers to a radio signal
@@ -3191,7 +3191,7 @@ CHAR16 TacticalStr[][ MED_STRING_LENGTH ] =
 
 	// Here %s is a name and %d is a number
 
-	u"Vous devez %d $ à %s.",
+	u"%s doit recevoir %d $.",
 
 	// In the next string, %s is a name
 
@@ -8086,7 +8086,7 @@ STR16	szCovertTextStr[]=
 	u"%s est maintenant déguisé(e) en soldat.",
 	u"%s porte un uniforme dépareillé !",
 	u"En y repensant, demander une reddition avec un déguisement n'était pas la meilleure des idées...",
-	u"%%s a été découvert(e) !",
+	u"%s a été découvert(e) !",
 	u"Le déguisement de %s a l'air d'aller...",
 	u"Le déguisement de %s ne marchera pas...",
 	u"%s a été pris en train de voler !",

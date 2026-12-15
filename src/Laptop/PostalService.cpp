@@ -116,9 +116,9 @@ void CPostalService::Clear(bool clearDataOnly)
 
 UINT16 CPostalService::CreateNewShipment(UINT16 usDestinationID, UINT8  ubDeliveryMethodIndex, INT16 sSenderID)
 {
-	if(	usDestinationID > _UsedDestinationIDList.size() ||
+	if(	usDestinationID >= _UsedDestinationIDList.size() ||
 		!_UsedDestinationIDList[usDestinationID] ||
-		ubDeliveryMethodIndex > _DeliveryMethods.size() )
+		ubDeliveryMethodIndex >= _DeliveryMethods.size() )
 	{
 		Assert(0);
 		return 0;
@@ -179,7 +179,7 @@ UINT16 CPostalService::CreateNewShipment(UINT16 usDestinationID, UINT8  ubDelive
 
 BOOLEAN CPostalService::AddPackageToShipment(UINT16 usShipmentID, UINT16 usItemIndex, UINT8 ubNumber, INT8 bItemQuality)
 {
-	if(	usShipmentID > _UsedShipmentIDList.size() ||
+	if(	usShipmentID >= _UsedShipmentIDList.size() ||
 		!_UsedShipmentIDList[usShipmentID])
 	{
 		Assert(0);
@@ -212,7 +212,7 @@ BOOLEAN CPostalService::AddPackageToShipment(UINT16 usShipmentID, UINT16 usItemI
 BOOLEAN CPostalService::SendShipment(UINT16 usShipmentID)
 {
 	BOOLEAN BR_FAST_SHIP = gGameExternalOptions.fBobbyRayFastShipments;
-	if( usShipmentID > _UsedShipmentIDList.size() ||
+	if( usShipmentID >= _UsedShipmentIDList.size() ||
 		!_UsedShipmentIDList[usShipmentID])
 	{
 		Assert(0);
@@ -266,7 +266,7 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 	UINT32 sMapPos;
 	BOOLEAN		fPablosStoleSomething = FALSE;
 
-	if(	usShipmentID > _UsedShipmentIDList.size() ||
+	if(	usShipmentID >= _UsedShipmentIDList.size() ||
 		!_UsedShipmentIDList[usShipmentID])
 	{
 		Assert(0);
@@ -290,21 +290,21 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 		return FALSE;
 	}
 	
-	PCShipmentManipulator ShipmentManipulator = new CShipmentManipulator(this, &SHIPMENT(sli));
+	CShipmentManipulator ShipmentManipulator(this, &SHIPMENT(sli));
 
 	// Delivery callback code goes here
 	if(_DeliveryCallbacks[0].DeliveryCallbackFunc)
 	{
-		_DeliveryCallbacks[0].DeliveryCallbackFunc(*ShipmentManipulator);
+		_DeliveryCallbacks[0].DeliveryCallbackFunc(ShipmentManipulator);
 	}
 
-	if(ShipmentManipulator->_fContinueCallbackChain)
+	if(ShipmentManipulator._fContinueCallbackChain)
 	{
 		if( SHIPMENT(sli).sSenderID + 2 <= (INT16)_DeliveryCallbacks.size() &&
 			_DeliveryCallbacks[SHIPMENT(sli).sSenderID + 1].DeliveryCallbackFunc)
 		{
 			// WANNE: This calls the BobbyRDeliveryCallback() method in BobbyRMailOrder.cpp
-			_DeliveryCallbacks[SHIPMENT(sli).sSenderID + 1].DeliveryCallbackFunc(*ShipmentManipulator);
+			_DeliveryCallbacks[SHIPMENT(sli).sSenderID + 1].DeliveryCallbackFunc(ShipmentManipulator);
 		}
 	}
 	
@@ -413,6 +413,8 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 
 			if(!pObject || !pStolenObject)
 			{
+				delete[] pObject;
+				delete[] pStolenObject;
 				Assert(0);
 				return FALSE;
 			}
@@ -486,7 +488,7 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 					// Pablo steals the item
 					if ( !fPablosStoleLastItem && uiChanceOfTheft > 0 && Random( 100 ) < (uiChanceOfTheft + cnt) )
 					{
-						pStolenObject[ uiStolenCount ] = gTempObject;
+						pStolenObject[ uiStolenCount ] = tempObject;
 						uiStolenCount++;
 						fPablosStoleSomething = TRUE;
 						fPablosStoleLastItem = TRUE;
@@ -513,9 +515,9 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 				{
 					Assert( 0 );
 				}
-				delete[]( pObject );
-				pObject = NULL;
 			}
+			delete[]( pObject );
+			pObject = NULL;
 
 			// Stolen items by Pablo
 			if (uiStolenCount > 0)
@@ -526,9 +528,9 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 				{
 					Assert( 0 );
 				}
-				delete[]( pStolenObject );
-				pStolenObject = NULL;
 			}
+			delete[]( pStolenObject );
+			pStolenObject = NULL;
 		}
 
 		if (fPablosStoleSomething)
@@ -589,7 +591,7 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 
 BOOLEAN CPostalService::DeliverShipmentForMultiplayer(UINT16 usShipmentID)
 {
-	if(	usShipmentID > _UsedShipmentIDList.size() ||
+	if(	usShipmentID >= _UsedShipmentIDList.size() ||
 		!_UsedShipmentIDList[usShipmentID])
 	{
 		Assert(0);
@@ -613,20 +615,20 @@ BOOLEAN CPostalService::DeliverShipmentForMultiplayer(UINT16 usShipmentID)
 		return FALSE;
 	}
 	
-	PCShipmentManipulator ShipmentManipulator = new CShipmentManipulator(this, &SHIPMENT(sli));
+	CShipmentManipulator ShipmentManipulator(this, &SHIPMENT(sli));
 
 	// Delivery callback code goes here
 	if(_DeliveryCallbacks[0].DeliveryCallbackFunc)
 	{
-		_DeliveryCallbacks[0].DeliveryCallbackFunc(*ShipmentManipulator);
+		_DeliveryCallbacks[0].DeliveryCallbackFunc(ShipmentManipulator);
 	}
 
-	if(ShipmentManipulator->_fContinueCallbackChain)
+	if(ShipmentManipulator._fContinueCallbackChain)
 	{
 		if( SHIPMENT(sli).sSenderID + 2 <= (INT16)_DeliveryCallbacks.size() &&
 			_DeliveryCallbacks[SHIPMENT(sli).sSenderID + 1].DeliveryCallbackFunc)
 		{
-			_DeliveryCallbacks[SHIPMENT(sli).sSenderID + 1].DeliveryCallbackFunc(*ShipmentManipulator);
+			_DeliveryCallbacks[SHIPMENT(sli).sSenderID + 1].DeliveryCallbackFunc(ShipmentManipulator);
 		}
 	}
 	
@@ -1047,7 +1049,7 @@ RefToShipmentList CPostalService::LookupShipmentList(void) const
 
 RefToDestinationStruct CPostalService::GetDestination(UINT16 usDestinationID) const
 {
-	if(	usDestinationID > _UsedDestinationIDList.size() ||
+	if(	usDestinationID >= _UsedDestinationIDList.size() ||
 		!_UsedDestinationIDList[usDestinationID])
 	{
 		Assert(0);
@@ -1115,8 +1117,9 @@ UINT16 CPostalService::SetDestinationDeliveryInfo(UINT8 ubDeliveryMethodIndex, U
 UINT16 CPostalService::GetDestinationFee(UINT8 ubDeliveryMethodIndex, UINT16 usDestinationID)
 {
 	if(_UsedDestinationIDList.empty() || 
-		usDestinationID > _UsedDestinationIDList.size() ||
-		!_UsedDestinationIDList[usDestinationID])
+		usDestinationID >= _UsedDestinationIDList.size() ||
+		!_UsedDestinationIDList[usDestinationID] ||
+		ubDeliveryMethodIndex >= _DeliveryMethods.size())
 	{
 		Assert(0);
 		return 0;
@@ -1127,7 +1130,7 @@ UINT16 CPostalService::GetDestinationFee(UINT8 ubDeliveryMethodIndex, UINT16 usD
 
 RefToDestinationStruct CPostalService::_GetDestination(UINT16 usDestinationID)
 {
-	if(	usDestinationID > _UsedDestinationIDList.size() ||
+	if(	usDestinationID >= _UsedDestinationIDList.size() ||
 		!_UsedDestinationIDList[usDestinationID])
 	{
 		Assert(0);

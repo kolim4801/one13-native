@@ -3,7 +3,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.0"
+#define JA2N_VERSION "1.6.2"
 #endif
 
 const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one13-native)\n"
@@ -171,6 +171,7 @@ static void restore_ini_backup(const char* game, const char* rel_name, const cha
 
 static bool has_base_113(const char* root) {
     char path[JA2C_MAX_PATH];
+    if (ja2c_ci_find(root, "Data-1.13/.ja2n-base113-incomplete", path, sizeof(path))) return false;
     return ja2c_ci_find(root, "Data-1.13/TableData/Items/Items.xml", path, sizeof(path)) &&
         ja2c_file_exists(path) &&
         ja2c_ci_find(root, "Data-1.13/Scripts/Intro.lua", path, sizeof(path)) && ja2c_file_exists(path);
@@ -199,16 +200,20 @@ static bool install_base_113(const Ja2InstallOpts* opts, const Ja2Catalog* cat,
                                          hashes, NULL, NULL, opts->log_cb, opts->userdata, err, errsz);
     if (ok) {
         ok = has_base_113(stage);
+        char marker[JA2C_MAX_PATH];
+        ja2c_ci_dst(game, "Data-1.13", destination, sizeof(destination));
+        ok = ok && destination[0] && !ja2c_is_symlink(destination) &&
+             ja2c_mkdir_p(destination) && ja2c_is_dir(destination);
+        ja2c_ci_dst(game, "Data-1.13/.ja2n-base113-incomplete", marker, sizeof(marker));
+        ok = ok && marker[0] && !ja2c_is_symlink(marker) &&
+             ja2c_write_file_atomic(marker, "incomplete\n", 11);
         const char* const layers[] = {"Data", "Data-1.13"};
         for (size_t i = 0; ok && i < sizeof(layers) / sizeof(layers[0]); ++i) {
             if (!ja2c_ci_find(stage, layers[i], source, sizeof(source))) continue;
             ja2c_ci_dst(game, layers[i], destination, sizeof(destination));
-            if (i == 1 && !ja2c_is_dir(destination)) {
-                ok = rename(source, destination) == 0;
-            } else {
-                ok = ja2c_copy_tree_filtered(source, destination, true, i == 0, true, false, NULL);
-            }
+            ok = destination[0] && ja2c_copy_tree_filtered(source, destination, true, i == 0, true, false, NULL);
         }
+        if (ok) ok = remove(marker) == 0;
         if (!ok && err && errsz) snprintf(err, errsz, "Cannot install the shared JA2 v1.13 data");
     }
     ja2c_remove_tree(stage);

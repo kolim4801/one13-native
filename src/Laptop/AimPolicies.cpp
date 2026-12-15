@@ -204,7 +204,7 @@ void GameInitAimPolicies()
 
 void EnterInitAimPolicies()
 {
-	memset( &AimPoliciesSubPagesVisitedFlag, 0, NUM_AIM_POLICY_PAGES);
+	memset( AimPoliciesSubPagesVisitedFlag, 0, sizeof(AimPoliciesSubPagesVisitedFlag) );
 }
 
 

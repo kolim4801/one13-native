@@ -44,11 +44,11 @@ inline char *strupr(char *s) { return _strupr(s); }
 #endif
 char *ja2_itoa(long long v, char *buf, int radix);
 #ifndef _WIN32
-inline char *_itoa(int v, char *b, int r) { return ja2_itoa(v, b, r); }
-inline char *itoa(int v, char *b, int r) { return ja2_itoa(v, b, r); }
-inline char *_ltoa(long v, char *b, int r) { return ja2_itoa(v, b, r); }
+inline char *_itoa(int v, char *b, int r) { return ja2_itoa(r == 10 ? (long long)v : (long long)(unsigned int)v, b, r); }
+inline char *itoa(int v, char *b, int r) { return _itoa(v, b, r); }
+inline char *_ltoa(long v, char *b, int r) { return ja2_itoa(r == 10 ? (long long)(int)v : (long long)(unsigned int)v, b, r); }
 inline char *_i64toa(long long v, char *b, int r) { return ja2_itoa(v, b, r); }
-inline char *_ultoa(unsigned long v, char *b, int r) { return ja2_itoa((long long)v, b, r); }
+inline char *_ultoa(unsigned long v, char *b, int r) { return ja2_itoa((long long)(unsigned int)v, b, r); }
 #endif
 inline int _strcmpi_dummy() { return 0; }
 template <size_t N> inline int snprintf_s_compat(char (&buf)[N], const char *fmt, ...) {

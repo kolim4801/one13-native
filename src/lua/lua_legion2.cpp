@@ -1,4 +1,4 @@
-// Modified 2026-12-13 by the JA2 Native Port contributors: load Legion 2's scripted item and weapon definitions.
+// Modified 2026-12-14 by the JA2 Native Port contributors: validate Legion 2 scripted item class table bounds.
 // Modified 2026-12-02 by the JA2 Native Port contributors: Legion 2 Lua compatibility.
 #include "lua_legion2.h"
 
@@ -560,6 +560,17 @@ std::vector<uint16_t> LoadLegion2Items()
 		lua_pushinteger(L, index);
 		if (lua_pcall(L, 1, 0, 0) != 0 ||
 		    !definition.item.usItemClass ||
+		    definition.item.ubClassIndex > MAXITEMS ||
+		    ((definition.item.usItemClass & IC_AMMO) &&
+		     definition.item.ubClassIndex >= sizeof(Magazine) / sizeof(Magazine[0])) ||
+		    ((definition.item.usItemClass & IC_ARMOUR) &&
+		     definition.item.ubClassIndex >= sizeof(Armour) / sizeof(Armour[0])) ||
+		    ((definition.item.usItemClass & IC_EXPLOSV) &&
+		     definition.item.ubClassIndex >= sizeof(Explosive) / sizeof(Explosive[0])) ||
+		    ((definition.item.usItemClass & (IC_WEAPON | IC_PUNCH | IC_THROWN)) &&
+		     definition.item.ubClassIndex >= sizeof(Weapon) / sizeof(Weapon[0])) ||
+		    ((definition.item.usItemClass & IC_LBEGEAR) &&
+		     definition.item.ubClassIndex >= LoadBearingEquipment.size()) ||
 		    ((definition.item.usItemClass & IC_GUN) &&
 		     (definition.item.ubClassIndex != index || definition.weapon.uiIndex != index)))
 		{

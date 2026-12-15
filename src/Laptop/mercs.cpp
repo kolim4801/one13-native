@@ -1255,12 +1255,12 @@ void DailyUpdateOfMercSite( UINT16 usDate)
 UINT8 GetAvailableMercIndex(UINT8 gubCurMercIndex)
 {
 	UINT8 returnID = 0;
-	if( gubCurMercIndex <= NUM_PROFILES )
+	if( gubCurMercIndex < NUM_PROFILES )
 	{
 		UINT8 availableID = 0;
 		UINT8 ID = 0;
 		//go through mercs, but only consider those unlocked
-		while( availableID < gubCurMercIndex )
+		while( availableID < gubCurMercIndex && ID < NUM_PROFILES - 1 )
 		{
 			ID++;
 			if( gConditionsForMercAvailability[ ID ].StartMercsAvailable == TRUE )
@@ -3197,7 +3197,7 @@ void NewMercsAvailableAtMercSiteCallBack( )
 					{
 						// Previous merc has alternate (drunk) merc, skip his one!						
 						//LaptopSaveInfo.gubLastMercIndex = LaptopSaveInfo.gubLastMercIndex + 2;
-						LaptopSaveInfo.gubLastMercIndex = LaptopSaveInfo.gubLastMercIndex++;
+						LaptopSaveInfo.gubLastMercIndex++;
 					}
 					else
 					{

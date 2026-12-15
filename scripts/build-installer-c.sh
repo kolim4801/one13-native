@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-target='' ver='1.6.0' out='' cc='' sdl2_inc='' sdl2_lib='' sysroot=''
+target='' ver='1.6.2' out='' cc='' sdl2_inc='' sdl2_lib='' sysroot=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --target) target=${2:?}; shift 2 ;;

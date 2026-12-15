@@ -4820,6 +4820,7 @@ void RemoveKeyboardItemCreationUI()
 		usEditorTempItem = sTemp;
 		AddSelectedItemToWorld( giCreateItemCursorMapIndex );
 	}
+	fEditorCreateItemFromKeyboard = FALSE;
 	MarkWorldDirty();
 }
 

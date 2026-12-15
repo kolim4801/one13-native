@@ -1198,8 +1198,8 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 	sMaxRight = __min(iSearchRange,MAXCOL - ((pSoldier->sGridNo % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp   = __min(iSearchRange,(pSoldier->sGridNo / MAXROW));
-	sMaxDown = __min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxUp   = __min(iSearchRange,(pSoldier->sGridNo / MAXCOL));
+	sMaxDown = __min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	iRoamRange = RoamingRange(pSoldier,&sOrigin);
 
@@ -1860,8 +1860,8 @@ INT32 FindSpotMaxDistFromOpponents(SOLDIERTYPE *pSoldier)
 	sMaxRight = __min( iSearchRange, MAXCOL - ((pSoldier->sGridNo % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXROW));
-	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
+	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	// Call FindBestPath to set flags in all locations that we can
 	// walk into within range.	We have to set some things up first...
@@ -2053,9 +2053,9 @@ INT32 FindNearestUngassedLand(SOLDIERTYPE *pSoldier)
 		//NumMessage("sMaxRight = ",sMaxRight);
 
 		// determine maximum vertical limits
-		sMaxUp   = __min(iSearchRange,(pSoldier->sGridNo / MAXROW));
+		sMaxUp   = __min(iSearchRange,(pSoldier->sGridNo / MAXCOL));
 		//NumMessage("sMaxUp = ",sMaxUp);
-		sMaxDown = __min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+		sMaxDown = __min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 		//NumMessage("sMaxDown = ",sMaxDown);
 
 		// Call FindBestPath to set flags in all locations that we can
@@ -2221,9 +2221,9 @@ INT32 FindNearbyDarkerSpot( SOLDIERTYPE *pSoldier )
 		//NumMessage("sMaxRight = ",sMaxRight);
 
 		// determine maximum vertical limits
-		sMaxUp   = __min(iSearchRange,(pSoldier->sGridNo / MAXROW));
+		sMaxUp   = __min(iSearchRange,(pSoldier->sGridNo / MAXCOL));
 		//NumMessage("sMaxUp = ",sMaxUp);
-		sMaxDown = __min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+		sMaxDown = __min(iSearchRange,MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 		//NumMessage("sMaxDown = ",sMaxDown);
 
 		// Call FindBestPath to set flags in all locations that we can
@@ -2445,9 +2445,9 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 
 	// Call FindBestPath to set flags in all locations that we can
@@ -2588,31 +2588,31 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 								DebugAI( AI_MSG_INFO, pSoldier, String("---jammed or out of ammo, skip it!") );
 								iTempValue = 0;
 							}
-							// sevenfm: take into account trait skills
-							else if (fHasGun && gGameOptions.fNewTraitSystem)
-							{
-								if (NUM_SKILL_TRAITS(pSoldier, SNIPER_NT) > 1 && Weapon[pObj->usItem].ubWeaponType != GUN_SN_RIFLE ||
-									HAS_SKILL_TRAIT(pSoldier, SNIPER_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_SN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_AS_RIFLE ||
-									HAS_SKILL_TRAIT(pSoldier, AUTO_WEAPONS_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_LMG && Weapon[pObj->usItem].ubWeaponType != GUN_AS_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_SMG ||
-									HAS_SKILL_TRAIT(pSoldier, RANGER_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_SHOTGUN)
-								{
-									DebugAI(AI_MSG_INFO, pSoldier, String("---weapon not matching soldier's skill trait, skip it!"));
-									iTempValue = 0;
-								}
-							}
 							//else if ( Item[pSoldier->inv[HANDPOS].usItem].usItemClass & IC_WEAPON )
 							// sevenfm: compare deadliness only if weapon in hand is a gun (not a launcher, knife etc...)
 							// for example, we should pick up a gun if we hold a launcher in our hands
 							else if (fHasGun)
 							{
-								DebugAI( AI_MSG_INFO, pSoldier, String("---compare with gun in hand") );
-								if (Weapon[pObj->usItem].ubDeadliness > ubDeadliness)
+								if (gGameOptions.fNewTraitSystem &&
+									(NUM_SKILL_TRAITS(pSoldier, SNIPER_NT) > 1 && Weapon[pObj->usItem].ubWeaponType != GUN_SN_RIFLE ||
+									HAS_SKILL_TRAIT(pSoldier, SNIPER_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_SN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_AS_RIFLE ||
+									HAS_SKILL_TRAIT(pSoldier, AUTO_WEAPONS_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_LMG && Weapon[pObj->usItem].ubWeaponType != GUN_AS_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_SMG ||
+									HAS_SKILL_TRAIT(pSoldier, RANGER_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_SHOTGUN))
 								{
-									iTempValue = 100 + (Weapon[pObj->usItem].ubDeadliness - ubDeadliness);
+									DebugAI(AI_MSG_INFO, pSoldier, String("---weapon not matching soldier's skill trait, skip it!"));
+									iTempValue = 0;
 								}
 								else
 								{
-									iTempValue = 0;
+									DebugAI( AI_MSG_INFO, pSoldier, String("---compare with gun in hand") );
+									if (Weapon[pObj->usItem].ubDeadliness > ubDeadliness)
+									{
+										iTempValue = 100 + (Weapon[pObj->usItem].ubDeadliness - ubDeadliness);
+									}
+									else
+									{
+										iTempValue = 0;
+									}
 								}
 							}
 							else
@@ -2652,28 +2652,28 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 								DebugAI( AI_MSG_INFO, pSoldier, String("---jammed or out of ammo, skip it!") );
 								iTempValue = 0;
 							}
-							// sevenfm: take into account trait skills
-							else if (fHasGun && gGameOptions.fNewTraitSystem)
+							else if (fHasGun)
 							{
-								if (NUM_SKILL_TRAITS(pSoldier, SNIPER_NT) > 1 && Weapon[pObj->usItem].ubWeaponType != GUN_SN_RIFLE ||
+								if (gGameOptions.fNewTraitSystem &&
+									(NUM_SKILL_TRAITS(pSoldier, SNIPER_NT) > 1 && Weapon[pObj->usItem].ubWeaponType != GUN_SN_RIFLE ||
 									HAS_SKILL_TRAIT(pSoldier, SNIPER_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_SN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_AS_RIFLE ||
 									HAS_SKILL_TRAIT(pSoldier, AUTO_WEAPONS_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_LMG && Weapon[pObj->usItem].ubWeaponType != GUN_AS_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_SMG ||
-									HAS_SKILL_TRAIT(pSoldier, RANGER_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_SHOTGUN)
+									HAS_SKILL_TRAIT(pSoldier, RANGER_NT) && Weapon[pObj->usItem].ubWeaponType != GUN_RIFLE && Weapon[pObj->usItem].ubWeaponType != GUN_SHOTGUN))
 								{
 									DebugAI(AI_MSG_INFO, pSoldier, String("---weapon not matching soldier's skill trait, skip it!"));
 									iTempValue = 0;
 								}
-							}
-							else if (fHasGun)
-							{
-								DebugAI( AI_MSG_INFO, pSoldier, String("---compare with weapon in hand") );
-								if (Weapon[pObj->usItem].ubDeadliness > ubDeadliness)
-								{
-									iTempValue = 100 + (Weapon[pObj->usItem].ubDeadliness - Weapon[pSoldier->inv[HANDPOS].usItem].ubDeadliness);
-								}
 								else
 								{
-									iTempValue = 0;
+									DebugAI( AI_MSG_INFO, pSoldier, String("---compare with weapon in hand") );
+									if (Weapon[pObj->usItem].ubDeadliness > ubDeadliness)
+									{
+										iTempValue = 100 + (Weapon[pObj->usItem].ubDeadliness - ubDeadliness);
+									}
+									else
+									{
+										iTempValue = 0;
+									}
 								}
 							}
 							else
@@ -2849,9 +2849,9 @@ INT32 FindClosestDoor( SOLDIERTYPE * pSoldier )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 	// SET UP DOUBLE-LOOP TO STEP THROUGH POTENTIAL GRID #s
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -3022,9 +3022,9 @@ INT32 FindNearbyPointOnEdgeOfMap( SOLDIERTYPE * pSoldier, INT8 * pbDirection )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	// reset the "reachable" flags in the region we're looking at
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -3133,9 +3133,9 @@ INT32 FindClosestBoxingRingSpot( SOLDIERTYPE * pSoldier, BOOLEAN fInRing )
 	}*/
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
 	{
@@ -3198,9 +3198,9 @@ INT32 FindNearestOpenableNonDoor( INT32 sStartGridNo )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (sStartGridNo / MAXROW));
+	sMaxUp   = __min( iSearchRange, (sStartGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = __min( iSearchRange, MAXROW - ((sStartGridNo / MAXROW) + 1));
+	sMaxDown = __min( iSearchRange, MAXROW - ((sStartGridNo / MAXCOL) + 1));
 
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
 	{
@@ -3265,9 +3265,9 @@ INT32 FindFlankingSpot(SOLDIERTYPE *pSoldier, INT32 sPos, INT8 bAction )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 
 	// Call FindBestPath to set flags in all locations that we can
@@ -3488,8 +3488,8 @@ INT32 FindClosestClimbPoint (SOLDIERTYPE *pSoldier, BOOLEAN fClimbUp )
 		sMaxRight = __min( iSearchRange, MAXCOL - ((pSoldier->sGridNo % MAXCOL) + 1));
 
 		// determine maximum vertical limits
-		sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXROW));
-		sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+		sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
+		sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 		for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
 		{
@@ -3647,8 +3647,8 @@ INT32 FindNearestPassableSpot( INT32 sGridNo, UINT8 usSearchRadius )
 	sMaxRight = __min( usSearchRadius, MAXCOL - ((sGridNo % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( usSearchRadius, (sGridNo / MAXROW));
-	sMaxDown = __min( usSearchRadius, MAXROW - ((sGridNo / MAXROW) + 1));
+	sMaxUp   = __min( usSearchRadius, (sGridNo / MAXCOL));
+	sMaxDown = __min( usSearchRadius, MAXROW - ((sGridNo / MAXCOL) + 1));
 
 	// SET UP DOUBLE-LOOP TO STEP THROUGH POTENTIAL GRID #s
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -3747,9 +3747,9 @@ INT32 FindAdvanceSpot(SOLDIERTYPE *pSoldier, INT32 sTargetSpot, INT8 bAction, UI
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 
 	// Call FindBestPath to set flags in all locations that we can
@@ -4025,9 +4025,9 @@ INT32 FindRetreatSpot(SOLDIERTYPE *pSoldier)
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp   = __min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = __min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 	//NumMessage("sMaxDown = ",sMaxDown);
 
 	// Call FindBestPath to set flags in all locations that we can
@@ -4218,8 +4218,8 @@ INT32 FindSafeMedicSpot(SOLDIERTYPE *pSoldier)
 	sMaxRight = __min(iSearchRange, MAXCOL - ((pSoldier->sGridNo % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp = __min(iSearchRange, (pSoldier->sGridNo / MAXROW));
-	sMaxDown = __min(iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxUp = __min(iSearchRange, (pSoldier->sGridNo / MAXCOL));
+	sMaxDown = __min(iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	sAPBudget = APBPConstants[AP_MAXIMUM];
 	if (pSoldier->IsDragging())

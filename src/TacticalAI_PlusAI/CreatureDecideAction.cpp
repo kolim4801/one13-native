@@ -1212,6 +1212,10 @@ INT8 CreatureDecideActionBlack( SOLDIERTYPE * pSoldier )
 										// don't bother checking GRENADES/KNIVES, he can't have conscious targets
 										// then make decision as if at alert status RED, but make sure
 										// we don't try to SEEK OPPONENT the unconscious guy!
+										if (bWeaponIn != HANDPOS)
+										{
+											RearrangePocket(pSoldier,HANDPOS,bWeaponIn,TEMPORARILY);
+										}
 										return(CreatureDecideActionRed(pSoldier));
 									}
 									// else kill the guy, he could be the last opponent alive in this sector
@@ -1326,19 +1330,19 @@ INT8 CreatureDecideActionBlack( SOLDIERTYPE * pSoldier )
 					DebugAI(AI_MSG_INFO, pSoldier, String("stab is not possible"));
 				}
 
-				// if it was in his holster, swap it back into his holster for now
-				if (bWeaponIn != HANDPOS)
-				{
-					DebugAI(AI_MSG_INFO, pSoldier, String("swapping knife into holster"));
-					RearrangePocket(pSoldier,HANDPOS,bWeaponIn,TEMPORARILY);
-				}
-
 				if (CurrStab.iAttackValue > BestStab.iAttackValue)
 				{
 					DebugAI(AI_MSG_INFO, pSoldier, String("decided to use this attack"));
 					CurrStab.bWeaponIn = bWeaponIn;
 					memcpy(&BestStab,&CurrStab,sizeof(BestStab));
 				}
+			}
+
+			// if it was in his holster, swap it back into his holster for now
+			if (bWeaponIn != HANDPOS)
+			{
+				DebugAI(AI_MSG_INFO, pSoldier, String("swapping knife into holster"));
+				RearrangePocket(pSoldier,HANDPOS,bWeaponIn,TEMPORARILY);
 			}
 		}
 

@@ -2245,11 +2245,14 @@ void DropKeysInKeyRing( SOLDIERTYPE *pSoldier, INT32 sGridNo, INT8 bLevel, INT8 
 
 		if ( pSoldier->pKeyRing[ubLoop].ubNumber > 0 )
 		{
-				CreateKeyObject( &gTempObject, pSoldier->pKeyRing[ubLoop].ubNumber, ubItem );
+			BOOLEAN fCreated = CreateKeyObject( &gTempObject, pSoldier->pKeyRing[ubLoop].ubNumber, ubItem );
 
 			// Zero out entry
 			pSoldier->pKeyRing[ ubLoop ].ubNumber = 0;
 			pSoldier->pKeyRing[ ubLoop ].ubKeyID = INVALID_KEY_NUMBER;
+
+			if ( !fCreated )
+				continue;
 
 			if ( fAddToDropList )
 			{

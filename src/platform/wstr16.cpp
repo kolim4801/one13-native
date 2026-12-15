@@ -66,18 +66,21 @@ long _wtol(const char16_t *s) { return wcstol(s, (char16_t **)nullptr, 10); }
 long long _wtoi64(const char16_t *s) { return wcstoll(s, nullptr, 10); }
 double _wtof(const char16_t *s) { return wcstod(s, nullptr); }
 
-char *ja2_itoa(long long v, char *buf, int radix) {
+static char *itoa_impl(long long v, char *buf, int radix, bool wide64) {
+  if (radix < 2 || radix > 36) { buf[0] = 0; return buf; }
   char tmp[72]; int i = 0; bool neg = v < 0 && radix == 10;
-  unsigned long long u = neg ? 0ULL - static_cast<unsigned long long>(v) : (radix == 10 ? (unsigned long long)v : (unsigned long long)(unsigned int)v);
-  if (radix != 10 && v < 0 && (long long)(int)v != v) u = (unsigned long long)v;
+  unsigned long long u = (neg ? (0ULL - static_cast<unsigned long long>(v)) :
+      ((radix == 10 || wide64) ? static_cast<unsigned long long>(v) :
+       static_cast<unsigned long long>(static_cast<unsigned int>(v))));
   do { int d = (int)(u % radix); tmp[i++] = (char)(d < 10 ? '0' + d : 'a' + d - 10); u /= radix; } while (u);
   int j = 0; if (neg) buf[j++] = '-'; while (i) buf[j++] = tmp[--i]; buf[j] = 0; return buf; }
-static char16_t *itow_impl(long long v, char16_t *buf, int radix) {
-  char t[72]; ja2_itoa(v, t, radix); size_t i = 0; for (; t[i]; ++i) buf[i] = (unsigned char)t[i]; buf[i] = 0; return buf; }
-char16_t *_itow(int v, char16_t *b, int r) { return itow_impl(v, b, r); }
-char16_t *_ltow(long v, char16_t *b, int r) { return itow_impl((int)v, b, r); }
-char16_t *_ultow(unsigned long v, char16_t *b, int r) { return itow_impl((long long)(unsigned int)v, b, r); }
-char16_t *_i64tow(long long v, char16_t *b, int r) { return itow_impl(v, b, r); }
+char *ja2_itoa(long long v, char *buf, int radix) { return itoa_impl(v, buf, radix, true); }
+static char16_t *itow_impl(long long v, char16_t *buf, int radix, bool wide64) {
+  char t[72]; itoa_impl(v, t, radix, wide64); size_t i = 0; for (; t[i]; ++i) buf[i] = (unsigned char)t[i]; buf[i] = 0; return buf; }
+char16_t *_itow(int v, char16_t *b, int r) { return itow_impl(v, b, r, false); }
+char16_t *_ltow(long v, char16_t *b, int r) { return itow_impl((int)v, b, r, false); }
+char16_t *_ultow(unsigned long v, char16_t *b, int r) { return itow_impl((long long)(unsigned int)v, b, r, false); }
+char16_t *_i64tow(long long v, char16_t *b, int r) { return itow_impl(v, b, r, true); }
 
 // ---- printf engine with MSVC wide-printf semantics ----
 namespace {

@@ -9,6 +9,7 @@ unsigned ja2_strategy_field_actions();
 bool ja2_strategy_field_render(uint32_t surface);
 bool ja2_strategy_field_pointer(Ja2SidePointerEvent phase, int x, int y, uintptr_t device, bool allowed);
 void ja2_strategy_field_hide();
+void ja2_strategy_field_cancel_pointer();
 int ja2_strategy_sector_update(int width, int height, unsigned &revision);
 void ja2_strategy_sector_render(uint32_t surface, int width, int height);
 void ja2_strategy_draw_map_button(Ja2StrategyActionRect rect, const char16_t *value, bool pressed, bool enabled, bool highlight);

@@ -1,3 +1,4 @@
+// Modified 2026-12-14 by the JA2 Native Port contributors: validate tactical vehicle seats before passenger-array access.
 // Modified 2026-12-12 by the JA2 Native Port contributors: share tactical boarding and validate the exit tile before charging AP.
 // Modified 2026-10-30 by the JA2 Native Port contributors: vehicles saved/loaded in the Windows i686 layout (E-2, D-023); B-D3 passenger profile-id<->pointer casts via uintptr_t (on-disk layout unchanged); PathSt route nodes in the Windows layout (E-4).
 #ifdef JA2_NATIVE
@@ -1747,6 +1748,11 @@ INT16 TacticalVehicleEntryAP( SOLDIERTYPE *soldier, SOLDIERTYPE *vehicle )
 
 BOOLEAN RequestTacticalVehicleEntry( SOLDIERTYPE *soldier, SOLDIERTYPE *vehicle, UINT8 seat )
 {
+	if ( !vehicle || vehicle->bVehicleID < 0 || vehicle->bVehicleID >= ubNumberOfVehicles )
+		return FALSE;
+	const INT32 capacity = gNewVehicle[pVehicleList[vehicle->bVehicleID].ubVehicleType].iNewSeatingCapacities;
+	if ( seat >= capacity || seat >= sizeof(pVehicleList[0].pPassengers) / sizeof(pVehicleList[0].pPassengers[0]) )
+		return FALSE;
 	INT32 entry;
 	const INT16 cost = QuoteTacticalVehicleEntry( soldier, vehicle, entry );
 	if ( cost < 0 || !EnoughPoints( soldier, cost, 0, TRUE ) )
@@ -1794,6 +1800,11 @@ void FinishTacticalVehicleEntry( SOLDIERTYPE *soldier )
 
 BOOLEAN EnterVehicle( SOLDIERTYPE *pVehicle, SOLDIERTYPE *pSoldier, UINT8 ubSeatIndex )
 {
+	if ( pVehicle->bVehicleID < 0 || pVehicle->bVehicleID >= ubNumberOfVehicles )
+		return FALSE;
+	const INT32 capacity = gNewVehicle[pVehicleList[pVehicle->bVehicleID].ubVehicleType].iNewSeatingCapacities;
+	if ( ubSeatIndex >= sizeof(pVehicleList[0].pPassengers) / sizeof(pVehicleList[0].pPassengers[0]) || ubSeatIndex >= capacity )
+		ubSeatIndex = 0;
 
 	// TEST IF IT'S VALID...
 	if ( pVehicle->flags.uiStatusFlags & SOLDIER_VEHICLE )

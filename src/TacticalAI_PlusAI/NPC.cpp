@@ -2960,8 +2960,11 @@ void PCsNearNPC( UINT8 ubNPC )
 	// Get value for NPC
 	pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
 
-	if (!pSoldier) 
+	if (!pSoldier)
+	{
+		SetFactFalse( FACT_PC_NEAR );
 		return;
+	}
 
 	pSoldier->ubQuoteRecord = 0;
 

@@ -586,7 +586,7 @@ BOOLEAN RefreshNPCScriptRecord( UINT8 ubNPC, UINT8 ubRecord )
 		{
 			if ( gProfilesRPC[ubLoop].ProfilId == ubLoop )	
 			{
-			if ( gMercProfiles[ ubNPC ].ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED && gpBackupNPCQuoteInfoArray[ ubNPC ] != NULL )
+			if ( gMercProfiles[ ubLoop ].ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED && gpBackupNPCQuoteInfoArray[ ubLoop ] != NULL )
 			{
 				RefreshNPCScriptRecord( ubLoop, ubRecord );
 			}
@@ -1936,13 +1936,15 @@ void ReturnItemToPlayerIfNecessary( UINT8 ubMerc, INT8 bApproach, uintptr_t uiAp
 
 		// Find the merc
 		pSoldier = FindSoldierByProfileID( ubMerc, FALSE );
-
-		// Try to auto place object and then if it fails, put into cursor
-		if ( !AutoPlaceObject( pSoldier, pObj, FALSE ) )
+		if ( pSoldier )
 		{
-			InternalBeginItemPointer( pSoldier, pObj, NO_SLOT );
+			// Try to auto place object and then if it fails, put into cursor
+			if ( !AutoPlaceObject( pSoldier, pObj, FALSE ) )
+			{
+				InternalBeginItemPointer( pSoldier, pObj, NO_SLOT );
+			}
+			DirtyMercPanelInterface( pSoldier, DIRTYLEVEL2 );
 		}
-		DirtyMercPanelInterface( pSoldier, DIRTYLEVEL2 );
 	}
 }
 
@@ -2283,13 +2285,16 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachDa
 				if ( pQuotePtr->sActionData <= -NPC_ACTION_TURN_TO_FACE_NEAREST_MERC )
 				{
 					pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
-					ZEROTIMECOUNTER( pSoldier->timeCounters.AICounter );
-					if (pSoldier->aiData.bNextAction == AI_ACTION_WAIT)
+					if ( pSoldier )
 					{
-						pSoldier->aiData.bNextAction = AI_ACTION_NONE;
-						pSoldier->aiData.usNextActionData = 0;
+						ZEROTIMECOUNTER( pSoldier->timeCounters.AICounter );
+						if (pSoldier->aiData.bNextAction == AI_ACTION_WAIT)
+						{
+							pSoldier->aiData.bNextAction = AI_ACTION_NONE;
+							pSoldier->aiData.usNextActionData = 0;
+						}
+						NPCDoAction( ubNPC, (UINT16) -(pQuotePtr->sActionData), ubRecordNum );
 					}
-					NPCDoAction( ubNPC, (UINT16) -(pQuotePtr->sActionData), ubRecordNum );
 				}
 				if (pQuotePtr->ubQuoteNum != NO_QUOTE)
 				{
@@ -2320,7 +2325,7 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachDa
 						pSoldier = FindSoldierByProfileID( ubMerc, FALSE );
 
 						// Is this one of us?
-						if ( pSoldier->bTeam == gbPlayerNum )
+						if ( pSoldier && pSoldier->bTeam == gbPlayerNum )
 						{
 							for (int x = INV_START_POS; x < NUM_INV_SLOTS; ++x) {
 								if (&(pSoldier->inv[x]) == pObj) {
@@ -2436,37 +2441,45 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachDa
 
 						// Get soldier
 						pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
+						if ( pSoldier )
+						{
+							// Look for item....
+							bInvPos = FindObj( pSoldier, pQuotePtr->usGiftItem );
 
-						// Look for item....
-						bInvPos = FindObj( pSoldier, pQuotePtr->usGiftItem );
+							AssertMsg( bInvPos != NO_SLOT, "NPC.C:  Gift item does not exist in NPC." );
 
-						AssertMsg( bInvPos != NO_SLOT, "NPC.C:  Gift item does not exist in NPC." );
-
-						TalkingMenuGiveItem( ubNPC, &(pSoldier->inv[ bInvPos ] ), bInvPos );
+							TalkingMenuGiveItem( ubNPC, &(pSoldier->inv[ bInvPos ] ), bInvPos );
+						}
 					}
 				}
 				// Action before movement?
 				if ( pQuotePtr->sActionData < 0 && pQuotePtr->sActionData > -NPC_ACTION_TURN_TO_FACE_NEAREST_MERC )
 				{
 					pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
-					ZEROTIMECOUNTER( pSoldier->timeCounters.AICounter );
-					if (pSoldier->aiData.bNextAction == AI_ACTION_WAIT)
+					if ( pSoldier )
 					{
-						pSoldier->aiData.bNextAction = AI_ACTION_NONE;
-						pSoldier->aiData.usNextActionData = 0;
+						ZEROTIMECOUNTER( pSoldier->timeCounters.AICounter );
+						if (pSoldier->aiData.bNextAction == AI_ACTION_WAIT)
+						{
+							pSoldier->aiData.bNextAction = AI_ACTION_NONE;
+							pSoldier->aiData.usNextActionData = 0;
+						}
+						NPCDoAction( ubNPC, (UINT16) -(pQuotePtr->sActionData), ubRecordNum );
 					}
-					NPCDoAction( ubNPC, (UINT16) -(pQuotePtr->sActionData), ubRecordNum );
 				}
 				else if ( pQuotePtr->usGoToGridNo == NO_MOVE && pQuotePtr->sActionData > 0 )
 				{
 					pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
-					ZEROTIMECOUNTER( pSoldier->timeCounters.AICounter );
-					if (pSoldier->aiData.bNextAction == AI_ACTION_WAIT)
+					if ( pSoldier )
 					{
-						pSoldier->aiData.bNextAction = AI_ACTION_NONE;
-						pSoldier->aiData.usNextActionData = 0;
+						ZEROTIMECOUNTER( pSoldier->timeCounters.AICounter );
+						if (pSoldier->aiData.bNextAction == AI_ACTION_WAIT)
+						{
+							pSoldier->aiData.bNextAction = AI_ACTION_NONE;
+							pSoldier->aiData.usNextActionData = 0;
+						}
+						NPCDoAction( ubNPC, (UINT16) (pQuotePtr->sActionData), ubRecordNum );
 					}
-					NPCDoAction( ubNPC, (UINT16) (pQuotePtr->sActionData), ubRecordNum );
 				}
 
 				// Movement?
@@ -2738,7 +2751,7 @@ void NPCReachedDestination( SOLDIERTYPE * pNPC, BOOLEAN fAlreadyThere )
 		// the "under ai control" flag was set temporarily; better turn it off now
 		pNPC->flags.uiStatusFlags &= (~SOLDIER_PCUNDERAICONTROL);
 		// make damn sure the AI_HANDLE_EVERY_FRAME flag is turned off
-		pNPC->aiData.fAIFlags &= (AI_HANDLE_EVERY_FRAME);
+		pNPC->aiData.fAIFlags &= (~AI_HANDLE_EVERY_FRAME);
 	}
 
 	ubNPC = pNPC->ubProfile;
@@ -2865,6 +2878,11 @@ void PCsNearNPC( UINT8 ubNPC )
 	// Clear values!
 	// Get value for NPC
 	pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
+	if ( !pSoldier )
+	{
+		SetFactFalse( FACT_PC_NEAR );
+		return;
+	}
 	pSoldier->ubQuoteRecord = 0;
 
 	for ( ubLoop = 0; ubLoop < NUM_NPC_QUOTE_RECORDS; ubLoop++ )
@@ -2901,6 +2919,7 @@ BOOLEAN PCDoesFirstAidOnNPC( UINT8 ubNPC )
 
 	// Get ptr to NPC
 	pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
+	if ( !pSoldier ) return( FALSE );
 	// Clear values!
 	pSoldier->ubQuoteRecord = 0;
 
@@ -2934,6 +2953,7 @@ void TriggerClosestMercWhoCanSeeNPC( UINT8 ubNPC, NPCQuoteInfo *pQuotePtr )
 
 	// First get pointer to NPC
 	pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
+	if ( !pSoldier ) return;
 
 	// Loop through all our guys and randomly say one from someone in our sector
 

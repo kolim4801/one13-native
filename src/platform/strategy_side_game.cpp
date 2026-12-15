@@ -319,6 +319,14 @@ void ja2_strategy_field_hide()
     sector_refreshed = 0;
 }
 
+void ja2_strategy_field_cancel_pointer()
+{
+    if (press.captured || press.held != JA2_TACTICAL_NONE)
+        ++revision;
+    press = {};
+    command = {};
+}
+
 int ja2_strategy_sector_update(int width, int height, unsigned &current_revision)
 {
     const int line = GetFontHeight(BLOCKFONT2) + 4;

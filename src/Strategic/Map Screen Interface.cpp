@@ -1890,7 +1890,7 @@ void FreeLeaveListSlot( UINT32 uiSlotIndex )
 	while( pCurrent )
 	{
 		pTemp = pCurrent->pNext;
-		MemFree( pCurrent );
+		delete pCurrent;
 		pCurrent = pTemp;
 	}
 
@@ -4731,7 +4731,7 @@ BOOLEAN AllOtherSoldiersInListAreSelected( void )
 
 	for( iCounter = 0; iCounter < giNumberOfSoldiersInSectorMoving; iCounter++ )
 	{
-		if( ( pSoldierMovingList[ iCounter ]->bAssignment >= ON_DUTY ) && (	pSoldierMovingList[ iCounter ]->bAssignment >= VEHICLE ) )
+		if( ( pSoldierMovingList[ iCounter ]->bAssignment >= ON_DUTY ) && ( pSoldierMovingList[ iCounter ]->bAssignment != VEHICLE ) )
 		{
 			if( fSoldierIsMoving[ iCounter ] == FALSE )
 			{
@@ -6657,6 +6657,8 @@ BOOLEAN LoadLeaveItemList( HWFILE hFile )
 		FileRead( hFile, &fNodeExists, sizeof(BOOLEAN), &uiNumBytesRead );
 		if( uiNumBytesRead != sizeof(BOOLEAN) )
 		{
+			ShutDownLeaveList();
+			InitLeaveList();
 			return(FALSE);
 		}
 
@@ -6667,22 +6669,20 @@ BOOLEAN LoadLeaveItemList( HWFILE hFile )
 			FileRead( hFile, &uiCount, sizeof(UINT32), &uiNumBytesRead );
 			if( uiNumBytesRead != sizeof(UINT32) )
 			{
+				ShutDownLeaveList();
+				InitLeaveList();
 				return(FALSE);
 			}
 
 			// Sanity check
 			if (uiCount > 1000) {
+				ShutDownLeaveList();
+				InitLeaveList();
 				return(FALSE);
 			}
 
-			// allocate space
-			gpLeaveListHead[ iCounter ] = new MERC_LEAVE_ITEM;
-			if( gpLeaveListHead[ iCounter ] == NULL )
-			{
-				return( FALSE );
-			}
-
-			pCurrentItem = gpLeaveListHead[ iCounter ];
+			gpLeaveListHead[ iCounter ] = NULL;
+			pCurrentItem = NULL;
 
 			for( uiSubItem=0; uiSubItem< uiCount; uiSubItem++ )
 			{
@@ -6690,12 +6690,17 @@ BOOLEAN LoadLeaveItemList( HWFILE hFile )
 				pItem = new MERC_LEAVE_ITEM;
 				if( pItem == NULL )
 				{
+					ShutDownLeaveList();
+					InitLeaveList();
 					return( FALSE );
 				}
 
 				// Load the items
 				if ( !pItem->Load(hFile) )
 				{
+					delete pItem;
+					ShutDownLeaveList();
+					InitLeaveList();
 					return(FALSE);
 				}
 
@@ -6723,6 +6728,8 @@ BOOLEAN LoadLeaveItemList( HWFILE hFile )
 		FileRead( hFile, &guiLeaveListOwnerProfileId[ iCounter ], sizeof(UINT32), &uiNumBytesRead );
 		if( uiNumBytesRead != sizeof(UINT32) )
 		{
+			ShutDownLeaveList();
+			InitLeaveList();
 			return(FALSE);
 		}
 	}

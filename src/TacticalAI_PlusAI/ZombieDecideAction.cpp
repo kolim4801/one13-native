@@ -514,7 +514,7 @@ INT8 ZombieDecideActionYellow(SOLDIERTYPE *pSoldier)
 		{
 			if ( pSoldier->sGridNo == sNoiseGridNo)
 			{
-				if (IsActionAffordable(pSoldier, pSoldier->aiData.bAction))
+				if (IsActionAffordable(pSoldier, AI_ACTION_CLIMB_ROOF))
 				{
 					return( AI_ACTION_CLIMB_ROOF );
 				}

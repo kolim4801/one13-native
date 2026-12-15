@@ -2075,7 +2075,7 @@ INT8 DecideActionYellow(SOLDIERTYPE *pSoldier)
 //						if ( CanClimbFromHere ( pSoldier, fUp ) )
 						if ( pSoldier->sGridNo == sNoiseGridNo)
 						{
-							if (IsActionAffordable(pSoldier) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sNoiseGridNo, ADDTURNCOST,0)))
+							if (IsActionAffordable(pSoldier, AI_ACTION_CLIMB_ROOF) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sNoiseGridNo, ADDTURNCOST,0)))
 							{
 								return( AI_ACTION_CLIMB_ROOF );
 							}
@@ -2219,7 +2219,7 @@ INT8 DecideActionYellow(SOLDIERTYPE *pSoldier)
 						//if ( CanClimbFromHere ( pSoldier, fUp ) )
 						if (pSoldier->sGridNo == sClosestFriend)
 						{
-							if (IsActionAffordable(pSoldier) )
+							if (IsActionAffordable(pSoldier, AI_ACTION_CLIMB_ROOF) )
 							{
 								return( AI_ACTION_CLIMB_ROOF );
 							}
@@ -2892,8 +2892,8 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 				do
 				{
 					pSoldier->bDoAutofire++;
-					dTotalRecoil += AICalcRecoilForShot( pSoldier, &(pSoldier->inv[BestShot.bWeaponIn]), pSoldier->bDoAutofire );
-					ubBurstAPs = CalcAPsToAutofire( pSoldier->CalcActionPoints(), &(pSoldier->inv[BestShot.bWeaponIn]), pSoldier->bDoAutofire, pSoldier );
+					dTotalRecoil += AICalcRecoilForShot( pSoldier, &(pSoldier->inv[HANDPOS]), pSoldier->bDoAutofire );
+					ubBurstAPs = CalcAPsToAutofire( pSoldier->CalcActionPoints(), &(pSoldier->inv[HANDPOS]), pSoldier->bDoAutofire, pSoldier );
 				}
 				while(	pSoldier->bActionPoints >= BestShot.ubAPCost + ubBurstAPs && pSoldier->inv[ pSoldier->ubAttackingHand ][0]->data.gun.ubGunShotsLeft >= pSoldier->bDoAutofire 
 					&& dTotalRecoil <= 10.0f );
@@ -2901,7 +2901,7 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 				do
 				{
 					pSoldier->bDoAutofire++;
-					ubBurstAPs = CalcAPsToAutofire( pSoldier->CalcActionPoints(), &(pSoldier->inv[BestShot.bWeaponIn]), pSoldier->bDoAutofire, pSoldier );
+					ubBurstAPs = CalcAPsToAutofire( pSoldier->CalcActionPoints(), &(pSoldier->inv[HANDPOS]), pSoldier->bDoAutofire, pSoldier );
 				}
 				while(	pSoldier->bActionPoints >= BestShot.ubAPCost + ubBurstAPs &&
 					pSoldier->inv[ pSoldier->ubAttackingHand ][0]->data.gun.ubGunShotsLeft >= pSoldier->bDoAutofire &&
@@ -2911,7 +2911,7 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 			pSoldier->bDoAutofire--;
 
 			// Make sure we decided to fire at least one shot!
-			ubBurstAPs = CalcAPsToAutofire( pSoldier->CalcActionPoints(), &(pSoldier->inv[BestShot.bWeaponIn]), pSoldier->bDoAutofire, pSoldier );
+			ubBurstAPs = CalcAPsToAutofire( pSoldier->CalcActionPoints(), &(pSoldier->inv[HANDPOS]), pSoldier->bDoAutofire, pSoldier );
 
 			// minimum 5 bullets //WarmSteel: 5 bullets sounds reasonable, no?
 			// Hmmm, automatic suppression?  Howcome we don't get this?
@@ -3567,7 +3567,7 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 								//if ( CanClimbFromHere ( pSoldier, fUp ) )
 								if (pSoldier->sGridNo == sClosestDisturbance)
 								{
-									if (IsActionAffordable(pSoldier) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sClosestDisturbance, ADDTURNCOST,0)))
+									if (IsActionAffordable(pSoldier, AI_ACTION_CLIMB_ROOF) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sClosestDisturbance, ADDTURNCOST,0)))
 									{
 										return( AI_ACTION_CLIMB_ROOF );
 									}
@@ -3793,7 +3793,7 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 								//if ( CanClimbFromHere ( pSoldier, fUp ) )
 								if (pSoldier->sGridNo == sClosestFriend)
 								{
-									if (IsActionAffordable(pSoldier) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sClosestFriend, ADDTURNCOST,0)))
+									if (IsActionAffordable(pSoldier, AI_ACTION_CLIMB_ROOF) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sClosestFriend, ADDTURNCOST,0)))
 									{
 										return( AI_ACTION_CLIMB_ROOF );
 									}
@@ -4887,6 +4887,10 @@ INT16 ubMinAPCost;
 #endif
 									// then make decision as if at alert status RED, but make sure
 									// we don't try to SEEK OPPONENT the unconscious guy!
+									if (bWeaponIn != HANDPOS)
+									{
+										RearrangePocket(pSoldier,HANDPOS,bWeaponIn,TEMPORARILY);
+									}
 									return(DecideActionRed(pSoldier,FALSE));
 								}
 								// else kill the guy, he could be the last opponent alive in this sector
@@ -5104,7 +5108,7 @@ INT16 ubMinAPCost;
 								// if we are not specialized, reduce the attack attractiveness generaly
 								BestStab.iAttackValue /= 4; 
 								// if too far and not having APs for at least 3 hits
-								if (((CalcTotalAPsToAttack( pSoldier,BestStab.sTarget,ADDTURNCOST, 0 ) + (2 * (ApsToPunch( pSoldier )))) > pSoldier->bActionPoints) && !(PythSpacesAway(pSoldier->sGridNo, BestStab.sTarget <= 1)) )
+								if (((CalcTotalAPsToAttack( pSoldier,BestStab.sTarget,ADDTURNCOST, 0 ) + (2 * (ApsToPunch( pSoldier )))) > pSoldier->bActionPoints) && !(PythSpacesAway(pSoldier->sGridNo, BestStab.sTarget) <= 1) )
 								{
 									BestStab.ubPossible = 0; 
 									BestStab.iAttackValue = 0; 
@@ -5119,7 +5123,7 @@ INT16 ubMinAPCost;
 									BestStab.iAttackValue = ((BestStab.iAttackValue * 3)/2); 
 								}
 								// if too far and not having APs for at least 2 hits
-								else if (((CalcTotalAPsToAttack( pSoldier,BestStab.sTarget,ADDTURNCOST, 0 ) + ApsToPunch( pSoldier )) > pSoldier->bActionPoints) && !(PythSpacesAway(pSoldier->sGridNo, BestStab.sTarget <= 1)) )
+								else if (((CalcTotalAPsToAttack( pSoldier,BestStab.sTarget,ADDTURNCOST, 0 ) + ApsToPunch( pSoldier )) > pSoldier->bActionPoints) && !(PythSpacesAway(pSoldier->sGridNo, BestStab.sTarget) <= 1) )
 								{
 									BestStab.iAttackValue /= 3;
 								}
@@ -5911,13 +5915,13 @@ L_NEWAIM:
 
 			//DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("DecideActionBlack: Check for GL Bursts, is launcher capable? = %d, rtpcombat? = %d, bestattackaction = %d",IsGunBurstCapable( pSoldier, BestAttack.bWeaponIn, FALSE ),pSoldier->aiData.bRTPCombat,ubBestAttackAction ));
 			//should be a bug
-			DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("DecideActionBlack: Check for GL Bursts, is launcher capable? = %d, rtpcombat? = %d, bestattackaction = %d",IsGunBurstCapable( &pSoldier->inv[BestAttack.bWeaponIn], FALSE, pSoldier ),pSoldier->aiData.bRTPCombat,ubBestAttackAction ));
-			if (ubBestAttackAction == AI_ACTION_TOSS_PROJECTILE && (Item[pSoldier->inv[BestAttack.bWeaponIn].usItem].usItemClass == IC_LAUNCHER && IsGunBurstCapable( &pSoldier->inv[BestAttack.bWeaponIn], FALSE, pSoldier )) &&
+			DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("DecideActionBlack: Check for GL Bursts, is launcher capable? = %d, rtpcombat? = %d, bestattackaction = %d",IsGunBurstCapable( &pSoldier->inv[HANDPOS], FALSE, pSoldier ),pSoldier->aiData.bRTPCombat,ubBestAttackAction ));
+			if (ubBestAttackAction == AI_ACTION_TOSS_PROJECTILE && (Item[pSoldier->inv[HANDPOS].usItem].usItemClass == IC_LAUNCHER && IsGunBurstCapable( &pSoldier->inv[HANDPOS], FALSE, pSoldier )) &&
 				(pSoldier->bTeam != gbPlayerNum || pSoldier->aiData.bRTPCombat == RTP_COMBAT_AGGRESSIVE) )
 			{
 
 				DebugMsg(TOPIC_JA2, DBG_LEVEL_3, "DecideActionBlack: Doing burst calc");
-				ubBurstAPs = CalcAPsToBurst( pSoldier->CalcActionPoints(), &(pSoldier->inv[BestAttack.bWeaponIn]), pSoldier );
+				ubBurstAPs = CalcAPsToBurst( pSoldier->CalcActionPoints(), &(pSoldier->inv[HANDPOS]), pSoldier );
 
 				if ( (pSoldier->bActionPoints - BestAttack.ubAPCost) >= ubBurstAPs )
 				{
@@ -7479,7 +7483,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 									//if ( CanClimbFromHere ( pSoldier, fUp ) )
 									if (pSoldier->sGridNo == sClosestDisturbance)
 									{
-										if (IsActionAffordable(pSoldier) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sClosestDisturbance, ADDTURNCOST, 0)))
+										if (IsActionAffordable(pSoldier, AI_ACTION_CLIMB_ROOF) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sClosestDisturbance, ADDTURNCOST, 0)))
 										{
 											return( AI_ACTION_CLIMB_ROOF );
 										}
@@ -7692,7 +7696,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 									//if ( CanClimbFromHere ( pSoldier, fUp ) )
 									if (pSoldier->sGridNo == sClosestFriend)
 									{
-										if (IsActionAffordable(pSoldier) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sClosestFriend, ADDTURNCOST, 0)))
+										if (IsActionAffordable(pSoldier, AI_ACTION_CLIMB_ROOF) && pSoldier->bActionPoints >= ( APBPConstants[AP_CLIMBROOF] + MinAPsToAttack( pSoldier, sClosestFriend, ADDTURNCOST, 0)))
 										{
 											return( AI_ACTION_CLIMB_ROOF );
 										}
@@ -8123,7 +8127,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 									// if we are not specialized, reduce the attack attractiveness generaly
 									BestStab.iAttackValue /= 4; 
 									// if too far and not having APs for at least 3 hits
-									if (((CalcTotalAPsToAttack( pSoldier,BestStab.sTarget,ADDTURNCOST, 0 ) + (2 * (ApsToPunch( pSoldier )))) > pSoldier->bActionPoints) && !(PythSpacesAway(pSoldier->sGridNo, BestStab.sTarget <= 1)) )
+									if (((CalcTotalAPsToAttack( pSoldier,BestStab.sTarget,ADDTURNCOST, 0 ) + (2 * (ApsToPunch( pSoldier )))) > pSoldier->bActionPoints) && !(PythSpacesAway(pSoldier->sGridNo, BestStab.sTarget) <= 1) )
 									{
 										BestStab.ubPossible = 0; 
 										BestStab.iAttackValue = 0; 
@@ -8138,7 +8142,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 										BestStab.iAttackValue = ((BestStab.iAttackValue * 3)/2); 
 									}
 									// if too far and not having APs for at least 2 hits
-									else if (((CalcTotalAPsToAttack( pSoldier,BestStab.sTarget,ADDTURNCOST, 0 ) + ApsToPunch( pSoldier )) > pSoldier->bActionPoints) && !(PythSpacesAway(pSoldier->sGridNo, BestStab.sTarget <= 1)) )
+									else if (((CalcTotalAPsToAttack( pSoldier,BestStab.sTarget,ADDTURNCOST, 0 ) + ApsToPunch( pSoldier )) > pSoldier->bActionPoints) && !(PythSpacesAway(pSoldier->sGridNo, BestStab.sTarget) <= 1) )
 									{
 										BestStab.iAttackValue /= 3;
 									}
@@ -8394,13 +8398,13 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 
 				//DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("DecideActionBlack: Check for GL Bursts, is launcher capable? = %d, rtpcombat? = %d, bestattackaction = %d",IsGunBurstCapable( pSoldier, BestAttack.bWeaponIn, FALSE ),pSoldier->aiData.bRTPCombat,ubBestAttackAction ));
 				//should be a bug
-				DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("DecideActionBlack: Check for GL Bursts, is launcher capable? = %d, rtpcombat? = %d, bestattackaction = %d",IsGunBurstCapable( &pSoldier->inv[BestAttack.bWeaponIn], FALSE, pSoldier ),pSoldier->aiData.bRTPCombat,ubBestAttackAction ));
-				if (ubBestAttackAction == AI_ACTION_TOSS_PROJECTILE && (Item[pSoldier->inv[BestAttack.bWeaponIn].usItem].usItemClass == IC_LAUNCHER && IsGunBurstCapable( &pSoldier->inv[BestAttack.bWeaponIn], FALSE, pSoldier )) &&
+				DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("DecideActionBlack: Check for GL Bursts, is launcher capable? = %d, rtpcombat? = %d, bestattackaction = %d",IsGunBurstCapable( &pSoldier->inv[HANDPOS], FALSE, pSoldier ),pSoldier->aiData.bRTPCombat,ubBestAttackAction ));
+				if (ubBestAttackAction == AI_ACTION_TOSS_PROJECTILE && (Item[pSoldier->inv[HANDPOS].usItem].usItemClass == IC_LAUNCHER && IsGunBurstCapable( &pSoldier->inv[HANDPOS], FALSE, pSoldier )) &&
 					(pSoldier->bTeam != gbPlayerNum || pSoldier->aiData.bRTPCombat == RTP_COMBAT_AGGRESSIVE) )
 				{
 
 					DebugMsg(TOPIC_JA2, DBG_LEVEL_3, "DecideActionBlack: Doing burst calc");
-					ubBurstAPs = CalcAPsToBurst( pSoldier->CalcActionPoints(), &(pSoldier->inv[BestAttack.bWeaponIn]), pSoldier );
+					ubBurstAPs = CalcAPsToBurst( pSoldier->CalcActionPoints(), &(pSoldier->inv[HANDPOS]), pSoldier );
 
 					if ( (pSoldier->bActionPoints - BestAttack.ubAPCost) >= ubBurstAPs )
 					{
@@ -8450,7 +8454,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 		}
 
 		// end of tank AI
-		if( gGameExternalOptions.fEnemyTanksCanMoveInTactical || TANK( pSoldier ) )
+		if( !gGameExternalOptions.fEnemyTanksCanMoveInTactical && TANK( pSoldier ) )
 		{
 			return( AI_ACTION_NONE );
 		}

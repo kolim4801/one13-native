@@ -894,28 +894,30 @@ BOOLEAN AddItemsToUnLoadedSector( INT16 sMapX, INT16 sMapY, INT8 bMapZ, INT32 sG
 		pWorldItems[ cnt ].bRenderZHeightAboveLevel = bRenderZHeightAboveLevel;
 
 
-		//Check		
+		if ( pObject[uiLoop1].exists() )
+		{
+			if ( pObject[uiLoop1][0]->data.sObjectFlag & TAKEN_BY_MILITIA_TABOO_GREEN )
+			{
+				pObject[uiLoop1][0]->data.sObjectFlag &= ~TAKEN_BY_MILITIA_TABOO_GREEN;
+				pWorldItems[ cnt ].usFlags |= WORLD_ITEM_TABOO_FOR_MILITIA_EQ_GREEN;
+			}
+			if ( pObject[uiLoop1][0]->data.sObjectFlag & TAKEN_BY_MILITIA_TABOO_BLUE )
+			{
+				pObject[uiLoop1][0]->data.sObjectFlag &= ~TAKEN_BY_MILITIA_TABOO_BLUE;
+				pWorldItems[ cnt ].usFlags |= WORLD_ITEM_TABOO_FOR_MILITIA_EQ_BLUE;
+			}
+		}
+
+		pWorldItems[ cnt ].object = pObject[uiLoop1];
+
+		//Check
 		if( ( sGridNo < 0 || sGridNo >= MAX_ALLOWED_WORLD_MAX ) &&
 			!( pWorldItems[ cnt ].usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT ) )
 		{
 			pWorldItems[ cnt ].usFlags |= WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT;
 
 			// Display warning.....
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_BETAVERSION, u"Error: Trying to add item ( %d: %s ) to invalid gridno in unloaded sector. Please Report.", pWorldItems[ cnt ].object.usItem, ItemNames[pWorldItems[ cnt ].object.usItem] );
-		}
-
-
-		pWorldItems[ cnt ].object = pObject[uiLoop1];
-
-		if ( (*pObject)[uiLoop1]->data.sObjectFlag & TAKEN_BY_MILITIA_TABOO_GREEN )
-		{
-			(*pObject)[uiLoop1]->data.sObjectFlag &= ~TAKEN_BY_MILITIA_TABOO_GREEN;
-			pWorldItems[ cnt ].usFlags |= WORLD_ITEM_TABOO_FOR_MILITIA_EQ_GREEN;
-		}
-		if ( (*pObject)[uiLoop1]->data.sObjectFlag & TAKEN_BY_MILITIA_TABOO_BLUE )
-		{
-			(*pObject)[uiLoop1]->data.sObjectFlag &= ~TAKEN_BY_MILITIA_TABOO_BLUE;
-			pWorldItems[ cnt ].usFlags |= WORLD_ITEM_TABOO_FOR_MILITIA_EQ_BLUE;
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_BETAVERSION, u"Error: Trying to add item ( %d: %s ) to invalid gridno in unloaded sector. Please Report.", pWorldItems[ cnt ].object.usItem, ItemNames[ pWorldItems[ cnt ].object.usItem < MAXITEMS ? pWorldItems[ cnt ].object.usItem : 0 ] );
 		}
 	}
 

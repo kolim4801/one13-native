@@ -54,6 +54,35 @@ static void add_layer(char layers[][64], size_t* count, size_t cap, const char* 
     snprintf(layers[(*count)++], sizeof(*layers), "%s", name);
 }
 
+static bool path_has_symlink_under(const char* root, const char* full_path) {
+    if (!root || !root[0] || !full_path || !full_path[0] || ja2c_is_symlink(root)) return true;
+    size_t root_len = strlen(root);
+    while (root_len > 1 && root[root_len - 1] == '/') --root_len;
+    if (strncmp(root, full_path, root_len) != 0 ||
+        (full_path[root_len] != '\0' && full_path[root_len] != '/')) return true;
+
+    char current[JA2C_MAX_PATH];
+    if (root_len >= sizeof(current)) return true;
+    memcpy(current, root, root_len);
+    current[root_len] = '\0';
+    const char* part = full_path + root_len;
+    while (*part == '/') ++part;
+    while (*part) {
+        const char* end = strchr(part, '/');
+        size_t part_len = end ? (size_t)(end - part) : strlen(part);
+        size_t current_len = strlen(current);
+        if (part_len == 0 || current_len + 1 + part_len >= sizeof(current)) return true;
+        current[current_len++] = '/';
+        memcpy(current + current_len, part, part_len);
+        current[current_len + part_len] = '\0';
+        if (ja2c_is_symlink(current)) return true;
+        if (!end) break;
+        part = end + 1;
+        while (*part == '/') ++part;
+    }
+    return false;
+}
+
 static bool is_ub_sector_zip(const char* rel_path, char* out_dat, size_t out_sz) {
     if (!rel_path || strchr(rel_path, '/') || strchr(rel_path, '\\')) return false;
     const char* p = rel_path;
@@ -117,8 +146,8 @@ static bool unpack_walk_cb(const char* rel_path, const char* full_path, bool is_
     return true;
 }
 
-static void unpack_ub_zipped_maps(const char* camp_maps_dir) {
-    if (!camp_maps_dir || !camp_maps_dir[0] || ja2c_is_symlink(camp_maps_dir)) return;
+static void unpack_ub_zipped_maps(const char* layer, const char* camp_maps_dir) {
+    if (!layer || !layer[0] || path_has_symlink_under(layer, camp_maps_dir)) return;
     if (!ja2c_is_dir(camp_maps_dir)) return;
     ja2c_walk_dir(camp_maps_dir, unpack_walk_cb, (void*)camp_maps_dir);
 }
@@ -137,6 +166,7 @@ static void mount_ub_campaign_maps(VfsMount* mounts, size_t* count, size_t cap, 
         if (!has_ini || ja2c_strcasecmp(name, "Unfinished Business") != 0) {
             char ub_camp_dir[JA2C_MAX_PATH];
             if (ja2c_ci_find(layer, "Campaigns/Unfinished Business", ub_camp_dir, sizeof(ub_camp_dir)) && ja2c_is_dir(ub_camp_dir)) {
+                unpack_ub_zipped_maps(layer, ub_camp_dir);
                 add_mount(mounts, count, cap, ub_camp_dir, "DIRECTORY", "Maps");
             }
         }
@@ -146,7 +176,12 @@ static void mount_ub_campaign_maps(VfsMount* mounts, size_t* count, size_t cap, 
         snprintf(relative, sizeof(relative), "Campaigns/%s", name);
         if (ja2c_ci_find(layer, relative, directory, sizeof(directory)) && ja2c_is_dir(directory)) {
             if (is_mod_layer) {
-                unpack_ub_zipped_maps(directory);
+                unpack_ub_zipped_maps(layer, directory);
+                if (ja2c_strcasecmp(name, "Unfinished Business") != 0) {
+                    char slf_path[JA2C_MAX_PATH];
+                    if (ja2c_ci_find(directory, "MAPS.SLF", slf_path, sizeof(slf_path)))
+                        add_mount(mounts, count, cap, slf_path, "LIBRARY", "Maps");
+                }
             }
             add_mount(mounts, count, cap, directory, "DIRECTORY", "Maps");
         }

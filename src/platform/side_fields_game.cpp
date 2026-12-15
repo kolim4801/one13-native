@@ -382,7 +382,9 @@ bool ja2_side_fields_frame(const Ja2SideLayout *layout, Ja2SideFrame *frame)
 bool ja2_side_fields_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uintptr_t device, bool visible)
 {
     if (phase == JA2_SIDE_CANCEL) {
-        hide_overlays();
+        ja2_hud_log_side_cancel_pointer();
+        ja2_strategy_field_cancel_pointer();
+        ja2_tactical_sidebar_cancel_pointer();
         return false;
     }
     const bool map = guiCurrentScreen == MAP_SCREEN;
@@ -390,7 +392,7 @@ bool ja2_side_fields_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uint
                           phase == JA2_SIDE_UP ? JA2_TACTICAL_UP : JA2_TACTICAL_MOVE;
     if (visible && guiCurrentScreen == GAME_SCREEN &&
         (point.region == JA2_SIDE_LEFT || point.region == JA2_SIDE_RIGHT) &&
-        ja2_tactical_command_sidebar_pointer(tactical))
+        ja2_tactical_command_sidebar_pointer(tactical, device))
         return true;
     const bool left_hit = visible && previous.map == map && point.region == JA2_SIDE_LEFT && hit_overlay(left_panel, point);
     const int sx = left_hit ? local_x(left_panel, point) : 0;

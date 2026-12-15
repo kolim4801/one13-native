@@ -2744,6 +2744,10 @@ OBJECTTYPE* InternalAddItemToPool( INT32 *psGridNo, OBJECTTYPE *pObject, INT8 bV
 	INT8		bTerrainID;
 
 	// ATE: Check if the gridno is OK	
+	if ( !pObject || pObject->ubNumberOfObjects == 0 || pObject->usItem == NOTHING || pObject->usItem >= MAXITEMS )
+	{
+		return( NULL );
+	}
 	if (TileIsOutOfBounds((*psGridNo)))
 	{
 		// Display warning.....

@@ -3781,18 +3781,22 @@ void CopyProfileItems( SOLDIERTYPE *pSoldier, SOLDIERCREATE_STRUCT *pCreateStruc
 				if ( pProfile->inv[ cnt ] == NOTHING || Item[pProfile->inv[cnt]].attachment) {
 					continue;
 				}
-				fRet = CreateItems( pProfile->inv[ cnt ], pProfile->bInvStatus[ cnt ], pProfile->bInvNumber[ cnt ], &gTempObject );
+				OBJECTTYPE itemObj;
+				fRet = CreateItems( pProfile->inv[ cnt ], pProfile->bInvStatus[ cnt ], pProfile->bInvNumber[ cnt ], &itemObj );
 				//CHRISL: Place items by slots chosen in profile if using new inventory system
 				if(fRet)
 				{
-					if((UsingNewInventorySystem() == false)) {
-						success = AutoPlaceObject( pSoldier, &gTempObject, FALSE );
+					if((UsingNewInventorySystem() == false) || pSoldier->inv[cnt].exists() == true) {
+						success = AutoPlaceObject( pSoldier, &itemObj, FALSE );
 					}
 					else {
-						success = PlaceObject( pSoldier, cnt, &gTempObject );
+						success = PlaceObject( pSoldier, cnt, &itemObj );
+						if ( itemObj.exists() ) {
+							success = AutoPlaceObject( pSoldier, &itemObj, FALSE );
+						}
 					}
-					if (success == FALSE && pSoldier->inv[cnt].exists() == false) {
-						pSoldier->inv[cnt] = gTempObject;
+					if (success == FALSE && itemObj.exists() && pSoldier->inv[cnt].exists() == false) {
+						pSoldier->inv[cnt] = itemObj;
 					}
 				}
 			}
@@ -3806,42 +3810,50 @@ void CopyProfileItems( SOLDIERTYPE *pSoldier, SOLDIERCREATE_STRUCT *pCreateStruc
 				if (!Item[pProfile->inv[cnt]].attachment) {
 					continue;
 				}
-				fRet = CreateItems( pProfile->inv[ cnt ], pProfile->bInvStatus[ cnt ], pProfile->bInvNumber[ cnt ], &gTempObject );
+				OBJECTTYPE attachObj;
+				fRet = CreateItems( pProfile->inv[ cnt ], pProfile->bInvStatus[ cnt ], pProfile->bInvNumber[ cnt ], &attachObj );
 				// try to find the appropriate item to attach to!
 				if(fRet)
 				{
-					for ( cnt2 = INV_START_POS; cnt2 < NUM_INV_SLOTS; cnt2++ )
+					for ( cnt2 = INV_START_POS; cnt2 < NUM_INV_SLOTS && attachObj.exists(); cnt2++ )
 					{
-						if ( pSoldier->inv[ cnt2 ].exists() == true && ValidAttachment( gTempObject.usItem, &(pSoldier->inv[ cnt2 ]) ) )
+						while ( attachObj.exists() && pSoldier->inv[ cnt2 ].exists() == true && ValidAttachment( attachObj.usItem, &(pSoldier->inv[ cnt2 ]) ) )
 						{
-							if(pSoldier->inv[ cnt2 ].AttachObject( NULL, &gTempObject, FALSE ))
+							UINT8 ubBefore = attachObj.ubNumberOfObjects;
+							if ( !pSoldier->inv[ cnt2 ].AttachObject( NULL, &attachObj, FALSE ) || attachObj.ubNumberOfObjects >= ubBefore )
 							{
 								break;
 							}
 						}
 					}
-					if (cnt2 == NUM_INV_SLOTS)
+					if ( attachObj.exists() )
 					{
 						// oh well, couldn't find anything to attach to!
 						//CHRISL: Place items by slots chosen in profile if using new inventory system
 						if((UsingNewInventorySystem() == false)) {
-							success = AutoPlaceObject( pSoldier, &gTempObject, FALSE );
+							success = AutoPlaceObject( pSoldier, &attachObj, FALSE );
 						}
 						else {
 							// CHRISL: If we're placing a "body" item, then just place it.  Otherwise, first
 							// try to autoplace the item.  Only use "PlaceObject" as a last resort.
-							if(cnt < BIGPOCKSTART) {
-								success = PlaceObject( pSoldier, cnt, &gTempObject );
+							if(cnt < BIGPOCKSTART && pSoldier->inv[cnt].exists() == false) {
+								success = PlaceObject( pSoldier, cnt, &attachObj );
+								if ( attachObj.exists() ) {
+									success = AutoPlaceObject( pSoldier, &attachObj, FALSE );
+								}
 							}
 							else{
-								success = AutoPlaceObject( pSoldier, &gTempObject, FALSE );
-								if(success == FALSE) {
-									success = PlaceObject( pSoldier, cnt, &gTempObject );
+								success = AutoPlaceObject( pSoldier, &attachObj, FALSE );
+								if(success == FALSE && attachObj.exists() && pSoldier->inv[cnt].exists() == false) {
+									success = PlaceObject( pSoldier, cnt, &attachObj );
+									if ( attachObj.exists() ) {
+										success = AutoPlaceObject( pSoldier, &attachObj, FALSE );
+									}
 								}
 							}
 						}
-						if (success == FALSE && pSoldier->inv[cnt].exists() == false) {
-							pSoldier->inv[cnt] = gTempObject;
+						if (success == FALSE && attachObj.exists() && pSoldier->inv[cnt].exists() == false) {
+							pSoldier->inv[cnt] = attachObj;
 						}
 					}
 				}
@@ -3849,13 +3861,13 @@ void CopyProfileItems( SOLDIERTYPE *pSoldier, SOLDIERCREATE_STRUCT *pCreateStruc
 		}
 		else
 		{
-            fRet=FALSE;
-
 			for ( cnt = 0; cnt < NUM_INV_SLOTS; cnt++ )
 			{
+				fRet = FALSE;
 
 				if ( pProfile->inv[ cnt ] != NOTHING )
 				{
+					OBJECTTYPE npcObj;
 
 					if ( Item[ pProfile->inv[ cnt ] ].usItemClass == IC_KEY )
 					{
@@ -3868,7 +3880,7 @@ void CopyProfileItems( SOLDIERTYPE *pSoldier, SOLDIERCREATE_STRUCT *pCreateStruc
 						{
 								if ( pProfile->inv[ cnt ] >= KEY_1 && pProfile->inv[ cnt ] <= KEY_32)
 								{
-									fRet = CreateKeyObject( &gTempObject , pProfile->bInvNumber[ cnt ], 32 );
+									fRet = CreateKeyObject( &npcObj , pProfile->bInvNumber[ cnt ], 32 );
 									//CreateKeyObject( &(pSoldier->inv[ cnt ] ), pProfile->bInvNumber[ cnt ], 32 );
 								}
 								//else
@@ -3887,38 +3899,38 @@ void CopyProfileItems( SOLDIERTYPE *pSoldier, SOLDIERCREATE_STRUCT *pCreateStruc
 							// WANNE: Changed KEY_32 to KEY_8 because we only have 8 keys defined in Items.xml
 							case BREWSTER:
 								if ( pProfile->inv[ cnt ] >= KEY_1 && pProfile->inv[ cnt ] <= KEY_8){
-									fRet = CreateKeyObject( &gTempObject , pProfile->bInvNumber[ cnt ], 19 );
+									fRet = CreateKeyObject( &npcObj , pProfile->bInvNumber[ cnt ], 19 );
 								}
 								break;
 							case SKIPPER:
 								if ( pProfile->inv[ cnt ] >= KEY_1 && pProfile->inv[ cnt ] <= KEY_8){
-									fRet = CreateKeyObject( &gTempObject, pProfile->bInvNumber[ cnt ], 11 );
+									fRet = CreateKeyObject( &npcObj, pProfile->bInvNumber[ cnt ], 11 );
 								}
 								break;
 							case DOREEN:
 								if ( pProfile->inv[ cnt ] >= KEY_1 && pProfile->inv[ cnt ] <= KEY_8){
-									fRet = CreateKeyObject( &gTempObject, pProfile->bInvNumber[ cnt ], 32 );
+									fRet = CreateKeyObject( &npcObj, pProfile->bInvNumber[ cnt ], 32 );
 								}
 						}
 					}
 					else
 					{
-						fRet = CreateItems( pProfile->inv[ cnt ], pProfile->bInvStatus[ cnt ], pProfile->bInvNumber[ cnt ], &gTempObject );
+						fRet = CreateItems( pProfile->inv[ cnt ], pProfile->bInvStatus[ cnt ], pProfile->bInvNumber[ cnt ], &npcObj );
 					}
-					if(fRet)
+					if(fRet && npcObj.exists())
 					{
-						pSoldier->inv[cnt] = gTempObject;
-						if ( Item[gTempObject.usItem].fingerprintid )
+						pSoldier->inv[cnt] = npcObj;
+						if ( Item[pSoldier->inv[cnt].usItem].fingerprintid )
 						{
-							for (int x = 0; x < pProfile->bInvNumber[ cnt ]; ++x) {
-								gTempObject[x]->data.ubImprintID = pSoldier->ubProfile;
+							for (UINT16 x = 0; x < pSoldier->inv[cnt].ubNumberOfObjects; ++x) {
+								pSoldier->inv[cnt][x]->data.ubImprintID = pSoldier->ubProfile;
 							}
 						}
 						if (gubItemDroppableFlag[cnt])
 						{
 							if (pProfile->ubInvUndroppable & gubItemDroppableFlag[cnt])
 							{
-								gTempObject.fFlags |= OBJECT_UNDROPPABLE;
+								pSoldier->inv[cnt].fFlags |= OBJECT_UNDROPPABLE;
 							}
 						}
 					}
@@ -3927,9 +3939,10 @@ void CopyProfileItems( SOLDIERTYPE *pSoldier, SOLDIERCREATE_STRUCT *pCreateStruc
 			if (pProfile->uiMoney > 0)
 			{
 				//only npcs can have money
-				fRet = CreateMoney(pProfile->uiMoney, &gTempObject );
+				OBJECTTYPE moneyObj;
+				fRet = CreateMoney(pProfile->uiMoney, &moneyObj );
 				if(fRet)
-					AutoPlaceObject(pSoldier, &gTempObject, true);
+					AutoPlaceObject(pSoldier, &moneyObj, true);
 			}
 		}
 	}

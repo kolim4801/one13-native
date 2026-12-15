@@ -2185,6 +2185,7 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
                     }
 #endif
                     EndAIGuysTurn( pSoldier );
+                    break;
                 }
 
                 StartInteractiveObject( sDoorGridNo, pStructure->usStructureID, pSoldier, ubDirection );

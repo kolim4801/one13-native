@@ -617,6 +617,37 @@ static void t_audio_hotplug_lifecycle() {
 #endif
 }
 
+static void test_pcm_channel_zero_isolation() {
+#if !defined(_WIN32)
+  setenv("JA2N_AUDIO_NODEVICE", "1", 1);
+#endif
+  CHECK(FSOUND_Init(44100, 32, 0) == 1, "init for pcm channel zero isolation");
+
+  Ja2nPcmStream *pcm = ja2n_audio_pcm_open(22050, 1, 16);
+  CHECK(pcm != nullptr, "pcm open");
+  const std::vector<unsigned char> pcm_bytes(882 * 2, 50);
+  ja2n_audio_pcm_push(pcm, pcm_bytes.data(), pcm_bytes.size());
+  CHECK(ja2n_audio_pcm_playing(pcm), "pcm playing");
+
+  const auto wav = make_wav(22050, 1, 16, std::vector<int>(882, 5000));
+  FSOUND_STREAM *stream = FSOUND_Stream_Open((const char *)wav.data(), FSOUND_LOADMEMORY, 0, (int)wav.size());
+  CHECK(stream != nullptr, "wav stream open");
+
+  int ch = FSOUND_Stream_PlayEx(0, stream, nullptr, FALSE);
+  CHECK(ch == 0, "stream plays explicitly on channel 0");
+  CHECK(FSOUND_IsPlaying(0) == 1, "channel 0 is playing");
+  CHECK(ja2n_audio_pcm_playing(pcm), "pcm is still playing");
+
+  ja2n_audio_pump();
+  std::vector<short> mix_buf(128, 0);
+  int active_voices = ja2n_audio_test_mix(mix_buf.data(), 64);
+  CHECKEQ(active_voices, 2, "two active contributing voices (PCM + channel 0)");
+
+  FSOUND_Stream_Close(stream);
+  ja2n_audio_pcm_close(pcm);
+  FSOUND_Close();
+}
+
 int main() {
 #if !defined(_WIN32)
   setenv("JA2N_AUDIO_NODEVICE", "1", 1); // deterministic: no SDL audio thread
@@ -638,6 +669,7 @@ int main() {
   t_mute_env_reinit_and_highrate();
   t_audio_hotplug_lifecycle();
   FSOUND_Close();
+  test_pcm_channel_zero_isolation();
   if (g_fail) { printf("sound_test: %d FAILED\n", g_fail); return 1; }
   printf("sound_test: all passed\n");
   return 0;

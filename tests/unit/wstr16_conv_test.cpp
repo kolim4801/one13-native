@@ -6,9 +6,12 @@
 // Own code; runs headless without game data.
 #include "win_api.h"
 #include "wstr16.h"
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <string>
+
+char *ja2_itoa(long long v, char *buf, int radix);
 
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { ++fails; fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -137,6 +140,22 @@ int main() {
   std::u16string beyond = ja2_to_u16(beyondCp);
   CHECK(beyond.size() == 1 && beyond[0] == 0xFFFD);
   CHECK(ja2_narrow(emoji) == "??");                         // unit-wise: '?' per surrogate unit
+
+  // ---- wide/narrow integer formatting radix & sign propagation checks
+  char16_t wbuf[64];
+  char nbuf[64];
+  _i64tow(0x123456789abcdef0LL, wbuf, 16);
+  CHECK(u16eq(wbuf, u"123456789abcdef0"));
+  _i64tow(-1LL, wbuf, 16);
+  CHECK(u16eq(wbuf, u"ffffffffffffffff"));
+  CHECK(strcmp(ja2_itoa(0x123456789abcdef0LL, nbuf, 16), "123456789abcdef0") == 0);
+  CHECK(strcmp(ja2_itoa(LLONG_MIN, nbuf, 10), "-9223372036854775808") == 0);
+  _itow(-1, wbuf, 16);
+  CHECK(u16eq(wbuf, u"ffffffff"));
+  _ltow(-1L, wbuf, 16);
+  CHECK(u16eq(wbuf, u"ffffffff"));
+  _ultow(0xffffffffUL, wbuf, 16);
+  CHECK(u16eq(wbuf, u"ffffffff"));
 
   if (fails == 0) { printf("wstr16_conv_test: all checks passed\n"); return 0; }
   fprintf(stderr, "wstr16_conv_test: %d check(s) failed\n", fails);

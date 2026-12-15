@@ -435,11 +435,11 @@ UINT16 DisplayWrappedString(UINT16 usPosX, UINT16 usPosY, UINT16 usWidth, UINT8 
 	//If we are to a Single char for a word ( like in Taiwan )
 	if( gfUseSingleCharWordsForWordWrap )
 	{
-		pFirstWrappedString = LineWrapForSingleCharWords(uiFont, usWidth, &usLineWidthIfWordIsWiderThenWidth,	pString);
+		pFirstWrappedString = LineWrapForSingleCharWords(uiFont, usWidth, &usLineWidthIfWordIsWiderThenWidth, u"%s", pString);
 	}
 	else
 	{
-		pFirstWrappedString = LineWrap(uiFont, usWidth, &usLineWidthIfWordIsWiderThenWidth,	pString);
+		pFirstWrappedString = LineWrap(uiFont, usWidth, &usLineWidthIfWordIsWiderThenWidth, u"%s", pString);
 	}
 
 	//if an error occured and a word was bigger then the width passed in, reset the width
@@ -517,11 +517,11 @@ BOOLEAN DrawTextToScreen(STR16 pStr, UINT16 usLocX, UINT16 usLocY, UINT16 usWidt
 	}
 	else if( ulFlags & CENTER_JUSTIFIED )
 	{
-		VarFindFontCenterCoordinates( usLocX, usLocY, usWidth, WFGetFontHeight(ulFont), ulFont, (INT16 *)&usPosX, (INT16 *)&usPosY, pStr );
+		FindFontCenterCoordinates( usLocX, usLocY, usWidth, WFGetFontHeight(ulFont), pStr, ulFont, (INT16 *)&usPosX, (INT16 *)&usPosY );
 	}
 	else if( ulFlags & RIGHT_JUSTIFIED )
 	{
-		VarFindFontRightCoordinates( usLocX, usLocY, usWidth, WFGetFontHeight(ulFont), ulFont, (INT16 *)&usPosX, (INT16 *)&usPosY, pStr );
+		FindFontRightCoordinates( usLocX, usLocY, usWidth, WFGetFontHeight(ulFont), pStr, ulFont, (INT16 *)&usPosX, (INT16 *)&usPosY );
 	}
 
 	SetFont(ulFont);
@@ -534,12 +534,12 @@ BOOLEAN DrawTextToScreen(STR16 pStr, UINT16 usLocX, UINT16 usLocY, UINT16 usWidt
 
 	if( fDirty )
 	{
-		gprintfdirty( usPosX, usPosY, pStr);
-		mprintf(usPosX,usPosY,pStr);
+		gprintfdirty( usPosX, usPosY, u"%s", pStr);
+		mprintf(usPosX,usPosY,u"%s", pStr);
 	}
 	else
 	{
-		mprintf(usPosX,usPosY,pStr);
+		mprintf(usPosX,usPosY,u"%s", pStr);
 	}
 
 	if( IAN_WRAP_NO_SHADOW & ulFlags )

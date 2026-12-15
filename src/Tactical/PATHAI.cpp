@@ -1,3 +1,4 @@
+// Modified 2026-12-14 by the JA2 Native Port contributors: validate tactical aid-path actors before dereferencing them.
 // Modified 2026-12-13 by the JA2 Native Port contributors: clear map-bound path previews when path storage is released.
 // Modified 2026-12-11 by the JA2 Native Port contributors: provide isolated tactical route estimates.
 // Modified 2026-12-12 by the JA2 Native Port contributors: include occupied underground routes in item reachability.
@@ -5133,6 +5134,7 @@ INT32 PreviewMovementAPCost( SOLDIERTYPE *soldier, INT32 destination, INT8 level
 int ja2_preview_aid_path(SOLDIERTYPE *actor, int destination, uint16_t movement,
     uint16_t *steps, unsigned capacity, unsigned *length)
 {
+    if (!actor) { if (length) *length = 0; return -1; }
     return PreviewMovementPath(actor, destination, actor->pathing.bLevel, movement, steps, capacity, length);
 }
 
@@ -5144,7 +5146,7 @@ const TacticalAidRoute *confirmed_aid_route = nullptr;
 bool ja2_check_aid_path(SOLDIERTYPE *actor)
 {
     const auto *route = confirmed_aid_route;
-    if ( !route || actor->uiUniqueSoldierIdValue != route->helper_instance )
+    if ( !route || !actor || actor->uiUniqueSoldierIdValue != route->helper_instance )
         return true;
     return actor->pathing.usPathDataSize == route->length &&
         std::equal(route->steps.begin(), route->steps.begin() + route->length, actor->pathing.usPathingData);

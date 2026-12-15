@@ -1,7 +1,7 @@
-/* Modified 2026-12-13 by the JA2 Native Port contributors: SLF dir entries are read with their
+/* Modified 2026-12-14 by the JA2 Native Port contributors: SLF dir entries are read with their
  * on-disk size (v1: 276 bytes, v2.0/iVersion>=0x200: 280 bytes with trailing CRC32) — the unpacked
  * structs padded out to 280/284 and desynced v1 tables, and the first v2 fix (a1cd95e) read
- * sizeof(DIRENTRY_V2)=284 instead of 280. Read the unversioned French GOG map directory and ignore its overwritten A1 entry. Also remap explicit MOUNT_POINT="Maps" on Campaigns/* MAPS.SLF archives into Maps/ without nesting.
+ * sizeof(DIRENTRY_V2)=284 instead of 280. Read the unversioned French GOG map directory and ignore its overwritten A1 entry. Also remap explicit MOUNT_POINT="Maps" on Campaigns/<campaign> MAPS.SLF archives into Maps/ without nesting.
  *
  * bfVFS : vfs/Ext/slf/vfs_slf_library.cpp
  *  - implements Library interface, creates library object from SLF archive files

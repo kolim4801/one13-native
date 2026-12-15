@@ -60,7 +60,7 @@ enum
 };
 UINT8	gubCurrentInsInfoSubPage = 0;
 
-BOOLEAN		InsuranceInfoSubPagesVisitedFlag[ INS_INFO_LAST_PAGE-1 ];
+BOOLEAN		InsuranceInfoSubPagesVisitedFlag[ INS_INFO_LAST_PAGE ];
 
 
 
@@ -98,7 +98,7 @@ void GameInitInsuranceInfo()
 
 void EnterInitInsuranceInfo()
 {
-	memset( &InsuranceInfoSubPagesVisitedFlag, 0, INS_INFO_LAST_PAGE-1);
+	memset( InsuranceInfoSubPagesVisitedFlag, 0, sizeof(InsuranceInfoSubPagesVisitedFlag) );
 
 }
 
@@ -497,7 +497,7 @@ void ChangingInsuranceInfoSubPage( UINT8 ubSubPageNumber )
 {
 	fLoadPendingFlag = TRUE;
 
-	if( InsuranceInfoSubPagesVisitedFlag[ ubSubPageNumber ] == FALSE )
+	if( ( ubSubPageNumber < INS_INFO_LAST_PAGE ) && ( InsuranceInfoSubPagesVisitedFlag[ ubSubPageNumber ] == FALSE ) )
 	{
 		fConnectingToSubPage = TRUE;
 		fFastLoadFlag = FALSE;

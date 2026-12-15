@@ -2712,7 +2712,7 @@ INT8 DecideActionYellow(SOLDIERTYPE *pSoldier)
 					{
 						if ( pSoldier->sGridNo == sNoiseGridNo)
 						{
-							if (IsActionAffordable(pSoldier, pSoldier->aiData.bAction))
+							if (IsActionAffordable(pSoldier, AI_ACTION_CLIMB_ROOF))
 							{
 								return( AI_ACTION_CLIMB_ROOF );
 							}
@@ -10521,7 +10521,7 @@ INT8 DecideActionBlack(SOLDIERTYPE *pSoldier)
 	// Black cover advance
 	if( SoldierAI(pSoldier) &&
 		gfTurnBasedAI &&
-		!pSoldier->bActionPoints == pSoldier->bInitialActionPoints &&
+		pSoldier->bActionPoints == pSoldier->bInitialActionPoints &&
 		pSoldier->bInitialActionPoints > APBPConstants[AP_MINIMUM] &&
 		!gfHiddenInterrupt &&
 		!gTacticalStatus.fInterruptOccurred &&
@@ -11952,7 +11952,7 @@ INT8 DecideActionBlack(SOLDIERTYPE *pSoldier)
 			pSoldier->bDoAutofire = 0;
 
 			// if firing mortar make sure we have room
-			if (Item[pSoldier->inv[BestAttack.bWeaponIn].usItem].mortar)
+			if (Item[pSoldier->inv[HANDPOS].usItem].mortar)
 			{
 				DebugAI(AI_MSG_INFO, pSoldier, String("using mortar, check room to deploy"));
 

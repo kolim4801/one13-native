@@ -892,7 +892,7 @@ void AddSelectedItemToWorld( INT32 sGridNo )
 	OBJECTTYPE *pObject;
 	INVTYPE		*pItem;
 	ITEM_POOL *pItemPool;
-	INT32 iItemIndex;
+	INT32 iItemIndex = -1;
 	INT8 bVisibility = INVISIBLE;
 	BOOLEAN fFound = FALSE;
 	IPListNode *pIPCurr, *pIPPrev;
@@ -901,30 +901,34 @@ void AddSelectedItemToWorld( INT32 sGridNo )
 	//Extract the currently selected item.
 	SpecifyItemToEdit( NULL, -1 );
 
+	BOOLEAN fCreated = FALSE;
 	if( eInfo.uiItemType == TBAR_MODE_ITEM_KEYS )
 	{
 		if ( fEditorCreateItemFromKeyboard )
-		{		
-			CreateKeyObject( &gTempObject, 1, (UINT8)usEditorTempItem );
+		{
+			if ( usEditorTempItem < NUM_LOCKS )
+				fCreated = CreateKeyObject( &gTempObject, 1, (UINT8)usEditorTempItem );
 			fEditorCreateItemFromKeyboard = FALSE;
 		}
-		else
-			CreateKeyObject( &gTempObject, 1, (UINT8)eInfo.sSelItemIndex );
+		else if ( eInfo.sSelItemIndex >= 0 && eInfo.sSelItemIndex < NUM_LOCKS )
+			fCreated = CreateKeyObject( &gTempObject, 1, (UINT8)eInfo.sSelItemIndex );
 	}
 	else
 	{
 		if ( fEditorCreateItemFromKeyboard )
-		{		
-			CreateItem( usEditorTempItem, 100, &gTempObject );
+		{
+			fCreated = CreateItem( usEditorTempItem, 100, &gTempObject );
 			fEditorCreateItemFromKeyboard = FALSE;
 		}
 		else
 		{
 			if(!eInfo.pusItemIndex)//dnl ch74 181013
 				return;
-			CreateItem( eInfo.pusItemIndex[eInfo.sSelItemIndex], 100, &gTempObject );
+			fCreated = CreateItem( eInfo.pusItemIndex[eInfo.sSelItemIndex], 100, &gTempObject );
 		}
 	}
+	if ( !fCreated )
+		return;
 	usFlags = 0;
 	switch( gTempObject.usItem )
 	{
@@ -997,6 +1001,8 @@ void AddSelectedItemToWorld( INT32 sGridNo )
 	ITEM_POOL *pItemPoolOld;
 	GetItemPoolFromGround(sGridNo, &pItemPoolOld);//dnl ch86 220214
 	pObject = InternalAddItemToPool( &sGridNo, &gTempObject, bVisibility, 0, usFlags, 0, -1, &iItemIndex );
+	if ( !pObject || iItemIndex < 0 || (size_t)iItemIndex >= gWorldItems.size() )
+		return;
 	if( gTempObject.usItem != OWNERSHIP )
 	{
 		gWorldItems[ iItemIndex ].ubNonExistChance = (UINT8)(100 - giDefaultExistChance);

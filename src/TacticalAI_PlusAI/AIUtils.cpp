@@ -4027,7 +4027,7 @@ UINT8 GetClosestFlaggedSoldierID( SOLDIERTYPE * pSoldier, INT16 aRange, UINT8 au
 			if ( !fCheckSight || LOS_Soldier(pSoldier, pFriend, LOS_NORMAL, CALC_FROM_WANTED_DIR) )
 			{
 				id = pFriend->ubID;
-				sDistance = sClosestDistance;
+				sClosestDistance = sDistance;
 			}
 		}
 	}
@@ -4983,7 +4983,7 @@ INT32 CalcSituationValue(SOLDIERTYPE *pSoldier, INT32 sSmokeSpot, INT8 bSmokeLev
 	UINT8 ubCTH;
 	UINT8 ubCTGT;
 	BOOLEAN fLOS;
-	UINT8 ubBestTarget;
+	UINT8 ubBestTarget = NOBODY;
 
 	if (TileIsOutOfBounds(sSmokeSpot))
 	{
@@ -5188,6 +5188,7 @@ INT32 CalcSituationValue(SOLDIERTYPE *pSoldier, INT32 sSmokeSpot, INT8 bSmokeLev
 		iBestValue = 0;
 		iTotal = 0;
 		ubCnt = 0;
+		ubBestTarget = NOBODY;
 
 		// check all friends within range (including this soldier)
 		for (UINT8 iCounter = gTacticalStatus.Team[pSoldier->bTeam].bFirstID; iCounter <= gTacticalStatus.Team[pSoldier->bTeam].bLastID; iCounter++)
@@ -5310,7 +5311,7 @@ INT32 CalcSituationValue(SOLDIERTYPE *pSoldier, INT32 sSmokeSpot, INT8 bSmokeLev
 		// remember best threat value for each soldier
 		if (TileIsOutOfBounds(sSmokeSpot) && ubBestTarget != NOBODY)
 		{
-			giTacticalBestThreat[pFriend->ubID][ubBestTarget] = iBestValue;
+			giTacticalBestThreat[pOpponent->ubID][ubBestTarget] = iBestValue;
 		}
 		/*if (ubCnt > 0)
 		{
@@ -7754,9 +7755,11 @@ BOOLEAN NorthSpot(INT32 sSpot, INT8 bLevel)
 	if (bLevel > 0)
 		return FALSE;
 
-	//INT32 sNextSpot = NewGridNo(sSpot, DirectionInc(NORTHWEST));
+	INT32 sNextSpot = sSpot + DirectionInc(NORTHWEST);
+	if (TileIsOutOfBounds(sNextSpot))
+		return TRUE;
 
-	if (gubWorldMovementCosts[sSpot + DirectionInc(NORTHWEST)][NORTHWEST][0] == TRAVELCOST_OFF_MAP)
+	if (gubWorldMovementCosts[sNextSpot][NORTHWEST][0] == TRAVELCOST_OFF_MAP)
 		//gubWorldMovementCosts[sNextSpot + DirectionInc(NORTHWEST)][NORTHWEST][0] == TRAVELCOST_OFF_MAP)
 	{
 		return TRUE;
@@ -11688,8 +11691,8 @@ UINT8 TerrainDensity( INT32 sSpot, INT8 bLevel, UINT8 ubDistance, BOOLEAN fGrass
 	sMaxRight = __min( ubDistance, MAXCOL - ((sSpot % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( ubDistance, (sSpot / MAXROW));
-	sMaxDown = __min( ubDistance, MAXROW - ((sSpot / MAXROW) + 1));
+	sMaxUp   = __min( ubDistance, (sSpot / MAXCOL));
+	sMaxDown = __min( ubDistance, MAXROW - ((sSpot / MAXCOL) + 1));
 
 	// count obstacles
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -11766,8 +11769,8 @@ UINT8	TerrainJungleDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	sMaxRight = __min(ubDistance, MAXCOL - ((sSpot % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp = __min(ubDistance, (sSpot / MAXROW));
-	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXROW) + 1));
+	sMaxUp = __min(ubDistance, (sSpot / MAXCOL));
+	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXCOL) + 1));
 
 	// count camo spots
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -11828,8 +11831,8 @@ UINT8	TerrainDesertDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	sMaxRight = __min(ubDistance, MAXCOL - ((sSpot % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp = __min(ubDistance, (sSpot / MAXROW));
-	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXROW) + 1));
+	sMaxUp = __min(ubDistance, (sSpot / MAXCOL));
+	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXCOL) + 1));
 
 	// count camo spots
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -11890,8 +11893,8 @@ UINT8	TerrainUrbanDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	sMaxRight = __min(ubDistance, MAXCOL - ((sSpot % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp = __min(ubDistance, (sSpot / MAXROW));
-	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXROW) + 1));
+	sMaxUp = __min(ubDistance, (sSpot / MAXCOL));
+	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXCOL) + 1));
 
 	// count camo spots
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -11952,8 +11955,8 @@ UINT8	TerrainSnowDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	sMaxRight = __min(ubDistance, MAXCOL - ((sSpot % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp = __min(ubDistance, (sSpot / MAXROW));
-	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXROW) + 1));
+	sMaxUp = __min(ubDistance, (sSpot / MAXCOL));
+	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXCOL) + 1));
 
 	// count camo spots
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -12015,8 +12018,8 @@ UINT8	TerrainDarknessDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	sMaxRight = __min(ubDistance, MAXCOL - ((sSpot % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp = __min(ubDistance, (sSpot / MAXROW));
-	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXROW) + 1));
+	sMaxUp = __min(ubDistance, (sSpot / MAXCOL));
+	sMaxDown = __min(ubDistance, MAXROW - ((sSpot / MAXCOL) + 1));
 
 	// count dark spots
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -12166,8 +12169,8 @@ void AddNoiseAtRandomSightCoverSpot(SOLDIERTYPE *pSoldier, INT32 sCheckSpot, INT
 	sMaxRight = __min( iSearchRange, MAXCOL - ((sCheckSpot % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (sCheckSpot / MAXROW));
-	sMaxDown = __min( iSearchRange, MAXROW - ((sCheckSpot / MAXROW) + 1));	
+	sMaxUp   = __min( iSearchRange, (sCheckSpot / MAXCOL));
+	sMaxDown = __min( iSearchRange, MAXROW - ((sCheckSpot / MAXCOL) + 1));	
 
 	// reset the "reachable" flags in the region we're looking at
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -12537,8 +12540,8 @@ INT32 FindClosestUnseenSpot(SOLDIERTYPE *pSoldier, INT32 sCheckSpot, INT8 bCheck
 	sMaxRight = __min( iSearchRange, MAXCOL - ((sCheckSpot % MAXCOL) + 1));
 
 	// determine maximum vertical limits
-	sMaxUp   = __min( iSearchRange, (sCheckSpot / MAXROW));
-	sMaxDown = __min( iSearchRange, MAXROW - ((sCheckSpot / MAXROW) + 1));
+	sMaxUp   = __min( iSearchRange, (sCheckSpot / MAXCOL));
+	sMaxDown = __min( iSearchRange, MAXROW - ((sCheckSpot / MAXCOL) + 1));
 
 	gubNPCDistLimit = (UINT8) iSearchRange;
 
@@ -14108,7 +14111,6 @@ BOOLEAN FindCombatFocusSpot(SOLDIERTYPE *pSoldier, INT32 &sFocusSpot, INT8 &bFoc
 			GridNoOnVisibleWorldTile(sGridNo) &&
 			PythSpacesAway(pSoldier->sGridNo, sGridNo) >= (INT16)(TACTICAL_RANGE / 4) &&
 			pSoldier->ubDirection == AIDirection(pSoldier->sGridNo, sGridNo) &&
-			Knowledge(pSoldier, pOpponent->ubID) != SEEN_CURRENTLY &&
 			pSoldier->bActionPoints >= GetAPsToFocus(pSoldier, sGridNo))
 		{
 			if (CheckFocusSpot(pSoldier, sGridNo, bLevel) &&

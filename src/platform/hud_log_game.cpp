@@ -50,6 +50,7 @@ struct LogView {
     bool strategic = false;
     Ja2TacticalRect aid_button{}, confirm_button{}, cancel_button{};
     unsigned pressed_route = 0;
+    bool pressed_aid_preview = false;
     LogAid aid{}, shown_aid{};
     Ja2TacticalLogAid pressed_aid{};
     unsigned aid_checked = 0, aid_log_revision = 0, aid_revision = 0;
@@ -198,7 +199,7 @@ void prepare_lines(int width, int rows, bool strategic)
                 int(local_minute / 60), int(local_minute % 60), entry->text);
         }
         UINT16 measured_width = 0;
-        WRAPPED_STRING *wrapped = LineWrap(TINYFONT1, width - 2, &measured_width, message);
+        WRAPPED_STRING *wrapped = LineWrap(TINYFONT1, width - 2, &measured_width, u"%s", message);
         std::array<WRAPPED_STRING *, 32> visible{};
         size_t used = 0;
         const size_t room = rows - lines.size();
@@ -288,6 +289,7 @@ bool log_pointer(LogView &view, Ja2TacticalPointer phase,
     if (!held.captured && phase == JA2_TACTICAL_DOWN) {
         view.pressed_row = row;
         view.pressed_route = route_preview.revision;
+        view.pressed_aid_preview = (hit == log_confirm_aid || hit == log_cancel_aid);
         view.pressed_aid = hit == log_aid_action ? view.shown_aid.offer : Ja2TacticalLogAid{};
     } else if (held.captured && held.device == device && row != view.pressed_row) {
         view.pressed_row = 0;
@@ -295,6 +297,8 @@ bool log_pointer(LogView &view, Ja2TacticalPointer phase,
 
     const auto action = hit < 0 ? JA2_TACTICAL_NONE : static_cast<Ja2TacticalAction>(hit + 1);
     const auto event = ja2_tactical_press(&held, phase, action, device);
+    if (!held.captured)
+        view.pressed_aid_preview = false;
     if (event.action == JA2_TACTICAL_NONE)
         return event.consumed;
     const int button = event.action - 1;
@@ -574,13 +578,22 @@ void ja2_hud_log_bleeding(SOLDIERTYPE &soldier)
     ja2_hud_log_add(&log_state, JA2_HUD_LOG_COMBAT, true, GetWorldTotalMin(), FONT_MCOLOR_RED, text, subject);
 }
 
-void ja2_hud_log_cancel_pointer()
+void ja2_hud_log_side_cancel_pointer()
 {
-    close_route_preview();
-    current.press = {};
-    current.pressed_row = 0;
+    if (route_preview.view == &side)
+        close_route_preview();
     side.press = {};
     side.pressed_row = 0;
+    side.pressed_aid_preview = false;
+}
+
+void ja2_hud_log_cancel_pointer()
+{
+    if (route_preview.view == &current)
+        close_route_preview();
+    current.press = {};
+    current.pressed_row = 0;
+    current.pressed_aid_preview = false;
 }
 
 void ja2_hud_log_render_aid_path()
@@ -632,12 +645,22 @@ bool ja2_hud_log_aid_preview_pointer(Ja2TacticalPointer phase, int x, int y, uin
         return false;
     const bool hit = allowed &&
         (inside(current.confirm_button, x, y) || inside(current.cancel_button, x, y));
-    return (hit || current.press.captured) && log_pointer(current, phase, x, y, device, hit);
+    if (current.press.captured) {
+        if (current.press.device == device)
+            return current.pressed_aid_preview && log_pointer(current, phase, x, y, device, hit);
+        return hit && phase != JA2_TACTICAL_UP;
+    }
+    return hit && log_pointer(current, phase, x, y, device, true);
 }
 
 bool ja2_hud_log_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
 {
     return log_pointer(current, phase, x, y, device, allowed);
+}
+
+bool ja2_hud_log_pointer_captured(uintptr_t device)
+{
+    return current.press.captured && current.press.device == device;
 }
 
 bool ja2_hud_log_side_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed, bool strategic)
@@ -668,6 +691,7 @@ void ja2_hud_log_side_hide()
 {
     set_layout(side, {});
     side.press = {};
+    side.pressed_aid_preview = false;
 }
 
 void ja2_hud_log_side_render(uint32_t surface, const Ja2HudLogLayout &layout, bool strategic)

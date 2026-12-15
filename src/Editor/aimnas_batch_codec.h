@@ -1,4 +1,4 @@
-// Modified 2026-12-13 by the JA2 Native Port contributors: AN94 binary delta codec.
+// Modified 2026-12-14 by the JA2 Native Port contributors: AN94 binary delta codec.
 #pragma once
 #ifndef AIMNAS_BATCH_CODEC_H
 #define AIMNAS_BATCH_CODEC_H
@@ -230,13 +230,16 @@ inline std::vector<uint8_t> decodeBase85Shards() {
 
     std::size_t idx = 0;
     for (std::size_t b = 0; b < fullBlocks; ++b) {
-        uint32_t v = 0;
+        uint64_t v = 0;
         for (int j = 0; j < 5; ++j) {
             const int d = inv[static_cast<uint8_t>(b85[idx++])];
             if (d < 0) {
                 throw std::runtime_error("AN94 invalid base85 character");
             }
             v = v * 85u + static_cast<uint32_t>(d);
+        }
+        if (v > 0xFFFFFFFFull) {
+            throw std::runtime_error("AN94 base85 block overflow");
         }
         out.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
         out.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
@@ -245,7 +248,7 @@ inline std::vector<uint8_t> decodeBase85Shards() {
     }
 
     if (rem > 0) {
-        uint32_t v = 0;
+        uint64_t v = 0;
         for (std::size_t j = 0; j < rem; ++j) {
             const int d = inv[static_cast<uint8_t>(b85[idx++])];
             if (d < 0) {
@@ -255,6 +258,9 @@ inline std::vector<uint8_t> decodeBase85Shards() {
         }
         for (std::size_t j = rem; j < 5; ++j) {
             v = v * 85u + 84u;
+        }
+        if (v > 0xFFFFFFFFull) {
+            throw std::runtime_error("AN94 base85 block overflow");
         }
         for (std::size_t j = 0; j < rem - 1; ++j) {
             const int shift = static_cast<int>(24 - 8 * j);
@@ -277,6 +283,9 @@ inline std::vector<uint32_t> unpackU16Deltas(Reader &r) {
         uint32_t d = r.readU16();
         if (d == 0xFFFFu) {
             d = r.readU32();
+        }
+        if (d > UINT32_MAX - cur) {
+            throw std::runtime_error("AN94 delta overflow");
         }
         cur += d;
         out.push_back(cur);

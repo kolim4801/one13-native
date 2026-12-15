@@ -1,3 +1,4 @@
+// Modified 2026-12-14 by the JA2 Native Port contributors: handle item XML allocation failure before reading.
 // Modified 2026-12-13 by the JA2 Native Port contributors: support Legion 2's separate localized item names.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #include <algorithm>
@@ -1548,6 +1549,7 @@ static BOOLEAN ReadItemFile(STR fileName, BOOLEAN localizedVersion, const UINT16
 		return FALSE;
 	}
 	auto *buffer = static_cast<CHAR8 *>(MemAlloc(size));
+	if (!buffer) { FileClose(file); return FALSE; }
 	UINT32 read = 0;
 	const bool complete = FileRead(file, buffer, size, &read) && read == size;
 	FileClose(file);

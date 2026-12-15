@@ -25,7 +25,14 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.0 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.2 --out "$t/cbin" || exit 1
+
+# A preload interposer must not depend on ASan, even when CC includes sanitizer flags.
+cc -std=c11 -O2 -Wall -Wextra -fPIC -shared "$here/rename_failure.c" -ldl \
+  -o "$t/rename_failure.so" || exit 1
+${CC:-gcc} -std=c11 -O2 -Wall -Wextra -I"$repo/installer/c" \
+  "$here/legion2_language_fixture.c" "$repo/installer/c/ja2c_hash.c" \
+  -o "$t/legion2_language_fixture" || exit 1
 
 for b in ja2n-install ja2n-campaign ja2-setup-gui ja2-campaign-gui; do
   extra=$(readelf -d "$t/cbin/$b" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | grep -vE '^(libc\.so\.6|libm\.so\.6|ld-linux-(x86-64|aarch64)\.so\.[12]|libSDL2-2\.0\.so\.0)$' || true)
@@ -221,7 +228,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.6.0" 'echo "$v" | grep -Fq "1.6.0"'
+check "ja2n-install --version prints 1.6.2" 'echo "$v" | grep -Fq "1.6.2"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -714,8 +721,8 @@ CRED_OUT=$("$t/cbin/ja2n-install" --credits --manifests "$t/manifests" 2>&1)
 check "--credits disclaimer mentions one13-native and Strategy First but not ja2-stracciatella" \
   'echo "$CRED_OUT" | grep -q "one13-native" && echo "$CRED_OUT" | grep -q "Strategy First" && ! echo "$CRED_OUT" | grep -q "ja2-stracciatella"'
 
-check "ja2n-campaign --version reports 1.6.0" \
-  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.0$"'
+check "ja2n-campaign --version reports 1.6.2" \
+  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.2$"'
 
 MISS_BANNER_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
   --script "click:300,645;dump;click:766,516;click:826,584" 2>&1)
@@ -851,6 +858,10 @@ SH
   res_gui 'key:f3;resolution-dump;key:esc;quit' > "$t/res-ten"
   # Cycling the target-slot selector must not bypass the actual save requirement.
   res_gui 'key:f3;key:y;click:600,396;key:x;resolution-dump;key:esc;dump;quit' > "$t/res-xbr-ten"
+  cp "$t/resolution/game/Ja2.ini" "$t/res-ten-before.ini"
+  res_gui 'key:f3;key:y;click:260,236;resolution-dump;key:y;click:260,236;resolution-dump;key:y;click:260,236;resolution-dump;key:esc;quit' > "$t/res-click-ten"
+  cmp -s "$t/res-ten-before.ini" "$t/resolution/game/Ja2.ini"
+  echo "ini_unchanged=$?" >> "$t/res-click-ten"
   printf '\010' | dd of="$saves/Slot01.sav" bs=1 seek=1334 conv=notrunc 2>/dev/null
   printf '\n[User Example]\nKeepMySetting = 37\n' >> "$t/resolution/game/Ja2.ini"
   res_gui 'key:f3;key:x;resolution-dump;key:esc;dump;quit' --crt-scanlines 0 --arcade-curve 1 > "$t/res-xbr-eight"
@@ -876,6 +887,9 @@ check "launcher recommends the lowest compatible resolution for eight or ten sav
   'grep -q "rec43=800x600.*rec169=1280x720" "$t/res-eight" && grep -q "rec43=1024x768.*rec169=1600x900" "$t/res-ten"'
 check "combined xBR preset cannot downgrade the resolution required by a ten-slot save" \
   'grep -q "resolution=1440x1080" "$t/res-xbr-ten" && ! grep -q "display=xbr" "$t/res-xbr-ten"'
+check "cycling squad slots and clicking 640x480 cannot save a six-slot resolution for a ten-slot save" \
+  '[ "$(grep -c "resolution=1440x1080" "$t/res-click-ten")" -eq 3 ] &&
+   grep -q "^ini_unchanged=0$" "$t/res-click-ten"'
 check "combined xBR preset keeps both effects and unrelated settings" \
   'grep -q "resolution=1280x720" "$t/res-xbr-eight" && grep -q "display=xbr.*crt=0 curve=1" "$t/res-xbr-eight" && grep -q "^SCREEN_RESOLUTION = 4" "$t/res-xbr-eight" && grep -q "^xbr_lv2_noblend = 1" "$t/res-xbr-eight" && grep -q "^crt_scanlines = 0" "$t/res-xbr-eight" && grep -q "^arcade_curve = 1" "$t/res-xbr-eight" && grep -q "^KeepMySetting = 37" "$t/res-xbr-eight"'
 check "campaign launch preserves pre-existing custom 4K without offering it as a new preset" \
@@ -1214,6 +1228,68 @@ PY
   check "Round 2 .7z archive_subpath, extra_subpaths, and extra_files extract into layer dirs" \
     '[ "$rc_7z" = 0 ] && [ -f "$t/p7z/game/Data-T7Z/Maps/s1.dat" ] && [ -f "$t/p7z/game/Data-T7Z/Campaign.ini" ] && [ -f "$t/p7z/game/Data-Graphics-T7Z/icon.sti" ] && [ ! -e "$t/p7z/game/Maps/s1.dat" ] && [ ! -e "$t/p7z/game/Campaign.ini" ]'
 
+  mkdir -p "$t/outside_7z" "$t/p7z_dstsym/game"
+  ln -s "$t/outside_7z" "$t/p7z_dstsym/game/Data-T7Z"
+  "$t/cbin/ja2n-install" --manifests "$t/man7z" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
+    --mods-dir "$t/mods_7z" --offline --original "$t/orig" --prefix "$t/p7z_dstsym" --mod mod-test7z --no-launcher --yes >"$t/l-7zdstsym" 2>&1; rc_7zdstsym=$?
+  check ".7z destination symlink fails without writing outside game directory" \
+    '[ "$rc_7zdstsym" != 0 ] && [ -L "$t/p7z_dstsym/game/Data-T7Z" ] && [ ! -e "$t/outside_7z/Campaign.ini" ] && [ ! -e "$t/outside_7z/Maps/s1.dat" ]'
+
+  cp -a "$t/p7z" "$t/p7z_merge"
+  printf 'keep' > "$t/p7z_merge/game/Data-T7Z/Maps/keep.dat"
+  printf 'oldmap' > "$t/p7z_merge/game/Data-T7Z/Maps/s1.dat"
+  "$t/cbin/ja2n-install" --manifests "$t/man7z" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
+    --mods-dir "$t/mods_7z" --offline --original "$t/orig" --prefix "$t/p7z_merge" --mod mod-test7z --update --no-launcher --yes >"$t/l-7zmerge" 2>&1; rc_7zmerge=$?
+  check ".7z update merges into non-empty layer without clobbering existing files" \
+    '[ "$rc_7zmerge" = 0 ] && [ "$(cat "$t/p7z_merge/game/Data-T7Z/Maps/s1.dat")" = "mapdata" ] && [ "$(cat "$t/p7z_merge/game/Data-T7Z/Maps/keep.dat")" = "keep" ] && [ "$(cat "$t/p7z_merge/game/Data-Graphics-T7Z/icon.sti")" = "gfx" ]'
+
+  mkdir -p "$t/s7z_root/Data" "$t/s7z_root/Data-RootMod" "$t/man7z_root"
+  printf 'patch' > "$t/s7z_root/Data/mod_patch.txt"
+  printf 'rootmod' > "$t/s7z_root/Data-RootMod/info.txt"
+  printf 'new_ini' > "$t/s7z_root/Ja2.ini"
+  (cd "$t/s7z_root" && 7z a -t7z "$t/mods_7z/mod7z_root.7z" . >/dev/null)
+  cp "$t/manifests"/base-*.json "$t/man7z_root/"
+  python3 - "$t/mods_7z/mod7z_root.7z" "$t/man7z_root" <<'PY'
+import hashlib, json, os, sys
+p = sys.argv[1]; man = sys.argv[2]; b = open(p,'rb').read()
+json.dump({'components':[{'id':'mod-root7z','name':'Root 7z','campaign_id':'tc-root7z','archive':'mod7z_root.7z','size':len(b),'sha256':hashlib.sha256(b).hexdigest(),'default':False,'archive_subpath':''}]}, open(os.path.join(man,'components.json'),'w'))
+json.dump({'campaigns':[{'id':'tc-root7z','name':'Root 7z','component_id':'mod-root7z','engine':'ja2','requires_base':['ja2-classic'],'mod_layers':['Data-RootMod'],'profile_dir':'Profiles/UserProfile_Root7Z','vfs_config':'vfs_config.Root7Z.ini'}]}, open(os.path.join(man,'campaigns.json'),'w'))
+PY
+  cp -a "$t/p7z" "$t/p7z_root"
+  printf 'old_ini' > "$t/p7z_root/game/Ja2.ini"
+  "$t/cbin/ja2n-campaign" --install-mod mod-root7z "$t/mods_7z" --offline --manifests "$t/man7z_root" \
+    --game-dir "$t/p7z_root/game" --bin-dir "$t/p7z_root/bin" >"$t/l-7zroot" 2>&1; rc_7zroot=$?
+  check "rootless .7z merges into Data and replaces existing root Ja2.ini without clobbering Data/*.slf" \
+    '[ "$rc_7zroot" = 0 ] && [ -f "$t/p7z_root/game/Data/DATA.SLF" ] && [ "$(cat "$t/p7z_root/game/Data/mod_patch.txt")" = "patch" ] && [ "$(cat "$t/p7z_root/game/Data-RootMod/info.txt")" = "rootmod" ] && [ "$(cat "$t/p7z_root/game/Ja2.ini")" = "new_ini" ]'
+
+  cp -a "$t/p7z" "$t/p7z_nestrb"
+  rm -rf "$t/p7z_nestrb/game/Data-T7Z/Maps"
+  printf 'orig_camp' > "$t/p7z_nestrb/game/Data-T7Z/Campaign.ini"
+  ln -s "$t/outside_7z" "$t/p7z_nestrb/game/Data-T7Z/Maps"
+  "$t/cbin/ja2n-install" --manifests "$t/man7z" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
+    --mods-dir "$t/mods_7z" --offline --original "$t/orig" --prefix "$t/p7z_nestrb" --mod mod-test7z --update --no-launcher --yes >"$t/l-7znestrb" 2>&1; rc_7znestrb=$?
+  check ".7z nested destination symlink fails and rolls back cleanly" \
+    '[ "$rc_7znestrb" != 0 ] && [ ! -e "$t/outside_7z/s1.dat" ] && [ "$(cat "$t/p7z_nestrb/game/Data-T7Z/Campaign.ini")" = "orig_camp" ]'
+
+  cp -a "$t/p7z" "$t/p7z_layerrb"
+  printf 'orig_camp' > "$t/p7z_layerrb/game/Data-T7Z/Campaign.ini"
+  printf 'keep' > "$t/p7z_layerrb/game/Data-T7Z/Maps/keep.dat"
+  rm -f "$t/p7z_layerrb/game/Data-T7Z/Maps/s1.dat"
+  rm -rf "$t/p7z_layerrb/game/Data-Graphics-T7Z"
+  ln -s "$t/outside_7z" "$t/p7z_layerrb/game/Data-Graphics-T7Z"
+  "$t/cbin/ja2n-install" --manifests "$t/man7z" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
+    --mods-dir "$t/mods_7z" --offline --original "$t/orig" --prefix "$t/p7z_layerrb" --mod mod-test7z --update --no-launcher --yes >"$t/l-7zlayerrb" 2>&1; rc_7zlayerrb=$?
+  check ".7z multi-layer extraction failure rolls back previous layer changes" \
+    '[ "$rc_7zlayerrb" != 0 ] && [ "$(cat "$t/p7z_layerrb/game/Data-T7Z/Campaign.ini")" = "orig_camp" ] && [ "$(cat "$t/p7z_layerrb/game/Data-T7Z/Maps/keep.dat")" = "keep" ] && [ ! -e "$t/p7z_layerrb/game/Data-T7Z/Maps/s1.dat" ] && [ ! -e "$t/outside_7z/icon.sti" ]'
+
+  cp -a "$t/p7z" "$t/p7z_typemismatch"
+  rm -rf "$t/p7z_typemismatch/game/Data-T7Z"
+  printf 'regular_file' > "$t/p7z_typemismatch/game/Data-T7Z"
+  "$t/cbin/ja2n-install" --manifests "$t/man7z" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
+    --mods-dir "$t/mods_7z" --offline --original "$t/orig" --prefix "$t/p7z_typemismatch" --mod mod-test7z --update --no-launcher --yes >"$t/l-7ztypemismatch" 2>&1; rc_7ztypemismatch=$?
+  check ".7z extraction fails when destination layer path is a regular file" \
+    '[ "$rc_7ztypemismatch" != 0 ] && [ -f "$t/p7z_typemismatch/game/Data-T7Z" ] && [ ! -d "$t/p7z_typemismatch/game/Data-T7Z" ] && [ ! -L "$t/p7z_typemismatch/game/Data-T7Z" ] && [ "$(cat "$t/p7z_typemismatch/game/Data-T7Z")" = "regular_file" ]'
+
   # Round 3 B1+B3: .7z symlink trap fails closed, and local .7z matched_sha is NOT overwritten by download_sha256
   mkdir -p "$t/s7z_sym/JA2 Test7z/Data/Maps" "$t/man7z_sha"
   printf 'mapdata' > "$t/s7z_sym/JA2 Test7z/Data/Maps/s1.dat"
@@ -1407,6 +1483,25 @@ for m in H13.dat H14.dat H15.dat; do
 done
 printf 'KEEP_CUSTOM_MAP' > "$t/aim_v2/upg/Data-Bigmaps-Complete/Maps/custom_user.dat"
 printf 'KEEP_NOTE' > "$t/aim_v2/upg/Data-Bigmaps-Complete/custom_note.txt"
+aim_upg_layer="$t/aim_v2/upg/Data-Bigmaps-Complete"
+JA2N_TEST_FAIL_RENAME="$aim_upg_layer/.aimnas-complete-v2" \
+  LD_PRELOAD="$t/rename_failure.so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
+  "$t/cbin/ja2n-campaign" --launch tc-aimnas --manifests "$repo/installer/manifests" \
+  --game-dir "$t/aim_v2/upg" --bin-dir "$t/aim_v2/bin" --engine classic >"$t/l-aim-rollback" 2>&1
+rc_aim_rollback=$?
+check "AIMNAS failed upgrade restores v1 files and removes added files and marker" \
+  '[ "$rc_aim_rollback" != 0 ] &&
+   [ "$(cat "$aim_upg_layer/Maps/I14.dat")" = "OLD_V1_I14" ] &&
+   [ "$(wc -c < "$aim_upg_layer/Maps/I14_b1.dat" | tr -d " ")" = 100 ] &&
+   [ "$(cat "$aim_upg_layer/Maps/H13.dat")" = "OLD_V1_H13.dat" ] &&
+   [ "$(cat "$aim_upg_layer/Maps/H14.dat")" = "OLD_V1_H14.dat" ] &&
+   [ "$(cat "$aim_upg_layer/Maps/H15.dat")" = "OLD_V1_H15.dat" ] &&
+   [ ! -e "$aim_upg_layer/Maps/E13_b1_a.dat" ] &&
+   [ ! -e "$aim_upg_layer/Mod_Settings.Override" ] &&
+   [ ! -e "$aim_upg_layer/TableData/Map/SamSites.xml" ] &&
+   [ ! -e "$aim_upg_layer/TableData/Map/CreaturePlacements.xml" ] &&
+   [ ! -e "$aim_upg_layer/.aimnas-complete-v2" ] &&
+   [ "$(cat "$aim_upg_layer/custom_note.txt")" = KEEP_NOTE ]'
 "$t/cbin/ja2n-campaign" --launch tc-aimnas --manifests "$repo/installer/manifests" \
   --game-dir "$t/aim_v2/upg" --bin-dir "$t/aim_v2/bin" --engine classic >/dev/null
 aim_upg_layer="$t/aim_v2/upg/Data-Bigmaps-Complete"
@@ -1424,10 +1519,165 @@ rm -f "$aim_upg_layer/.aimnas-complete-v2" "$aim_upg_layer/Mod_Settings.Override
 printf 'DO_NOT_TOUCH' > "$t/aim_v2/outside_sentinel.txt"
 ln -s "$t/aim_v2/outside_sentinel.txt" "$aim_upg_layer/Mod_Settings.Override"
 "$t/cbin/ja2n-campaign" --launch tc-aimnas --manifests "$repo/installer/manifests" \
-  --game-dir "$t/aim_v2/upg" --bin-dir "$t/aim_v2/bin" --engine classic >/dev/null 2>&1 || true
+  --game-dir "$t/aim_v2/upg" --bin-dir "$t/aim_v2/bin" --engine classic >/dev/null 2>&1
+rc_aim_symlink=$?
 check "AIMNAS v2 upgrade refuses symlinked targets without modifying outside sentinel file" \
-  '[ "$(cat "$t/aim_v2/outside_sentinel.txt")" = "DO_NOT_TOUCH" ] &&
+  '[ "$rc_aim_symlink" != 0 ] && [ "$(cat "$t/aim_v2/outside_sentinel.txt")" = "DO_NOT_TOUCH" ] &&
    [ ! -e "$aim_upg_layer/.aimnas-complete-v2" ]'
+
+# Leave both base sentinels present: the incomplete marker must force a retry.
+base_recovery="$t/base-recovery"
+mkdir -p "$base_recovery/game/Data-1.13/TableData/Items" "$base_recovery/game/Data-1.13/Scripts"
+printf 'old items' > "$base_recovery/game/Data-1.13/TableData/Items/Items.xml"
+printf 'old intro' > "$base_recovery/game/Data-1.13/Scripts/Intro.lua"
+printf 'incomplete\n' > "$base_recovery/game/Data-1.13/.ja2n-base113-incomplete"
+install_base_recovery() {
+  run_c_inst --manifests "$t/base113-manifests" --lang-manifests "$t/lang" \
+    --mods-dir "$t/mods_local" --binary "$t/fakebin" --original "$t/orig" \
+    --prefix "$base_recovery" --base-only --offline --yes --no-shortcuts
+}
+JA2N_TEST_FAIL_RENAME="$base_recovery/game/Data-1.13/Ja2_Options.INI" \
+  LD_PRELOAD="$t/rename_failure.so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
+  install_base_recovery >"$t/l-base-recovery-fail" 2>&1
+rc_base_recovery_fail=$?
+check "failed shared base merge retains incomplete marker" \
+  '[ "$rc_base_recovery_fail" != 0 ] &&
+   [ -f "$base_recovery/game/Data-1.13/.ja2n-base113-incomplete" ] &&
+   [ ! -e "$base_recovery/game/Data-1.13/Ja2_Options.INI" ]'
+install_base_recovery >"$t/l-base-recovery" 2>&1
+rc_base_recovery=$?
+check "shared base retry repairs partial merge despite existing sentinels" \
+  '[ "$rc_base_recovery" = 0 ] &&
+   [ ! -e "$base_recovery/game/Data-1.13/.ja2n-base113-incomplete" ] &&
+   grep -q "ALTERNATE_PROGRESS_CALCULATION" "$base_recovery/game/Data-1.13/Ja2_Options.INI" &&
+   [ "$(cat "$base_recovery/game/Data-1.13/TableData/Items/Items.xml")" = "old items" ] &&
+   [ "$(cat "$base_recovery/game/Data-1.13/Scripts/Intro.lua")" = "old intro" ]'
+
+mkdir -p "$t/legion-repair/man" "$t/legion-repair/mods" "$t/legion-repair/game/Data-Legion2/scripts"
+printf '%s\n' '-- fixture' > "$t/legion-repair/game/Data-Legion2/scripts/GameInit.lua"
+legion_pin=$("$t/legion2_language_fixture" "$t/legion-repair/mods/languages.zip") || exit 1
+set -- $legion_pin
+cat > "$t/legion-repair/man/components.json" <<EOF
+{"components":[{"id":"legion2-languages","name":"Dialogue fixture","archive":"languages.zip","size":$1,"sha256":"$2","root_marker":"Data-Legion2-Language","layers":["Data-Legion2-Language"]}]}
+EOF
+printf '{"campaigns":[]}\n' > "$t/legion-repair/man/campaigns.json"
+repair_legion_languages() {
+  "$t/cbin/ja2n-campaign" --install-mod legion2-languages "$t/legion-repair/mods" \
+    --offline --manifests "$t/legion-repair/man" --game-dir "$t/legion-repair/game" --bin-dir "$t/pf2/bin"
+}
+legion_layer="$t/legion-repair/game/Data-Legion2-Language"
+mkdir -p "$legion_layer"
+JA2N_TEST_FAIL_RENAME="$legion_layer" \
+  LD_PRELOAD="$t/rename_failure.so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
+  repair_legion_languages >"$t/l-legion-repair-fail" 2>&1
+rc_legion_repair_fail=$?
+check "empty Legion language directory is populated and copy failure is reported" \
+  '[ "$rc_legion_repair_fail" != 0 ] && [ ! -e "$legion_layer/German/NPCData/101.EDT" ]'
+repair_legion_languages >"$t/l-legion-repair" 2>&1
+rc_legion_repair=$?
+check "incomplete Legion language directory is repaired on retry" '[ "$rc_legion_repair" = 0 ]'
+for locale in English German Polish Russian; do
+  for dialogue in 060 101; do
+    check "Legion repair restores $locale $dialogue.EDT" \
+      '[ "$(cat "$legion_layer/$locale/NPCData/$dialogue.EDT")" = "original dialogue" ]'
+  done
+done
+
+# Round 2: exercise UB campaign maps in isolated mod layers.
+ub_r2="$t/ub_vfs_r2"
+mkdir -p "$ub_r2/man"
+cat > "$ub_r2/man/campaigns.json" <<'EOF'
+{"campaigns":[
+  {"id":"ub-noini","name":"No INI","engine":"ja2-ub","requires_base":["ja2-ub"],"mod_layers":["Data-NoIni"],"profile_dir":"Profiles/UP_NoIni"},
+  {"id":"ub-custom","name":"Custom Maps","engine":"ja2-ub","requires_base":["ja2-ub"],"mod_layers":["Data-CustomMaps"],"profile_dir":"Profiles/UP_Custom"},
+  {"id":"ub-link","name":"Linked Maps","engine":"ja2-ub","requires_base":["ja2-ub"],"mod_layers":["Data-Link"],"profile_dir":"Profiles/UP_Link"}
+]}
+EOF
+printf '{"components":[]}\n' > "$ub_r2/man/components.json"
+for case_r2 in noini custom link; do
+  mkdir -p "$ub_r2/$case_r2"
+  cp -a "$t/pf2/game" "$ub_r2/$case_r2/game"
+done
+mkdir -p "$ub_r2/noini/game/Data-NoIni/Campaigns/Unfinished Business" \
+  "$ub_r2/custom/game/Data-CustomMaps/Campaigns/CustomMaps" \
+  "$ub_r2/link/game/Data-Link" "$ub_r2/outside_camp/Custom"
+cp "$t/ub_vfs_mod/game/Data-SOG69/Campaigns/Vietnam SOG '69/D9.zip" \
+  "$ub_r2/noini/game/Data-NoIni/Campaigns/Unfinished Business/D9.zip"
+cp "$ub_r2/noini/game/Data-NoIni/Campaigns/Unfinished Business/D9.zip" "$ub_r2/outside_camp/Custom/D9.zip"
+cp "$t/pf2/game/Data/MAPS.SLF" "$ub_r2/custom/game/Data-CustomMaps/Campaigns/CustomMaps/MAPS.SLF"
+printf '[Campaigns]\nCurrent Campaign=CustomMaps\n' > "$ub_r2/custom/game/Data-CustomMaps/Campaign.ini"
+printf '[Campaigns]\nCurrent Campaign=Custom\n' > "$ub_r2/link/game/Data-Link/Campaign.ini"
+ln -s "$ub_r2/outside_camp" "$ub_r2/link/game/Data-Link/Campaigns"
+for case_r2 in noini custom link; do
+  "$t/cbin/ja2n-campaign" --prepare "ub-$case_r2" --manifests "$ub_r2/man" \
+    --game-dir "$ub_r2/$case_r2/game" --bin-dir "$t/pf2/bin" >"$ub_r2/$case_r2.log" 2>&1
+  case_rc=$?
+  case "$case_r2" in
+    noini) rc_ub_noini=$case_rc ;;
+    custom) rc_ub_custom=$case_rc ;;
+    link) rc_ub_link=$case_rc ;;
+  esac
+done
+check "UB Round 2 unpacks default campaign without Campaign.ini" \
+  '[ "$rc_ub_noini" = 0 ] && [ "$(cat "$ub_r2/noini/game/Data-NoIni/Campaigns/Unfinished Business/D9.dat")" = "NEW_D9" ]'
+check "UB Round 2 mounts current campaign MAPS.SLF before directory" \
+  '[ "$rc_ub_custom" = 0 ] && awk '\''
+    { sub(/\r$/, "") }
+    /^TYPE = / { type = $0 }
+    $0 == "PATH = Data-CustomMaps/Campaigns/CustomMaps/MAPS.SLF" {
+      lib = NR; libtype = type; getline; sub(/\r$/, ""); libmp = $0
+    }
+    $0 == "PATH = Data-CustomMaps/Campaigns/CustomMaps" {
+      dir = NR; dirtype = type; getline; sub(/\r$/, ""); dirmp = $0
+    }
+    END { exit !(lib && dir > lib && libtype == "TYPE = LIBRARY" && libmp == "MOUNT_POINT = Maps" && dirtype == "TYPE = DIRECTORY" && dirmp == "MOUNT_POINT = Maps") }
+  '\'' "$ub_r2/custom/game/vfs_config.ja2n-ub-custom.ini"'
+check "UB Round 2 does not unpack through Campaigns symlink" \
+  '[ "$rc_ub_link" = 0 ] && [ -f "$ub_r2/outside_camp/Custom/D9.zip" ] && [ ! -e "$ub_r2/outside_camp/Custom/D9.dat" ]'
+
+# Round 2: reject unsafe Legion language repairs and retry marked directories.
+legion_r2="$t/legion-r2"
+for case_r2 in pin symlink retry; do
+  mkdir -p "$legion_r2/$case_r2/game/Data-Legion2/scripts" "$legion_r2/$case_r2/man"
+  printf '%s\n' '-- fixture' > "$legion_r2/$case_r2/game/Data-Legion2/scripts/GameInit.lua"
+  cp "$t/legion-repair/man/campaigns.json" "$legion_r2/$case_r2/man/campaigns.json"
+  cp "$t/legion-repair/man/components.json" "$legion_r2/$case_r2/man/components.json"
+done
+cat > "$legion_r2/pin/man/components.json" <<EOF
+{"components":[{"id":"legion2-languages","name":"Dialogue fixture","archive":"languages.zip","size":$1,"sha256":"$2","download_archive":"","download_size":$1,"download_sha256":"$2","root_marker":"Data-Legion2-Language","layers":["Data-Legion2-Language"]}]}
+EOF
+mkdir -p "$legion_r2/symlink/game/Data-Legion2-Language/English" "$legion_r2/outside_npc"
+ln -s "$legion_r2/outside_npc" "$legion_r2/symlink/game/Data-Legion2-Language/English/NPCData"
+legion_retry_layer="$legion_r2/retry/game/Data-Legion2-Language"
+for locale in English German Polish Russian; do
+  mkdir -p "$legion_retry_layer/$locale/NPCData"
+  for dialogue in 060 101; do
+    printf 'stale dialogue\n' > "$legion_retry_layer/$locale/NPCData/$dialogue.EDT"
+  done
+done
+printf 'incomplete\n' > "$legion_retry_layer/.ja2n-legion2-lang-incomplete"
+for case_r2 in pin symlink retry; do
+  "$t/cbin/ja2n-campaign" --install-mod legion2-languages "$t/legion-repair/mods" \
+    --offline --manifests "$legion_r2/$case_r2/man" --game-dir "$legion_r2/$case_r2/game" \
+    --bin-dir "$t/pf2/bin" >"$legion_r2/$case_r2.log" 2>&1
+  case_rc=$?
+  case "$case_r2" in
+    pin) rc_legion_pin=$case_rc ;;
+    symlink) rc_legion_symlink=$case_rc ;;
+    retry) rc_legion_retry=$case_rc ;;
+  esac
+done
+check "Legion Round 2 rejects download pins without download archive" \
+  '[ "$rc_legion_pin" != 0 ] && [ ! -e "$legion_r2/pin/game/Data-Legion2-Language" ]'
+check "Legion Round 2 rejects NPCData symlink during repair" \
+  '[ "$rc_legion_symlink" != 0 ] && [ ! -e "$legion_r2/outside_npc/060.EDT" ]'
+check "Legion Round 2 retries despite all sentinels when incomplete marker exists" \
+  '[ "$rc_legion_retry" = 0 ] && [ ! -e "$legion_retry_layer/.ja2n-legion2-lang-incomplete" ] &&
+   (for locale in English German Polish Russian; do
+      for dialogue in 060 101; do
+        [ "$(cat "$legion_retry_layer/$locale/NPCData/$dialogue.EDT")" = "original dialogue" ] || exit 1
+      done
+    done)'
 
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

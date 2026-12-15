@@ -258,7 +258,7 @@ BOOLEAN CreateStringVideoOverlay( ScrollStringStPtr pStringSt, UINT16 usX, UINT1
 	VideoOverlayDesc.ubFontFore	= (unsigned char)pStringSt->usColor;
 	VideoOverlayDesc.sX					= VideoOverlayDesc.sLeft;
 	VideoOverlayDesc.sY					= VideoOverlayDesc.sTop;
-	swprintf( VideoOverlayDesc.pzText, pStringSt->pString16 );
+	swprintf( VideoOverlayDesc.pzText, sizeof(VideoOverlayDesc.pzText) / sizeof(VideoOverlayDesc.pzText[0]), u"%s", pStringSt->pString16 );
 	VideoOverlayDesc.BltCallback = BlitString;
 	pStringSt->iVideoOverlay =	RegisterVideoOverlay( ( VOVERLAY_DIRTYBYTEXT ), &VideoOverlayDesc );
 
@@ -325,7 +325,7 @@ void BlitString( VIDEO_OVERLAY *pBlitter )
 	SetFontBackground( pBlitter->ubFontBack );
 	SetFontForeground( pBlitter->ubFontFore );
 	SetFontShadow( DEFAULT_SHADOW );
-	mprintf_buffer_coded( pDestBuf, uiDestPitchBYTES, pBlitter->uiFontID, pBlitter->sX, pBlitter->sY, pBlitter->zText );
+	mprintf_buffer_coded( pDestBuf, uiDestPitchBYTES, pBlitter->uiFontID, pBlitter->sX, pBlitter->sY, u"%s", pBlitter->zText );
 	UnLockVideoSurface( pBlitter->uiDestBuff );
 
 }
@@ -686,14 +686,14 @@ static void ScreenMsgV(UINT16 usColor, UINT8 ubPriority, STR16 pStringA, va_list
 
 		// pass onto tactical message and mapscreen message
 		DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("ScreenMsg start: %s", DestString));
-		TacticalScreenMsg( usColor, ubPriority, DestString );
+		TacticalScreenMsg( usColor, ubPriority, u"%s", DestString );
 		DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("ScreenMsg end: %s", DestString));
 
 		//	if( ( ubPriority != MSG_DEBUG ) && ( ubPriority != MSG_TESTVERSION ) )
 		{
 			const bool alreadyForwarding = fHudLogForwardingToMap;
 			fHudLogForwardingToMap = true;
-			MapScreenMessage( usColor, ubPriority, DestString );
+			MapScreenMessage( usColor, ubPriority, u"%s", DestString );
 			fHudLogForwardingToMap = alreadyForwarding;
 
 		}
@@ -879,7 +879,7 @@ void TacticalScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 	// HEADROCK HAM 3.6: Allow for longer lines.
 	LINE_WIDTH = (SCREEN_WIDTH - 320);
 
-	pStringWrapperHead=LineWrap(uiFont, LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, DestString);
+	pStringWrapperHead=LineWrap(uiFont, LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, u"%s", DestString);
 	pStringWrapper=pStringWrapperHead;
 	if(!pStringWrapper)
 		return;
@@ -997,7 +997,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 
 		if (!fHudLogForwardingToMap)
 			ja2_hud_log_native(DestString, usColor, ubPriority, true);
-		BeginUIMessage( DestString );
+		BeginUIMessage( u"%s", DestString );
 		return;
 	}
 
@@ -1009,7 +1009,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 
 		if (!fHudLogForwardingToMap)
 			ja2_hud_log_native(DestString, usColor, ubPriority, true);
-		InternalBeginUIMessage( TRUE, DestString );
+		InternalBeginUIMessage( TRUE, u"%s", DestString );
 		return;
 	}
 
@@ -1020,9 +1020,9 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		vswprintf(DestString, pStringA, argptr);	// process gprintf string (get output str)
 		va_end(argptr);
 
-		swprintf( DestStringA, u"DEBUG: %s", DestString );
+		swprintf( DestStringA, sizeof(DestStringA) / sizeof(DestStringA[0]), u"DEBUG: %s", DestString );
 
-		BeginUIMessage( DestStringA );
+		BeginUIMessage( u"%s", DestStringA );
 		WriteMessageToFile( DestStringA );
 
 		return;
@@ -1040,7 +1040,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 
 		if (!fHudLogForwardingToMap)
 			ja2_hud_log_native(DestString, usColor, ubPriority, true);
-		BeginMapUIMessage( ubPriority, DestString );
+		BeginMapUIMessage( ubPriority, u"%s", DestString );
 		return;
 	}
 
@@ -1070,7 +1070,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		#endif
 		usColor = DEBUG_COLOR;
 		wcscpy( DestStringA, DestString );
-		swprintf( DestString, u"Debug: %s", DestStringA );
+		swprintf( DestString, sizeof(DestString) / sizeof(DestString[0]), u"Debug: %s", DestStringA );
 	}
 
 	if ( ubPriority == MSG_DIALOG )
@@ -1091,7 +1091,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 	// Lejardo ARSProject
 	MAP_LINE_WIDTH = MapScreenMessageTextWidth();
 
-	pStringWrapperHead=LineWrap(uiFont, MAP_LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, DestString);
+	pStringWrapperHead=LineWrap(uiFont, MAP_LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, u"%s", DestString);
 	pStringWrapper=pStringWrapperHead;
 	if(!pStringWrapper)
 	return;
@@ -1200,7 +1200,7 @@ void DisplayStringsInMapScreenMessageList( void )
         } else {
             // Older saves can contain lines wrapped for wider footer art.
             UINT16 measured = 0;
-            wrapped[i] = LineWrap(MAP_SCREEN_MESSAGE_FONT, width, &measured, entry->pString16);
+            wrapped[i] = LineWrap(MAP_SCREEN_MESSAGE_FONT, width, &measured, u"%s", entry->pString16);
             for (auto *line = wrapped[i]; line && (atLatest || printed < rows); line = line->pNextWrappedString)
                 lines[printed++ % rows] = {line->sString, color};
         }
@@ -1211,7 +1211,7 @@ void DisplayStringsInMapScreenMessageList( void )
     for (unsigned i = printed > rows ? printed - rows : 0; i < printed; ++i) {
         const auto &line = lines[i % rows];
         SetFontForeground(line.color);
-        mprintf_coded(x, y, line.text);
+        mprintf_coded(x, y, u"%s", line.text);
         y += spacing;
     }
     for (auto *entry : wrapped)

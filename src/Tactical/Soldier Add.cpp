@@ -740,7 +740,7 @@ INT32 FindGridNoFromSweetSpotWithStructDataFromSoldier( SOLDIERTYPE *pSoldier, U
 						{
 							//uiRange = GetRangeInCellCoordsFromGridNoDiff( sSweetGridNo, sGridNo );
 							uiRange = abs((sSweetGridNo / MAXCOL) - (sGridNo / MAXCOL)) +
-								abs((sSweetGridNo % MAXROW) - (sGridNo % MAXROW));
+								abs((sSweetGridNo % MAXCOL) - (sGridNo % MAXCOL));
 						}
 
 						if ( uiRange < uiLowestRange || (uiRange == uiLowestRange && PythSpacesAway( pSoldier->sGridNo, sGridNo ) < PythSpacesAway( pSoldier->sGridNo, sLowestGridNo ) ) )

@@ -87,8 +87,8 @@ void AccumulateBurstLocation( INT32 sGridNo )
 		sMaxRight = min( iSearchRange, MAXCOL - ((sGridNo % MAXCOL) + 1));
 
 		// determine maximum vertical limits
-		sMaxUp	= min( iSearchRange, (sGridNo / MAXROW));
-		sMaxDown = min( iSearchRange, MAXROW - ((sGridNo / MAXROW) + 1));
+		sMaxUp	= min( iSearchRange, (sGridNo / MAXCOL));
+		sMaxDown = min( iSearchRange, MAXROW - ((sGridNo / MAXCOL) + 1));
 
 		// reset the "reachable" flags in the region we're looking at
 		for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)

@@ -950,7 +950,7 @@ INT32 TrackScent( SOLDIERTYPE * pSoldier )
 				// outside of map! might be on map further down...
 				continue;
 			}
-			else if (iYStart + iYDiff > WORLD_ROWS)
+			else if (iYStart + iYDiff >= WORLD_ROWS)
 			{
 				// outside of bottom of map! abort!
 				break;
@@ -967,12 +967,12 @@ INT32 TrackScent( SOLDIERTYPE * pSoldier )
 			for (iXDiff = -RADIUS; iXDiff < (RADIUS + 1); iXDiff += iXIncr)
 			{
 				iGridNo = iStart + iXDiff + iYDiff * WORLD_COLS;
-				if (abs( iGridNo % WORLD_ROWS - iXStart ) > RADIUS)
+				if (iXStart + iXDiff < 0 || iXStart + iXDiff >= WORLD_COLS)
 				{
 					// wrapped across map!
 					continue;
 				}
-				if (LegalNPCDestination(pSoldier,pSoldier->aiData.usActionData,ENSURE_PATH,WATEROK,0))
+				if (LegalNPCDestination(pSoldier,iGridNo,ENSURE_PATH,WATEROK,0))
 				{
 					// check this location out
 					pMapElement = &(gpWorldLevelData[iGridNo]);
@@ -1014,6 +1014,7 @@ INT32 TrackScent( SOLDIERTYPE * pSoldier )
 								{
 									// follow this trail as its closer to the one we're following!
 									// (in the case of a tie, we tossed a coin)
+									iBestGridNo = iGridNo;
 									ubBestDirDiff = ubDirDiff;
 
 								}

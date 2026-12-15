@@ -1477,9 +1477,9 @@ BOOLEAN VerifyEdgepoint( SOLDIERTYPE * pSoldier, INT32 sEdgepoint )
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp	= min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp	= min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	// Call FindBestPath to set flags in all locations that we can
 	// walk into within range.	We have to set some things up first...
@@ -1552,9 +1552,9 @@ BOOLEAN EdgepointsClose( SOLDIERTYPE *pSoldier, INT32 sEdgepoint1, INT32 sEdgepo
 	//NumMessage("sMaxRight = ",sMaxRight);
 
 	// determine maximum vertical limits
-	sMaxUp	= min( iSearchRange, (pSoldier->sGridNo / MAXROW));
+	sMaxUp	= min( iSearchRange, (pSoldier->sGridNo / MAXCOL));
 	//NumMessage("sMaxUp = ",sMaxUp);
-	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+	sMaxDown = min( iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 	// Call FindBestPath to set flags in all locations that we can
 	// walk into within range.	We have to set some things up first...

@@ -1,3 +1,4 @@
+// Modified 2026-12-15: Hardening fixes; see git log.
 
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -282,6 +283,7 @@ void ExitAimArchives()
 	DeleteVideoObjectFromIndex(guiAlumniPopUp);
 	DeleteVideoObjectFromIndex(guiPopUpPic);
 	DeleteVideoObjectFromIndex(guiDoneButton);
+	DeleteVideoObjectFromIndex(guiPageButtons);
 
 
 	RemoveAimAlumniFaceRegion();

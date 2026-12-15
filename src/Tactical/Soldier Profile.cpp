@@ -1,3 +1,4 @@
+// Modified 2026-12-14 by the JA2 Native Port contributors: preserve wounded restored campaign NPCs and original Metavira profile data.
 // Modified 2026-12-13 by the JA2 Native Port contributors: restore campaign NPCs shadowed by the common roster, including missing Classic and UB story/companion profiles.
 // Modified 2026-12-11 by the JA2 Native Port contributors: Restore dormant Metavira story profiles when resuming older saves. Modified 2026-12-12: preserve NPC insertion positions on large maps.
 // Modified 2026-12-13 by the JA2 Native Port contributors: preserve Shady Job's original pilot name.
@@ -1028,7 +1029,7 @@ void RepairLegacyStoryProfilesOnLoad()
 
 		const auto &row = *entry.row;
 		auto &npc = gMercProfiles[row.id];
-		if (npc.bLife <= 0 || npc.bMercStatus == MERC_IS_DEAD || npc.fUseProfileInsertionInfo ||
+		if (npc.bLife <= 0 || npc.bLife != npc.bLifeMax || npc.bMercStatus == MERC_IS_DEAD || npc.fUseProfileInsertionInfo ||
 			npc.ubLastDateSpokenTo || npc.bApproached ||
 			(npc.ubMiscFlags & (PROFILE_MISC_FLAG_RECRUITED | PROFILE_MISC_FLAG_EPCACTIVE |
 				PROFILE_MISC_FLAG_WOUNDEDBYPLAYER | PROFILE_MISC_FLAG_TEMP_NPC_QUOTE_DATA_EXISTS |
@@ -1392,7 +1393,7 @@ BOOLEAN LoadMercProfiles(void)
 			for (uiLoop2 = INV_START_POS; uiLoop2 < NUM_INV_SLOTS && !hasXmlGear; ++uiLoop2)
 				hasXmlGear = gMercProfileGear[uiLoop][0].inv[uiLoop2] != NONE;
 		}
-		if (!useOriginalMapProfile && (newInventory || hasXmlGear || uiLoop >= 170))
+		if (!useOriginalMapProfile && !useOriginalMetaviraProfile && (newInventory || hasXmlGear || uiLoop >= 170))
 		{
 			// Start by resetting all profile inventory values to 0
 			gMercProfiles[uiLoop].clearInventory();
@@ -1542,7 +1543,7 @@ BOOLEAN LoadMercProfiles(void)
 		}
 
 		// ----- WANNE.PROFILE: New Profile Loading - BEGIN
-		if (!useOriginalXmlProfile && (!gGameExternalOptions.fReadProfileDataFromXML || useOriginalMapProfile))
+		if (!useOriginalXmlProfile && (!gGameExternalOptions.fReadProfileDataFromXML || useOriginalMapProfile || useOriginalMetaviraProfile))
 		{	
 			// WANNE: If all 4 (Friendly, Direct, Threaten, Recruit) are not set, set them to 100.
 			// These 4 values cannot be edit in Proedit if Merc Index >= 75.

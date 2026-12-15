@@ -595,14 +595,18 @@ void DistributeInitialGear(MERCPROFILESTRUCT *pProfile)
 		{
 			iSet = FALSE;
 			number = tInv[iOrder[i]].iNumber;
-			tInv[iOrder[i]].iNumber = 1;
 			for(int j=0; j<number; j++)
 			{
+				tInv[iOrder[i]].iNumber = 1;
 				iSlot = AnyFreeBigEnoughPocket (pProfile, &tInv[iOrder[i]]);
 				if(iSlot != -1)
 				{
 					MakeProfileInvItemThisSlot(pProfile, iSlot, tInv[iOrder[i]].inv, tInv[iOrder[i]].iStatus, tInv[iOrder[i]].iNumber);
 					iSet = TRUE;
+				}
+				else
+				{
+					break;
 				}
 			}
 			if(iSet)
@@ -1314,10 +1318,11 @@ INT32 AnyFreeBigEnoughPocket(MERCPROFILESTRUCT *pProfile, INVNODE *tInv)
 		put it in any pocket using old inventory method.  Player can then manually resort items later. */
 		usItem = tInv->inv;
 		iSize = Item[usItem].ubPerPocket;
+		if (iSize > MAX_OBJECTS_PER_SLOT) iSize = MAX_OBJECTS_PER_SLOT;
 		lbeCap = max(1, (iSize/2));
 		for(iPos = BIGPOCKSTART; iPos < NUM_INV_SLOTS; iPos ++)
 		{
-			if(iPos >= MEDPOCKFINAL && iSize > 0)
+			if(iPos >= MEDPOCKFINAL && iSize == 0)
 				return(-1);
 			else
 			{
@@ -1325,10 +1330,24 @@ INT32 AnyFreeBigEnoughPocket(MERCPROFILESTRUCT *pProfile, INVNODE *tInv)
 					return(iPos);
 				else if(pProfile->inv[iPos] == usItem)
 				{
-					if((iPos < BIGPOCKFINAL && iSize >= (tInv->iNumber+1)) || (iPos >= BIGPOCKFINAL && lbeCap >= (tInv->iNumber+1)))
+					int existing = pProfile->bInvNumber[iPos];
+					if (existing < 1)
+						existing = 1;
+					UINT16 pIndex = (pProfile->inv[icLBE[iPos]] == 0)
+						? LoadBearingEquipment[Item[icDefault[iPos]].ubClassIndex].lbePocketIndex[icPocket[iPos]]
+						: LoadBearingEquipment[Item[pProfile->inv[icLBE[iPos]]].ubClassIndex].lbePocketIndex[icPocket[iPos]];
+					UINT16 nivCap = 0;
+					if (LBEPocketType[pIndex].pRestriction == 0 || (LBEPocketType[pIndex].pRestriction & Item[usItem].usItemClass))
 					{
-					tInv->iNumber++;
-					return(iPos);
+						UINT16 itemSize = Item[usItem].ItemSize;
+						if (itemSize < LBEPocketType[pIndex].ItemCapacityPerSize.size())
+							nivCap = LBEPocketType[pIndex].ItemCapacityPerSize[itemSize];
+					}
+					UINT16 cap = (nivCap > 0) ? nivCap : ((iPos < BIGPOCKFINAL) ? iSize : lbeCap);
+					if (existing < MAX_OBJECTS_PER_SLOT && cap >= (UINT16)(existing + 1))
+					{
+						tInv->iNumber = (UINT8)(existing + 1);
+						return(iPos);
 					}
 				}
 			}
@@ -1504,6 +1523,7 @@ BOOLEAN LoadImpCharacter( STR nickName )
 	// read in the profile
 	if (!FileRead(hFile, &iProfileId, sizeof( INT32 ), &uiBytesRead))
 	{
+		FileClose(hFile);
 		DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[ 7 ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
 		return FALSE;
 	}
@@ -1518,6 +1538,7 @@ BOOLEAN LoadImpCharacter( STR nickName )
 		//load the version, atm not used
 		if (!FileRead(hFile, &version, sizeof( INT32 ), &uiBytesRead))
 		{
+			FileClose(hFile);
 			DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[ 7 ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
 			return FALSE;
 		}
@@ -1525,6 +1546,7 @@ BOOLEAN LoadImpCharacter( STR nickName )
 		//load the REAL iProfileId
 		if (!FileRead(hFile, &iProfileId, sizeof( INT32 ), &uiBytesRead))
 		{
+			FileClose(hFile);
 			DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[ 7 ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
 			return FALSE;
 		}
@@ -1533,6 +1555,7 @@ BOOLEAN LoadImpCharacter( STR nickName )
 	// read in the portrait
 	if (!FileRead(hFile, &iPortraitNumber ,sizeof( INT32 ), &uiBytesRead))
 	{
+		FileClose(hFile);
 		DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[ 7 ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
 		return FALSE;
 	}
@@ -1543,11 +1566,21 @@ BOOLEAN LoadImpCharacter( STR nickName )
 	// We can create the new imp, beacuse we found an empty slot
 	if (iProfileId != -1)
 	{
+		const INT32 iOldImpIndex = LaptopSaveInfo.iIMPIndex;
 		LaptopSaveInfo.iIMPIndex = iProfileId;
 
 		// silversurfer: Store current IMP cost. Function iGetProfileCost() already takes the new slot into account.
 		// If we create the IMP first we would charge too much.
 		INT32 iIMPCost = iGetProfileCost();
+
+		// Changed to find actual IMP cost - SANDRO
+		if( LaptopSaveInfo.iCurrentBalance < iIMPCost )
+		{
+			LaptopSaveInfo.iIMPIndex = iOldImpIndex;
+			FileClose(hFile);
+			DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[ 3 ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
+			return FALSE;
+		}
 
 		// read in the profile
 		//if ( !gMercProfiles[ iProfileId ].Load(hFile, false) )
@@ -1559,6 +1592,8 @@ BOOLEAN LoadImpCharacter( STR nickName )
 		if ( !gMercProfiles[ iProfileId ].Load(hFile, isOldVersion, false, false) )
 		{
 			guiCurrentSaveGameVersion = SAVE_GAME_VERSION;
+			LaptopSaveInfo.iIMPIndex = iOldImpIndex;
+			FileClose(hFile);
 			DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[ 7 ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
 			return FALSE;
 		}
@@ -1568,15 +1603,6 @@ BOOLEAN LoadImpCharacter( STR nickName )
 		FileClose(hFile);
 		//CHRISL: At this point, we need to resort profile inventory so that NewInv items don't accidentally appear in OldInv
 		DistributeInitialGear(&gMercProfiles[iProfileId]);
-
-		// Changed to find actual IMP cost - SANDRO
-		if( LaptopSaveInfo.iCurrentBalance < iIMPCost )
-		{
-			DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[ 3 ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
-
-			// not enough
-			return FALSE;
-		}
 		
 		/*
 			//new camo face

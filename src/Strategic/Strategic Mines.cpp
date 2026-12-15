@@ -1089,7 +1089,7 @@ BOOLEAN IsMineShutDown( INT8 bMineIndex )
 }
 
 
-UINT8 GetHeadMinerIndexForMine( INT8 bMineIndex )
+INT16 GetHeadMinerIndexForMine( INT8 bMineIndex )
 {
 	UINT8 ubMinerIndex = 0;
 	UINT16 usProfileId = 0;
@@ -1127,7 +1127,7 @@ UINT8 GetHeadMinerIndexForMine( INT8 bMineIndex )
 
 void IssueHeadMinerQuote( INT8 bMineIndex, UINT8 ubQuoteType )
 {
-	UINT8 ubHeadMinerIndex = 0;
+	INT16 ubHeadMinerIndex = 0;
 	UINT16 usHeadMinerProfileId = 0;
 	INT8 bQuoteNum = 0;
 	UINT8 ubFaceIndex = 0;
@@ -1140,7 +1140,7 @@ void IssueHeadMinerQuote( INT8 bMineIndex, UINT8 ubQuoteType )
 	Assert( CheckFact( FACT_MINERS_PLACED, 0 ) );
 
 	ubHeadMinerIndex = GetHeadMinerIndexForMine( bMineIndex );
-	if (ubHeadMinerIndex == -1)
+	if (ubHeadMinerIndex < 0 || (size_t)ubHeadMinerIndex >= gHeadMinerData.size())
 		return;
 	usHeadMinerProfileId = gHeadMinerData[ ubHeadMinerIndex ].usProfileId;
 

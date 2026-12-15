@@ -328,16 +328,20 @@ bool append_profile(const FieldWebRecord &record)
 
 bool append_forum_reply(FieldWebRecord reply, int response_version)
 {
-    if (!profile_available || profile.size() + 2 > FIELD_WEB_PROFILE_LIMIT ||
-        field_web_find(profile.data(), profile.size(), reply)) return false;
+    FieldWebRecord stamp = reply;
+    stamp.kind = FIELD_WEB_FORUM_REPLY_TIME;
+    stamp.value = response_version;
+    const auto now = GetWorldTotalMin();
+    stamp.detail = now > 0 ? static_cast<int>(now) : 1;
+    if (!profile_available || field_web_find(profile.data(), profile.size(), reply)) return false;
+    const auto *existing_stamp = field_web_find(profile.data(), profile.size(), stamp);
+    if (profile.size() + (existing_stamp ? 1 : 2) > FIELD_WEB_PROFILE_LIMIT) return false;
     const auto size = profile.size();
+    const auto stamp_index = existing_stamp ? static_cast<size_t>(existing_stamp - profile.data()) : size + 1;
     profile.push_back(reply);
-    reply.kind = FIELD_WEB_FORUM_REPLY_TIME;
-    reply.value = response_version;
-    reply.detail = static_cast<int>(GetWorldTotalMin());
-    profile.push_back(reply);
+    if (!existing_stamp) profile.push_back(stamp);
     if (store_profile()) {
-        FieldWebDailyRegisterReply(profile[size], profile.back());
+        FieldWebDailyRegisterReply(profile[size], profile[stamp_index]);
         return true;
     }
     profile.resize(size);
@@ -7565,7 +7569,10 @@ void mine_fund()
         const FieldWebRecord *last = nullptr;
         for (const auto &row : profile)
             if (row.kind == FIELD_WEB_MINE_PAID && row.campaign == campaign_key && row.run == run_key &&
-                (row.key & 255) == static_cast<unsigned>(selected_mine) && (!last || row.key > last->key))
+                (row.key & 255) == static_cast<unsigned>(selected_mine) &&
+                (row.key >> 8) <= static_cast<uint64_t>(GetWorldTotalMin()) &&
+                HasMineContributionTransaction(selected_mine, row.value, static_cast<uint32_t>(row.key >> 8)) &&
+                (!last || row.key > last->key))
                 last = &row;
         if (last) {
             swprintf(terms, FW_TEXT("Last payment: $%d on day %u.", "Letzte Abgabe: $%d an Tag %u.",
@@ -7869,16 +7876,24 @@ static void ReconcileMineContributions(std::vector<FieldWebRecord> &records)
 {
     const auto run = current_run_record(FIELD_WEB_MINE_PENDING, 0);
     bool changed = false;
-    for (auto &row : records) {
+    for (size_t i = 0; i < records.size(); ) {
+        auto &row = records[i];
         if (row.kind != FIELD_WEB_MINE_PENDING || row.campaign != run.campaign || row.run != run.run ||
-            !HasMineContributionTransaction(row.key & 255, row.value, row.key >> 8))
+            !HasMineContributionTransaction(row.key & 255, row.value, row.key >> 8)) {
+            ++i;
             continue;
+        }
         auto paid = row;
         paid.kind = FIELD_WEB_MINE_PAID;
-        if (field_web_find(records.data(), records.size(), paid)) continue;
+        if (field_web_find(records.data(), records.size(), paid)) {
+            records.erase(records.begin() + i);
+            changed = true;
+            continue;
+        }
         paid.detail = MineContributionReputation(records, paid);
         row = paid;
         changed = true;
+        ++i;
     }
     if (changed) store_profile(records);
 }
@@ -7893,8 +7908,42 @@ bool PayFieldWebMineContribution(uint8_t mine, uint32_t due, int32_t amount)
     ReconcileMineContributions(records);
     auto paid = entry;
     paid.kind = FIELD_WEB_MINE_PAID;
-    if (const auto *existing = field_web_find(records.data(), records.size(), paid))
-        return existing->value == amount && HasMineContributionTransaction(mine, amount, due);
+    FieldWebRecord *existing = nullptr;
+    for (auto &row : records) {
+        if (row.kind == FIELD_WEB_MINE_PAID && row.campaign == paid.campaign &&
+            row.run == paid.run && row.key == paid.key) {
+            existing = &row;
+            break;
+        }
+    }
+    if (existing) {
+        if (HasMineContributionTransaction(mine, existing->value, due)) {
+            return existing->value == amount;
+        }
+        const int stale_value = existing->value;
+        const int stale_detail = existing->detail;
+        existing->kind = FIELD_WEB_MINE_PENDING;
+        existing->value = amount;
+        existing->detail = 0;
+        const int rep_detail = MineContributionReputation(records, paid);
+        if (!store_profile(records)) return false;
+        if (ja2n_book_mine_contribution(mine, amount, due) == JA2N_SUPPORT_NOT_BOOKED) {
+            existing->kind = FIELD_WEB_MINE_PAID;
+            existing->value = stale_value;
+            existing->detail = stale_detail;
+            store_profile(records);
+            return false;
+        }
+        existing->kind = FIELD_WEB_MINE_PAID;
+        existing->value = amount;
+        existing->detail = rep_detail;
+        records.erase(std::remove_if(records.begin(), records.end(), [&](const FieldWebRecord &r) {
+            return r.kind == FIELD_WEB_MINE_PENDING && r.campaign == paid.campaign &&
+                   r.run == paid.run && r.key == paid.key;
+        }), records.end());
+        store_profile(records);
+        return true;
+    }
     if (records.size() >= FIELD_WEB_PROFILE_LIMIT || field_web_find(records.data(), records.size(), entry))
         return false;
     entry.value = paid.value = amount;

@@ -62,7 +62,7 @@ BOOLEAN	gfInToc =	FALSE; // symbol already declared globally in AimPolicies.cpp 
 UINT8	gubAimHistoryMenuButtonDown=255; // symbol already declared globally in AimPolicies.cpp (jonathanl)
 
 BOOLEAN		gfExitingAimHistory;
-BOOLEAN		AimHistorySubPagesVisitedFlag[ NUM_AIM_HISTORY_PAGES ];
+BOOLEAN		AimHistorySubPagesVisitedFlag[ NUM_AIM_HISTORY_PAGES + 1 ];
 
 
 
@@ -123,7 +123,7 @@ void GameInitAimHistory()
 
 void EnterInitAimHistory()
 {
-	memset( &AimHistorySubPagesVisitedFlag, 0, NUM_AIM_HISTORY_PAGES);
+	memset( AimHistorySubPagesVisitedFlag, 0, sizeof(AimHistorySubPagesVisitedFlag) );
 }
 
 
@@ -310,6 +310,8 @@ BOOLEAN ExitAimHistoryMenuBar(void)
 
 //	DeleteVideoObjectFromIndex(guiHistoryMenuButtonImage);
 	UnloadButtonImage( guiHistoryMenuButtonImage );
+	DeleteVideoObjectFromIndex(guiBottomButton);
+	DeleteVideoObjectFromIndex(guiBottomButton2);
 
 
 	for(i=0; i<AIM_HISTORY_MENU_BUTTON_AMOUNT; i++)
@@ -655,7 +657,7 @@ void ChangingAimHistorySubPage( UINT8 ubSubPageNumber )
 {
 	fLoadPendingFlag = TRUE;
 
-	if( AimHistorySubPagesVisitedFlag[ ubSubPageNumber ] == FALSE )
+	if( ( ubSubPageNumber <= NUM_AIM_HISTORY_PAGES ) && ( AimHistorySubPagesVisitedFlag[ ubSubPageNumber ] == FALSE ) )
 	{
 		fConnectingToSubPage = TRUE;
 		fFastLoadFlag = FALSE;

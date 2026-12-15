@@ -1,4 +1,4 @@
-// Modified 2026-12-13 by the JA2 Native Port contributors: isolate native AIMNAS editor writes and publish managed map output.
+// Modified 2026-12-14 by the JA2 Native Port contributors: isolate AIMNAS writes and reject staging directory redirection.
 #include "aimnas_recipe_workspace.h"
 #include <cerrno>
 #include <cstdio>
@@ -275,34 +275,68 @@ bool ja2n_aimnas_batch_publish_map(const char *workspaceFile, const char *mapNam
 {
     if (batchMapsDir < 0 || workspacePath.empty() || !workspaceFile || !workspaceFile[0] || !ValidateRelSegment(mapName))
         return false;
-    const std::string source = workspacePath + "/" + workspaceFile;
-    const int fd = open(source.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    std::vector<std::string> segments;
+    if (!SplitRelativePath(workspaceFile, segments))
+        return false;
+    int dirFd = open(workspacePath.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dirFd < 0)
+        return false;
+    for (std::size_t i = 0; i + 1 < segments.size(); ++i) {
+        const int nextFd = openat(dirFd, segments[i].c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(dirFd);
+        if (nextFd < 0)
+            return false;
+        dirFd = nextFd;
+    }
+    const int fd = openat(dirFd, segments.back().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0)
+    {
+        close(dirFd);
         return false;
-    const int synced = fsync(fd);
-    close(fd);
-    if (synced != 0)
+    }
+    struct stat srcSt{};
+    if (fstat(fd, &srcSt) != 0 || !S_ISREG(srcSt.st_mode) || fsync(fd) != 0) {
+        close(fd);
+        close(dirFd);
         return false;
+    }
 
     struct stat st{};
     errno = 0;
     if (fstatat(batchMapsDir, mapName, &st, AT_SYMLINK_NOFOLLOW) == 0) {
         errno = EEXIST;
         std::fprintf(stderr, "AIMNAS batch output %s already exists\n", mapName);
+        close(fd);
+        close(dirFd);
         return false;
     }
     if (errno != ENOENT) {
         std::fprintf(stderr, "AIMNAS batch output %s is unavailable: %s\n", mapName, std::strerror(errno));
+        close(fd);
+        close(dirFd);
         return false;
     }
-    if (linkat(AT_FDCWD, source.c_str(), batchMapsDir, mapName, 0) != 0) {
+    if (linkat(dirFd, segments.back().c_str(), batchMapsDir, mapName, 0) != 0) {
         std::fprintf(stderr, "AIMNAS batch publish %s failed: %s\n", mapName, std::strerror(errno));
+        close(fd);
+        close(dirFd);
         return false;
     }
-    if (unlink(source.c_str()) != 0) {
+    struct stat dstSt{};
+    if (fstatat(batchMapsDir, mapName, &dstSt, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(dstSt.st_mode) ||
+        dstSt.st_dev != srcSt.st_dev || dstSt.st_ino != srcSt.st_ino) {
+        unlinkat(batchMapsDir, mapName, 0);
+        close(fd);
+        close(dirFd);
+        return false;
+    }
+    close(fd);
+    if (unlinkat(dirFd, segments.back().c_str(), 0) != 0) {
         std::fprintf(stderr, "AIMNAS batch cleanup %s failed: %s\n", workspaceFile, std::strerror(errno));
+        close(dirFd);
         return false;
     }
+    close(dirFd);
     return true;
 }
 
@@ -325,7 +359,7 @@ bool ja2n_aimnas_batch_write_file(const char *relativePath, const void *data, st
         dirFd = nextFd;
     }
 
-    const int fd = openat(dirFd, segments.back().c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    const int fd = openat(dirFd, segments.back().c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
     close(dirFd);
     if (fd < 0)
         return false;
@@ -405,18 +439,20 @@ std::wstring Join(const std::wstring &parent, const std::wstring &child)
     return parent.back() == L'\\' ? parent + child : parent + L'\\' + child;
 }
 
-std::wstring RealDirectory(const wchar_t *path)
+std::wstring RealDirectory(const wchar_t *path, bool rejectReparse = false)
 {
     const HANDLE directory = CreateFileW(path, FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS |
+            (rejectReparse ? FILE_FLAG_OPEN_REPARSE_POINT : 0), nullptr);
     if (directory == INVALID_HANDLE_VALUE)
         return {};
 
     BY_HANDLE_FILE_INFORMATION info{};
     DWORD count = 0;
     std::wstring result(32768, L'\0');
-    if (GetFileInformationByHandle(directory, &info) && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+    if (GetFileInformationByHandle(directory, &info) && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        (!rejectReparse || !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)))
         count = GetFinalPathNameByHandleW(directory, &result[0], static_cast<DWORD>(result.size()), FILE_NAME_NORMALIZED);
     CloseHandle(directory);
     if (!count || count >= result.size())
@@ -519,6 +555,7 @@ bool CreateWorkspace()
 bool ValidateWinSegment(const std::wstring &seg)
 {
     return !seg.empty() && seg != L"." && seg != L".." &&
+        seg.find(L':') == std::wstring::npos &&
         seg.find(L'/') == std::wstring::npos && seg.find(L'\\') == std::wstring::npos;
 }
 
@@ -556,9 +593,76 @@ std::wstring JoinRelWinPath(const std::wstring &base, const char *relPath)
     return path;
 }
 
+bool IsWinStagingDirectory(const std::wstring &path, bool allowRoot = false)
+{
+    const auto resolved = RealDirectory(path.c_str(), true);
+    if (!resolved.empty() && Within(resolved, batchStagingPath) &&
+        (allowRoot || resolved.size() > batchStagingPath.size()))
+        return true;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return false;
+}
+
+struct HandleGuard {
+    HANDLE value = INVALID_HANDLE_VALUE;
+    ~HandleGuard() { if (value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+    HandleGuard() = default;
+    explicit HandleGuard(HANDLE handle) : value(handle) {}
+    HandleGuard(const HandleGuard &) = delete;
+    HandleGuard &operator=(const HandleGuard &) = delete;
+    HandleGuard(HandleGuard &&other) noexcept : value(other.value) { other.value = INVALID_HANDLE_VALUE; }
+    HandleGuard &operator=(HandleGuard &&other) noexcept {
+        if (this != &other) {
+            if (value != INVALID_HANDLE_VALUE) CloseHandle(value);
+            value = other.value;
+            other.value = INVALID_HANDLE_VALUE;
+        }
+        return *this;
+    }
+};
+
+HANDLE PinWinDirectoryWithin(const std::wstring &path, const std::wstring &root, bool allowRoot)
+{
+    const HANDLE directory = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (directory == INVALID_HANDLE_VALUE)
+        return INVALID_HANDLE_VALUE;
+    BY_HANDLE_FILE_INFORMATION info{};
+    std::wstring resolved(32768, L'\0');
+    const DWORD count = GetFileInformationByHandle(directory, &info) &&
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ?
+        GetFinalPathNameByHandleW(directory, &resolved[0], static_cast<DWORD>(resolved.size()), FILE_NAME_NORMALIZED) : 0;
+    if (!count || count >= resolved.size()) {
+        CloseHandle(directory);
+        return INVALID_HANDLE_VALUE;
+    }
+    resolved.resize(count);
+    if (!Within(resolved, root) || (!allowRoot && resolved.size() == root.size())) {
+        CloseHandle(directory);
+        SetLastError(ERROR_ACCESS_DENIED);
+        return INVALID_HANDLE_VALUE;
+    }
+    return directory;
+}
+
+HANDLE PinWinStagingDirectory(const std::wstring &path, bool allowRoot = false)
+{
+    return PinWinDirectoryWithin(path, batchStagingPath, allowRoot);
+}
+
 bool EnsureWinSubdir(const std::wstring &path)
 {
-    return CreateDirectoryW(path.c_str(), nullptr) != 0 || GetLastError() == ERROR_ALREADY_EXISTS;
+    const auto slash = path.find_last_of(L'\\');
+    if (slash == std::wstring::npos || !IsWinStagingDirectory(path.substr(0, slash), true))
+        return false;
+    HandleGuard parentPin(PinWinStagingDirectory(path.substr(0, slash), true));
+    if (parentPin.value == INVALID_HANDLE_VALUE)
+        return false;
+    if (!CreateDirectoryW(path.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
+        return false;
+    return IsWinStagingDirectory(path);
 }
 } // namespace
 
@@ -695,8 +799,48 @@ bool ja2n_aimnas_batch_publish_map(const char *workspace_file, const char *map_n
     const auto source = JoinRelWinPath(workspacePath, workspace_file);
     if (source.empty())
         return false;
-    const auto destination = Join(Join(batchStagingPath, L"Maps"), wideName);
-    if (!MoveFileExW(source.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH)) {
+    std::vector<std::wstring> sourceSegments;
+    if (!SplitRelWinSegments(workspace_file, sourceSegments))
+        return false;
+    std::wstring sourceDir = workspacePath;
+    HandleGuard workspacePin(PinWinDirectoryWithin(sourceDir, workspacePath, true));
+    if (workspacePin.value == INVALID_HANDLE_VALUE)
+        return false;
+    std::vector<HandleGuard> sourceParentPins;
+    sourceParentPins.reserve(sourceSegments.size() - 1);
+    for (std::size_t i = 0; i + 1 < sourceSegments.size(); ++i) {
+        sourceDir = Join(sourceDir, sourceSegments[i]);
+        sourceParentPins.emplace_back(PinWinDirectoryWithin(sourceDir, workspacePath, false));
+        if (sourceParentPins.back().value == INVALID_HANDLE_VALUE)
+            return false;
+    }
+    const HANDLE sourceHandle = CreateFileW(source.c_str(), FILE_READ_ATTRIBUTES | DELETE, 0,
+        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    HandleGuard sourcePin(sourceHandle);
+    BY_HANDLE_FILE_INFORMATION sourceInfo{};
+    std::wstring sourceResolved(32768, L'\0');
+    const DWORD sourceCount = sourceHandle != INVALID_HANDLE_VALUE && GetFileInformationByHandle(sourceHandle, &sourceInfo) &&
+        !(sourceInfo.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) ?
+        GetFinalPathNameByHandleW(sourceHandle, &sourceResolved[0], static_cast<DWORD>(sourceResolved.size()), FILE_NAME_NORMALIZED) : 0;
+    if (!sourceCount || sourceCount >= sourceResolved.size())
+        return false;
+    sourceResolved.resize(sourceCount);
+    if (!Within(sourceResolved, workspacePath)) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return false;
+    }
+    const auto parent = Join(batchStagingPath, L"Maps");
+    HandleGuard parentPin(PinWinStagingDirectory(parent));
+    if (parentPin.value == INVALID_HANDLE_VALUE)
+        return false;
+    const auto destination = Join(parent, wideName);
+    std::vector<BYTE> renameBuf(sizeof(FILE_RENAME_INFO) + destination.size() * sizeof(wchar_t), 0);
+    auto *info = reinterpret_cast<FILE_RENAME_INFO *>(renameBuf.data());
+    info->ReplaceIfExists = FALSE;
+    info->RootDirectory = nullptr;
+    info->FileNameLength = static_cast<DWORD>(destination.size() * sizeof(wchar_t));
+    std::memcpy(info->FileName, destination.c_str(), info->FileNameLength + sizeof(wchar_t));
+    if (!SetFileInformationByHandle(sourceHandle, FileRenameInfo, info, static_cast<DWORD>(renameBuf.size()))) {
         std::fprintf(stderr, "AIMNAS batch output is unavailable (Windows error %lu)\n", GetLastError());
         return false;
     }
@@ -719,6 +863,9 @@ bool ja2n_aimnas_batch_write_file(const char *relative_path, const void *data, s
             return false;
     }
 
+    HandleGuard directoryPin(PinWinStagingDirectory(dir, true));
+    if (directoryPin.value == INVALID_HANDLE_VALUE)
+        return false;
     const auto dest = Join(dir, segments.back());
     const HANDLE file = CreateFileW(dest.c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);

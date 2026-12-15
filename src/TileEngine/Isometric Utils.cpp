@@ -1010,7 +1010,7 @@ INT16 PythSpacesAway(INT32 sOrigin, INT32 sDest)
 	INT16 sRows,sCols,sResult;
 
 	sRows = abs((sOrigin / MAXCOL) - (sDest / MAXCOL));
-	sCols = abs((sOrigin % MAXROW) - (sDest % MAXROW));
+	sCols = abs((sOrigin % MAXCOL) - (sDest % MAXCOL));
 
 
 	// apply Pythagoras's theorem for right-handed triangle:
@@ -1026,7 +1026,7 @@ INT16 SpacesAway(INT32 sOrigin, INT32 sDest)
  INT16 sRows,sCols;
 
  sRows = abs((sOrigin / MAXCOL) - (sDest / MAXCOL));
- sCols = abs((sOrigin % MAXROW) - (sDest % MAXROW));
+ sCols = abs((sOrigin % MAXCOL) - (sDest % MAXCOL));
 
 	return( __max( sRows, sCols ) );
 }
@@ -1037,7 +1037,7 @@ INT16 CardinalSpacesAway(INT32 sOrigin, INT32 sDest)
  INT16 sRows,sCols;
 
  sRows = abs((sOrigin / MAXCOL) - (sDest / MAXCOL));
- sCols = abs((sOrigin % MAXROW) - (sDest % MAXROW));
+ sCols = abs((sOrigin % MAXCOL) - (sDest % MAXCOL));
 
 	return( (INT16)( sRows + sCols ) );
 }

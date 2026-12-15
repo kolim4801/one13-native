@@ -1,9 +1,25 @@
+#if !defined(_WIN32) && !defined(__APPLE__)
+#define _POSIX_C_SOURCE 200809L
+#endif
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
+
 #include "ja2c_mod.h"
 #include "ja2c_core.h"
 #include "ja2c_json.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 
 static void add_search_dir(Ja2SearchDirs* out, const char* dir) {
@@ -97,7 +113,7 @@ bool ja2c_has_offline_all_mods(const Ja2Catalog* cat, const Ja2SearchDirs* dirs)
 }
 
 typedef struct {
-    const char* game_dir;
+    const char* stage_dir;
     const Ja2HashSet* base_hashes;
     char* err;
     size_t errsz;
@@ -112,6 +128,10 @@ static bool stage_rel_no_symlink(const char* stage_root, const char* rel, char* 
     char norm[JA2C_MAX_PATH];
     snprintf(norm, sizeof(norm), "%s", rel ? rel : "");
     for (char* p = norm; *p; ++p) if (*p == '\\') *p = '/';
+    if (strchr(norm, ':')) {
+        if (err && errsz) snprintf(err, errsz, "Security violation: colon in archive path");
+        return false;
+    }
     char cur[JA2C_MAX_PATH];
     snprintf(cur, sizeof(cur), "%s", stage_root);
     if (ja2c_is_symlink(cur)) {
@@ -147,61 +167,122 @@ static bool stage_rel_no_symlink(const char* stage_root, const char* rel, char* 
     return true;
 }
 
+static bool is_safe_stage_rel_path(const char* rel) {
+    if (!rel || !*rel || *rel == '/' || strchr(rel, '\\') || strchr(rel, ':')) return false;
+    const char* seg = rel;
+    for (const char* p = rel;; ++p) {
+        if (*p == '/' || !*p) {
+            size_t n = (size_t)(p - seg);
+            if (!n || (n == 1 && seg[0] == '.') ||
+                (n == 2 && seg[0] == '.' && seg[1] == '.')) return false;
+            if (!*p) return true;
+            seg = p + 1;
+        }
+    }
+}
+
+#ifndef _WIN32
+static bool copy_fds(int in_fd, int out_fd) {
+    char buf[65536];
+    for (;;) {
+        ssize_t n = read(in_fd, buf, sizeof(buf));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return false;
+        if (!n) return true;
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(out_fd, buf + off, (size_t)(n - off));
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0) return false;
+            off += w;
+        }
+    }
+}
+#endif
+
+static bool copy_stage_file(const char* src, const char* dst, const Ja2HashSet* base_hashes,
+                            bool check_base_hash, bool* skipped) {
+    *skipped = false;
+#ifndef _WIN32
+    int in_fd = open(src, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    struct stat st;
+    if (in_fd < 0) return false;
+    if (fstat(in_fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(in_fd); return false; }
+#else
+    DWORD attr = GetFileAttributesA(src);
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) return false;
+#endif
+    if (check_base_hash && base_hashes && base_hashes->count > 0) {
+        char h[65];
+        if (ja2c_sha256_file(src, h)) {
+            for (size_t j = 0; j < base_hashes->count; ++j) {
+                if (ja2c_strcasecmp(base_hashes->hashes[j], h) == 0) {
+                    *skipped = true;
+#ifndef _WIN32
+                    close(in_fd);
+#endif
+                    return true;
+                }
+            }
+        }
+    }
+#ifdef _WIN32
+    attr = GetFileAttributesA(dst);
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+#endif
+    char parent[JA2C_MAX_PATH];
+    ja2c_parent_dir(parent, sizeof(parent), dst);
+    if (parent[0] && !ja2c_mkdir_p(parent)) {
+#ifndef _WIN32
+        close(in_fd);
+#endif
+        return false;
+    }
+#ifndef _WIN32
+    int out_fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (out_fd < 0) { close(in_fd); return false; }
+    bool ok = copy_fds(in_fd, out_fd);
+    if (close(out_fd) != 0) ok = false;
+    close(in_fd);
+    if (!ok) unlink(dst);
+    return ok;
+#else
+    return ja2c_copy_file_atomic(src, dst);
+#endif
+}
+
 static bool copy_7z_stage_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* ud) {
     (void)size;
     Stage7zCtx* ctx = (Stage7zCtx*)ud;
-    if (is_symlink) {
-        if (ctx->err && ctx->errsz > 0) snprintf(ctx->err, ctx->errsz, "Security violation: symlink in archive (%s)", rel_path);
+    if (is_symlink || (!is_dir && !is_safe_stage_rel_path(rel_path))) {
+        if (ctx->err && ctx->errsz) snprintf(ctx->err, ctx->errsz, "Security violation: unsafe archive path (%s)", rel_path ? rel_path : "");
         ctx->failed = true;
         return false;
     }
     if (is_dir) return true;
-
     char chk[JA2C_MAX_PATH];
-    strncpy(chk, rel_path, sizeof(chk)-1);
-    chk[sizeof(chk)-1] = '\0';
+    if (snprintf(chk, sizeof(chk), "%s", rel_path) >= (int)sizeof(chk)) {
+        ctx->failed = true;
+        return false;
+    }
     size_t clen = strlen(chk);
     while (clen > 0 && (chk[clen-1] == ' ' || chk[clen-1] == '.')) chk[--clen] = '\0';
-
     if (clen >= 4 && (ja2c_strcasecmp(chk + clen - 4, ".exe") == 0 || ja2c_strcasecmp(chk + clen - 4, ".dll") == 0)) {
-        if (ctx->err && ctx->errsz > 0) snprintf(ctx->err, ctx->errsz, "Security violation: forbidden file type (%s)", rel_path);
+        if (ctx->err && ctx->errsz) snprintf(ctx->err, ctx->errsz, "Security violation: forbidden file type (%s)", rel_path);
         ctx->failed = true;
         return false;
     }
-
     if (ja2c_strncasecmp(rel_path, "Data/", 5) == 0 && clen >= 4 && ja2c_strcasecmp(chk + clen - 4, ".slf") == 0) {
-        if (ctx->err && ctx->errsz > 0) snprintf(ctx->err, ctx->errsz, "Security violation: .slf inside Data/ subfolder (%s)", rel_path);
+        if (ctx->err && ctx->errsz) snprintf(ctx->err, ctx->errsz, "Security violation: .slf inside Data/ subfolder (%s)", rel_path);
         ctx->failed = true;
         return false;
     }
-
-    if (ctx->base_hashes && ctx->base_hashes->count > 0 &&
-        ((clen >= 4 && ja2c_strcasecmp(chk + clen - 4, ".slf") == 0) ||
-         (clen >= 4 && ja2c_strcasecmp(chk + clen - 4, ".dat") == 0))) {
-        char h[65];
-        if (ja2c_sha256_file(full_path, h)) {
-            for (size_t j = 0; j < ctx->base_hashes->count; ++j) {
-                if (ja2c_strcasecmp(ctx->base_hashes->hashes[j], h) == 0) return true;
-            }
-        }
-    }
-
+    bool check_hash = clen >= 4 && (ja2c_strcasecmp(chk + clen - 4, ".slf") == 0 || ja2c_strcasecmp(chk + clen - 4, ".dat") == 0);
     char dst_path[JA2C_MAX_PATH];
-    ja2c_ci_dst(ctx->game_dir, rel_path, dst_path, sizeof(dst_path));
-    if (!dst_path[0]) {
-        if (ctx->err && ctx->errsz > 0) snprintf(ctx->err, ctx->errsz, "Destination path too long: %s", rel_path);
-        ctx->failed = true;
-        return false;
-    }
-    char pdir[JA2C_MAX_PATH];
-    ja2c_parent_dir(pdir, sizeof(pdir), dst_path);
-    if (pdir[0] && !ja2c_mkdir_p(pdir)) {
-        if (ctx->err && ctx->errsz > 0) snprintf(ctx->err, ctx->errsz, "Failed creating directory: %s", pdir);
-        ctx->failed = true;
-        return false;
-    }
-    if (!ja2c_copy_file_atomic(full_path, dst_path)) {
-        if (ctx->err && ctx->errsz > 0) snprintf(ctx->err, ctx->errsz, "Failed to copy %s to %s", rel_path, dst_path);
+    ja2c_ci_dst(ctx->stage_dir, rel_path, dst_path, sizeof(dst_path));
+    bool skipped;
+    if (!dst_path[0] || !copy_stage_file(full_path, dst_path, ctx->base_hashes, check_hash, &skipped)) {
+        if (ctx->err && ctx->errsz) snprintf(ctx->err, ctx->errsz, "Failed to stage file: %s", rel_path);
         ctx->failed = true;
         return false;
     }
@@ -228,22 +309,46 @@ bool ja2c_install_staged_hud_scenery(const Ja2Component* component, const char* 
                                       NULL, NULL, log_cb, userdata, err, errsz);
 }
 
+static bool has_complete_legion2_languages(const char* dir) {
+    const char* const languages[] = {"English", "German", "Polish", "Russian"};
+    char found[JA2C_MAX_PATH], relative[64];
+    if (!ja2c_is_dir(dir) || ja2c_ci_find(dir, ".ja2n-legion2-lang-incomplete", found, sizeof(found))) return false;
+    for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
+        snprintf(relative, sizeof(relative), "%s/NPCData/060.EDT", languages[i]);
+        if (!ja2c_ci_find(dir, relative, found, sizeof(found)) || !ja2c_file_size(found)) return false;
+        snprintf(relative, sizeof(relative), "%s/NPCData/101.EDT", languages[i]);
+        if (!ja2c_ci_find(dir, relative, found, sizeof(found)) || !ja2c_file_size(found)) return false;
+    }
+    return true;
+}
+
 bool ja2c_install_staged_legion2_languages(const Ja2Component* component, const char* game_dir,
                                          const Ja2SearchDirs* dirs, const Ja2HashSet* base_hashes,
                                          Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
     const char* layer = "Data-Legion2-Language";
-    char found[JA2C_MAX_PATH], archive[JA2C_MAX_PATH];
+    char found[JA2C_MAX_PATH], archive[JA2C_MAX_PATH], dest[JA2C_MAX_PATH];
     if (!component ||
         !ja2c_ci_find(game_dir, "Data-Legion2/scripts/GameInit.lua", found, sizeof(found)) ||
-        !ja2c_file_exists(found) ||
-        ja2c_ci_find(game_dir, layer, found, sizeof(found)) ||
+        !ja2c_file_exists(found)) return true;
+    if (strlen(game_dir) + 1 + strlen(layer) >= sizeof(dest)) {
+        if (err && errsz) snprintf(err, errsz, "Legion 2 language destination path is too long");
+        return false;
+    }
+    if (!ja2c_ci_find(game_dir, layer, dest, sizeof(dest)))
+        ja2c_path_join(dest, sizeof(dest), game_dir, layer);
+    if (ja2c_is_symlink(dest) || (ja2c_file_exists(dest) && !ja2c_is_dir(dest))) {
+        if (err && errsz) snprintf(err, errsz, "Unsafe Legion 2 language destination");
+        return false;
+    }
+    if (has_complete_legion2_languages(dest) ||
         !ja2c_find_local_mod(component->archive, dirs, 0, NULL, archive, sizeof(archive))) return true;
-    if (!component->size || strlen(component->sha256) != 64 || component->download_archive[0]) {
+    if (!component->size || strlen(component->sha256) != 64 || component->download_archive[0] ||
+        component->download_url[0] || component->download_size || component->download_sha256[0]) {
         if (err && errsz) snprintf(err, errsz, "Legion 2 language archive needs a local size and SHA-256 pin");
         return false;
     }
 
-    char stage[JA2C_MAX_PATH], source[JA2C_MAX_PATH], dest[JA2C_MAX_PATH];
+    char stage[JA2C_MAX_PATH], source[JA2C_MAX_PATH];
     if (snprintf(stage, sizeof(stage), "%s/.ja2n-legion2-lang.XXXXXX", game_dir) >= (int)sizeof(stage) ||
         !ja2c_mkdtemp(stage)) {
         if (err && errsz) snprintf(err, errsz, "Cannot stage Legion 2 language data");
@@ -252,25 +357,707 @@ bool ja2c_install_staged_legion2_languages(const Ja2Component* component, const 
     if (log_cb) log_cb("Installing original Legion 2 language data...", userdata);
     bool ok = ja2c_install_mod_component(component, stage, dirs, NULL, true, base_hashes,
                                          NULL, NULL, log_cb, userdata, err, errsz);
+    if (ok && !(ja2c_ci_find(stage, layer, source, sizeof(source)) && has_complete_legion2_languages(source))) {
+        ok = false;
+        if (err && errsz) snprintf(err, errsz, "Legion 2 language archive is missing original dialogue data");
+    }
+    bool keep_stage = false;
     if (ok) {
-        const char* const languages[] = {"English", "German", "Polish", "Russian"};
-        ja2c_path_join(source, sizeof(source), stage, layer);
-        for (size_t i = 0; i < sizeof(languages) / sizeof(*languages) && ok; ++i) {
-            char relative[64];
-            snprintf(relative, sizeof(relative), "%s/NPCData/060.EDT", languages[i]);
-            ok = ja2c_ci_find(source, relative, found, sizeof(found)) && ja2c_file_size(found) > 0;
-            snprintf(relative, sizeof(relative), "%s/NPCData/101.EDT", languages[i]);
-            ok = ok && ja2c_ci_find(source, relative, found, sizeof(found)) && ja2c_file_size(found) > 0;
+#ifndef _WIN32
+        int game_fd = open(game_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        int stage_fd = open(stage, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        const char* dest_name = ja2c_basename(dest);
+        const char* src_name = ja2c_basename(source);
+        ok = game_fd >= 0 && stage_fd >= 0 && dest_name[0] && src_name[0];
+        if (ok && renameat(stage_fd, src_name, game_fd, dest_name) != 0) {
+            int code = errno;
+            ok = false;
+            if (code == ENOTEMPTY || code == EEXIST) {
+                int dest_fd = openat(game_fd, dest_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+                struct stat dst_st, mst, ost;
+                bool marked = dest_fd >= 0 && fstat(dest_fd, &dst_st) == 0 && S_ISDIR(dst_st.st_mode) &&
+                    fstatat(dest_fd, ".ja2n-legion2-lang-incomplete", &mst, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(mst.st_mode);
+                if (dest_fd >= 0) close(dest_fd);
+                if (marked && renameat(game_fd, dest_name, stage_fd, ".old") == 0) {
+                    if (fstatat(stage_fd, ".old", &ost, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(ost.st_mode) &&
+                        ost.st_dev == dst_st.st_dev && ost.st_ino == dst_st.st_ino)
+                        ok = renameat(stage_fd, src_name, game_fd, dest_name) == 0;
+                    if (!ok && renameat(stage_fd, ".old", game_fd, dest_name) != 0) keep_stage = true;
+                }
+            }
         }
-        if (!ok && err && errsz) snprintf(err, errsz, "Legion 2 language archive is missing original dialogue data");
+        if (stage_fd >= 0) close(stage_fd);
+        if (game_fd >= 0) close(game_fd);
+#else
+        ok = MoveFileExA(source, dest, 0) != 0;
+        if (!ok) {
+            DWORD code = GetLastError();
+            if (code == ERROR_ALREADY_EXISTS || code == ERROR_ACCESS_DENIED) {
+                DWORD da = GetFileAttributesA(dest);
+                if (da != INVALID_FILE_ATTRIBUTES && (da & FILE_ATTRIBUTE_DIRECTORY) && !(da & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                    if (RemoveDirectoryA(dest)) {
+                        ok = MoveFileExA(source, dest, 0) != 0;
+                        if (!ok) CreateDirectoryA(dest, NULL);
+                    } else {
+                        char marker[JA2C_MAX_PATH], old_path[JA2C_MAX_PATH];
+                        int mn = snprintf(marker, sizeof(marker), "%s\\.ja2n-legion2-lang-incomplete", dest);
+                        int on = snprintf(old_path, sizeof(old_path), "%s\\.old", stage);
+                        DWORD ma = mn >= 0 && (size_t)mn < sizeof(marker) ? GetFileAttributesA(marker) : INVALID_FILE_ATTRIBUTES;
+                        if (ma != INVALID_FILE_ATTRIBUTES && !(ma & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+                            on >= 0 && (size_t)on < sizeof(old_path) && MoveFileExA(dest, old_path, 0)) {
+                            DWORD oa = GetFileAttributesA(old_path);
+                            if (oa != INVALID_FILE_ATTRIBUTES && (oa & FILE_ATTRIBUTE_DIRECTORY) && !(oa & FILE_ATTRIBUTE_REPARSE_POINT))
+                                ok = MoveFileExA(source, dest, 0) != 0;
+                            if (!ok && !MoveFileExA(old_path, dest, 0)) keep_stage = true;
+                        }
+                    }
+                }
+            }
+        }
+#endif
     }
-    if (ok && !ja2c_ci_find(game_dir, layer, found, sizeof(found))) {
-        ja2c_path_join(dest, sizeof(dest), game_dir, layer);
-        ok = rename(source, dest) == 0 || ja2c_ci_find(game_dir, layer, found, sizeof(found));
-        if (!ok && err && errsz) snprintf(err, errsz, "Cannot activate Legion 2 language data");
-    }
-    ja2c_remove_tree(stage);
+    ok = ok && has_complete_legion2_languages(dest);
+    if (!ok && err && errsz && !err[0]) snprintf(err, errsz, "Cannot activate Legion 2 language data");
+    if (!keep_stage) ja2c_remove_tree(stage);
     return ok;
+}
+
+typedef enum {
+    ACT7Z_MOVED_DIR = 0,
+    ACT7Z_MERGED_DIR,
+    ACT7Z_NEW_DIR,
+    ACT7Z_NEW_FILE,
+    ACT7Z_REPLACED_FILE
+} Act7zKind;
+
+typedef struct {
+    Act7zKind kind;
+    char src_parent[JA2C_MAX_PATH];
+    char src_name[128];
+    char dst_rel[JA2C_MAX_PATH];
+    char bak_name[64];
+    bool existed_empty;
+} Activated7z;
+
+typedef struct {
+    const char* game_dir;
+    const char* bak_dir;
+    int game_fd;
+    int bak_fd;
+    uint64_t bak_seq;
+    bool rollback_failed;
+    Activated7z* items;
+    size_t count;
+    size_t capacity;
+    char* err;
+    size_t errsz;
+} Activate7zCtx;
+
+static void set_act_err(Activate7zCtx* ctx, const char* fmt, const char* arg) {
+    if (ctx && ctx->err && ctx->errsz && !ctx->err[0]) {
+        snprintf(ctx->err, ctx->errsz, fmt, arg ? arg : "");
+    }
+}
+
+static bool reserve_7z_undo(Activate7zCtx* ctx) {
+    if (ctx->count < ctx->capacity) return true;
+    size_t cap = ctx->capacity ? ctx->capacity * 2 : 8;
+    if (cap < ctx->capacity || cap > SIZE_MAX / sizeof(*ctx->items)) return false;
+    Activated7z* items = realloc(ctx->items, cap * sizeof(*items));
+    if (!items) return false;
+    ctx->items = items;
+    ctx->capacity = cap;
+    return true;
+}
+
+static bool join_7z_rel(char* out, size_t outsz, const char* prefix, const char* name) {
+    if (!name || !name[0]) return false;
+    size_t plen = prefix ? strlen(prefix) : 0;
+    size_t nlen = strlen(name);
+    if (plen == 0) {
+        if (nlen >= outsz) return false;
+        memcpy(out, name, nlen + 1);
+        return true;
+    }
+    if (plen + 1 + nlen >= outsz) return false;
+    memcpy(out, prefix, plen);
+    out[plen] = '/';
+    memcpy(out + plen + 1, name, nlen + 1);
+    return true;
+}
+
+#ifdef _WIN32
+static bool stage_join(char* out, size_t outsz, const char* dir, const char* name) {
+    if (!dir || !name || strlen(dir) + strlen(name) + 2 > outsz) return false;
+    ja2c_path_join(out, outsz, dir, name);
+    for (char* p = out; *p; ++p) {
+        if (*p == '/') *p = '\\';
+    }
+    return true;
+}
+#endif
+
+static bool activate_staged_dir(int game_fd, int src_parent_fd, const char* game_dir,
+                                const char* src_parent_dir, const char* src_name,
+                                const char* dst_name, bool* out_not_empty) {
+    if (out_not_empty) *out_not_empty = false;
+#ifndef _WIN32
+    (void)game_dir; (void)src_parent_dir;
+    if (renameat(src_parent_fd, src_name, game_fd, dst_name) == 0) return true;
+    if (out_not_empty && (errno == ENOTEMPTY || errno == EEXIST)) *out_not_empty = true;
+    return false;
+#else
+    (void)game_fd; (void)src_parent_fd;
+    char src[JA2C_MAX_PATH], dst[JA2C_MAX_PATH];
+    if (!stage_join(src, sizeof(src), src_parent_dir, src_name) ||
+        !stage_join(dst, sizeof(dst), game_dir, dst_name)) return false;
+    if (MoveFileExA(src, dst, 0)) return true;
+    DWORD code = GetLastError();
+    if (code == ERROR_ALREADY_EXISTS || code == ERROR_ACCESS_DENIED) {
+        DWORD attr = GetFileAttributesA(dst);
+        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) &&
+            !(attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            if (RemoveDirectoryA(dst)) {
+                if (MoveFileExA(src, dst, 0)) return true;
+                CreateDirectoryA(dst, NULL);
+            } else if (out_not_empty && GetLastError() == ERROR_DIR_NOT_EMPTY) {
+                *out_not_empty = true;
+            }
+        }
+    }
+    return false;
+#endif
+}
+
+static bool rollback_staged_dir(int game_fd, int src_parent_fd, const char* game_dir,
+                                const char* src_parent_dir, const char* src_name, const char* dst_name, bool existed_empty) {
+#ifndef _WIN32
+    (void)game_dir; (void)src_parent_dir;
+    if (renameat(game_fd, dst_name, src_parent_fd, src_name) != 0) return false;
+    if (existed_empty && mkdirat(game_fd, dst_name, 0755) != 0) return false;
+    return true;
+#else
+    (void)game_fd; (void)src_parent_fd;
+    char src[JA2C_MAX_PATH], dst[JA2C_MAX_PATH];
+    if (!stage_join(src, sizeof(src), src_parent_dir, src_name) ||
+        !stage_join(dst, sizeof(dst), game_dir, dst_name) ||
+        !MoveFileExA(dst, src, 0)) return false;
+    if (existed_empty && !CreateDirectoryA(dst, NULL)) return false;
+    return true;
+#endif
+}
+
+static bool activate_staged_file(int game_fd, int src_parent_fd, const char* game_dir,
+                                 const char* src_parent_dir, const char* src_name, const char* dst_name) {
+#ifndef _WIN32
+    (void)game_dir; (void)src_parent_dir;
+    if (linkat(src_parent_fd, src_name, game_fd, dst_name, 0) == 0) return true;
+    int code = errno;
+    if (code != EPERM && code != ENOTSUP && code != EOPNOTSUPP && code != EMLINK && code != EXDEV) return false;
+    int in_fd = openat(src_parent_fd, src_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (in_fd < 0) return false;
+    if (fstat(in_fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(in_fd); return false; }
+    int out_fd = openat(game_fd, dst_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (out_fd < 0) { close(in_fd); return false; }
+    bool ok = copy_fds(in_fd, out_fd);
+    if (close(out_fd) != 0) ok = false;
+    close(in_fd);
+    if (!ok) unlinkat(game_fd, dst_name, 0);
+    return ok;
+#else
+    (void)game_fd; (void)src_parent_fd;
+    char src[JA2C_MAX_PATH], dst[JA2C_MAX_PATH];
+    return stage_join(src, sizeof(src), src_parent_dir, src_name) && stage_join(dst, sizeof(dst), game_dir, dst_name) && MoveFileExA(src, dst, 0) != 0;
+#endif
+}
+
+#ifndef _WIN32
+static bool find_ci_entry_fd(int dir_fd, const char* name, char* out_actual, size_t outsz) {
+    int d = dup(dir_fd);
+    if (d < 0) return false;
+    DIR* dir = fdopendir(d);
+    if (!dir) { close(d); return false; }
+    bool found = false;
+    struct dirent* ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        if (ja2c_strcasecmp(ent->d_name, name) == 0) {
+            size_t len = strlen(ent->d_name);
+            if (len < outsz) {
+                memcpy(out_actual, ent->d_name, len + 1);
+                found = true;
+            }
+            break;
+        }
+    }
+    closedir(dir);
+    return found;
+}
+
+static bool open_rel_parent_fd(int game_fd, const char* dst_rel, int* out_parent_fd, const char** out_base) {
+    const char* p = dst_rel;
+    int cur = dup(game_fd);
+    if (cur < 0) return false;
+    for (;;) {
+        const char* sl = strchr(p, '/');
+        if (!sl) {
+            *out_parent_fd = cur;
+            *out_base = p;
+            return p[0] != '\0';
+        }
+        size_t seglen = (size_t)(sl - p);
+        char seg[JA2C_MAX_PATH];
+        if (seglen == 0 || seglen >= sizeof(seg)) { close(cur); return false; }
+        memcpy(seg, p, seglen);
+        seg[seglen] = '\0';
+        int next = openat(cur, seg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(cur);
+        if (next < 0) return false;
+        cur = next;
+        p = sl + 1;
+    }
+}
+
+static bool backup_and_replace_file_posix(Activate7zCtx* ctx, int src_fd, const char* src_name,
+                                          int dst_fd, const char* dst_name, const char* dst_rel) {
+    if (!reserve_7z_undo(ctx) || strlen(dst_rel) >= sizeof(ctx->items[0].dst_rel)) return false;
+    struct stat dst_st, bak_st;
+    if (fstatat(dst_fd, dst_name, &dst_st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(dst_st.st_mode)) {
+        set_act_err(ctx, "Unsafe destination for mod layer: %s", dst_rel);
+        return false;
+    }
+    char bak_name[64];
+    int bn = snprintf(bak_name, sizeof(bak_name), "b%llu", (unsigned long long)++ctx->bak_seq);
+    if (bn < 0 || (size_t)bn >= sizeof(bak_name)) return false;
+    if (renameat(dst_fd, dst_name, ctx->bak_fd, bak_name) != 0) return false;
+    if (fstatat(ctx->bak_fd, bak_name, &bak_st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(bak_st.st_mode) ||
+        bak_st.st_dev != dst_st.st_dev || bak_st.st_ino != dst_st.st_ino) {
+        if (renameat(ctx->bak_fd, bak_name, dst_fd, dst_name) != 0) ctx->rollback_failed = true;
+        return false;
+    }
+    if (!activate_staged_file(dst_fd, src_fd, NULL, NULL, src_name, dst_name)) {
+        if (renameat(ctx->bak_fd, bak_name, dst_fd, dst_name) != 0) ctx->rollback_failed = true;
+        return false;
+    }
+    Activated7z* item = &ctx->items[ctx->count++];
+    memset(item, 0, sizeof(*item));
+    item->kind = ACT7Z_REPLACED_FILE;
+    memcpy(item->dst_rel, dst_rel, strlen(dst_rel) + 1);
+    memcpy(item->bak_name, bak_name, strlen(bak_name) + 1);
+    return true;
+}
+
+static bool merge_7z_dir_posix(Activate7zCtx* ctx, int src_fd, int dst_fd,
+                               const char* dst_rel_prefix, int depth) {
+    if (depth > 64) {
+        set_act_err(ctx, "Directory nesting too deep in mod layer: %s", dst_rel_prefix);
+        return false;
+    }
+    int sdup = dup(src_fd);
+    if (sdup < 0) return false;
+    DIR* dir = fdopendir(sdup);
+    if (!dir) { close(sdup); return false; }
+    bool ok = true;
+    for (;;) {
+        errno = 0;
+        struct dirent* ent = readdir(dir);
+        if (!ent) { if (errno) ok = false; break; }
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        struct stat sst;
+        if (fstatat(src_fd, ent->d_name, &sst, AT_SYMLINK_NOFOLLOW) != 0 ||
+            (!S_ISDIR(sst.st_mode) && !S_ISREG(sst.st_mode))) {
+            set_act_err(ctx, "Security violation: unsafe entry in staged layer (%s)", ent->d_name);
+            ok = false; break;
+        }
+        char existing[JA2C_MAX_PATH];
+        const char* child_dst_name = find_ci_entry_fd(dst_fd, ent->d_name, existing, sizeof(existing)) ? existing : ent->d_name;
+        char child_rel[JA2C_MAX_PATH];
+        if (!join_7z_rel(child_rel, sizeof(child_rel), dst_rel_prefix, child_dst_name) ||
+            strlen(child_rel) >= sizeof(ctx->items[0].dst_rel)) {
+            ok = false; break;
+        }
+        struct stat dst_st;
+        bool exists = false;
+        if (fstatat(dst_fd, child_dst_name, &dst_st, AT_SYMLINK_NOFOLLOW) == 0) {
+            exists = true;
+            if ((S_ISDIR(sst.st_mode) && !S_ISDIR(dst_st.st_mode)) ||
+                (S_ISREG(sst.st_mode) && !S_ISREG(dst_st.st_mode))) {
+                set_act_err(ctx, "Unsafe destination for mod layer: %s", child_rel);
+                ok = false; break;
+            }
+        } else if (errno != ENOENT) {
+            ok = false; break;
+        }
+        if (S_ISDIR(sst.st_mode)) {
+            if (!exists) {
+                if (!reserve_7z_undo(ctx) || mkdirat(dst_fd, child_dst_name, 0755) != 0) { ok = false; break; }
+                Activated7z* item = &ctx->items[ctx->count++];
+                memset(item, 0, sizeof(*item));
+                item->kind = ACT7Z_NEW_DIR;
+                memcpy(item->dst_rel, child_rel, strlen(child_rel) + 1);
+            }
+            int src_sub = openat(src_fd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            int dst_sub = src_sub >= 0 ? openat(dst_fd, child_dst_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+            if (src_sub < 0 || dst_sub < 0) {
+                if (src_sub >= 0) close(src_sub);
+                if (dst_sub >= 0) close(dst_sub);
+                set_act_err(ctx, "Unsafe destination for mod layer: %s", child_rel);
+                ok = false; break;
+            }
+            bool sub_ok = merge_7z_dir_posix(ctx, src_sub, dst_sub, child_rel, depth + 1);
+            close(src_sub);
+            close(dst_sub);
+            if (!sub_ok) { ok = false; break; }
+        } else {
+            if (!exists) {
+                if (!reserve_7z_undo(ctx) ||
+                    !activate_staged_file(dst_fd, src_fd, NULL, NULL, ent->d_name, child_dst_name)) {
+                    ok = false; break;
+                }
+                Activated7z* item = &ctx->items[ctx->count++];
+                memset(item, 0, sizeof(*item));
+                item->kind = ACT7Z_NEW_FILE;
+                memcpy(item->dst_rel, child_rel, strlen(child_rel) + 1);
+            } else if (!backup_and_replace_file_posix(ctx, src_fd, ent->d_name, dst_fd, child_dst_name, child_rel)) {
+                ok = false; break;
+            }
+        }
+    }
+    closedir(dir);
+    return ok;
+}
+#else
+static bool backup_and_replace_file_win(Activate7zCtx* ctx, const char* src_dir, const char* src_name,
+                                        const char* dst_dir, const char* dst_name, const char* dst_rel) {
+    if (!reserve_7z_undo(ctx) || strlen(dst_rel) >= sizeof(ctx->items[0].dst_rel)) return false;
+    char dst[JA2C_MAX_PATH], bak[JA2C_MAX_PATH];
+    if (!stage_join(dst, sizeof(dst), dst_dir, dst_name)) return false;
+    DWORD attr = GetFileAttributesA(dst);
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+        set_act_err(ctx, "Unsafe destination for mod layer: %s", dst_rel);
+        return false;
+    }
+    char bak_name[64];
+    int bn = snprintf(bak_name, sizeof(bak_name), "b%llu", (unsigned long long)++ctx->bak_seq);
+    if (bn < 0 || (size_t)bn >= sizeof(bak_name) || !stage_join(bak, sizeof(bak), ctx->bak_dir, bak_name)) return false;
+    if (!MoveFileExA(dst, bak, 0)) return false;
+    if (!activate_staged_file(-1, -1, dst_dir, src_dir, src_name, dst_name)) {
+        if (!MoveFileExA(bak, dst, 0)) ctx->rollback_failed = true;
+        return false;
+    }
+    Activated7z* item = &ctx->items[ctx->count++];
+    memset(item, 0, sizeof(*item));
+    item->kind = ACT7Z_REPLACED_FILE;
+    memcpy(item->dst_rel, dst_rel, strlen(dst_rel) + 1);
+    memcpy(item->bak_name, bak_name, strlen(bak_name) + 1);
+    return true;
+}
+
+static bool merge_7z_dir_win(Activate7zCtx* ctx, const char* src_dir, const char* dst_dir,
+                             const char* dst_rel_prefix, int depth) {
+    if (depth > 64) {
+        set_act_err(ctx, "Directory nesting too deep in mod layer: %s", dst_rel_prefix);
+        return false;
+    }
+    char pattern[JA2C_MAX_PATH];
+    if (!stage_join(pattern, sizeof(pattern), src_dir, "*")) return false;
+    WIN32_FIND_DATAA data;
+    HANDLE h = FindFirstFileA(pattern, &data);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    bool ok = true;
+    do {
+        if (strcmp(data.cFileName, ".") == 0 || strcmp(data.cFileName, "..") == 0) continue;
+        if ((data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            set_act_err(ctx, "Security violation: symlink in staged layer (%s)", data.cFileName);
+            ok = false; break;
+        }
+        bool src_is_dir = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        char child_src[JA2C_MAX_PATH], child_dst[JA2C_MAX_PATH], child_rel[JA2C_MAX_PATH];
+        if (!stage_join(child_src, sizeof(child_src), src_dir, data.cFileName) ||
+            !stage_join(child_dst, sizeof(child_dst), dst_dir, data.cFileName) ||
+            !join_7z_rel(child_rel, sizeof(child_rel), dst_rel_prefix, data.cFileName) ||
+            strlen(child_rel) >= sizeof(ctx->items[0].dst_rel)) {
+            ok = false; break;
+        }
+        DWORD dattr = GetFileAttributesA(child_dst);
+        bool exists = (dattr != INVALID_FILE_ATTRIBUTES);
+        if (!exists && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {
+            ok = false; break;
+        }
+        if (exists) {
+            bool dst_is_dir = (dattr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if ((dattr & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || dst_is_dir != src_is_dir) {
+                set_act_err(ctx, "Unsafe destination for mod layer: %s", child_rel);
+                ok = false; break;
+            }
+        }
+        if (src_is_dir) {
+            if (!exists) {
+                if (!reserve_7z_undo(ctx) || !CreateDirectoryA(child_dst, NULL)) { ok = false; break; }
+                Activated7z* item = &ctx->items[ctx->count++];
+                memset(item, 0, sizeof(*item));
+                item->kind = ACT7Z_NEW_DIR;
+                memcpy(item->dst_rel, child_rel, strlen(child_rel) + 1);
+            }
+            if (!merge_7z_dir_win(ctx, child_src, child_dst, child_rel, depth + 1)) { ok = false; break; }
+        } else {
+            if (!exists) {
+                if (!reserve_7z_undo(ctx) ||
+                    !activate_staged_file(-1, -1, dst_dir, src_dir, data.cFileName, data.cFileName)) {
+                    ok = false; break;
+                }
+                Activated7z* item = &ctx->items[ctx->count++];
+                memset(item, 0, sizeof(*item));
+                item->kind = ACT7Z_NEW_FILE;
+                memcpy(item->dst_rel, child_rel, strlen(child_rel) + 1);
+            } else if (!backup_and_replace_file_win(ctx, src_dir, data.cFileName, dst_dir, data.cFileName, child_rel)) {
+                ok = false; break;
+            }
+        }
+    } while (FindNextFileA(h, &data));
+    if (ok && GetLastError() != ERROR_NO_MORE_FILES) ok = false;
+    FindClose(h);
+    return ok;
+}
+#endif
+
+static bool activate_7z_item(Activate7zCtx* ctx, const char* parent, const char* src_name,
+                             const char* requested, bool is_dir) {
+    char found[JA2C_MAX_PATH];
+    if (!is_safe_layer_dir(requested) || strlen(src_name) >= sizeof(ctx->items[0].src_name) ||
+        strlen(parent) >= sizeof(ctx->items[0].src_parent)) goto unsafe;
+    const char* dst_name = requested;
+    if (ja2c_ci_find(ctx->game_dir, requested, found, sizeof(found))) dst_name = ja2c_basename(found);
+    if (!is_safe_layer_dir(dst_name) || strlen(dst_name) >= sizeof(ctx->items[0].dst_rel)) goto unsafe;
+    for (size_t i = 0; i < ctx->count; ++i) {
+        if (strchr(ctx->items[i].dst_rel, '/') == NULL &&
+            ja2c_strcasecmp(ctx->items[i].dst_rel, dst_name) == 0) goto unsafe;
+    }
+    bool dst_exists = false;
+#ifndef _WIN32
+    struct stat st;
+    if (fstatat(ctx->game_fd, dst_name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        if ((is_dir && !S_ISDIR(st.st_mode)) || (!is_dir && !S_ISREG(st.st_mode))) goto unsafe;
+        dst_exists = true;
+    } else if (errno != ENOENT) goto unsafe;
+    int parent_fd = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (parent_fd < 0) goto failed;
+#else
+    char dst[JA2C_MAX_PATH], src_path[JA2C_MAX_PATH];
+    if (!stage_join(dst, sizeof(dst), ctx->game_dir, dst_name) ||
+        !stage_join(src_path, sizeof(src_path), parent, src_name)) goto unsafe;
+    DWORD attr = GetFileAttributesA(dst);
+    if (attr != INVALID_FILE_ATTRIBUTES) {
+        bool dst_is_dir = (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) || dst_is_dir != is_dir) goto unsafe;
+        dst_exists = true;
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) goto unsafe;
+    int parent_fd = -1;
+#endif
+    if (is_dir) {
+        if (!reserve_7z_undo(ctx)) {
+#ifndef _WIN32
+            close(parent_fd);
+#endif
+            goto failed;
+        }
+        bool not_empty = false;
+        if (activate_staged_dir(ctx->game_fd, parent_fd, ctx->game_dir, parent, src_name, dst_name, &not_empty)) {
+#ifndef _WIN32
+            close(parent_fd);
+#endif
+            Activated7z* item = &ctx->items[ctx->count++];
+            memset(item, 0, sizeof(*item));
+            item->kind = ACT7Z_MOVED_DIR;
+            memcpy(item->src_parent, parent, strlen(parent) + 1);
+            memcpy(item->src_name, src_name, strlen(src_name) + 1);
+            memcpy(item->dst_rel, dst_name, strlen(dst_name) + 1);
+            item->existed_empty = dst_exists;
+            return true;
+        }
+        if (!dst_exists || !not_empty) {
+#ifndef _WIN32
+            close(parent_fd);
+#endif
+            goto failed;
+        }
+        Activated7z* item = &ctx->items[ctx->count++];
+        memset(item, 0, sizeof(*item));
+        item->kind = ACT7Z_MERGED_DIR;
+        memcpy(item->dst_rel, dst_name, strlen(dst_name) + 1);
+#ifndef _WIN32
+        int src_sub = openat(parent_fd, src_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(parent_fd);
+        int dst_sub = src_sub >= 0 ? openat(ctx->game_fd, dst_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+        if (src_sub < 0 || dst_sub < 0) {
+            if (src_sub >= 0) close(src_sub);
+            if (dst_sub >= 0) close(dst_sub);
+            goto unsafe;
+        }
+        bool mok = merge_7z_dir_posix(ctx, src_sub, dst_sub, dst_name, 0);
+        close(src_sub);
+        close(dst_sub);
+        if (!mok) goto failed;
+        return true;
+#else
+        if (!merge_7z_dir_win(ctx, src_path, dst, dst_name, 0)) goto failed;
+        return true;
+#endif
+    } else {
+        if (!dst_exists) {
+            if (!reserve_7z_undo(ctx)) {
+#ifndef _WIN32
+                close(parent_fd);
+#endif
+                goto failed;
+            }
+            bool ok = activate_staged_file(ctx->game_fd, parent_fd, ctx->game_dir, parent, src_name, dst_name);
+#ifndef _WIN32
+            close(parent_fd);
+#endif
+            if (!ok) goto failed;
+            Activated7z* item = &ctx->items[ctx->count++];
+            memset(item, 0, sizeof(*item));
+            item->kind = ACT7Z_NEW_FILE;
+            memcpy(item->dst_rel, dst_name, strlen(dst_name) + 1);
+            return true;
+        }
+#ifndef _WIN32
+        bool ok = backup_and_replace_file_posix(ctx, parent_fd, src_name, ctx->game_fd, dst_name, dst_name);
+        close(parent_fd);
+        if (!ok) goto failed;
+        return true;
+#else
+        if (!backup_and_replace_file_win(ctx, parent, src_name, ctx->game_dir, dst_name, dst_name)) goto failed;
+        return true;
+#endif
+    }
+unsafe:
+    set_act_err(ctx, "Unsafe destination for mod layer: %s", requested);
+    return false;
+failed:
+    set_act_err(ctx, "Failed activating mod layer: %s", requested);
+    return false;
+}
+
+static void rollback_7z(Activate7zCtx* ctx) {
+    while (ctx->count) {
+        Activated7z* item = &ctx->items[--ctx->count];
+        switch (item->kind) {
+            case ACT7Z_MOVED_DIR: {
+#ifndef _WIN32
+                int parent_fd = open(item->src_parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                if (parent_fd < 0) { ctx->rollback_failed = true; break; }
+                if (!rollback_staged_dir(ctx->game_fd, parent_fd, ctx->game_dir,
+                                         item->src_parent, item->src_name, item->dst_rel, item->existed_empty)) {
+                    ctx->rollback_failed = true;
+                }
+                close(parent_fd);
+#else
+                if (!rollback_staged_dir(ctx->game_fd, -1, ctx->game_dir,
+                                         item->src_parent, item->src_name, item->dst_rel, item->existed_empty)) {
+                    ctx->rollback_failed = true;
+                }
+#endif
+                break;
+            }
+            case ACT7Z_MERGED_DIR:
+                break;
+            case ACT7Z_NEW_FILE: {
+#ifndef _WIN32
+                int dir_fd = -1;
+                const char* base = NULL;
+                if (!open_rel_parent_fd(ctx->game_fd, item->dst_rel, &dir_fd, &base)) {
+                    ctx->rollback_failed = true;
+                    break;
+                }
+                if (unlinkat(dir_fd, base, 0) != 0 && errno != ENOENT) ctx->rollback_failed = true;
+                close(dir_fd);
+#else
+                char dst[JA2C_MAX_PATH];
+                if (!stage_join(dst, sizeof(dst), ctx->game_dir, item->dst_rel) ||
+                    (!DeleteFileA(dst) && GetLastError() != ERROR_FILE_NOT_FOUND)) ctx->rollback_failed = true;
+#endif
+                break;
+            }
+            case ACT7Z_NEW_DIR: {
+#ifndef _WIN32
+                int dir_fd = -1;
+                const char* base = NULL;
+                if (!open_rel_parent_fd(ctx->game_fd, item->dst_rel, &dir_fd, &base)) {
+                    ctx->rollback_failed = true;
+                    break;
+                }
+                if (unlinkat(dir_fd, base, AT_REMOVEDIR) != 0 && errno != ENOENT) ctx->rollback_failed = true;
+                close(dir_fd);
+#else
+                char dst[JA2C_MAX_PATH];
+                if (!stage_join(dst, sizeof(dst), ctx->game_dir, item->dst_rel) ||
+                    (!RemoveDirectoryA(dst) && GetLastError() != ERROR_FILE_NOT_FOUND)) ctx->rollback_failed = true;
+#endif
+                break;
+            }
+            case ACT7Z_REPLACED_FILE: {
+#ifndef _WIN32
+                int dir_fd = -1;
+                const char* base = NULL;
+                if (!open_rel_parent_fd(ctx->game_fd, item->dst_rel, &dir_fd, &base)) {
+                    ctx->rollback_failed = true;
+                    break;
+                }
+                if (renameat(ctx->bak_fd, item->bak_name, dir_fd, base) != 0) ctx->rollback_failed = true;
+                close(dir_fd);
+#else
+                char bak[JA2C_MAX_PATH], dst[JA2C_MAX_PATH];
+                if (!stage_join(bak, sizeof(bak), ctx->bak_dir, item->bak_name) ||
+                    !stage_join(dst, sizeof(dst), ctx->game_dir, item->dst_rel) ||
+                    !MoveFileExA(bak, dst, MOVEFILE_REPLACE_EXISTING)) ctx->rollback_failed = true;
+#endif
+                break;
+            }
+        }
+    }
+}
+
+static bool activate_7z_root(Activate7zCtx* ctx, const char* parent) {
+#ifndef _WIN32
+    int fd = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    int cand_dup = dup(fd);
+    if (cand_dup < 0) { close(fd); return false; }
+    DIR* dir = fdopendir(cand_dup);
+    if (!dir) { close(cand_dup); close(fd); return false; }
+    bool ok = true;
+    for (;;) {
+        errno = 0;
+        struct dirent* ent = readdir(dir);
+        if (!ent) { if (errno) ok = false; break; }
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
+        struct stat st;
+        if (fstatat(fd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+            (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)) ||
+            !activate_7z_item(ctx, parent, ent->d_name, ent->d_name, S_ISDIR(st.st_mode))) { ok = false; break; }
+    }
+    closedir(dir);
+    close(fd);
+    return ok;
+#else
+    char pattern[JA2C_MAX_PATH];
+    if (!stage_join(pattern, sizeof(pattern), parent, "*")) return false;
+    WIN32_FIND_DATAA data;
+    HANDLE h = FindFirstFileA(pattern, &data);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    bool ok = true;
+    do {
+        if (!strcmp(data.cFileName, ".") || !strcmp(data.cFileName, "..")) continue;
+        if ((data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+            !activate_7z_item(ctx, parent, data.cFileName, data.cFileName, (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)) { ok = false; break; }
+    } while (FindNextFileA(h, &data));
+    if (ok && GetLastError() != ERROR_NO_MORE_FILES) ok = false;
+    FindClose(h);
+    return ok;
+#endif
 }
 
 bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_dir, const Ja2SearchDirs* dirs, const char* cache_dir, bool offline_only, const Ja2HashSet* base_hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb, Ja2LogCb log_cb, void* userdata, char* out_sha, size_t out_sha_sz, char* err, size_t errsz) {
@@ -323,9 +1110,11 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
         if (log_cb) log_cb("Found local mod archive.", userdata);
     }
 
+    size_t len = strlen(mod_path);
+    bool is_7z = (len >= 3 && ja2c_strcasecmp(mod_path + len - 3, ".7z") == 0);
     bool existed[16] = {0};
     char ex_paths[16][JA2C_MAX_PATH];
-    for (size_t l = 0; l < 16 && comp->layers[l][0]; ++l) {
+    for (size_t l = 0; !is_7z && l < 16 && comp->layers[l][0]; ++l) {
         if (ja2c_strncasecmp(comp->layers[l], "Data", 4) == 0) {
             existed[l] = ja2c_ci_find(game_dir, comp->layers[l], ex_paths[l], sizeof(ex_paths[l]));
         }
@@ -341,48 +1130,41 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
         for (char* p = sub_norm; *p; ++p) if (*p == '\\') *p = '/';
         snprintf(target_layer_name, sizeof(target_layer_name), "%s", ja2c_basename(sub_norm));
     }
-    if (target_layer_name[0] && is_safe_layer_dir(target_layer_name)) {
+    if (!is_7z && target_layer_name[0] && is_safe_layer_dir(target_layer_name)) {
         char tci[JA2C_MAX_PATH];
         target_existed = ja2c_ci_find(game_dir, target_layer_name, tci, sizeof(tci));
     }
-    for (size_t ei = 0; ei < comp->extra_subpath_count && ei < 16; ++ei) {
+    for (size_t ei = 0; !is_7z && ei < comp->extra_subpath_count && ei < 16; ++ei) {
         char eci[JA2C_MAX_PATH];
         extra_existed[ei] = is_safe_layer_dir(comp->extra_dst[ei]) &&
             ja2c_ci_find(game_dir, comp->extra_dst[ei], eci, sizeof(eci));
     }
 
-    size_t len = strlen(mod_path);
     bool success = false;
     int written = 0;
     if (log_cb) log_cb("Extracting...", userdata);
     if (len >= 4 && ja2c_strcasecmp(mod_path + len - 4, ".zip") == 0) {
         success = ja2c_zip_extract_direct_layers(mod_path, game_dir, true, base_hashes, &written, ex_cb, userdata, err, errsz);
-    } else if (len >= 3 && ja2c_strcasecmp(mod_path + len - 3, ".7z") == 0) {
+    } else if (is_7z) {
         char stage_tpl[JA2C_MAX_PATH];
-        snprintf(stage_tpl, sizeof(stage_tpl), "%s/.ja2n-7z-tmp.XXXXXX", game_dir);
-        if (!ja2c_mkdtemp(stage_tpl)) {
-            if (err && errsz > 0) snprintf(err, errsz, "Cannot create temporary 7z staging directory");
+        int stage_len = snprintf(stage_tpl, sizeof(stage_tpl), "%s/.ja2n-7z-tmp.XXXXXX", game_dir);
+        if (ja2c_is_symlink(game_dir)) {
+            if (err && errsz) snprintf(err, errsz, "Unsafe game directory: symlink");
+        } else if (stage_len < 0 || (size_t)stage_len >= sizeof(stage_tpl) || !ja2c_mkdtemp(stage_tpl)) {
+            if (err && errsz) snprintf(err, errsz, "Cannot create temporary 7z staging directory");
         } else {
-            char dst_layer[JA2C_MAX_PATH];
-            bool use_layer = false, layout_ok = true;
-            if (comp->archive_subpath[0]) {
-                if (!is_safe_layer_dir(target_layer_name)) {
-                    if (err && errsz > 0) snprintf(err, errsz, "Invalid mod target_dir: %s", target_layer_name);
-                    layout_ok = false;
-                } else {
-                    ja2c_ci_dst(game_dir, target_layer_name, dst_layer, sizeof(dst_layer));
-                    if (!dst_layer[0]) {
-                        if (err && errsz > 0) snprintf(err, errsz, "Destination path too long for layer: %s", target_layer_name);
-                        layout_ok = false;
-                    }
-                    use_layer = true;
-                }
-            } else {
-                snprintf(dst_layer, sizeof(dst_layer), "%s", game_dir);
-            }
-            if (layout_ok) {
+            char raw_dir[JA2C_MAX_PATH], cand_dir[JA2C_MAX_PATH], src_root[JA2C_MAX_PATH], bak_dir[JA2C_MAX_PATH];
+            bool use_layer = comp->archive_subpath[0] != '\0';
+            int rn = snprintf(raw_dir, sizeof(raw_dir), "%s/.raw", stage_tpl);
+            int cn = snprintf(cand_dir, sizeof(cand_dir), "%s/%s", stage_tpl, use_layer ? ".cand-main" : ".cand-root");
+            int bkn = snprintf(bak_dir, sizeof(bak_dir), "%s/.bak", stage_tpl);
+            bool ok = rn >= 0 && (size_t)rn < sizeof(raw_dir) && cn >= 0 && (size_t)cn < sizeof(cand_dir) &&
+                      bkn >= 0 && (size_t)bkn < sizeof(bak_dir) &&
+                      (!use_layer || is_safe_layer_dir(target_layer_name)) && ja2c_mkdir_p(raw_dir) && ja2c_mkdir_p(bak_dir);
+            if (!ok && err && errsz && !err[0]) snprintf(err, errsz, "Cannot prepare 7z staging directories");
+            if (ok) {
                 char oarg[JA2C_MAX_PATH + 4];
-                snprintf(oarg, sizeof(oarg), "-o%s", stage_tpl);
+                snprintf(oarg, sizeof(oarg), "-o%s", raw_dir);
                 const char* tools[] = {"7zz", "7z", "7za", NULL};
                 bool extracted = false;
                 for (const char** tp = tools; *tp; ++tp) {
@@ -392,69 +1174,79 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
                         break;
                     }
                 }
-                if (extracted) {
-                    char src_root[JA2C_MAX_PATH];
-                    if (comp->archive_subpath[0]) {
-                        if (!stage_rel_no_symlink(stage_tpl, comp->archive_subpath, src_root, sizeof(src_root), err, errsz)) {
-                            extracted = false;
-                        }
-                    } else {
-                        snprintf(src_root, sizeof(src_root), "%s", stage_tpl);
-                    }
-                    if (extracted) {
-                        if (use_layer && !ja2c_mkdir_p(dst_layer)) {
-                            if (err && errsz > 0) snprintf(err, errsz, "Failed creating mod layer: %s", dst_layer);
-                        } else {
-                            Stage7zCtx sctx = {dst_layer, base_hashes, err, errsz, false};
-                            bool walk_ok = ja2c_walk_dir(src_root, copy_7z_stage_cb, &sctx);
-                            bool all_ok = walk_ok && !sctx.failed;
-                            for (size_t ei = 0; all_ok && ei < comp->extra_subpath_count && ei < 16; ++ei) {
-                                char esrc_full[JA2C_MAX_PATH], edst[JA2C_MAX_PATH];
-                                if (!is_safe_layer_dir(comp->extra_dst[ei])) {
-                                    if (err && errsz > 0) snprintf(err, errsz, "Invalid mod extra_dst: %s", comp->extra_dst[ei]);
-                                    all_ok = false; break;
-                                }
-                                if (!stage_rel_no_symlink(stage_tpl, comp->extra_src[ei], esrc_full, sizeof(esrc_full), err, errsz)) {
-                                    all_ok = false; break;
-                                }
-                                ja2c_ci_dst(game_dir, comp->extra_dst[ei], edst, sizeof(edst));
-                                if (!edst[0] || !ja2c_mkdir_p(edst)) {
-                                    if (err && errsz > 0) snprintf(err, errsz, "Failed creating mod layer: %s", comp->extra_dst[ei]);
-                                    all_ok = false; break;
-                                }
-                                Stage7zCtx ectx = {edst, base_hashes, err, errsz, false};
-                                if (!ja2c_walk_dir(esrc_full, copy_7z_stage_cb, &ectx) || ectx.failed) all_ok = false;
-                            }
-                            for (size_t fi = 0; all_ok && fi < comp->extra_file_count && fi < 8; ++fi) {
-                                char ef_full[JA2C_MAX_PATH];
-                                if (!stage_rel_no_symlink(stage_tpl, comp->extra_files[fi], ef_full, sizeof(ef_full), err, errsz)) {
-                                    all_ok = false; break;
-                                }
-                                bool ef_sym = ja2c_is_symlink(ef_full);
-                                bool ef_dir = ja2c_is_dir(ef_full);
-                                if (ef_dir) {
-                                    if (err && errsz > 0) snprintf(err, errsz, "Expected file but found directory: %s", comp->extra_files[fi]);
-                                    all_ok = false; break;
-                                }
-                                const char* bn = ja2c_basename(comp->extra_files[fi]);
-                                if (!copy_7z_stage_cb(bn, ef_full, false, ef_sym, 0, &sctx) || sctx.failed) all_ok = false;
-                            }
-                            success = all_ok;
-                        }
-                    }
-                } else {
-                    if (err && !err[0] && errsz > 0)
-                        snprintf(err, errsz, "7z extraction failed (install 7zip/p7zip or use verified .zip mods)");
-                }
+                ok = extracted;
+                if (!ok && err && errsz && !err[0]) snprintf(err, errsz, "7z extraction failed (install 7zip/p7zip or use verified .zip mods)");
             }
-            ja2c_remove_tree(stage_tpl);
+            if (ok) {
+                if (use_layer) ok = stage_rel_no_symlink(raw_dir, comp->archive_subpath, src_root, sizeof(src_root), err, errsz);
+                else snprintf(src_root, sizeof(src_root), "%s", raw_dir);
+                if (ok) ok = ja2c_is_dir(src_root) && !ja2c_is_symlink(src_root) && ja2c_mkdir_p(cand_dir);
+                if (!ok && err && errsz && !err[0]) snprintf(err, errsz, "Cannot prepare mod layer staging");
+            }
+            Stage7zCtx sctx = {cand_dir, base_hashes, err, errsz, false};
+            if (ok) ok = ja2c_walk_dir(src_root, copy_7z_stage_cb, &sctx) && !sctx.failed;
+            for (size_t fi = 0; ok && fi < comp->extra_file_count && fi < 8; ++fi) {
+                char ef_full[JA2C_MAX_PATH];
+                const char* bn = ja2c_basename(comp->extra_files[fi]);
+                ok = stage_rel_no_symlink(raw_dir, comp->extra_files[fi], ef_full, sizeof(ef_full), err, errsz) &&
+                     !ja2c_is_dir(ef_full) && !ja2c_is_symlink(ef_full) && is_safe_stage_rel_path(bn) &&
+                     copy_7z_stage_cb(bn, ef_full, false, false, 0, &sctx) && !sctx.failed;
+                if (!ok && err && errsz && !err[0]) snprintf(err, errsz, "Invalid extra mod file: %s", comp->extra_files[fi]);
+            }
+            for (size_t ei = 0; ok && ei < comp->extra_subpath_count && ei < 16; ++ei) {
+                char extra_src[JA2C_MAX_PATH], extra_cand[JA2C_MAX_PATH];
+                int en = snprintf(extra_cand, sizeof(extra_cand), "%s/.cand-e%zu", stage_tpl, ei);
+                ok = is_safe_layer_dir(comp->extra_dst[ei]) && en >= 0 && (size_t)en < sizeof(extra_cand) &&
+                     stage_rel_no_symlink(raw_dir, comp->extra_src[ei], extra_src, sizeof(extra_src), err, errsz) &&
+                     ja2c_is_dir(extra_src) && !ja2c_is_symlink(extra_src) && ja2c_mkdir_p(extra_cand);
+                if (ok) {
+                    Stage7zCtx ectx = {extra_cand, base_hashes, err, errsz, false};
+                    ok = ja2c_walk_dir(extra_src, copy_7z_stage_cb, &ectx) && !ectx.failed;
+                }
+                if (!ok && err && errsz && !err[0]) snprintf(err, errsz, "Cannot stage mod layer: %s", comp->extra_dst[ei]);
+            }
+            bool keep_stage = false;
+            if (ok) {
+#ifndef _WIN32
+                int game_fd = open(game_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                int bak_fd = game_fd >= 0 ? open(bak_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+#else
+                int game_fd = -1;
+                int bak_fd = -1;
+#endif
+                Activate7zCtx act = {game_dir, bak_dir, game_fd, bak_fd, 0, false, NULL, 0, 0, err, errsz};
+#ifndef _WIN32
+                ok = game_fd >= 0 && bak_fd >= 0;
+#endif
+                if (ok) {
+                    if (use_layer) ok = activate_7z_item(&act, stage_tpl, ".cand-main", target_layer_name, true);
+                    else ok = activate_7z_root(&act, cand_dir);
+                }
+                for (size_t ei = 0; ok && ei < comp->extra_subpath_count && ei < 16; ++ei) {
+                    char name[128];
+                    int n = snprintf(name, sizeof(name), ".cand-e%zu", ei);
+                    ok = n >= 0 && (size_t)n < sizeof(name) && activate_7z_item(&act, stage_tpl, name, comp->extra_dst[ei], true);
+                }
+                if (!ok) {
+                    if (err && errsz && !err[0]) snprintf(err, errsz, "Failed activating mod layer");
+                    rollback_7z(&act);
+                    if (act.rollback_failed) keep_stage = true;
+                }
+                free(act.items);
+#ifndef _WIN32
+                if (bak_fd >= 0) close(bak_fd);
+                if (game_fd >= 0) close(game_fd);
+#endif
+            }
+            success = ok;
+            if (!keep_stage) ja2c_remove_tree(stage_tpl);
         }
     } else {
         if (err && errsz > 0)
             snprintf(err, errsz, "Unsupported mod archive format: %s", arch);
     }
 
-    if (!success) {
+    if (!success && !is_7z) {
         for (size_t l = 0; l < 16 && comp->layers[l][0]; ++l) {
             if (ja2c_strncasecmp(comp->layers[l], "Data", 4) == 0 && !existed[l]) {
                 char rm_p[JA2C_MAX_PATH];

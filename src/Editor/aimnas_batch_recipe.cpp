@@ -225,6 +225,22 @@ void NormalizeResizedLandHead(bool prepCore)
 
 void ApplyTileChunks(const aimnas_batch_codec::An94TileChunks &tc, bool exteriorOnly)
 {
+    const auto validateIndexes = [](const auto &entries) {
+        for (const auto &entry : entries) {
+            if (entry.first >= static_cast<uint32_t>(WORLD_MAX)) {
+                throw std::runtime_error("AN94 grid index out of range");
+            }
+        }
+    };
+    validateIndexes(tc.heights);
+    validateIndexes(tc.flagsNib);
+    validateIndexes(tc.lands);
+    validateIndexes(tc.objs);
+    validateIndexes(tc.structs);
+    validateIndexes(tc.shadows);
+    validateIndexes(tc.roofs);
+    validateIndexes(tc.onroofs);
+    validateIndexes(tc.rooms);
     for (const auto &entry : tc.heights) {
         const uint32_t idx = entry.first;
         if (exteriorOnly && IsInner160(idx)) {
@@ -447,6 +463,9 @@ bool ScheduleMatches(const SCHEDULENODE *node, const aimnas_batch_codec::An94Sch
 
 INT32 ResolveItemRelocatedGridNo(INT32 gridNo, UINT8 ubLevel, UINT16 usItem)
 {
+    if (gridNo < 0 || gridNo >= WORLD_MAX) {
+        return gridNo;
+    }
     if (usItem == OWNERSHIP || usItem == ACTION_ITEM) {
         return gridNo;
     }
@@ -699,7 +718,7 @@ void ApplyEntityDeltas(const aimnas_batch_codec::An94MapRecord &rec, const std::
             }
             tail->next = node;
         }
-        if (e.ubScheduleID >= gubScheduleID) {
+        if (e.ubScheduleID >= gubScheduleID && e.ubScheduleID < 255) {
             gubScheduleID = static_cast<UINT8>(e.ubScheduleID + 1);
         }
     }
@@ -779,6 +798,9 @@ void RunAimnasBatch()
         }
 
         if (wasResized && rec.tplId() > 0) {
+            if (rec.tplId() > container.templates.size()) {
+                throw std::runtime_error("AN94 template id out of range");
+            }
             ApplyTileChunks(container.templates[rec.tplId() - 1], true);
         }
         ApplyTileChunks(rec.tiles, false);

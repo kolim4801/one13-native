@@ -1,3 +1,4 @@
+// Modified 2026-12-14 by the JA2 Native Port contributors: reject invalid movement-noise actors and grids.
 // Modified 2026-12-13 by the JA2 Native Port contributors: share the native movement noise rules with the field preview.
 // Modified 2026-12-03 by the JA2 Native Port contributors: wire sevenfm Plus AI tactical state.
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D21 bound DecayIndividualOpplist loop to MAX_NUM_SOLDIERS (bOppList size).
@@ -5357,6 +5358,8 @@ static INT8 MovementNoisePosture(UINT16 animation)
 
 static Ja2StepNoise MovementNoiseForStep(SOLDIERTYPE *soldier, INT32 grid, UINT8 level, UINT16 animation)
 {
+	if (!soldier || TileIsOutOfBounds(grid))
+		return {JA2_STEP_FIXED, 0, 0, 0};
 	if (soldier->flags.uiStatusFlags & (SOLDIER_DRIVER | SOLDIER_PASSENGER))
 		return {JA2_STEP_FIXED, 0, 0, 0};
 	if (soldier->flags.uiStatusFlags & SOLDIER_VEHICLE)

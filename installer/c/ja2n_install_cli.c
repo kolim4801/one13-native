@@ -21,7 +21,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.0"
+#define JA2N_VERSION "1.6.2"
 #endif
 
 static void cli_log(const char* msg, void* userdata) {
@@ -475,7 +475,11 @@ int main(int argc, char** argv) {
             opts.custom_mod_count = 0;
             for (size_t ci = 0; ci < cat.comp_count && opts.custom_mod_count < 32; ++ci) {
                 bool skip = false;
-                for (size_t wi = 0; wi < without_n; ++wi) {
+                if (strcmp(cat.components[ci].id, JA2C_HUD_SCENERY_COMPONENT) == 0 ||
+                    strcmp(cat.components[ci].id, JA2C_LEGION2_LANGUAGE_COMPONENT) == 0) {
+                    skip = true;
+                }
+                for (size_t wi = 0; wi < without_n && !skip; ++wi) {
                     if (strcmp(cat.components[ci].id, without_ids[wi]) == 0 ||
                         strcmp(cat.components[ci].campaign_id, without_ids[wi]) == 0 ||
                         ja2c_find_component_by_campaign(&cat, without_ids[wi]) == &cat.components[ci]) { skip = true; break; }

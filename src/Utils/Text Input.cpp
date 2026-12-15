@@ -289,9 +289,8 @@ void AddTextInputField( INT16 sLeft, INT16 sTop, INT16 sWidth, INT16 sHeight, IN
 	Assert( pNode->szString );
 	if( szInitText )
 	{
-		pNode->ubStrLen = (UINT8)wcslen( szInitText );
-		Assert( pNode->ubStrLen <= ubMaxChars );
-		swprintf( pNode->szString, szInitText );
+		swprintf( pNode->szString, (size_t)ubMaxChars + 1, u"%s", szInitText );
+		pNode->ubStrLen = (UINT8)wcslen( pNode->szString );
 	}
 	else
 	{
@@ -400,6 +399,17 @@ INT16 GetActiveFieldID()
 	return -1;
 }
 
+static void ClampActiveTextFieldCursor( TEXTINPUTNODE *curr )
+{
+	if( curr != gpActive )
+		return;
+	if( gubCursorPos > curr->ubStrLen ) gubCursorPos = curr->ubStrLen;
+	if( gubParkingPos > curr->ubStrLen ) gubParkingPos = curr->ubStrLen;
+	if( gubStartHilite > curr->ubStrLen ) gubStartHilite = curr->ubStrLen;
+	if( gubEndHilite > curr->ubStrLen ) gubEndHilite = curr->ubStrLen;
+	if( gubStartHilite == gubEndHilite ) gfHiliteMode = FALSE;
+}
+
 //This is a useful call made from an external user input field.	Using the previous file dialog example, this
 //call would be made when the user selected a different filename in the list via clicking or scrolling with
 //the arrows, or even using alpha chars to jump to the appropriate filename.
@@ -411,21 +421,22 @@ void SetInputFieldStringWith16BitString( UINT8 ubField, const STR16 szNewText )
 	{
 		if( curr->ubID == ubField )
 		{
-			if( szNewText)
+			if( curr->fUserField )
 			{
-				curr->ubStrLen = (UINT8)wcslen( szNewText );
-				Assert( curr->ubStrLen <= curr->ubMaxChars );
-				swprintf( curr->szString, szNewText );
+				AssertMsg( 0, String( "Attempting to illegally set text into user field %d", curr->ubID ) );
+				return;
 			}
-			else if( !curr->fUserField )
+			if( szNewText )
+			{
+				swprintf( curr->szString, (size_t)curr->ubMaxChars + 1, u"%s", szNewText );
+				curr->ubStrLen = (UINT8)wcslen( curr->szString );
+			}
+			else
 			{
 				curr->ubStrLen = 0;
 				swprintf( curr->szString, u"");
 			}
-			else
-			{
-				AssertMsg( 0, String( "Attempting to illegally set text into user field %d", curr->ubID ) );
-			}
+			ClampActiveTextFieldCursor( curr );
 			return;
 		}
 		curr = curr->next;
@@ -440,21 +451,22 @@ void SetInputFieldStringWith8BitString( UINT8 ubField, const STR8 szNewText )
 	{
 		if( curr->ubID == ubField )
 		{
+			if( curr->fUserField )
+			{
+				AssertMsg( 0, String( "Attempting to illegally set text into user field %d", curr->ubID ) );
+				return;
+			}
 			if( szNewText )
 			{
-				curr->ubStrLen = (UINT8)strlen( szNewText );
-				Assert( curr->ubStrLen <= curr->ubMaxChars );
-				swprintf( curr->szString, u"%S", szNewText );
+				swprintf( curr->szString, (size_t)curr->ubMaxChars + 1, u"%S", szNewText );
+				curr->ubStrLen = (UINT8)wcslen( curr->szString );
 			}
-			else if( !curr->fUserField )
+			else
 			{
 				curr->ubStrLen = 0;
 				swprintf( curr->szString, u"" );
 			}
-			else
-			{
-				AssertMsg( 0, String( "Attempting to illegally set text into user field %d", curr->ubID ) );
-			}
+			ClampActiveTextFieldCursor( curr );
 			return;
 		}
 		curr = curr->next;
@@ -465,11 +477,18 @@ void SetInputFieldStringWith8BitString( UINT8 ubField, const STR8 szNewText )
 void Get8BitStringFromField( UINT8 ubField, STR8 szString, UINT32 uiBufferSize )
 {
 	TEXTINPUTNODE *curr;
+	if( uiBufferSize == 0 )
+		return;
 	curr = gpTextInputHead;
 	while( curr )
 	{
 		if( curr->ubID == ubField )
 		{
+			if( curr->fUserField || !curr->szString )
+			{
+				szString[0] = '\0';
+				return;
+			}
 			size_t len = __min(uiBufferSize, wcslen(curr->szString)+1);
 #if defined(WIN32) && !defined(JA2_NATIVE)
 			sprintf_s(szString, len, "%S", curr->szString );
@@ -486,18 +505,24 @@ void Get8BitStringFromField( UINT8 ubField, STR8 szString, UINT32 uiBufferSize )
 void Get16BitStringFromField( UINT8 ubField, STR16 szString, UINT32 uiBufferSize )
 {
 	TEXTINPUTNODE *curr;
+	if( uiBufferSize == 0 )
+		return;
 	curr = gpTextInputHead;
 	while( curr )
 	{
 		if( curr->ubID == ubField )
 		{
-			size_t len = __min(uiBufferSize, wcslen(curr->szString)+1);
-			swprintf( szString, len, curr->szString );
+			if( curr->fUserField || !curr->szString )
+			{
+				szString[0] = u'\0';
+				return;
+			}
+			swprintf( szString, uiBufferSize, u"%s", curr->szString );
 			return;
 		}
 		curr = curr->next;
 	}
-	szString[0] = '\0';
+	szString[0] = u'\0';
 }
 
 //Converts the field's string into a number, then returns that number
@@ -539,18 +564,25 @@ void SetInputFieldStringWithNumericStrictValue( UINT8 ubField, INT32 iNumber )
 		if( curr->ubID == ubField )
 		{
 			if( curr->fUserField )
+			{
 				AssertMsg( 0, String( "Attempting to illegally set text into user field %d", curr->ubID ) );
-			if( iNumber < 0 ) //negative number converts to blank string
-				swprintf( curr->szString, u"" );
+				return;
+			}
+			if( iNumber < 0 || curr->ubMaxChars == 0 ) //negative number converts to blank string
+				curr->szString[0] = u'\0';
 			else
 			{
-				INT32 iMax = (INT32)pow( 10.0, curr->ubMaxChars );
-				if( iNumber > iMax ) //set string to max value based on number of chars.
-					swprintf( curr->szString, u"%d", iMax - 1 );
-				else	//set string to the number given
-					swprintf( curr->szString, u"%d", iNumber );
+				INT32 iVal = iNumber;
+				if( curr->ubMaxChars <= 9 )
+				{
+					INT32 iMax = (INT32)pow( 10.0, curr->ubMaxChars );
+					if( iVal >= iMax ) //set string to max value based on number of chars.
+						iVal = iMax - 1;
+				}
+				swprintf( curr->szString, (size_t)curr->ubMaxChars + 1, u"%d", iVal );
 			}
 			curr->ubStrLen = (UINT8)wcslen( curr->szString );
+			ClampActiveTextFieldCursor( curr );
 			return;
 		}
 		curr = curr->next;
@@ -578,6 +610,7 @@ void SetActiveField( UINT8 ubField )
 			}
 			else
 			{
+				gubStartHilite = gubEndHilite = 0;
 				gfHiliteMode = FALSE;
 				gfEditingText = FALSE;
 				if( gpActive->InputCallback )
@@ -620,13 +653,14 @@ void SelectNextField()
 			}
 			else
 			{
+				gubStartHilite = gubEndHilite = 0;
 				gfHiliteMode = FALSE;
 				gfEditingText = FALSE;
 				if( gpActive->InputCallback )
 					(gpActive->InputCallback)(gpActive->ubID, TRUE);
 			}
 		}
-		if( gpActive == pStart )
+		if( !fDone && gpActive == pStart )
 		{
 			gfEditingText = FALSE;
 			return;
@@ -665,13 +699,14 @@ void SelectPrevField()
 			}
 			else
 			{
+				gubStartHilite = gubEndHilite = 0;
 				gfHiliteMode = FALSE;
 				gfEditingText = FALSE;
 				if( gpActive->InputCallback )
 					(gpActive->InputCallback)(gpActive->ubID, TRUE);
 			}
 		}
-		if( gpActive == pStart )
+		if( !fDone && gpActive == pStart )
 		{
 			gfEditingText = FALSE;
 			return;
@@ -835,7 +870,8 @@ BOOLEAN HandleTextInput( InputAtom *Event )
 			if( gfHiliteMode )
 			{
 				gfHiliteMode = FALSE;
-				gubCursorPos = gubStartHilite;
+				gubCursorPos = (gubStartHilite < gubEndHilite) ? gubStartHilite : gubEndHilite;
+				gubStartHilite = gubEndHilite = 0;
 				break;
 			}
 			if( gubCursorPos )
@@ -848,7 +884,8 @@ BOOLEAN HandleTextInput( InputAtom *Event )
 			if( gfHiliteMode )
 			{
 				gfHiliteMode = FALSE;
-				gubCursorPos = gubEndHilite;
+				gubCursorPos = (gubStartHilite < gubEndHilite) ? gubEndHilite : gubStartHilite;
+				gubStartHilite = gubEndHilite = 0;
 				break;
 			}
 			if( gubCursorPos < gpActive->ubStrLen )
@@ -857,11 +894,13 @@ BOOLEAN HandleTextInput( InputAtom *Event )
 		case END:
 			//Any hilighting is cleared and the cursor moves to the end of the text.
 			gfHiliteMode = FALSE;
+			gubStartHilite = gubEndHilite = 0;
 			gubCursorPos = gpActive->ubStrLen;
 			break;
 		case HOME:
 			//Any hilighting is cleared and the cursor moves to the beginning of the line.
 			gfHiliteMode = FALSE;
+			gubStartHilite = gubEndHilite = 0;
 			gubCursorPos = 0;
 			break;
 		case SHIFT_LEFTARROW:
@@ -926,7 +965,7 @@ BOOLEAN HandleTextInput( InputAtom *Event )
 				DeleteHilitedText();
 			}
 			else if( gfHiliteMode )
-				PlayJA2Sample( ENTERING_TEXT, RATE_11025, BTNVOLUME, 1, MIDDLEPAN );
+				DeleteHilitedText();
 			else
 				RemoveChar( gubCursorPos );
 			break;
@@ -1081,11 +1120,11 @@ void HandleExclusiveInput( UINT32 uiKey )
 					if( gpActive->szString[ 0 ] == '2' && uiKey > '3' )
 						break;
 					AddChar( uiKey );
+					if( gpActive->ubStrLen <= 2 || gpActive->szString[ 2 ] != ':' )
+						AddChar( ':' );
+					else if( gubCursorPos < gpActive->ubStrLen )
+						gubCursorPos++;
 				}
-				if( !gpActive->szString[ 2 ] )
-					AddChar( ':' );
-				else
-					gubCursorPos++;
 			}
 			else if( gubCursorPos == 2 )
 			{
@@ -1146,28 +1185,36 @@ void DeleteHilitedText()
 {
 	UINT8 ubCount;
 	UINT8 ubStart, ubEnd;
-	gfHiliteMode = FALSE;
-	if( gubStartHilite != gubEndHilite )
+	if( !gfHiliteMode || !gpActive || !gpActive->szString || gubStartHilite == gubEndHilite )
 	{
-		if( gubStartHilite < gubEndHilite )
-		{
-			ubStart = gubStartHilite;
-			ubEnd = gubEndHilite;
-		}
-		else
-		{
-			ubStart = gubEndHilite;
-			ubEnd = gubStartHilite;
-		}
-		ubCount = (UINT8)(ubEnd - ubStart);
-		while( ubCount--)
-		{
-			RemoveChar( ubStart );
-		}
-		gubStartHilite = gubEndHilite = 0;
-		gubCursorPos = ubStart;
 		gfHiliteMode = FALSE;
+		gubStartHilite = gubEndHilite = 0;
+		return;
 	}
+	gfHiliteMode = FALSE;
+	if( gubStartHilite < gubEndHilite )
+	{
+		ubStart = gubStartHilite;
+		ubEnd = gubEndHilite;
+	}
+	else
+	{
+		ubStart = gubEndHilite;
+		ubEnd = gubStartHilite;
+	}
+	if( ubEnd > gpActive->ubStrLen )
+		ubEnd = gpActive->ubStrLen;
+	if( ubStart > ubEnd )
+		ubStart = ubEnd;
+	ubCount = (UINT8)(ubEnd - ubStart);
+	while( ubCount--)
+	{
+		RemoveChar( ubStart );
+	}
+	gubStartHilite = gubEndHilite = 0;
+	gubCursorPos = ubStart;
+	gfHiliteMode = FALSE;
+	ClampActiveTextFieldCursor( gpActive );
 }
 
 void RemoveChar( UINT8 ubArrayIndex )
@@ -1181,13 +1228,18 @@ void RemoveChar( UINT8 ubArrayIndex )
 	}
 	//if we deleted a char, then decrement the strlen.
 	if( fDeleting )
+	{
 		gpActive->ubStrLen--;
+		if( gubParkingPos > gpActive->ubStrLen )
+			gubParkingPos = gpActive->ubStrLen;
+		if( gubCursorPos > gpActive->ubStrLen )
+			gubCursorPos = gpActive->ubStrLen;
+	}
 }
 
 //Internally used to continue highlighting text
 void MouseMovedInTextRegionCallback(MOUSE_REGION *reg, INT32 reason)
 {
-	TEXTINPUTNODE *curr;
 	if( gfLeftButtonState )
 	{
 		if( reason & MSYS_CALLBACK_REASON_MOVE ||
@@ -1197,20 +1249,14 @@ void MouseMovedInTextRegionCallback(MOUSE_REGION *reg, INT32 reason)
 			INT32 iClickX, iCurrCharPos, iNextCharPos;
 			UINT8 ubNewID;
 			ubNewID = (UINT8)MSYS_GetRegionUserData( reg, 0 );
-			if( ubNewID != gpActive->ubID )
+			if( !gpActive || ubNewID != gpActive->ubID )
 			{ //deselect the current text edit region if applicable, then find the new one.
-				RenderInactiveTextFieldNode( gpActive );
-				curr = gpTextInputHead;
-				while( curr )
-				{
-					if( curr->ubID == ubNewID )
-					{
-						gpActive = curr;
-						break;
-					}
-					curr = curr->next;
-				}
+				if( gpActive && gpActive->szString )
+					RenderInactiveTextFieldNode( gpActive );
+				SetActiveField( ubNewID );
 			}
+			if( !gpActive || gpActive->ubID != ubNewID || !gpActive->szString )
+				return;
 			if( reason & MSYS_CALLBACK_REASON_LOST_MOUSE )
 			{
 				if( gusMouseYPos < reg->RegionTopLeftY )
@@ -1230,6 +1276,8 @@ void MouseMovedInTextRegionCallback(MOUSE_REGION *reg, INT32 reason)
 			//Calculate the cursor position.
 			iClickX = gusMouseXPos - reg->RegionTopLeftX;
 			iCurrCharPos = 0;
+			if( gubParkingPos > gpActive->ubStrLen )
+				gubParkingPos = gpActive->ubStrLen;
 			gubCursorPos = gubParkingPos;
 			iNextCharPos = SubstringPixLength(gpActive->szString,gubParkingPos, gubCursorPos, pColors->usFont) / 2;
 			while( iCurrCharPos + (iNextCharPos-iCurrCharPos)/2 < iClickX && gubCursorPos < gpActive->ubStrLen )
@@ -1251,32 +1299,26 @@ void MouseMovedInTextRegionCallback(MOUSE_REGION *reg, INT32 reason)
 //Internally used to calculate where to place the cursor.
 void MouseClickedInTextRegionCallback(MOUSE_REGION *reg, INT32 reason)
 {
-	TEXTINPUTNODE *curr;
 	if( reason & MSYS_CALLBACK_REASON_LBUTTON_DWN )
 	{
 		INT32 iClickX, iCurrCharPos, iNextCharPos;
 		UINT8 ubNewID;
 		ubNewID = (UINT8)MSYS_GetRegionUserData( reg, 0 );
-		if( ubNewID != gpActive->ubID )
+		if( !gpActive || ubNewID != gpActive->ubID )
 		{ //deselect the current text edit region if applicable, then find the new one.
-			RenderInactiveTextFieldNode( gpActive );
-			curr = gpTextInputHead;
-			while( curr )
-			{
-				if( curr->ubID == ubNewID )
-				{
-					//gpActive = curr;
-					SetActiveField(ubNewID);
-					break;
-				}
-				curr = curr->next;
-			}
+			if( gpActive && gpActive->szString )
+				RenderInactiveTextFieldNode( gpActive );
+			SetActiveField( ubNewID );
 		}
+		if( !gpActive || gpActive->ubID != ubNewID || !gpActive->szString )
+			return;
 		//Signifies that we are typing text now.
 		gfEditingText = TRUE;
 		//Calculate the cursor position.
 		iClickX = gusMouseXPos - reg->RegionTopLeftX;
 		iCurrCharPos = 0;
+		if( gubParkingPos > gpActive->ubStrLen )
+			gubParkingPos = gpActive->ubStrLen;
 		gubCursorPos = gubParkingPos;
 		iNextCharPos = SubstringPixLength(gpActive->szString,gubParkingPos, gubCursorPos, pColors->usFont) / 2;//StringPixLengthArg( pColors->usFont, 1, gpActive->szString ) / 2;
 		while( iCurrCharPos + (iNextCharPos-iCurrCharPos)/2 < iClickX && gubCursorPos < gpActive->ubStrLen )
@@ -1321,7 +1363,6 @@ void RenderActiveTextField()
 {
 	UINT32 uiCursorXPos;
 	UINT16 usOffset;
-	CHAR16 str[ 256 ];
 	if( !gpActive || !gpActive->szString )
 		return;
 
@@ -1394,24 +1435,25 @@ void RenderActiveTextField()
 	{ //Some or all of the text is hilighted, so we will use a different method.
 		UINT16 i;
 		UINT16 usStart, usEnd;
+		UINT16 usRawStart, usRawEnd;
 		//sort the hilite order.
 		if( gubStartHilite < gubEndHilite )
 		{
-			// translate hilite positions into the shifted string
-			if(gubStartHilite < gubParkingPos)//dnl ch39 190909
-				gubStartHilite = gubParkingPos;
-			usStart = gubStartHilite - gubParkingPos;
-			usEnd = gubEndHilite - gubParkingPos;
+			usRawStart = gubStartHilite;
+			usRawEnd = gubEndHilite;
 		}
 		else
 		{
-			usStart = gubEndHilite - gubParkingPos;
-			usEnd = gubStartHilite - gubParkingPos;
+			usRawStart = gubEndHilite;
+			usRawEnd = gubStartHilite;
 		}
+		// translate hilite positions into the shifted string
+		usStart = (usRawStart > gubParkingPos) ? (UINT16)(usRawStart - gubParkingPos) : 0;
+		usEnd = (usRawEnd > gubParkingPos) ? (UINT16)(usRawEnd - gubParkingPos) : 0;
 		//Traverse the string one character at a time, and draw the highlited part differently.
 		for( i = 0; i < scrollStrLen; i++ )
 		{
-			uiCursorXPos = StringPixLengthArg( pColors->usFont, i, scrollStr ) + 3;
+			uiCursorXPos = StringPixLengthArg( pColors->usFont, i, u"%s", scrollStr ) + 3;
 			if( i >= usStart && i < usEnd )
 			{ //in highlighted part of text
 				SetFontForeground( pColors->ubHiForeColor );
@@ -1439,14 +1481,12 @@ void RenderActiveTextField()
 		SetFontForeground( pColors->ubForeColor );
 		SetFontShadow( pColors->ubShadowColor );
 		SetFontBackground( 0 );
-		DoublePercentileCharacterFromStringIntoString(  scrollStr, str );
-		mprintf( gpActive->region.RegionTopLeftX + 3, gpActive->region.RegionTopLeftY + usOffset, str );
+		mprintf( gpActive->region.RegionTopLeftX + 3, gpActive->region.RegionTopLeftY + usOffset, u"%s", scrollStr );
 	}
 	//Draw the cursor in the correct position.
 	if( gfEditingText && scrollStr )
 	{
-		DoublePercentileCharacterFromStringIntoString( scrollStr, str );
-		uiCursorXPos = StringPixLengthArg( pColors->usFont, scrollCursorPos, str ) + 2;
+		uiCursorXPos = StringPixLengthArg( pColors->usFont, scrollCursorPos, u"%s", scrollStr ) + 2;
 		if( GetJA2Clock()%1000 < 500 )
 		{	//draw the blinking ibeam cursor during the on blink period.
 			ColorFillVideoSurfaceArea(FRAME_BUFFER,
@@ -1463,7 +1503,6 @@ void RenderInactiveTextField( UINT8 ubID )
 {
 	UINT16 usOffset;
 	TEXTINPUTNODE* pNode, *curr;
-	CHAR16 str[ 256 ];
 	curr = gpTextInputHead;
 	pNode = NULL;
 	while( curr )
@@ -1473,6 +1512,7 @@ void RenderInactiveTextField( UINT8 ubID )
 			pNode = curr;
 			break;
 		}
+		curr = curr->next;
 	}
 	if( !pNode || !pNode->szString )
 		return;
@@ -1483,15 +1523,13 @@ void RenderInactiveTextField( UINT8 ubID )
 	SetFontShadow( pColors->ubShadowColor );
 	SetFontBackground( 0 );
 	RenderBackgroundField( pNode );
-	DoublePercentileCharacterFromStringIntoString( pNode->szString, str );
-	mprintf( pNode->region.RegionTopLeftX + 3, pNode->region.RegionTopLeftY + usOffset, str );
+	mprintf( pNode->region.RegionTopLeftX + 3, pNode->region.RegionTopLeftY + usOffset, u"%s", pNode->szString );
 	RestoreFontSettings();
 }
 
 void RenderInactiveTextFieldNode( TEXTINPUTNODE *pNode )
 {
 	UINT16 usOffset;
-	CHAR16 str[ 256 ];
 	if( !pNode || !pNode->szString )
 		return;
 	SaveFontSettings();
@@ -1509,8 +1547,7 @@ void RenderInactiveTextFieldNode( TEXTINPUTNODE *pNode )
 	usOffset = (UINT16)(( pNode->region.RegionBottomRightY - pNode->region.RegionTopLeftY - GetFontHeight( pColors->usFont ) ) / 2);
 	SetFontBackground( 0 );
 	RenderBackgroundField( pNode );
-	DoublePercentileCharacterFromStringIntoString( pNode->szString, str );
-	mprintf( pNode->region.RegionTopLeftX + 3, pNode->region.RegionTopLeftY + usOffset, str );
+	mprintf( pNode->region.RegionTopLeftX + 3, pNode->region.RegionTopLeftY + usOffset, u"%s", pNode->szString );
 	RestoreFontSettings();
 	if( !pNode->fEnabled && pColors->fUseDisabledAutoShade )
 	{
@@ -1609,8 +1646,6 @@ void EnableTextFields( UINT8 ubFirstID, UINT8 ubLastID )
 	{
 		if( curr->ubID >= ubFirstID && curr->ubID <= ubLastID )
 		{
-			if( gpActive == curr )
-				SelectNextField();
 			if( !curr->fEnabled )
 			{
 				MSYS_EnableRegion( &curr->region );
@@ -1709,7 +1744,7 @@ void ExecuteCopyCommand()
 	//Delete the current contents in the clipboard
 	KillClipboard();
 	//Calculate the start and end of the hilight
-	if( gubStartHilite != gubEndHilite )
+	if( gfHiliteMode && gubStartHilite != gubEndHilite )
 	{
 		if( gubStartHilite < gubEndHilite )
 		{
@@ -1721,32 +1756,39 @@ void ExecuteCopyCommand()
 			ubStart = gubEndHilite;
 			ubEnd = gubStartHilite;
 		}
+		if( ubEnd > gpActive->ubStrLen )
+			ubEnd = gpActive->ubStrLen;
+		if( ubStart > ubEnd )
+			ubStart = ubEnd;
 		ubCount = (UINT8)(ubEnd - ubStart);
-		szClipboard = (STR16)MemAlloc( ( ubCount + 1 ) * sizeof(CHAR16) );
-		Assert( szClipboard );
-		for( ubCount = ubStart; ubCount < ubEnd; ubCount++ )
+		if( ubCount > 0 )
 		{
-			szClipboard[ ubCount-ubStart ] = gpActive->szString[ ubCount ];
-		}
-		szClipboard[ ubCount-ubStart ] = u'\0';
+			szClipboard = (STR16)MemAlloc( ( ubCount + 1 ) * sizeof(CHAR16) );
+			Assert( szClipboard );
+			for( ubCount = ubStart; ubCount < ubEnd; ubCount++ )
+			{
+				szClipboard[ ubCount-ubStart ] = gpActive->szString[ ubCount ];
+			}
+			szClipboard[ ubCount-ubStart ] = u'\0';
 
-		// also copy this data to the W32 clipboard
-		CopyToClipboard();
+			// also copy this data to the W32 clipboard
+			CopyToClipboard();
+		}
 	}
 }
 
 void ExecutePasteCommand()
 {
-	UINT8 ubCount;
-	if( !gpActive || !szClipboard )
+	UINT32 uiCount;
+	if( !gpActive || !gpActive->szString || !szClipboard )
 		return;
 	DeleteHilitedText();
 
-	ubCount = 0;
-	while( szClipboard[ ubCount ] )
+	uiCount = 0;
+	while( szClipboard[ uiCount ] )
 	{
-		AddChar( szClipboard[ ubCount ] );
-		ubCount++;
+		AddChar( szClipboard[ uiCount ] );
+		uiCount++;
 	}
 }
 
@@ -1878,8 +1920,11 @@ void SetExclusive24HourTimeValue( UINT8 ubField, UINT16 usTime )
 	{
 		if( curr->ubID == ubField )
 		{
-			if( curr->fUserField )
+			if( curr->fUserField || curr->ubMaxChars < 5 )
+			{
 				AssertMsg( 0, String( "Attempting to illegally set text into user field %d", curr->ubID ) );
+				return;
+			}
 			curr->szString[0] = (usTime / 600) + 0x30;			//10 hours
 			curr->szString[1] = (usTime / 60 % 10) + 0x30;	//1 hour
 			usTime %= 60;																		//truncate the hours
@@ -1887,6 +1932,8 @@ void SetExclusive24HourTimeValue( UINT8 ubField, UINT16 usTime )
 			curr->szString[3] = (usTime / 10) + 0x30;				//10 minutes
 			curr->szString[4] = (usTime % 10) + 0x30;				//1 minute;
 			curr->szString[5] = 0;
+			curr->ubStrLen = 5;
+			ClampActiveTextFieldCursor( curr );
 			return;
 		}
 		curr = curr->next;
@@ -1927,6 +1974,7 @@ UINT32 PasteClipboardText()
 				iStrLen = wcslen(cbText);
 				if (iStrLen > 0)
 				{
+					KillClipboard();
 					szClipboard = (STR16)MemAlloc((iStrLen+1)*sizeof(CHAR16));
 					wcscpy(szClipboard,cbText);
 					szClipboard[iStrLen] = u'\0';
@@ -1947,8 +1995,9 @@ UINT32 PasteClipboardText()
 				iStrLen = strlen(cbTextA);
 				if (iStrLen > 0)
 				{
+					KillClipboard();
 					szClipboard = (STR16)MemAlloc((iStrLen+1)*sizeof(CHAR16));
-					MultiByteToWideChar( CP_UTF8, 0, cbTextA, -1, (LPWSTR)szClipboard, iStrLen);//swprintf(szClipboard,L"%S",cbTextA);
+					MultiByteToWideChar( CP_UTF8, 0, cbTextA, -1, (LPWSTR)szClipboard, iStrLen + 1 );//swprintf(szClipboard,L"%S",cbTextA);
 					szClipboard[iStrLen] = u'\0';
 
 					// empty clipboard of data as we have copied it into the "local" clipboard

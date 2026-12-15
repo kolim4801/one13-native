@@ -539,11 +539,19 @@ void apply(const Merc &m, SOLDIERTYPE *s) {
       g_kit_replaced = m.id;
       replaced = true;
     }
-    if (o.slot >= 0 && (unsigned)o.slot < s->inv.size()) {
-      if (o.slot == prev && s->inv[o.slot].exists() && s->inv[o.slot].usItem == obj.usItem &&
-          s->inv[o.slot].ubNumberOfObjects + obj.ubNumberOfObjects <= 255) s->inv[o.slot].ForceAddObjectsToStack(obj);
-      else if (!s->inv[o.slot].exists()) s->inv[o.slot] = obj;
-      else if (!AutoPlaceObject(s, &obj, FALSE)) { ++dropped; continue; }
+    if (o.slot >= 0 && (unsigned)o.slot < s->inv.size() && o.slot <= INT8_MAX) {
+      const INT8 slot = (INT8)o.slot;
+      const UINT8 max_stack = ItemSlotLimit(&obj, slot, s);
+      const bool head_ok =
+          (slot != HEAD1POS || CompatibleFaceItem(obj.usItem, s->inv[HEAD2POS].usItem)) &&
+          (slot != HEAD2POS || CompatibleFaceItem(obj.usItem, s->inv[HEAD1POS].usItem));
+      if (o.slot == prev && s->inv[slot].exists() && s->inv[slot].usItem == obj.usItem &&
+          s->inv[slot].ubNumberOfObjects + obj.ubNumberOfObjects <= max_stack) {
+        s->inv[slot].ForceAddObjectsToStack(obj);
+      } else if (!s->inv[slot].exists() && head_ok && CanItemFitInPosition(s, &obj, slot, FALSE) &&
+                 obj.ubNumberOfObjects <= max_stack) {
+        s->inv[slot] = obj;
+      } else if (!AutoPlaceObject(s, &obj, FALSE)) { ++dropped; continue; }
     } else if (!AutoPlaceObject(s, &obj, FALSE)) { ++dropped; continue; }
     prev = o.slot; ++placed;
   }
@@ -954,8 +962,10 @@ std::vector<std::string> handoff_completed(const std::string &hpath,
 }
 
 bool is_chopper_export(const std::string &path) {
-  std::string extract;
-  handoff_completed(handoff_path(), nullptr, nullptr, nullptr, nullptr, &extract);
+  std::string export_path, ngplus_file, source, extract;
+  handoff_completed(handoff_path(), &export_path, &ngplus_file, &source, nullptr, &extract);
+  if (extract.empty() && source == "chopper_extract")
+    extract = export_path.empty() ? ngplus_file : export_path;
   if (extract.empty()) return false;
   if (extract == path) return true;
   const std::string normalized = normalized_output_path(path);

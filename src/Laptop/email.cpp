@@ -1,4 +1,4 @@
-// Modified 2026-12-11 by the JA2 Native Port contributors: original mail replies, mine correspondence and forum-admin notices.
+// Modified 2026-12-14 by the JA2 Native Port contributors: persist delivered mail follow-ups and restore overdue replies.
 // Modified 2026-12-13 by the JA2 Native Port contributors: render rotating mine contribution usage reports.
 // Modified 2026-12-02 by the JA2 Native Port contributors: reject unreadable EDT subjects and bound email subject copies.
 // Modified 2026-10-30, 2026-11-09 by the JA2 Native Port contributors: game text as char16_t, wide string literals as char16_t (u""), include paths in on-disk case; A-D1b subject/nickname empty-checks are pointer null-checks (now != NULL, identical semantics); see git log.
@@ -1417,9 +1417,10 @@ static UINT16 MailFollowupThread(const Email &source)
 }
 
 // Third data is saved on the source message. Keep intentional deletions deleted.
-static bool DrassenFollowupDelivered(const Email &source)
+static bool MailFollowupDelivered(const Email &source)
 {
-    return IsDrassenAdminNotice(source) && source.iThirdData != 0;
+    return (IsDrassenAdminNotice(source) || source.EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT ||
+            source.EmailVersion == TYPE_EMAIL_EMAIL_EDT) && source.iThirdData != 0;
 }
 
 static uint64_t DrassenFollowupKey(const Email &source)
@@ -1488,9 +1489,13 @@ static void ScheduleMailFollowup(const Email &source, const FieldWebMailReceipt 
     if (!spec.delay || reply.minute > UINT32_MAX / 60 - spec.delay)
         return;
     const UINT32 due = reply.minute + spec.delay;
-    if (DrassenFollowupDelivered(source) || FindMailFollowup(source)) return;
+    if (MailFollowupDelivered(source)) return;
+    if (FindMailFollowup(source)) {
+        if (auto *live = GetEmailMessage(source.iId)) live->iThirdData = 1;
+        return;
+    }
     if (GetWorldTotalMin() >= due) {
-        if (IsDrassenAdminNotice(source)) CompleteFieldWebMailReply(source.iId, due);
+        CompleteFieldWebMailReply(source.iId, due);
         return;
     }
     for (const auto *event = gpEventList; event; event = event->next)
@@ -1508,9 +1513,13 @@ void CompleteFieldWebMailReply(UINT32 message_id, UINT32 due)
     FieldWebMailReceipt reply{-1, 0};
     if (!source || (source->EmailVersion != TYPE_EMAIL_EMAIL_EDT &&
                     source->EmailVersion != TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT && !IsDrassenAdminNotice(*source)) ||
-        DrassenFollowupDelivered(*source) || FindMailFollowup(*source) ||
-        !ReadFieldWebMailReply(MailReplyKey(*source), reply))
+        MailFollowupDelivered(*source))
         return;
+    if (FindMailFollowup(*source)) {
+        source->iThirdData = 1;
+        return;
+    }
+    if (!ReadFieldWebMailReply(MailReplyKey(*source), reply)) return;
     const auto spec = MailFollowupFor(*source, reply.choice);
     if (!spec.delay || due < spec.delay || due - spec.delay != reply.minute) return;
     if (IsDrassenAdminNotice(*source)) {
@@ -1526,6 +1535,7 @@ void CompleteFieldWebMailReply(UINT32 message_id, UINT32 due)
     const auto thread = MailFollowupThread(*source) | (static_cast<UINT32>(reply.choice) << 16);
     AddEmailMessage(spec.offset, 2, subject, due, source->ubSender, FALSE, source->iDate, thread,
                     -1, -1, MailFollowupVersion(*source), TYPE_E_NONE);
+    if (FindMailFollowup(*source)) source->iThirdData = 1;
 }
 
 void RemoveEmailMessage(INT32 iId)
@@ -1554,6 +1564,30 @@ void RemoveEmailMessage(INT32 iId)
 
 	// set tempt object current
 	pTempEmail=pEmail;
+
+	if (pTempEmail->EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_FOLLOWUP ||
+	    pTempEmail->EmailVersion == TYPE_EMAIL_FIELD_WEB_ORIGINAL_FOLLOWUP)
+	{
+		for (auto *candidate = pEmailList; candidate; candidate = candidate->Next)
+			if ((candidate->EmailVersion == TYPE_EMAIL_FIELD_WEB_MINE_RECEIPT ||
+			     candidate->EmailVersion == TYPE_EMAIL_EMAIL_EDT) &&
+			    MailFollowupVersion(*candidate) == pTempEmail->EmailVersion &&
+			    candidate->ubSender == pTempEmail->ubSender &&
+			    candidate->iDate == static_cast<UINT32>(pTempEmail->iFirstData) &&
+			    MailFollowupThread(*candidate) == (pTempEmail->uiSecondData & 65535))
+				candidate->iThirdData = 1;
+	}
+	else if (pTempEmail->EmailVersion == TYPE_EMAIL_FIELD_WEB_ADMIN &&
+	         pTempEmail->usOffset >= FIELD_WEB_ADMIN_DRASSEN_ACK &&
+	         pTempEmail->usOffset <= FIELD_WEB_ADMIN_DRASSEN_APOLOGY)
+	{
+		for (auto *candidate = pEmailList; candidate; candidate = candidate->Next)
+			if (IsDrassenAdminNotice(*candidate) &&
+			    static_cast<UINT32>(DrassenFollowupKey(*candidate) >> 32) ==
+			        static_cast<UINT32>(pTempEmail->iFirstData) &&
+			    static_cast<UINT32>(DrassenFollowupKey(*candidate)) == pTempEmail->uiSecondData)
+				candidate->iThirdData = 1;
+	}
 
 	// check position of message in list
 	if((pEmail->Prev)&&(pTempEmail->Next))
@@ -2464,7 +2498,7 @@ static void ApplyEmailReplyAction(int action)
 		    RecordFieldWebMailReply(emailReplyKey, emailReply->conduct, emailReplyChoice, emailReplyReceipt)) {
 			emailReplyMode = EMAIL_REPLY_SENT;
 			emailReplySaveError = false;
-			if (const auto *source = GetEmailMessage(emailReplyMail))
+			if (auto *source = GetEmailMessage(emailReplyMail))
 				ScheduleMailFollowup(*source, emailReplyReceipt);
 		} else {
 			emailReplySaveError = true;
@@ -5585,7 +5619,7 @@ void HandleIMPCharProfileResultsMessage( void)
 		}
 
 		// agility
-		if( (gMercProfiles[ iCurrentIMPSlot ].bAgility < NEEDS_TRAINING_STAT_VALUE )&&( gMercProfiles[ iCurrentIMPSlot ].bAgility <= NO_CHANCE_IN_HELL_STAT_VALUE ) )
+		if( (gMercProfiles[ iCurrentIMPSlot ].bAgility < NEEDS_TRAINING_STAT_VALUE )&&( gMercProfiles[ iCurrentIMPSlot ].bAgility > NO_CHANCE_IN_HELL_STAT_VALUE ) )
 		{
 			fSufficientAgi = TRUE;
 			iEndOfSection = 1;

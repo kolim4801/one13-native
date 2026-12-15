@@ -3056,12 +3056,13 @@ void AddItemToGridNo( INT32 iGridNo )
 
 void AddKeyToGridNo( INT32 iKeyID )
 {
-	if( iKeyID < NUM_KEYS )
+	if( iKeyID >= 0 && iKeyID < NUM_LOCKS )
 	{
-		CreateKeyObject( &gTempObject, 1, (UINT8)iKeyID );
-
-		//add the item to the world
-		AddItemToPool( gsQdsEnteringGridNo, &gTempObject, -1, 0, 0, 0 );
+		if( CreateKeyObject( &gTempObject, 1, (UINT8)iKeyID ) )
+		{
+			//add the item to the world
+			AddItemToPool( gsQdsEnteringGridNo, &gTempObject, -1, 0, 0, 0 );
+		}
 	}
 	else
 		gfAddKeyNextPass = TRUE;

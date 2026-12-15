@@ -371,19 +371,77 @@ static bool check_staged_maps_safe_cb(const char* rel, const char* full, bool is
     return true;
 }
 
+typedef struct AimnasBackup {
+    char target[JA2C_MAX_PATH];
+    char backup[JA2C_MAX_PATH];
+    struct AimnasBackup* next;
+} AimnasBackup;
+
+typedef struct {
+    const char* dst_maps;
+    char backup_dir[JA2C_MAX_PATH];
+    size_t count;
+    AimnasBackup* files;
+} AimnasUpgradeCtx;
+
+/* Journal each target before attempting a replacement, including the marker. */
+static bool backup_aimnas_target(AimnasUpgradeCtx* ctx, const char* target) {
+    if (!target[0] || ja2c_is_symlink(target) || ja2c_is_dir(target)) return false;
+    AimnasBackup* entry = calloc(1, sizeof(*entry));
+    if (!entry) return false;
+    snprintf(entry->target, sizeof(entry->target), "%s", target);
+    if (ja2c_file_exists(target)) {
+        int n = snprintf(entry->backup, sizeof(entry->backup), "%s/%zu", ctx->backup_dir, ctx->count);
+        if (n < 0 || (size_t)n >= sizeof(entry->backup) ||
+            !ja2c_copy_file_atomic(target, entry->backup)) {
+            free(entry);
+            return false;
+        }
+    }
+    ++ctx->count;
+    entry->next = ctx->files;
+    ctx->files = entry;
+    return true;
+}
+
+static bool finish_aimnas_upgrade(AimnasUpgradeCtx* ctx, bool ok) {
+    bool restored = true;
+    while (ctx->files) {
+        AimnasBackup* entry = ctx->files;
+        ctx->files = entry->next;
+        if (!ok) {
+            if (entry->backup[0]) {
+                if (rename(entry->backup, entry->target) != 0 &&
+                    !ja2c_copy_file_atomic(entry->backup, entry->target)) {
+                    fprintf(stderr, "AIMNAS: could not restore %s\n", entry->target);
+                    restored = false;
+                }
+            } else {
+                if (remove(entry->target) != 0 && errno != ENOENT) {
+                    fprintf(stderr, "AIMNAS: could not remove %s\n", entry->target);
+                    restored = false;
+                }
+            }
+        }
+        free(entry);
+    }
+    return ok || restored;
+}
+
 static bool copy_stage_map_cb(const char* rel, const char* full, bool is_dir, bool is_sym, uint64_t sz, void* ud) {
     (void)sz;
     if (is_dir || is_sym) return false;
-    const AimnasMapsCtx* ctx = (const AimnasMapsCtx*)ud;
+    AimnasUpgradeCtx* ctx = (AimnasUpgradeCtx*)ud;
     char dst_file[JA2C_MAX_PATH];
     if (!ja2c_ci_find(ctx->dst_maps, rel, dst_file, sizeof(dst_file))) {
         if (strlen(ctx->dst_maps) + 1 + strlen(rel) >= sizeof(dst_file)) return false;
         ja2c_path_join(dst_file, sizeof(dst_file), ctx->dst_maps, rel);
     }
-    return ja2c_copy_file_atomic(full, dst_file);
+    return backup_aimnas_target(ctx, dst_file) && ja2c_copy_file_atomic(full, dst_file);
 }
 
-static bool upgrade_aimnas_layer(const char* stage, const char* stage_maps, const char* destination) {
+static bool upgrade_aimnas_layer(const char* stage, const char* stage_maps, const char* destination,
+                                 bool* preserve_stage) {
     if (!check_upgrade_targets_safe(destination)) return false;
 
     char dest_maps[JA2C_MAX_PATH], dest_td_map[JA2C_MAX_PATH];
@@ -399,19 +457,28 @@ static bool upgrade_aimnas_layer(const char* stage, const char* stage_maps, cons
         return false;
     }
 
-    AimnasMapsCtx copy_ctx = { dest_maps };
-    if (!ja2c_walk_dir(stage_maps, copy_stage_map_cb, &copy_ctx)) return false;
+    AimnasUpgradeCtx copy_ctx = { .dst_maps = dest_maps };
+    if (strlen(stage) + sizeof("/.upgrade-backup") > sizeof(copy_ctx.backup_dir)) return false;
+    ja2c_path_join(copy_ctx.backup_dir, sizeof(copy_ctx.backup_dir), stage, ".upgrade-backup");
+    if (!ja2c_mkdir_p(copy_ctx.backup_dir)) return false;
+    bool ok = ja2c_walk_dir(stage_maps, copy_stage_map_cb, &copy_ctx);
 
-    for (size_t i = 0; i < sizeof(AIMNAS_ANCILLARY_FILES) / sizeof(*AIMNAS_ANCILLARY_FILES); ++i) {
+    for (size_t i = 0; ok && i < sizeof(AIMNAS_ANCILLARY_FILES) / sizeof(*AIMNAS_ANCILLARY_FILES); ++i) {
         char src_file[JA2C_MAX_PATH], dst_file[JA2C_MAX_PATH];
-        if (!ja2c_ci_find(stage, AIMNAS_ANCILLARY_FILES[i], src_file, sizeof(src_file))) return false;
+        if (!ja2c_ci_find(stage, AIMNAS_ANCILLARY_FILES[i], src_file, sizeof(src_file))) {
+            ok = false;
+            break;
+        }
         ja2c_ci_dst(destination, AIMNAS_ANCILLARY_FILES[i], dst_file, sizeof(dst_file));
-        if (!dst_file[0] || !ja2c_copy_file_atomic(src_file, dst_file)) return false;
+        ok = backup_aimnas_target(&copy_ctx, dst_file) && ja2c_copy_file_atomic(src_file, dst_file);
     }
 
     char dst_marker[JA2C_MAX_PATH];
     ja2c_ci_dst(destination, AIMNAS_MARKER_FILE, dst_marker, sizeof(dst_marker));
-    return dst_marker[0] && ja2c_write_file_atomic(dst_marker, "v2\n", 3);
+    ok = ok && backup_aimnas_target(&copy_ctx, dst_marker) && ja2c_write_file_atomic(dst_marker, "v2\n", 3);
+    if (!ok && !finish_aimnas_upgrade(&copy_ctx, ok)) *preserve_stage = true;
+    else if (ok) finish_aimnas_upgrade(&copy_ctx, ok);
+    return ok;
 }
 
 static bool build_aimnas_layer(const char* game_dir, const char* bin_dir) {
@@ -423,12 +490,13 @@ static bool build_aimnas_layer(const char* game_dir, const char* bin_dir) {
     static const char editor_name[] = "ja2-aimnas-editor";
 #endif
     char editor[JA2C_MAX_PATH], destination[JA2C_MAX_PATH], parent[JA2C_MAX_PATH], bigmaps[JA2C_MAX_PATH];
+    bool have_layer = ja2c_ci_find(game_dir, layer, destination, sizeof(destination));
+    if (have_layer && (ja2c_is_symlink(destination) || !ja2c_is_dir(destination))) return false;
     if (!bin_dir || !ja2c_ci_find(game_dir, "Data-Bigmaps", bigmaps, sizeof(bigmaps)) || !ja2c_is_dir(bigmaps) ||
         !ja2c_ci_find(bin_dir, editor_name, editor, sizeof(editor))) {
-        return false;
+        return true;
     }
 
-    bool have_layer = ja2c_ci_find(game_dir, layer, destination, sizeof(destination));
     if (have_layer) {
         if (!ja2c_is_dir(destination) || ja2c_is_symlink(destination)) return false;
         if (is_aimnas_v2_complete(destination)) return true;
@@ -473,9 +541,10 @@ static bool build_aimnas_layer(const char* game_dir, const char* bin_dir) {
         ok = verify_aimnas_outputs(stage, false);
     }
 
+    bool preserve_stage = false;
     if (ok) {
         if (have_layer) {
-            ok = upgrade_aimnas_layer(stage, stage_maps, destination);
+            ok = upgrade_aimnas_layer(stage, stage_maps, destination, &preserve_stage);
         } else {
             char stage_marker[JA2C_MAX_PATH];
             ja2c_path_join(stage_marker, sizeof(stage_marker), stage, AIMNAS_MARKER_FILE);
@@ -485,7 +554,11 @@ static bool build_aimnas_layer(const char* game_dir, const char* bin_dir) {
         }
     }
 
-    ja2c_remove_tree(stage);
+    if (preserve_stage) {
+        fprintf(stderr, "AIMNAS: rollback incomplete; preserved backups in %s\n", stage);
+    } else {
+        ja2c_remove_tree(stage);
+    }
     if (!ok) {
         fprintf(stderr, "AIMNAS: could not activate the locally rebuilt maps\n");
     }
@@ -566,10 +639,13 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
                                &prefs, vfs_path, sizeof(vfs_path), err, errsz)) {
         goto restore_done;
     }
-    if (!pad_mapper && strcmp(campaign_id, "tc-aimnas") == 0 && build_aimnas_layer(game_dir, bin_dir) &&
-        !ja2c_prepare_campaign(game_dir, campaign_id, cat, lang, plus_ai, artillery,
-                               &prefs, vfs_path, sizeof(vfs_path), err, errsz)) {
-        goto restore_done;
+    if (!pad_mapper && strcmp(campaign_id, "tc-aimnas") == 0) {
+        if (!build_aimnas_layer(game_dir, bin_dir)) {
+            if (err && errsz) snprintf(err, errsz, "AIMNAS: failed to rebuild, verify or upgrade the complete map layer");
+            goto restore_done;
+        }
+        if (!ja2c_prepare_campaign(game_dir, campaign_id, cat, lang, plus_ai, artillery,
+                                   &prefs, vfs_path, sizeof(vfs_path), err, errsz)) goto restore_done;
     }
 
     if (!pad_mapper) {

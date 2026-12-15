@@ -701,7 +701,7 @@ Ja2nPcmStream *ja2n_audio_pcm_open(unsigned long rate, int channels, int bits) {
       channels < 1 || channels > 2 || (bits != 8 && bits != 16)) return nullptr;
   auto *stream = new Ja2nPcmStream;
   lock();
-  for (int i = 0; i < MAX_VOICES; ++i) {
+  for (int i = MAX_VOICES - 1; i >= 0; --i) {
     Voice &v = g_voices[i];
     if (v.active) continue;
     stream->channel = i;

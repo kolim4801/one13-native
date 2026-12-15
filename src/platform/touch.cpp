@@ -38,11 +38,11 @@ float g_ring_p = 0;                         // cached ring progress (update() cl
 
 void push_motion(float x, float y) {
   g_ptr_x = x; g_ptr_y = y;
-  SDL_Event e{}; e.type = SDL_MOUSEMOTION; e.motion.x = (int)(x + 0.5f); e.motion.y = (int)(y + 0.5f);
+  SDL_Event e{}; e.type = SDL_MOUSEMOTION; e.motion.which = SDL_TOUCH_MOUSEID; e.motion.x = (int)(x + 0.5f); e.motion.y = (int)(y + 0.5f);
   SDL_PushEvent(&e);
 }
 void push_button(int button, bool down) {
-  SDL_Event e{}; e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP; e.button.button = (Uint8)button;
+  SDL_Event e{}; e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP; e.button.which = SDL_TOUCH_MOUSEID; e.button.button = (Uint8)button;
   e.button.state = down ? SDL_PRESSED : SDL_RELEASED; e.button.clicks = 1;
   e.button.x = (int)(g_ptr_x + 0.5f); e.button.y = (int)(g_ptr_y + 0.5f); SDL_PushEvent(&e);
 }
@@ -240,8 +240,8 @@ bool ja2n_touch_ring(int *x, int *y, float *progress) {
   if (progress) *progress = g_ring_p;
   return true;
 }
-void ja2n_touch_reset() {
-  if (g_mode == M_DRAG) push_button(SDL_BUTTON_LEFT, false); // no stuck button across test scenarios
+void ja2n_touch_reset(bool push_release) {
+  if (push_release && g_mode == M_DRAG) push_button(SDL_BUTTON_LEFT, false); // no stuck button across test scenarios
   g_mode = M_NONE; g_ptr_x = g_ptr_y = 0; g_ring_p = 0;
   g_two_click = g_pinched = g_pan = false; g_dirty[0] = g_dirty[1] = false;
 }

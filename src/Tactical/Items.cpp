@@ -7295,7 +7295,7 @@ BOOLEAN RemoveKeysFromSlot( SOLDIERTYPE * pSoldier, INT8 bKeyRingPosition, UINT8
 	CHECKF( pObj );
 
 
-	if( ( pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber == 0 ) || ( pSoldier->pKeyRing[ bKeyRingPosition ].ubKeyID == INVALID_KEY_NUMBER ) )
+	if( ( ubNumberOfKeys == 0 ) || ( pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber == 0 ) || ( pSoldier->pKeyRing[ bKeyRingPosition ].ubKeyID == INVALID_KEY_NUMBER ) )
 	{
 		return( FALSE );
 	}
@@ -7310,9 +7310,16 @@ BOOLEAN RemoveKeysFromSlot( SOLDIERTYPE * pSoldier, INT8 bKeyRingPosition, UINT8
 
 
 		ubItems = pSoldier->pKeyRing[ bKeyRingPosition ].ubKeyID;
-		if( pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber - ubNumberOfKeys > 0 )
+
+		// create an object
+		if( !CreateKeyObject( pObj, ubNumberOfKeys, ubItems ) )
 		{
-			pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber--;
+			return( FALSE );
+		}
+
+		if( pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber > ubNumberOfKeys )
+		{
+			pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber -= ubNumberOfKeys;
 		}
 		else
 		{
@@ -7320,8 +7327,7 @@ BOOLEAN RemoveKeysFromSlot( SOLDIERTYPE * pSoldier, INT8 bKeyRingPosition, UINT8
 			pSoldier->pKeyRing[ bKeyRingPosition ].ubKeyID = INVALID_KEY_NUMBER;
 		}
 
-		// create an object
-		return( CreateKeyObject( pObj, ubNumberOfKeys, ubItems ) );
+		return( TRUE );
 	}
 }
 
@@ -7332,7 +7338,7 @@ UINT8 AddKeysToSlot( SOLDIERTYPE * pSoldier, INT8 bKeyRingPosition, OBJECTTYPE *
 
 	if ( pSoldier->flags.uiStatusFlags & SOLDIER_PC ) // redundant but what the hey
 	{
-		if ( KeyTable[ (*pObj)[0]->data.key.ubKeyID ].usDateFound == 0 )
+		if ( (*pObj)[0]->data.key.ubKeyID < NUM_KEYS && KeyTable[ (*pObj)[0]->data.key.ubKeyID ].usDateFound == 0 )
 		{
 			KeyTable[ (*pObj)[0]->data.key.ubKeyID ].usDateFound = (UINT16) GetWorldDay();
 			KeyTable[ (*pObj)[0]->data.key.ubKeyID ].usSectorFound = SECTOR( pSoldier->sSectorX, pSoldier->sSectorY );
@@ -7345,13 +7351,13 @@ UINT8 AddKeysToSlot( SOLDIERTYPE * pSoldier, INT8 bKeyRingPosition, OBJECTTYPE *
 		// only take what we can
 		ubNumberNotAdded = pObj->ubNumberOfObjects - ( ItemSlotLimit(pObj, STACK_SIZE_LIMIT) - pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber );
 
-		// set to max
-		pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber = ItemSlotLimit(pObj, STACK_SIZE_LIMIT);
-
 		if( pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber == 0 )
 		{
 			pSoldier->pKeyRing[ bKeyRingPosition ].ubKeyID = (*pObj)[0]->data.key.ubKeyID;
 		}
+
+		// set to max
+		pSoldier->pKeyRing[ bKeyRingPosition ].ubNumber = ItemSlotLimit(pObj, STACK_SIZE_LIMIT);
 
 		// return number used
 		return( pObj->ubNumberOfObjects - ubNumberNotAdded );
@@ -7391,11 +7397,18 @@ BOOLEAN CreateKeyObject( OBJECTTYPE * pObj , UINT8 ubNumberOfKeys, UINT8 ubKeyID
 	BOOLEAN fRet;
 
 	pObj->initialize();
+	if ( ubNumberOfKeys == 0 || ubKeyID >= NUM_LOCKS || LockTable[ ubKeyID ].usKeyItem >= NUM_KEYS )
+	{
+		return( FALSE );
+	}
 	//fRet = CreateItems( (UINT16) (FIRST_KEY + LockTable[ ubKeyID ].usKeyItem), 100, ubNumberOfKeys, pObj );
 	fRet = CreateItems( (UINT16) (KeyTable[LockTable[ ubKeyID ].usKeyItem].usItem), 100, ubNumberOfKeys, pObj );
 	if (fRet)
 	{
-		(*pObj)[0]->data.key.ubKeyID = ubKeyID;
+		for ( UINT16 usLoop = 0; usLoop < pObj->ubNumberOfObjects; ++usLoop )
+		{
+			(*pObj)[usLoop]->data.key.ubKeyID = ubKeyID;
+		}
 	}
 	//fRet = CreateItems( (UINT16)(ubKeyIdValue + FIRST_KEY) , 100, ubNumberOfKeys, pObj )
 	//return(  );

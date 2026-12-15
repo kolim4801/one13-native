@@ -1,4 +1,4 @@
-// Modified 2026-12-11 by the JA2 Native Port contributors: expose a read-only tactical shot preview.
+// Modified 2026-12-14 by the JA2 Native Port contributors: preserve tracer state during tactical shot previews.
 // Modified 2026-12-03 by the JA2 Native Port contributors: wire sevenfm Plus AI tactical state.
 // Modified 2026-10-30 by the JA2 Native Port contributors: portability fixes for GCC/Linux, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #include "connect.h"
@@ -4524,6 +4524,7 @@ int TacticalTorsoShotPassage( SOLDIERTYPE *actor, SOLDIERTYPE *target )
 	const auto attackingWeapon = actor->usAttackingWeapon;
 	const auto traceTarget = actor->ubCTGTTargetID;
 	const auto underFire = gUnderFire;
+	const auto tracer = fTracer;
 #ifdef JA2_PLUS_AI
 	const auto lastBulletSpot = gsLastBulletSpot;
 #endif
@@ -4535,6 +4536,7 @@ int TacticalTorsoShotPassage( SOLDIERTYPE *actor, SOLDIERTYPE *target )
 	actor->usAttackingWeapon = attackingWeapon;
 	actor->ubCTGTTargetID = traceTarget;
 	gUnderFire = underFire;
+	fTracer = tracer;
 #ifdef JA2_PLUS_AI
 	gsLastBulletSpot = lastBulletSpot;
 #endif

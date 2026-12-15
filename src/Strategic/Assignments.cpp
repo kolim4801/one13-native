@@ -3293,7 +3293,7 @@ BOOL HandleSnitchExposition(SOLDIERTYPE *pSoldier)
 					//pSoldier->SoldierTakeDamage( 0, 0, 0, usDamageTaken, TAKE_DAMAGE_HANDTOHAND, NOBODY, NOWHERE, 0, TRUE );
 					pSoldier->bBreath = max( 0, pSoldier->bBreath - usDamageTaken );
 					// he drowned?
-					if( pSoldier->bBreath = 0 )
+					if( pSoldier->bBreath == 0 )
 					{
 						// dead
 						pSoldier->SoldierTakeDamage( 0, 100, 0, 100, TAKE_DAMAGE_HANDTOHAND, NOBODY, NOWHERE, 0, TRUE );
@@ -7156,9 +7156,9 @@ void HandlePrison( INT16 sMapX, INT16 sMapY, INT8 bZ )
 			escapedprisoners[i] = min( Random( aPrisoners[i] * prisonertoguardratio ), aPrisoners[i] );
 
 		// add enemies
-		pSectorInfo->ubNumTroops = min( 512, pSectorInfo->ubNumTroops + escapedprisoners[PRISONER_REGULAR] + escapedprisoners[PRISONER_THUG] );
-		pSectorInfo->ubNumElites = min( 512, pSectorInfo->ubNumElites + escapedprisoners[PRISONER_ELITE] + escapedprisoners[PRISONER_OFFICER] + escapedprisoners[PRISONER_GENERAL] );
-		pSectorInfo->ubNumAdmins = min( 512, pSectorInfo->ubNumAdmins + escapedprisoners[PRISONER_ADMIN] );
+		pSectorInfo->ubNumTroops = min( 255, pSectorInfo->ubNumTroops + escapedprisoners[PRISONER_REGULAR] + escapedprisoners[PRISONER_THUG] );
+		pSectorInfo->ubNumElites = min( 255, pSectorInfo->ubNumElites + escapedprisoners[PRISONER_ELITE] + escapedprisoners[PRISONER_OFFICER] + escapedprisoners[PRISONER_GENERAL] );
+		pSectorInfo->ubNumAdmins = min( 255, pSectorInfo->ubNumAdmins + escapedprisoners[PRISONER_ADMIN] );
 
 		// reduce prisoner count!
 		// we have to change the sign
@@ -7260,12 +7260,12 @@ void HandleEquipmentMove( INT16 sMapX, INT16 sMapY, INT8 bZ )
 			continue;
 
 		// each soldier can carry 40 items or 40 kg, and needs 10 minutes (two way walk) per sector distance, thereby 6 / distance runs possible per hour
-		UINT16 maxitems  = 40  * pair.first * 6 / distance;
-		UINT16 maxweight = 400 * pair.first * 6 / distance;
+		UINT32 maxitems  = 40u  * pair.first * 6u / distance;
+		UINT32 maxweight = 400u * pair.first * 6u / distance;
 
 		// we have to differentiate between items that the militia might use and all other items, as there is an option to only move non-militia gear
-		UINT16 maxitems_militiagear  = 40  * (pair.first - pair.second) * 6 / distance;
-		UINT16 maxweight_militiagear = 400 * (pair.first - pair.second) * 6 / distance;
+		UINT32 maxitems_militiagear  = 40u  * (pair.first - pair.second) * 6u / distance;
+		UINT32 maxweight_militiagear = 400u * (pair.first - pair.second) * 6u / distance;
 		
 		// open the inventory of the sector we are taking stuff from
 		SECTORINFO *pSectorInfo_Target = &( SectorInfo[ SECTOR(targetX, targetY) ] );
@@ -7297,12 +7297,12 @@ void HandleEquipmentMove( INT16 sMapX, INT16 sMapY, INT8 bZ )
 		}
 		
 		// move items from Target to Here
-		UINT16 moveditems = 0;
+		UINT32 moveditems = 0;
 		UINT32 movedweight = 0;
-		UINT16 moveditems_militiagear = 0;
+		UINT32 moveditems_militiagear = 0;
 		UINT32 movedweight_militiagear = 0;
 		OBJECTTYPE* pObjectToMove = new OBJECTTYPE[uiTotalNumberOfRealItems_Target];
-		UINT8 moveobjectcounter = 0;
+		UINT32 moveobjectcounter = 0;
 
 		for( UINT32 uiCount = 0; uiCount < uiTotalNumberOfRealItems_Target; ++uiCount )				// ... for all items in the world ...
 		{
@@ -7354,7 +7354,7 @@ void HandleEquipmentMove( INT16 sMapX, INT16 sMapY, INT8 bZ )
 		// move
 		if( ( gWorldSectorX == sMapX )&&( gWorldSectorY == sMapY ) && (gbWorldSectorZ == bZ ) )
 		{
-			for (UINT16 i = 0; i < moveobjectcounter; ++i )
+			for (UINT32 i = 0; i < moveobjectcounter; ++i )
 			{
 				AddItemToPool( sDropOffGridNo, &(pObjectToMove[i]), 1 , 0, (WOLRD_ITEM_FIND_SWEETSPOT_FROM_GRIDNO|WORLD_ITEM_REACHABLE), -1 );
 			}

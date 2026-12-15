@@ -1077,8 +1077,8 @@ BOOLEAN DecideCoverReverse(SOLDIERTYPE *pSoldier, INT32 sClosestThreat, INT8 bCl
 		else
 		{
 			INT32 sDirectionSpot;
-			sDirectionSpot = NewGridNo(pSoldier->sGridNo, ubMoveDirection);
-			sDirectionSpot = NewGridNo(sDirectionSpot, ubMoveDirection);
+			sDirectionSpot = NewGridNo(pSoldier->sGridNo, DirectionInc(ubMoveDirection));
+			sDirectionSpot = NewGridNo(sDirectionSpot, DirectionInc(ubMoveDirection));
 			// check if after 2 steps in same direction we arrived at target spot
 			if (sDirectionSpot == pSoldier->aiData.usActionData)
 				fGoodTargetSpot = TRUE;

@@ -795,7 +795,7 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 	INT8	bMaxLeft,bMaxRight,bMaxUp,bMaxDown,bXOffset,bYOffset;
 	INT8	bPersOL, bPublOL;
 	SOLDIERTYPE *pOpponent, *pFriend;
-	static INT16	sExcludeTile[100]; // This array is for storing tiles that we have
+	static INT32	sExcludeTile[100]; // This array is for storing tiles that we have
 	UINT8 ubNumExcludedTiles = 0;		// already considered, to prevent duplication of effort
 	INT32	iTossRange;
 	UINT8	ubSafetyMargin = 0;
@@ -1171,7 +1171,7 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 				if ( PythSpacesAway( pSoldier->sGridNo, sGridNo ) > iTossRange )
 				{
 					// can't throw there!
-					return;
+					continue;
 				}
 
 				// if considering a gas/smoke grenade, check to see if there is such stuff already there!
@@ -1415,7 +1415,7 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 				if ( EXPLOSIVE_GUN( usInHand ) )
 				{
 					ubRawAPCost = MinAPsToShootOrStab( pSoldier, sGridNo,ubMaxPossibleAimTime,FALSE);
-					ubChanceToHit = (UINT8) AICalcChanceToHitGun(pSoldier, sGridNo, ubMaxPossibleAimTime, AIM_SHOT_TORSO, pOpponent->pathing.bLevel, STANDING);//dnl ch59 130813
+					ubChanceToHit = (UINT8) AICalcChanceToHitGun(pSoldier, sGridNo, ubMaxPossibleAimTime, AIM_SHOT_TORSO, bOpponentLevel[ubLoop], STANDING);//dnl ch59 130813
 //SendFmtMsg("CalcBestThrow=%d APs=%d mat=%d gno=%d  EXPGUN!!!", ubChanceToHit, ubRawAPCost, ubMaxPossibleAimTime, sGridNo);
 				}
 				else
@@ -1990,11 +1990,14 @@ INT32 EstimateShotDamage(SOLDIERTYPE *pSoldier, SOLDIERTYPE *pOpponent, INT16 ub
 	}
 
 	// check for ceramic plates; these do affect monster spit
-	for (attachmentList::iterator iter = pOpponent->inv[VESTPOS][0]->attachments.begin(); iter != pOpponent->inv[VESTPOS][0]->attachments.end(); ++iter) {
-		if (Item[iter->usItem].usItemClass == IC_ARMOUR && (*iter)[0]->data.objectStatus > 0 && iter->exists() )
-		{
-			iTorsoProt += (INT32) Armour[Item[iter->usItem].ubClassIndex].ubProtection *
-				(INT32) (*iter)[0]->data.objectStatus / 100;
+	if (pOpponent->inv[VESTPOS].exists())
+	{
+		for (attachmentList::iterator iter = pOpponent->inv[VESTPOS][0]->attachments.begin(); iter != pOpponent->inv[VESTPOS][0]->attachments.end(); ++iter) {
+			if (iter->exists() && Item[iter->usItem].usItemClass == IC_ARMOUR && (*iter)[0]->data.objectStatus > 0)
+			{
+				iTorsoProt += (INT32) Armour[Item[iter->usItem].ubClassIndex].ubProtection *
+					(INT32) (*iter)[0]->data.objectStatus / 100;
+			}
 		}
 	}
 
@@ -2070,7 +2073,7 @@ INT32 EstimateThrowDamage( SOLDIERTYPE *pSoldier, UINT8 ubItemPos, SOLDIERTYPE *
 	INT8	bSlot;
 
 
-	if( pSoldier == NULL || pOpponent == NULL || ubItemPos > pSoldier->inv.size() || sGridNo > giNumberOfTiles )
+	if( pSoldier == NULL || pOpponent == NULL || ubItemPos >= pSoldier->inv.size() || TileIsOutOfBounds(sGridNo) )
 		return 0;
 
 	if( pSoldier->inv[ubItemPos].exists() == false )
@@ -2132,7 +2135,7 @@ INT32 EstimateThrowDamage( SOLDIERTYPE *pSoldier, UINT8 ubItemPos, SOLDIERTYPE *
 			iBreathDamage /= 2;		// reduce effective breath damage by 1/2
 
 		bSlot = FindGasMask(pOpponent); //FindObj( pOpponent, GASMASK );
-		if ((bSlot == HEAD1POS || bSlot == HEAD2POS || bSlot == HELMETPOS) && pSoldier->inv[bSlot][0]->data.objectStatus >= 70)
+		if ((bSlot == HEAD1POS || bSlot == HEAD2POS || bSlot == HELMETPOS) && pOpponent->inv[bSlot].exists() && pOpponent->inv[bSlot][0]->data.objectStatus >= 70)
 		{
 			// take condition of the gas mask into account - it could be leaking
 			iBreathDamage = (iBreathDamage * (100 - pOpponent->inv[bSlot][0]->data.objectStatus)) / 100;
@@ -2149,7 +2152,7 @@ INT32 EstimateThrowDamage( SOLDIERTYPE *pSoldier, UINT8 ubItemPos, SOLDIERTYPE *
 	else if (iExplosDamage)
 	{
 		// EXPLOSION DAMAGE is spread amongst locations
-		iArmourAmount = ArmourVersusExplosivesPercent( pSoldier );
+		iArmourAmount = ArmourVersusExplosivesPercent( pOpponent );
 		iExplosDamage -= iExplosDamage * iArmourAmount / 100;
 
 		if (iExplosDamage < 1)
@@ -2157,7 +2160,7 @@ INT32 EstimateThrowDamage( SOLDIERTYPE *pSoldier, UINT8 ubItemPos, SOLDIERTYPE *
 	}
 
 	// if this opponent is standing
-	if (gAnimControl[ pSoldier->usAnimState ].ubEndHeight == ANIM_STAND)
+	if (gAnimControl[ pOpponent->usAnimState ].ubEndHeight == ANIM_STAND)
 	{
 		// 15 pt. flat bonus for knocking him down (for ANY type of explosion)
 		iDamage += 15;
@@ -2988,6 +2991,7 @@ void CheckIfShotPossible(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot, BOOLEAN s
 		{
 			DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"CheckIfShotPossible: Rearranging pocket");
 			RearrangePocket(pSoldier, HANDPOS, pBestShot->bWeaponIn, TEMPORARILY);
+			pObj = &pSoldier->inv[HANDPOS];
 		}
 
 		//if ( (!suppressionFire && ( (IsScoped(pObj) && GunRange(pObj) > pSoldier->MaxDistanceVisible(pBestShot->sTarget, pBestShot->bTargetLevel) ) || pSoldier->bOrders == SNIPER ) ) ||
@@ -2999,7 +3003,7 @@ void CheckIfShotPossible(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot, BOOLEAN s
 
 		// CHRISL: Changed from a simple flag to two externalized values for more modder control over AI suppression
 		if ( ((!suppressionFire && ( (IsScoped(pObj) && GunRange(pObj, pSoldier) > MaxNormalDistanceVisible() ) || pSoldier->aiData.bOrders == SNIPER ) ) || // SANDRO - added argument to GunRange()
-			(suppressionFire  && IsGunAutofireCapable(&pSoldier->inv[pBestShot->bWeaponIn]) && GetMagSize(pObj) >= gGameExternalOptions.ubAISuppressionMinimumMagSize && (*pObj)[0]->data.gun.ubGunShotsLeft >= gGameExternalOptions.ubAISuppressionMinimumAmmo)) )
+			(suppressionFire  && IsGunAutofireCapable(pObj) && GetMagSize(pObj) >= gGameExternalOptions.ubAISuppressionMinimumMagSize && (*pObj)[0]->data.gun.ubGunShotsLeft >= gGameExternalOptions.ubAISuppressionMinimumAmmo)) )
 			fEnableAISuppression = TRUE;
 
 		if (fEnableAISuppression)
@@ -3232,7 +3236,7 @@ BOOLEAN GetBestAoEGridNo(SOLDIERTYPE *pSoldier, INT32* pGridNo, INT16 aRadius, U
 	INT32	bMaxLeft,bMaxRight,bMaxUp,bMaxDown, i, j;
 	INT8	bPersOL, bPublOL;
 	SOLDIERTYPE *pFriend;
-	static INT16	sExcludeTile[100]; // This array is for storing tiles that we have
+	static INT32	sExcludeTile[100]; // This array is for storing tiles that we have
 	UINT8 ubNumExcludedTiles = 0;		// already considered, to prevent duplication of effort
 
 	INT32 lowestX  = 999999;
@@ -3291,6 +3295,10 @@ BOOLEAN GetBestAoEGridNo(SOLDIERTYPE *pSoldier, INT32* pGridNo, INT16 aRadius, U
 				if ( SpacesAway( pFriend->sGridNo, gsLastKnownOppLoc[ pSoldier->ubID ][ pFriend->ubID ] ) < 3 )
 				{
 					sOpponentTile[ubOpponentCnt] = gsLastKnownOppLoc[ pSoldier->ubID ][ pFriend->ubID ];
+				}
+				else
+				{
+					continue;
 				}
 			}			
 			else
@@ -3354,19 +3362,30 @@ BOOLEAN GetBestAoEGridNo(SOLDIERTYPE *pSoldier, INT32* pGridNo, INT16 aRadius, U
 				if ( PythSpacesAway( currentSoldierGridNo, sGridNo ) > aRadius )
 					continue;
 
+				BOOLEAN fSkip = FALSE;
 				// if this tile is taboo, don't even think about targetting it!
 				for (ubLoop2 = 0; ubLoop2 < ubTabooCnt; ++ubLoop2)
 				{
 					if (sTabooTile[ubLoop2] == sGridNo)
-						continue;
+					{
+						fSkip = TRUE;
+						break;
+					}
 				}
+				if (fSkip)
+					continue;
 								
 				// Check to see if we have considered this tile before:
 				for (ubLoop2 = 0; ubLoop2 < ubNumExcludedTiles; ++ubLoop2)
 				{
 					if (sExcludeTile[ubLoop2] == sGridNo)
-						continue;
+					{
+						fSkip = TRUE;
+						break;
+					}
 				}
+				if (fSkip)
+					continue;
 
 				// add this tile to the list of alreay checked tiles
 				if ( ubNumExcludedTiles < 100 )

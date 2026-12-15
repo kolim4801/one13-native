@@ -112,12 +112,14 @@ ExtraItemsEndElementHandle(void *userData, const XML_Char *name)
 				pData->condition > 0 && pData->condition <= 100 ) // Condition between 1 and 100!
 		{
 			OBJECTTYPE object;
-			CreateItem(pData->item, pData->condition, &object);
-			for (unsigned cnt=1; cnt <= pData->quantity; ++cnt) {
-				if (gSectorIsLoaded) {
-					AddItemToPool( pData->gridno, &object, pData->visible, 0, WORLD_ITEM_REACHABLE, 0 );
-				} else {
-					AddItemsToUnLoadedSector( gX, gY, gZ, pData->gridno, pData->visible, &object, 0, WORLD_ITEM_REACHABLE, 0, 1, 0 );
+			if ( CreateItem(pData->item, pData->condition, &object) )
+			{
+				for (unsigned cnt=1; cnt <= pData->quantity; ++cnt) {
+					if (gSectorIsLoaded) {
+						AddItemToPool( pData->gridno, &object, pData->visible, 0, WORLD_ITEM_REACHABLE, 0 );
+					} else {
+						AddItemsToUnLoadedSector( gX, gY, gZ, pData->gridno, 1, &object, 0, WORLD_ITEM_REACHABLE, 0, pData->visible, FALSE );
+					}
 				}
 			}
 			pData->curElement = EXTRAITEMS_ELEMENT_EXTRAITEMS;

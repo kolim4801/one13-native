@@ -1104,7 +1104,7 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 	INT8	bMaxLeft,bMaxRight,bMaxUp,bMaxDown,bXOffset,bYOffset;
 	INT8	bPersonalKnowledge, bPublicKnowledge, bKnowledge;
 	SOLDIERTYPE *pOpponent, *pFriend;
-	static INT16	sExcludeTile[EXCLUDE_TILE_SIZE]; // This array is for storing tiles that we have already considered, to prevent duplication of effort
+	static INT32	sExcludeTile[EXCLUDE_TILE_SIZE]; // This array is for storing tiles that we have already considered, to prevent duplication of effort
 	UINT8	ubNumExcludedTiles = 0;
 	INT32	iTossRange;
 	UINT8	ubSafetyMargin = 0;
@@ -2138,7 +2138,7 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 						Explosive[Item[usGrenade].ubClassIndex].ubDamage >= 40 &&
 						PythSpacesAway(pSoldier->sGridNo, gsLastBulletSpot) > ubSafetyMargin * 2 &&
 						CountNearbyFriends(pSoldier, gsLastBulletSpot, ubSafetyMargin) == 0 &&
-						CountNearbyNeutrals(pSoldier, gsLastBulletSpot, ubSafetyMargin == 0) )
+						CountNearbyNeutrals(pSoldier, gsLastBulletSpot, ubSafetyMargin) == 0 )
 					{
 						//DebugShot( pSoldier, String("found last bullet spot %d", gsLastBulletSpot));
 						
@@ -2196,9 +2196,9 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 					// sevenfm: avoid using RPG if can hit friends
 					if (ubChanceToGetThrough == 0 ||
 						!pSoldier->IsTank() && ubFriendlyFireChance > MIN_CHANCE_TO_ACCIDENTALLY_HIT_SOMEONE ||
-						PythSpacesAway(pSoldier->sGridNo, gsLastBulletSpot) < ubSafetyMargin ||
-						CountNearbyFriends(pSoldier, gsLastBulletSpot, ubSafetyMargin) > 0 ||
-						!pSoldier->IsTank() && CountNearbyNeutrals(pSoldier, gsLastBulletSpot, ubSafetyMargin) > 0 && !pSoldier->aiData.bUnderFire ||
+						PythSpacesAway(pSoldier->sGridNo, sGridNo) < ubSafetyMargin ||
+						CountNearbyFriends(pSoldier, sGridNo, ubSafetyMargin) > 0 ||
+						!pSoldier->IsTank() && CountNearbyNeutrals(pSoldier, sGridNo, ubSafetyMargin) > 0 && !pSoldier->aiData.bUnderFire ||
 						!pSoldier->IsTank() && !MercPtrs[ubOpponentID[ubLoop]]->IsTank() && CountFriendsInDirection(pSoldier, AIDirection(pSoldier->sGridNo, sGridNo), PythSpacesAway(pSoldier->sGridNo, sGridNo), TRUE))
 					{
 						//DebugShot( pSoldier, String("CTGT = 0 - skip"));
@@ -2510,7 +2510,8 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 	}
 
 	// sevenfm: need higher chance when using rocket launcher
-	if (fRocketLauncher && 
+	if (fRocketLauncher &&
+		pBestThrow->ubPossible && pBestThrow->ubOpponent != NOBODY && pBestThrow->ubOpponent < TOTAL_SOLDIERS &&
 		!MercPtrs[pBestThrow->ubOpponent]->IsTank() && 
 		!MercPtrs[pBestThrow->ubOpponent]->IsVehicle() &&
 		!InARoom(pBestThrow->sTarget, NULL) &&
@@ -3094,14 +3095,17 @@ INT32 EstimateShotDamage(SOLDIERTYPE *pSoldier, SOLDIERTYPE *pOpponent, INT16 ub
 	}
 
 	// check for ceramic plates; these do affect monster spit
-	for (attachmentList::iterator iter = pOpponent->inv[VESTPOS][0]->attachments.begin(); iter != pOpponent->inv[VESTPOS][0]->attachments.end(); ++iter) 
+	if (pOpponent->inv[VESTPOS].exists())
 	{
-		if (iter->exists() && Item[iter->usItem].usItemClass == IC_ARMOUR && (*iter)[0]->data.objectStatus > 0)
+		for (attachmentList::iterator iter = pOpponent->inv[VESTPOS][0]->attachments.begin(); iter != pOpponent->inv[VESTPOS][0]->attachments.end(); ++iter) 
 		{
-			// sevenfm: added coverage
-			iTorsoProt += (INT32) Armour[Item[iter->usItem].ubClassIndex].ubProtection *
-						(INT32) Armour[Item[iter->usItem].ubClassIndex].ubCoverage *
-						(INT32) (*iter)[0]->data.objectStatus / (100 * 100);
+			if (iter->exists() && Item[iter->usItem].usItemClass == IC_ARMOUR && (*iter)[0]->data.objectStatus > 0)
+			{
+				// sevenfm: added coverage
+				iTorsoProt += (INT32) Armour[Item[iter->usItem].ubClassIndex].ubProtection *
+							(INT32) Armour[Item[iter->usItem].ubClassIndex].ubCoverage *
+							(INT32) (*iter)[0]->data.objectStatus / (100 * 100);
+			}
 		}
 	}
 
@@ -3175,7 +3179,7 @@ INT32 EstimateThrowDamage( SOLDIERTYPE *pSoldier, UINT8 ubItemPos, SOLDIERTYPE *
 	INT32	iExplosDamage, iBreathDamage, iArmourAmount, iDamage = 0;
 	INT8	bSlot;
 
-	if (pSoldier == NULL || pOpponent == NULL || ubItemPos > pSoldier->inv.size() || sGridNo > giNumberOfTiles)
+	if (pSoldier == NULL || pOpponent == NULL || ubItemPos >= pSoldier->inv.size() || TileIsOutOfBounds(sGridNo))
 		return 0;
 
 	if (pSoldier->inv[ubItemPos].exists() == false)
@@ -3290,7 +3294,7 @@ INT32 EstimateThrowDamage( SOLDIERTYPE *pSoldier, UINT8 ubItemPos, SOLDIERTYPE *
 
 		bSlot = FindGasMask(pOpponent); //FindObj( pOpponent, GASMASK );
 		// sevenfm: r8315
-		if ((bSlot == HEAD1POS || bSlot == HEAD2POS || bSlot == HELMETPOS) && pSoldier->inv[bSlot][0]->data.objectStatus >= GASMASK_MIN_STATUS)
+		if ((bSlot == HEAD1POS || bSlot == HEAD2POS || bSlot == HELMETPOS) && pOpponent->inv[bSlot].exists() && pOpponent->inv[bSlot][0]->data.objectStatus >= GASMASK_MIN_STATUS)
 			//if ((bSlot == HEAD1POS || bSlot == HEAD2POS || bSlot == HELMETPOS) && pSoldier->inv[bSlot][0]->data.objectStatus >= 70)
 		{
 			// take condition of the gas mask into account - it could be leaking
@@ -3309,7 +3313,7 @@ INT32 EstimateThrowDamage( SOLDIERTYPE *pSoldier, UINT8 ubItemPos, SOLDIERTYPE *
 	else if (iExplosDamage)
 	{
 		// EXPLOSION DAMAGE is spread amongst locations
-		iArmourAmount = ArmourVersusExplosivesPercent(pSoldier);
+		iArmourAmount = ArmourVersusExplosivesPercent(pOpponent);
 		iExplosDamage -= iExplosDamage * iArmourAmount / 100;
 
 		if (iExplosDamage < 1)
@@ -3318,7 +3322,7 @@ INT32 EstimateThrowDamage( SOLDIERTYPE *pSoldier, UINT8 ubItemPos, SOLDIERTYPE *
 
 	// if this opponent is standing
 	// sevenfm: bonus only for normal type explosion
-	if (gAnimControl[pSoldier->usAnimState].ubEndHeight == ANIM_STAND &&
+	if (gAnimControl[pOpponent->usAnimState].ubEndHeight == ANIM_STAND &&
 		Explosive[ubExplosiveIndex].ubType == EXPLOSV_NORMAL)
 	{
 		// 15 pt. flat bonus for knocking him down
@@ -4431,7 +4435,7 @@ BOOLEAN GetBestAoEGridNo(SOLDIERTYPE *pSoldier, INT32* pGridNo, INT16 aRadius, U
 	INT32	bMaxLeft,bMaxRight,bMaxUp,bMaxDown, i, j;
 	INT8	bKnowledge;
 	SOLDIERTYPE *pFriend;
-	static INT16	sExcludeTile[MAX_EXCLUDE_TILES]; // This array is for storing tiles that we have already considered, to prevent duplication of effort
+	static INT32	sExcludeTile[MAX_EXCLUDE_TILES]; // This array is for storing tiles that we have already considered, to prevent duplication of effort
 	UINT8	ubNumExcludedTiles = 0;
 
 	INT32 lowestX  = 999999;
@@ -4565,19 +4569,30 @@ BOOLEAN GetBestAoEGridNo(SOLDIERTYPE *pSoldier, INT32* pGridNo, INT16 aRadius, U
 				if (PythSpacesAway(currentSoldierGridNo, sGridNo) > aRadius)
 					continue;
 
+				BOOLEAN fSkip = FALSE;
 				// if this tile is taboo, don't even think about targeting it!
 				for (ubLoop2 = 0; ubLoop2 < ubTabooCnt; ++ubLoop2)
 				{
 					if (sTabooTile[ubLoop2] == sGridNo)
-						continue;
+					{
+						fSkip = TRUE;
+						break;
+					}
 				}
+				if (fSkip)
+					continue;
 
 				// Check to see if we have considered this tile before:
 				for (ubLoop2 = 0; ubLoop2 < ubNumExcludedTiles; ++ubLoop2)
 				{
 					if (sExcludeTile[ubLoop2] == sGridNo)
-						continue;
+					{
+						fSkip = TRUE;
+						break;
+					}
 				}
+				if (fSkip)
+					continue;
 
 				// add this tile to the list of already checked tiles
 				if (ubNumExcludedTiles < MAX_EXCLUDE_TILES)
@@ -4919,10 +4934,10 @@ void CheckTossFlankFence(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 		//DebugShot(pSoldier, String("found grenade in slot %d", pBestThrow->bWeaponIn));
 
 		// if it's in his holster, swap it into his hand temporarily
-		if (pBestThrow->bWeaponIn != HANDPOS)
+		if (bGrenadeIn != HANDPOS)
 		{
 			//DebugShot(pSoldier, String("rearrange pocket"));
-			RearrangePocket(pSoldier, HANDPOS, pBestThrow->bWeaponIn, TEMPORARILY);
+			RearrangePocket(pSoldier, HANDPOS, bGrenadeIn, TEMPORARILY);
 		}
 
 		// get the minimum cost to attack with this tossable item
@@ -4963,17 +4978,17 @@ void CheckTossFlankFence(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 					}
 				}
 			}
-
-			// if it was in his holster, swap it back into his holster for now
-			if (pBestThrow->bWeaponIn != HANDPOS)
-			{
-				//DebugShot(pSoldier, String("rearrange pocket"));
-				RearrangePocket(pSoldier, HANDPOS, pBestThrow->bWeaponIn, TEMPORARILY);
-			}
 		}
 		else
 		{
 			//DebugShot(pSoldier, String("not enough AP to throw grenade"));
+		}
+
+		// if it was in his holster, swap it back into his holster for now
+		if (bGrenadeIn != HANDPOS)
+		{
+			//DebugShot(pSoldier, String("rearrange pocket"));
+			RearrangePocket(pSoldier, HANDPOS, bGrenadeIn, TEMPORARILY);
 		}
 	}
 	else
@@ -5003,6 +5018,7 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 	pBestThrow->ubChanceToReallyHit = 0;
 	pBestThrow->iAttackValue = 0;
 	pBestThrow->ubOpponent = NOBODY;
+	pBestThrow->bWeaponIn = NO_SLOT;
 
 	if (!IS_MERC_BODY_TYPE(pSoldier))
 	{
@@ -5011,6 +5027,8 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 	}
 
 	pSoldier->bWeaponMode = WM_NORMAL;
+
+	ATTACKTYPE BestOverallThrow = *pBestThrow;
 
 	for (ubType = EXPLOSV_NORMAL; ubType < EXPLOSV_ANY_TYPE; ubType++)
 	{
@@ -5042,17 +5060,16 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 			//if (ubType == EXPLOSV_NORMAL)
 			//	ScreenMsg(FONT_ORANGE, MSG_INTERFACE, L"soldier has grenade %d", pSoldier->inv[bGrenadeIn].usItem);
 
-			pBestThrow->bWeaponIn = bGrenadeIn;
 			usGrenade = pSoldier->inv[bGrenadeIn].usItem;
 			//ubType = Explosive[Item[usGrenade].ubClassIndex].ubType;
 			ubRadius = __max(Explosive[Item[usGrenade].ubClassIndex].ubRadius, __min(TACTICAL_RANGE / 4, Explosive[Item[usGrenade].ubClassIndex].ubFragRange / CELL_X_SIZE));
-			//DebugShot(pSoldier, String("found grenade in slot %d", pBestThrow->bWeaponIn));
+			//DebugShot(pSoldier, String("found grenade in slot %d", bGrenadeIn));
 
 			// if it's in his holster, swap it into his hand temporarily
-			if (pBestThrow->bWeaponIn != HANDPOS)
+			if (bGrenadeIn != HANDPOS)
 			{
 				//DebugShot(pSoldier, String("rearrange pocket"));
-				RearrangePocket(pSoldier, HANDPOS, pBestThrow->bWeaponIn, TEMPORARILY);
+				RearrangePocket(pSoldier, HANDPOS, bGrenadeIn, TEMPORARILY);
 			}
 
 			// get the minimum cost to attack with this tossable item
@@ -5063,6 +5080,9 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 			if (pSoldier->bActionPoints >= ubMinAPcost)
 			{
 				//DebugShot(pSoldier, String("Enough AP, find best spot for grenade"));
+
+				ATTACKTYPE TrialThrow;
+				TrialThrow.bWeaponIn = bGrenadeIn;
 
 				INT16 sMaxLeft, sMaxRight, sMaxUp, sMaxDown, sXOffset, sYOffset;
 				INT32 iSearchRange = TACTICAL_RANGE / 2;
@@ -5094,7 +5114,9 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 					sClosestOpponentPathCost = PlotPath(pSoldier, sEnemySpot, FALSE, FALSE, FALSE, RUNNING, 0, FALSE, 0);
 					sClosestOpponentDistance = PythSpacesAway(pSoldier->sGridNo, sEnemySpot);
 					sClosestOpponentStraightPathCost = sClosestOpponentDistance * (APBPConstants[AP_MOVEMENT_FLAT] + APBPConstants[AP_MODIFIER_RUN]);
-					sObstaclePercent = __min(100, 100 * abs(sClosestOpponentPathCost - sClosestOpponentStraightPathCost) / sClosestOpponentStraightPathCost);
+					sObstaclePercent = (sClosestOpponentStraightPathCost > 0)
+						? __min(100, 100 * abs(sClosestOpponentPathCost - sClosestOpponentStraightPathCost) / sClosestOpponentStraightPathCost)
+						: 0;
 				}
 				//ScreenMsg(FONT_ORANGE, MSG_INTERFACE, L"[%d] enemy %d level %d path cost %d distance %d straight cost %d", pSoldier->ubID, sEnemySpot, bEnemyLevel, sClosestOpponentPathCost, sClosestOpponentDistance, sClosestOpponentStraightPathCost);
 
@@ -5103,8 +5125,8 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 				sMaxRight = __min(iSearchRange, MAXCOL - ((pSoldier->sGridNo % MAXCOL) + 1));
 
 				// determine maximum vertical limits
-				sMaxUp = __min(iSearchRange, (pSoldier->sGridNo / MAXROW));
-				sMaxDown = __min(iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+				sMaxUp = __min(iSearchRange, (pSoldier->sGridNo / MAXCOL));
+				sMaxDown = __min(iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 				//DebugShot(pSoldier, String("search range %d max left %d max right %d max up %d max down %d", iSearchRange, sMaxLeft, sMaxRight, sMaxUp, sMaxDown));
 
@@ -5380,7 +5402,7 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 						// found possible throw spot
 						if (iValue > iBestValue)
 						{
-							CheckTossAt(pSoldier, pBestThrow, sSpot, bLevel, NOBODY);
+							CheckTossAt(pSoldier, &TrialThrow, sSpot, bLevel, NOBODY);
 
 							/*if (ubType == EXPLOSV_NORMAL || ubType == EXPLOSV_BURNABLEGAS)
 							{
@@ -5404,10 +5426,10 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 							}*/
 
 							// can throw, set best spot
-							if (pBestThrow->ubPossible)
+							if (TrialThrow.ubPossible)
 							{
 								// take into account chance to really hit for all spots
-								iValue = iValue * pBestThrow->ubChanceToReallyHit;
+								iValue = (iValue * TrialThrow.ubChanceToReallyHit) / 100;
 								// if still best spot to throw
 								if (iValue > iBestValue)
 								{
@@ -5427,16 +5449,18 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 				}
 
 				// finally, prepare data for toss
-				pBestThrow->ubPossible = FALSE;
-				pBestThrow->ubChanceToReallyHit = 0;
-				pBestThrow->iAttackValue = 0;
-				pBestThrow->ubOpponent = NOBODY;
-
 				if (!TileIsOutOfBounds(sBestSpot))
 				{
-					CheckTossAt(pSoldier, pBestThrow, sBestSpot, bLevel, NOBODY);
-					pBestThrow->iAttackValue = iBestValue;
-					//DebugShot(pSoldier, String("CheckTossAt result: possible %d cth %d attack value %d", pBestThrow->ubPossible, pBestThrow->ubChanceToReallyHit, pBestThrow->iAttackValue));
+					TrialThrow.Init();
+					TrialThrow.bWeaponIn = bGrenadeIn;
+					CheckTossAt(pSoldier, &TrialThrow, sBestSpot, bLevel, NOBODY);
+					TrialThrow.iAttackValue = iBestValue;
+					if (TrialThrow.ubPossible &&
+						(!BestOverallThrow.ubPossible || TrialThrow.iAttackValue > BestOverallThrow.iAttackValue))
+					{
+						BestOverallThrow = TrialThrow;
+					}
+					//DebugShot(pSoldier, String("CheckTossAt result: possible %d cth %d attack value %d", TrialThrow.ubPossible, TrialThrow.ubChanceToReallyHit, TrialThrow.iAttackValue));
 				}
 				else
 				{
@@ -5445,10 +5469,10 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 			}
 
 			// if it was in his holster, swap it back into his holster for now
-			if (pBestThrow->bWeaponIn != HANDPOS)
+			if (bGrenadeIn != HANDPOS)
 			{
 				//DebugShot(pSoldier, String("rearrange pocket"));
-				RearrangePocket(pSoldier, HANDPOS, pBestThrow->bWeaponIn, TEMPORARILY);
+				RearrangePocket(pSoldier, HANDPOS, bGrenadeIn, TEMPORARILY);
 			}
 		}
 		else
@@ -5456,6 +5480,8 @@ void CheckTossGrenadeSpecial(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 			//DebugShot(pSoldier, String("not found grenade"));
 		}
 	}
+
+	*pBestThrow = BestOverallThrow;
 
 	pSoldier->bWeaponMode = WM_NORMAL;
 	//ScreenMsg(FONT_MCOLOR_LTGREEN, MSG_INTERFACE, L"Check Toss Grenade Special end");
@@ -5529,8 +5555,8 @@ void CheckTossCoverSmoke(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 			sMaxRight = __min(iSearchRange, MAXCOL - ((pSoldier->sGridNo % MAXCOL) + 1));
 
 			// determine maximum vertical limits
-			sMaxUp = __min(iSearchRange, (pSoldier->sGridNo / MAXROW));
-			sMaxDown = __min(iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXROW) + 1));
+			sMaxUp = __min(iSearchRange, (pSoldier->sGridNo / MAXCOL));
+			sMaxDown = __min(iSearchRange, MAXROW - ((pSoldier->sGridNo / MAXCOL) + 1));
 
 			// check all tiles in range
 			for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -5855,7 +5881,7 @@ void CheckTossAt(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow, INT32 sTargetSpo
 	ubChanceToReallyHit = (ubChanceToHit * ubChanceToGetThrough) / 100;
 	//DebugShot( pSoldier, String("chance to really hit %d", ubChanceToReallyHit));
 
-	iHitRate = (pSoldier->bActionPoints * ubChanceToHit) / ubAPCost;
+	iHitRate = (ubAPCost > 0) ? (pSoldier->bActionPoints * ubChanceToHit) / ubAPCost : 0;
 	//DebugShot( pSoldier, String("hit rate %d", iHitRate));
 
 	iAttackValue = (iHitRate * ubChanceToReallyHit * iTotalThreatValue) / 1000;
@@ -5887,7 +5913,7 @@ void CheckTossAt(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow, INT32 sTargetSpo
 		ubChanceToReallyHit = (ubChanceToHit * ubChanceToGetThrough) / 100;
 		//DebugShot( pSoldier, String("chance to really hit %d", ubChanceToReallyHit));
 
-		iHitRate = (pSoldier->bActionPoints * ubChanceToHit) / ubAPCost;
+		iHitRate = (ubAPCost > 0) ? (pSoldier->bActionPoints * ubChanceToHit) / ubAPCost : 0;
 		//DebugShot( pSoldier, String("hit rate %d", iHitRate));
 
 		iAttackValue = (iHitRate * ubChanceToReallyHit * iTotalThreatValue) / 1000;
@@ -5899,7 +5925,7 @@ void CheckTossAt(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow, INT32 sTargetSpo
 		ubAPCost += GetAPsToChangeStance(pSoldier, ANIM_STAND);
 	}
 
-	if ( ubChanceToReallyHit > 0 )
+	if ( ubChanceToReallyHit > 0 && pSoldier->bActionPoints >= ubAPCost )
 	{
 		// OOOF!	That was a lot of work!	But we've got a new best target!
 		pBestThrow->ubPossible			= TRUE;

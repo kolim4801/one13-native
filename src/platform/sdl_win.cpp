@@ -118,6 +118,8 @@ std::atomic<unsigned> g_presented_strategy_actions{0};
 bool g_modular_display = false;
 bool g_side_host_cursor = false;
 bool g_side_cancel_pending = false;
+bool g_tactical_cancel_pending = false;
+bool g_tactical_left_down[3] = {false, false, false};
 Ja2SidePresses g_side_mouse{};
 Ja2SideFrame g_side_frame{};
 bool g_side_frame_ok = false;
@@ -298,6 +300,31 @@ void mouse_hook(UINT msg, DWORD data) {
   post(g_hwnd, msg, 0, MAKELPARAM(cursor.x, cursor.y));
 }
 
+void release_mouse_buttons() {
+  static constexpr struct { UINT vk, msg; DWORD data; } kButtons[] = {
+    {VK_LBUTTON, WM_LBUTTONUP, 0},
+    {VK_RBUTTON, WM_RBUTTONUP, 0},
+    {VK_MBUTTON, WM_MBUTTONUP, 0},
+    {VK_XBUTTON1, WM_XBUTTONUP, XBUTTON1 << 16},
+    {VK_XBUTTON2, WM_XBUTTONUP, XBUTTON2 << 16},
+  };
+  for (const auto &b : kButtons) {
+    bool held = false;
+    {
+      std::lock_guard<std::recursive_mutex> g(g_m);
+      held = g_vk[b.vk];
+      g_vk[b.vk] = false;
+    }
+    if (held) mouse_hook(b.msg, b.data);
+  }
+}
+
+int SDLCALL drop_queued_touch_mouse(void *, SDL_Event *e) {
+  if (e->type == SDL_MOUSEMOTION && e->motion.which == SDL_TOUCH_MOUSEID) return 0;
+  if ((e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP) && e->button.which == SDL_TOUCH_MOUSEID) return 0;
+  return 1;
+}
+
 // Upload only the dirty rect (B-D20). dw/dh == 0 means the picture did not change (cursor-only); the
 // texture is left as is and the caller just re-renders the overlay. On (re)create the whole frame is
 // uploaded. With g_tex_convert the dirty rows are converted RGB565 -> ARGB into a reused buffer. Returns
@@ -349,7 +376,7 @@ SDL_Texture *g_ovl_tex = nullptr;
 int g_ovl_tex_w = 0, g_ovl_tex_h = 0, g_ovl_w = 0, g_ovl_h = 0, g_ovl_x = 0, g_ovl_y = 0;
 unsigned g_ovl_last_gen = 0;
 bool g_ovl_last_vis = false;
-int g_ovl_last_lw = 0, g_ovl_last_lh = 0;
+int g_ovl_last_lx = 0, g_ovl_last_ly = 0, g_ovl_last_lw = 0, g_ovl_last_lh = 0;
 
 void reset_pad_overlay() {
   if (g_ovl_tex) SDL_DestroyTexture(g_ovl_tex);
@@ -357,16 +384,21 @@ void reset_pad_overlay() {
   g_ovl_tex_w = g_ovl_tex_h = 0;
   g_ovl_last_vis = false;
   g_ovl_last_gen = 0;
+  g_ovl_last_lx = g_ovl_last_ly = 0;
   g_ovl_last_lw = g_ovl_last_lh = 0;
 }
 
-void sync_pad_overlay(int lw, int lh) {
+void sync_pad_overlay(const Ja2SideRect &bounds) {
   const bool visible = ja2n_pad_overlay_visible();
   const unsigned generation = ja2n_pad_overlay_generation();
   if (visible == g_ovl_last_vis && generation == g_ovl_last_gen &&
-      lw == g_ovl_last_lw && lh == g_ovl_last_lh) return;
+      bounds.x == g_ovl_last_lx && bounds.y == g_ovl_last_ly && bounds.w == g_ovl_last_lw && bounds.h == g_ovl_last_lh) return;
 
-  const uint32_t *pixels = ja2n_pad_overlay_pixels(lw, lh, &g_ovl_w, &g_ovl_h, &g_ovl_x, &g_ovl_y);
+  const uint32_t *pixels = ja2n_pad_overlay_pixels(bounds.w, bounds.h, &g_ovl_w, &g_ovl_h, &g_ovl_x, &g_ovl_y);
+  if (pixels) {
+    g_ovl_x += bounds.x;
+    g_ovl_y += bounds.y;
+  }
   if (g_gl) {
     const bool ok = gp_overlay(pixels, g_ovl_w, g_ovl_h, g_ovl_x, g_ovl_y, pixels != nullptr);
     if (!ok) {
@@ -388,8 +420,10 @@ void sync_pad_overlay(int lw, int lh) {
   }
   g_ovl_last_vis = (pixels != nullptr);
   g_ovl_last_gen = generation;
-  g_ovl_last_lw = lw;
-  g_ovl_last_lh = lh;
+  g_ovl_last_lx = bounds.x;
+  g_ovl_last_ly = bounds.y;
+  g_ovl_last_lw = bounds.w;
+  g_ovl_last_lh = bounds.h;
 }
 bool g_cur_visible = false; Uint32 g_last_cursor_present = 0; std::vector<uint32_t> g_cur_argb;
 // Last uploaded cursor (P-1): the cursor is re-read on every presented frame but rarely changes; an
@@ -462,6 +496,9 @@ void logical_size(int *lw, int *lh) {
 }
 bool monitor_curved() { return g_gl && gp_monitor_curve_active(); }
 bool explicit_pointer_view() { return uses_side_layout() || monitor_curved(); }
+bool touch_integer_scale() {
+  return !g_stretch && (g_gl ? g_integer_scale : (g_ren && SDL_RenderGetIntegerScale(g_ren) != 0));
+}
 bool cropped_strategy_view() { return g_strategy_view && !g_stretch && !ja2n_pad_mapper_active(); }
 
 Ja2SideLayout side_layout() {
@@ -476,12 +513,46 @@ Ja2SideLayout side_layout() {
   return result;
 }
 SDL_Rect sdl_rect(const Ja2SideRect &r) { return {r.x, r.y, r.w, r.h}; }
+void drain_tactical_cancel_locked() {
+  if (g_tactical_cancel_pending) {
+    if (ja2_tactical_actions_cancel_pointer) ja2_tactical_actions_cancel_pointer();
+    g_tactical_cancel_pending = false;
+  }
+}
+bool tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool visible) {
+  if (!ja2_tactical_actions_pointer) return false;
+  CRITICAL_SECTION *cs = ja2n_game_loop_cs();
+  if (!TryEnterCriticalSection(cs)) {
+    if (phase == JA2_TACTICAL_UP) { g_tactical_cancel_pending = true; g_present_pending = true; }
+    return false;
+  }
+  const bool drained = g_tactical_cancel_pending;
+  drain_tactical_cancel_locked();
+  const bool consumed = ja2_tactical_actions_pointer(phase, x, y, device, visible);
+  LeaveCriticalSection(cs);
+  if (drained) g_present_pending = true;
+  return consumed;
+}
+void tactical_actions_cancel_pointer() {
+  if (!ja2_tactical_actions_cancel_pointer) return;
+  CRITICAL_SECTION *cs = ja2n_game_loop_cs();
+  if (!TryEnterCriticalSection(cs)) {
+    g_tactical_cancel_pending = true;
+    g_present_pending = true;
+    return;
+  }
+  g_tactical_cancel_pending = false;
+  ja2_tactical_actions_cancel_pointer();
+  LeaveCriticalSection(cs);
+  g_present_pending = true;
+}
 const Ja2SideFrame *side_frame(const Ja2SideLayout &layout) {
   if (!ja2_side_fields_frame) return nullptr;
   const bool shown = layout.left.w && !ja2n_pad_mapper_active();
-  if (!shown && !g_side_frame_ok) return nullptr;
+  if (!shown && !g_side_frame_ok && !g_side_cancel_pending) return nullptr;
   CRITICAL_SECTION *cs = ja2n_game_loop_cs();
   if (TryEnterCriticalSection(cs)) {
+    drain_tactical_cancel_locked();
     if (g_side_cancel_pending && ja2_side_fields_pointer) {
       ja2_side_fields_pointer(JA2_SIDE_CANCEL, {}, 0, false);
       g_side_cancel_pending = false;
@@ -490,6 +561,8 @@ const Ja2SideFrame *side_frame(const Ja2SideLayout &layout) {
     g_side_frame_ok = ja2_side_fields_frame(&desired, &g_side_frame);
     g_side_frame_layout = desired;
     LeaveCriticalSection(cs);
+  } else {
+    g_present_pending = true;
   }
   return shown && g_side_frame_ok && layout.left.w == g_side_frame_layout.left.w
       && layout.right.w == g_side_frame_layout.right.w && layout.left.h == g_side_frame_layout.left.h
@@ -499,16 +572,19 @@ bool side_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uintptr_t devic
   if (!ja2_side_fields_pointer) return false;
   CRITICAL_SECTION *cs = ja2n_game_loop_cs();
   if (!TryEnterCriticalSection(cs)) {
-    if (phase == JA2_SIDE_UP || phase == JA2_SIDE_CANCEL) g_side_cancel_pending = true;
+    if (phase == JA2_SIDE_UP || phase == JA2_SIDE_CANCEL) { g_side_cancel_pending = true; g_present_pending = true; }
     return false;
   }
+  bool drained_cancel = g_tactical_cancel_pending;
+  drain_tactical_cancel_locked();
   if (g_side_cancel_pending) {
     ja2_side_fields_pointer(JA2_SIDE_CANCEL, {}, 0, false);
     g_side_cancel_pending = false;
+    drained_cancel = true;
   }
   const bool consumed = ja2_side_fields_pointer(phase, point, device, visible);
   LeaveCriticalSection(cs);
-  if (consumed) g_present_pending = true;
+  if (consumed || drained_cancel || phase == JA2_SIDE_CANCEL) g_present_pending = true;
   return consumed;
 }
 bool strategy_touch(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed) {
@@ -591,7 +667,7 @@ void apply_visual(bool filter_changed) {
 // CO-10-Rest: flat rect+colour arrays for both present paths - the owned mercs' marks plus, while it runs,
 // the hand-over toast on top. Same layer as the badge: over the finished frame, game surface untouched.
 constexpr int kCoopMarks = 128;  // 25 mercs x 2 pips + 10 portraits x 2 trims + toast bevel (plenty of room)
-int coop_mark_rects(SDL_Rect *r, uint16_t *c, int max, int lw, int lh) {
+int coop_mark_rects(SDL_Rect *r, uint16_t *c, int max, const Ja2SideRect &bounds) {
   if (g_toast_until && !toast_visible(SDL_GetTicks())) { g_toast_until = 0; g_present_pending = true; }  // expired: redraw without it
   ja2n::coop::Mark mk[kCoopMarks];
   int n = 0;
@@ -609,19 +685,23 @@ int coop_mark_rects(SDL_Rect *r, uint16_t *c, int max, int lw, int lh) {
     // clip to the logical screen: neither renderer path may paint into the letterbox margins (the scissor
     // clear ignores the viewport), and SDL_RenderFillRect with logical size does not clip either
     SDL_Rect q{mk[i].x, mk[i].y, mk[i].w, mk[i].h};
-    if (q.x < 0) { q.w += q.x; q.x = 0; }
-    if (q.y < 0) { q.h += q.y; q.y = 0; }
-    if (q.x + q.w > lw) q.w = lw - q.x;
-    if (q.y + q.h > lh) q.h = lh - q.y;
+    if (q.x < bounds.x) { q.w -= (bounds.x - q.x); q.x = bounds.x; }
+    if (q.y < bounds.y) { q.h -= (bounds.y - q.y); q.y = bounds.y; }
+    if (q.x + q.w > bounds.x + bounds.w) q.w = bounds.x + bounds.w - q.x;
+    if (q.y + q.h > bounds.y + bounds.h) q.h = bounds.y + bounds.h - q.y;
     if (q.w <= 0 || q.h <= 0) { --m; continue; }  // fully outside: dropped, no gap in the arrays
     r[m] = q; c[m] = mk[i].color;
   }
   if (m + 1 < max && toast_visible(SDL_GetTicks())) {
     if (!g_toast_logged) { g_toast_logged = true; fprintf(stderr, "[ja2n] coop: toast P%d %04x shown\n", g_toast_player, g_toast_color); }
-    ja2n::coop::ToastRect t = ja2n::coop::toast_rect(lw);
-    int bx = std::max(0, t.x - 1), by = std::max(0, t.y - 1);
-    r[m] = SDL_Rect{bx, by, std::min(lw - bx, t.w + 2), t.h + 2}; c[m] = ja2n::coop::kShadow565; ++m;
-    r[m] = SDL_Rect{t.x, t.y, t.w, t.h}; c[m] = g_toast_color; ++m;
+    ja2n::coop::ToastRect t = ja2n::coop::toast_rect(bounds.w);
+    t.x += bounds.x;
+    t.y += bounds.y;
+    int bx = std::max(bounds.x, t.x - 1), by = std::max(bounds.y, t.y - 1);
+    int bw = std::min(bounds.x + bounds.w - bx, t.w + 2);
+    int bh = std::min(bounds.y + bounds.h - by, t.h + 2);
+    r[m] = SDL_Rect{bx, by, bw, bh}; c[m] = ja2n::coop::kShadow565; ++m;
+    r[m] = SDL_Rect{t.x, t.y, std::min(bounds.x + bounds.w - t.x, t.w), t.h}; c[m] = g_toast_color; ++m;
   }
   return m;
 }
@@ -631,14 +711,19 @@ void publish_side_visibility(bool visible, const Ja2SideFrame *frame) {
   if (!visible) show_side_cursor(false);
 }
 void render() {
-  if (uses_side_layout() && JA2N_WEAK_REF(guiCurrentScreen)) {
-    int lw, lh; logical_size(&lw, &lh);
+  if ((uses_side_layout() && JA2N_WEAK_REF(guiCurrentScreen)) || g_tactical_cancel_pending) {
     CRITICAL_SECTION *cs = ja2n_game_loop_cs();
     if (TryEnterCriticalSection(cs)) {
-      // The message box paints over the last game frame, so keep that frame's view.
-      if (guiCurrentScreen != MSG_BOX_SCREEN)
-        g_strategy_view = guiCurrentScreen == MAP_SCREEN && ja2_side_fits_strategy_canvas(lw, lh);
+      drain_tactical_cancel_locked();
+      if (uses_side_layout() && JA2N_WEAK_REF(guiCurrentScreen)) {
+        int lw, lh; logical_size(&lw, &lh);
+        // The message box paints over the last game frame, so keep that frame's view.
+        if (guiCurrentScreen != MSG_BOX_SCREEN)
+          g_strategy_view = guiCurrentScreen == MAP_SCREEN && ja2_side_fits_strategy_canvas(lw, lh);
+      }
       LeaveCriticalSection(cs);
+    } else {
+      g_present_pending = true;
     }
   }
   const Ja2SideLayout placement = uses_side_layout() ? side_layout() : Ja2SideLayout{};
@@ -648,14 +733,15 @@ void render() {
   const Ja2SideFrame *fields = side_frame(placement);
   if (g_gl) {
     int lw = 640, lh = 480; logical_size(&lw, &lh);
+    const Ja2SideRect view_bounds = (cropped && source.w > 0 && source.h > 0) ? source : Ja2SideRect{0, 0, lw, lh};
     const int right = cropped ? source.x + source.w : lw, top = cropped ? source.y : 0;
     SDL_Rect ring{right - 16, top + 6, 10, 10}, fill{right - 14, top + 8, 6, 6};
     bool badge = (g_badge_phase = badge_phase(SDL_GetTicks())) == 1;
     if (badge && !g_badge_logged) { g_badge_logged = true; fprintf(stderr, "[ja2n] coop: badge %04x ring %04x shown\n", g_badge_fill, g_badge_ring); }
     SDL_Rect tr[4]; int trn = touch_ring_rects(tr); // I-4 long-press ring
     SDL_Rect mr[kCoopMarks]; uint16_t mc[kCoopMarks]; // CO-10-Rest owner marks + toast
-    int mrn = coop_mark_rects(mr, mc, kCoopMarks, lw, lh);
-    sync_pad_overlay(lw, lh);
+    int mrn = coop_mark_rects(mr, mc, kCoopMarks, view_bounds);
+    sync_pad_overlay(view_bounds);
     publish_side_visibility(gp_side_fields(placement, fields), fields);
     gp_render(placement, g_cur_visible && !g_side_host_cursor, cursor.x - g_cur_hx, cursor.y - g_cur_hy,
               badge, ring, g_badge_ring, fill, g_badge_fill, trn, tr, 0xFFFF, mrn, mr, mc);
@@ -680,7 +766,8 @@ void render() {
   if (explicit_view) SDL_RenderSetClipRect(g_ren, &view);
   if (g_tex) SDL_RenderCopy(g_ren, g_tex, nullptr, explicit_view ? &destination : nullptr);
   int lw = 640, lh = 480; logical_size(&lw, &lh);
-  sync_pad_overlay(lw, lh);
+  const Ja2SideRect view_bounds = (cropped && source.w > 0 && source.h > 0) ? source : Ja2SideRect{0, 0, lw, lh};
+  sync_pad_overlay(view_bounds);
   auto out_rect = [&](const SDL_Rect &r) -> SDL_Rect {
     if (explicit_view) return sdl_rect(ja2_side_output_rect(&placement, {r.x, r.y, r.w, r.h}));
     if (!g_stretch || !have_out) return r;
@@ -708,7 +795,7 @@ void render() {
   }
   { // CO-10-Rest owner marks + toast, below the cursor like in the GL path
     SDL_Rect mr[kCoopMarks]; uint16_t mc[kCoopMarks];
-    int mrn = coop_mark_rects(mr, mc, kCoopMarks, lw, lh);
+    int mrn = coop_mark_rects(mr, mc, kCoopMarks, view_bounds);
     for (int i = 0; i < mrn; ++i) { set_565(mc[i]); SDL_Rect dr = out_rect(mr[i]); SDL_RenderFillRect(g_ren, &dr); }
     if (mrn) SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
   }
@@ -1075,6 +1162,7 @@ void present(bool force) {
           g_cur_visible = false; ja2_ddraw_read_cursor(upload_cursor, nullptr);
           render(); g_last_cursor_present = now;
         }
+        if (g_side_cancel_pending || g_tactical_cancel_pending) g_present_pending = true;
       }
       if (p0) ja2n_prof_present(ja2n_prof_now_us() - p0);
     }
@@ -1140,16 +1228,15 @@ void pump() {
   static SDL_TouchID side_touch_device = 0;
   static SDL_FingerID side_touch_finger = 0;
   static bool side_touch_captured = false;
-  constexpr uintptr_t touch_pointer = JA2_TACTICAL_TOUCH_POINTER, mouse_pointer = 2, pad_pointer = 3;
-  const auto tactical_pointer = ja2_tactical_actions_pointer;
+  constexpr uintptr_t touch_pointer = JA2_TACTICAL_TOUCH_POINTER, mouse_pointer = 2, pad_pointer = 3, side_touch_pointer = 4, touch_synth_pointer = 5;
   // [Native] input= (D-033, I-3): real device events of disabled classes are dropped; synthetic ones (pad, script:
   // windowID 0) always pass. Mouse events from touch carry SDL_TOUCH_MOUSEID and count as touch.
   static const bool in_kbd = ja2n_input_enabled("keyboard"), in_mouse = ja2n_input_enabled("mouse"), in_touch = ja2n_input_enabled("touch");
   static bool mapper_keys[SDL_NUM_SCANCODES] = {};
   { // I-4/G6: fresh letterbox sizes BEFORE the poll - finger events map through the CURRENT window
-    int lw = 640, lh = 480, ww = 640, wh = 480; bool isc = false;
+    int lw = 640, lh = 480, ww = 640, wh = 480;
     logical_size(&lw, &lh);
-    if (!g_gl && g_ren && !g_stretch) isc = SDL_RenderGetIntegerScale(g_ren) != 0;
+    const bool isc = touch_integer_scale();
     if (g_win) SDL_GetWindowSize(g_win, &ww, &wh);
     ja2n_touch_sizes(ww, wh, lw, lh, isc, g_stretch || explicit_pointer_view());
   }
@@ -1270,19 +1357,24 @@ void pump() {
         e.motion.y = std::min(std::max(e.motion.y, bounds.y), bounds.y + bounds.h - 1);
       }
       update_cursor(e.motion.x, e.motion.y);
-      if (tactical_pointer) {
-        tactical_pointer(JA2_TACTICAL_MOVE, e.motion.x, e.motion.y, mouse_pointer, !mapper && (!sized_view || side_region == JA2_SIDE_GAME));
-        tactical_pointer(JA2_TACTICAL_MOVE, e.motion.x, e.motion.y, pad_pointer, !mapper);
+      if (ja2_tactical_actions_pointer) {
+        if (e.motion.which == SDL_TOUCH_MOUSEID) {
+          tactical_actions_pointer(JA2_TACTICAL_MOVE, e.motion.x, e.motion.y, touch_synth_pointer, !mapper && (!sized_view || side_region == JA2_SIDE_GAME));
+        } else {
+          tactical_actions_pointer(JA2_TACTICAL_MOVE, e.motion.x, e.motion.y, mouse_pointer, !mapper && (!sized_view || side_region == JA2_SIDE_GAME));
+          tactical_actions_pointer(JA2_TACTICAL_MOVE, e.motion.x, e.motion.y, pad_pointer, !mapper);
+        }
       }
       if (!mapper) mouse_hook(WM_MOUSEMOVE, 0);
       moved = true; break;
     case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
       bool down = e.type == SDL_MOUSEBUTTONDOWN;
+      const int dev_idx = (e.button.which == SDL_TOUCH_MOUSEID - 1) ? 1 : (e.button.which == SDL_TOUCH_MOUSEID) ? 2 : 0;
       if ((mapped_view || g_side_mouse.separate || g_side_mouse.game) && e.button.windowID) {
         const bool consumed = e.button.button == SDL_BUTTON_LEFT &&
           side_pointer(down ? JA2_SIDE_DOWN : JA2_SIDE_UP, side_point, mouse_pointer, side_ready && !mapper);
         const bool deliver = ja2_side_mouse_deliver(&g_side_mouse, e.button.button, down, sized_view, side_region);
-        if (consumed || !deliver) break;
+        if (consumed || !deliver) { if (e.button.button == SDL_BUTTON_LEFT) g_tactical_left_down[dev_idx] = false; break; }
       }
       if (e.button.which == SDL_TOUCH_MOUSEID - 1) { // Synthetic controller click from pad.cpp.
         const POINT cursor = cursor_pos();
@@ -1291,11 +1383,17 @@ void pump() {
       } else {
         update_cursor(e.button.x, e.button.y);
       }
-      if (e.button.button == SDL_BUTTON_LEFT && tactical_pointer &&
-          tactical_pointer(down ? JA2_TACTICAL_DOWN : JA2_TACTICAL_UP, e.button.x, e.button.y,
-                           e.button.which == SDL_TOUCH_MOUSEID - 1 ? pad_pointer : mouse_pointer,
-                           !mapper && (!sized_view || side_region == JA2_SIDE_GAME))) {
-        moved = true; break;
+      if (e.button.button == SDL_BUTTON_LEFT && ja2_tactical_actions_pointer) {
+        const uintptr_t dev = dev_idx == 1 ? pad_pointer : dev_idx == 2 ? touch_synth_pointer : mouse_pointer;
+        const bool was_down = !down && g_tactical_left_down[dev_idx];
+        g_tactical_left_down[dev_idx] = false;
+        const bool consumed = tactical_actions_pointer(
+            down ? JA2_TACTICAL_DOWN : JA2_TACTICAL_UP, e.button.x, e.button.y, dev,
+            !mapper && (!sized_view || side_region == JA2_SIDE_GAME));
+        if (down && consumed) g_tactical_left_down[dev_idx] = true;
+        if (consumed || was_down) {
+          moved = true; break;
+        }
       }
       UINT m = 0, vk = 0; DWORD data = 0;
       switch (e.button.button) {
@@ -1330,16 +1428,20 @@ void pump() {
     case SDL_WINDOWEVENT:
       if (e.window.windowID != SDL_GetWindowID(g_win)) break;
       if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-        if (ja2_tactical_actions_cancel_pointer) ja2_tactical_actions_cancel_pointer();
+        tactical_actions_cancel_pointer();
         if (tactical_touch_captured) strategy_touch(JA2_TACTICAL_UP, 0, 0, touch_pointer, false);
         tactical_touch_captured = false;
         if (uses_side_layout()) side_pointer(JA2_SIDE_CANCEL, {}, 0, false);
         show_side_cursor(false);
         side_touch_captured = false;
         g_side_mouse = {};
+        std::fill_n(g_tactical_left_down, 3, false);
         g_win_focused = false;
         update_focus_mute();
         std::fill_n(mapper_keys, SDL_NUM_SCANCODES, false);
+        ja2n_touch_reset(false);
+        SDL_FilterEvents(drop_queued_touch_mouse, nullptr);
+        release_mouse_buttons();
         release_modifiers();
         post(g_hwnd, WM_KILLFOCUS, 0, 0);
         post(g_hwnd, WM_ACTIVATEAPP, 0, 0);
@@ -1387,7 +1489,7 @@ void pump() {
         const bool same = side_touch_captured && e.tfinger.touchId == side_touch_device && e.tfinger.fingerId == side_touch_finger;
         if (same || (down && !side_touch_captured && (side_region == JA2_SIDE_LEFT || side_region == JA2_SIDE_RIGHT))) {
           const auto phase = down ? JA2_SIDE_DOWN : up ? JA2_SIDE_UP : JA2_SIDE_MOVE;
-          const bool consumed = side_pointer(phase, point, touch_pointer, side_hit_ready(layout) && !mapper);
+          const bool consumed = side_pointer(phase, point, side_touch_pointer, side_hit_ready(layout) && !mapper);
           if (same || consumed) {
             side_touch_captured = !up;
             side_touch_device = e.tfinger.touchId;
@@ -1401,35 +1503,34 @@ void pump() {
         e.tfinger.x = static_cast<float>(point.game_x / layout.game_w);
         e.tfinger.y = static_cast<float>(point.game_y / layout.game_h);
       }
-      if (tactical_touch_captured || e.type == SDL_FINGERDOWN) {
-        const bool same = e.tfinger.touchId == tactical_touch_device && e.tfinger.fingerId == tactical_touch_finger;
-        if (tactical_touch_captured && !same) break;
+      const bool tac_same = tactical_touch_captured && e.tfinger.touchId == tactical_touch_device && e.tfinger.fingerId == tactical_touch_finger;
+      if (tac_same || (!tactical_touch_captured && e.type == SDL_FINGERDOWN)) {
         int lw = 640, lh = 480, ww = 0, wh = 0;
         logical_size(&lw, &lh); SDL_GetWindowSize(g_win, &ww, &wh);
-        const bool integer = !g_gl && g_ren && !g_stretch && SDL_RenderGetIntegerScale(g_ren);
+        const bool integer = touch_integer_scale();
         float x = 0, y = 0;
         const bool mapped = ja2n_touch_map_point(e.tfinger.x, e.tfinger.y, ww, wh, lw, lh, integer, &x, &y, g_stretch || mapped_view);
         const auto phase = e.type == SDL_FINGERDOWN ? JA2_TACTICAL_DOWN :
                            e.type == SDL_FINGERUP ? JA2_TACTICAL_UP : JA2_TACTICAL_MOVE;
         const bool allowed = mapped && !mapper && (!sized_view || side_region == JA2_SIDE_GAME);
-        const bool strategy = JA2N_WEAK_REF(guiCurrentScreen) && guiCurrentScreen == MAP_SCREEN;
-        if (((strategy || tactical_touch_captured) &&
-                strategy_touch(phase, static_cast<int>(x), static_cast<int>(y), touch_pointer, allowed)) ||
-            (tactical_pointer && tactical_pointer(phase, static_cast<int>(x), static_cast<int>(y), touch_pointer, allowed))) {
+        const bool handled = strategy_touch(phase, static_cast<int>(x), static_cast<int>(y), touch_pointer, allowed) ||
+            (ja2_tactical_actions_pointer && tactical_actions_pointer(phase, static_cast<int>(x), static_cast<int>(y), touch_pointer, allowed));
+        if (handled || tac_same) {
           tactical_touch_captured = phase != JA2_TACTICAL_UP;
           tactical_touch_device = e.tfinger.touchId;
           tactical_touch_finger = e.tfinger.fingerId;
           break;
         }
       }
+      if (tactical_touch_captured && e.type == SDL_FINGERDOWN) break;
       ja2n_touch_event(e); break;
     }
     default: ja2n_pad_event(e); break;
     }
   }
-  { int lw = 640, lh = 480, ww = 640, wh = 480; bool isc = false;
+  { int lw = 640, lh = 480, ww = 640, wh = 480;
     logical_size(&lw, &lh);
-    if (!g_gl && g_ren && !g_stretch) isc = SDL_RenderGetIntegerScale(g_ren) != 0;
+    const bool isc = touch_integer_scale();
     if (g_win) SDL_GetWindowSize(g_win, &ww, &wh);
     const POINT cursor = cursor_pos();
     ja2n_pad_update(cursor.x, cursor.y, lw, lh);
@@ -1601,6 +1702,8 @@ HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR title, DWORD, int, int, int w, int h,
   g_presented_strategy_actions.store(0, std::memory_order_relaxed);
   g_side_host_cursor = false;
   g_side_cancel_pending = false;
+  g_tactical_cancel_pending = false;
+  std::fill_n(g_tactical_left_down, 3, false);
   g_side_mouse = {};
   g_integer_scale = ja2n_want_integer_scale(getenv("JA2N_INTEGER_SCALE"), ja2n_native_ini("integer_scale").c_str());
   const auto scanlines = ja2n_native_ini("crt_scanlines");

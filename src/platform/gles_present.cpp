@@ -163,20 +163,29 @@ bool bind_output_effects()
       !gl.glCheckFramebufferStatus || !gl.glFramebufferTexture2D || g_dw <= 0 || g_dh <= 0)
     return false;
   if (g_effects.width != g_dw || g_effects.height != g_dh) {
-    g_effects.width = g_dw;
-    g_effects.height = g_dh;
+    g_effects.width = 0;
+    g_effects.height = 0;
     g_effects.ready = false;
+    while (gl.glGetError() != GL_NO_ERROR) {}
     if (!g_effects.target) gl.glGenFramebuffers(1, &g_effects.target);
     if (!g_effects.texture) gl.glGenTextures(1, &g_effects.texture);
-    if (!g_effects.target || !g_effects.texture)
+    if (!g_effects.target || !g_effects.texture) {
+      gl.glBindFramebuffer(GL_FRAMEBUFFER, 0);
       return false;
+    }
     gl.glBindFramebuffer(GL_FRAMEBUFFER, g_effects.target);
     gl.glBindTexture(GL_TEXTURE_2D, g_effects.texture);
     tex_params(true);
     gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_dw, g_dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_effects.texture, 0);
-    g_effects.ready = gl.glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    const GLenum error = gl.glGetError();
+    const GLenum status = gl.glCheckFramebufferStatus(GL_FRAMEBUFFER);
     gl.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (error != GL_NO_ERROR || status != GL_FRAMEBUFFER_COMPLETE)
+      return false;
+    g_effects.width = g_dw;
+    g_effects.height = g_dh;
+    g_effects.ready = true;
   }
   if (!g_effects.ready)
     return false;

@@ -28,7 +28,7 @@ void ja2n_touch_update(int win_w, int win_h, int log_w, int log_h, bool integer_
 bool ja2n_touch_ring(int *x, int *y, float *progress);
 // Test hook: clear all gesture state (releases a held left drag, zeroes the pointer). Production never
 // calls this; the unit test uses it between scenarios.
-void ja2n_touch_reset();
+void ja2n_touch_reset(bool push_release = true);
 // Pure: normalized touch coords -> logical pixels through the letterboxed viewport (SDL logical-size
 // math, integer scale included; works in window units - the drawable aspect is the same, HiDPI ratios
 // cancel out). Letterbox bars clamp to the nearest edge, like the mouse path. false = degenerate sizes.

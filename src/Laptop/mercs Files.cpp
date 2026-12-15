@@ -502,6 +502,7 @@ void ExitMercsFiles()
 	MSYS_RemoveRegion( &gMercSelectedFaceRegion);
 
 	UnloadButtonImage( guiButtonImage );
+	UnloadButtonImage( guiMercWeaponKitButtonImage );
 	RemoveButton( guiPrevButton );
 	RemoveButton( guiNextButton );
 	RemoveButton( guiHireButton );
@@ -777,7 +778,7 @@ void BtnMercPrevButtonCallback(GUI_BUTTON *btn,INT32 reason)
 			}
 			// WANNE: If current profile has an alternate profile, skip the previous one, because it is the alternate profile,
 			// otherwise we have both profiles available in MERC!
-			if (gConditionsForMercAvailability[ GetAvailableMercIndex(gubCurMercIndex) ].uiAlternateIndex != 255)
+			if (gubCurMercIndex > 0 && gConditionsForMercAvailability[ GetAvailableMercIndex(gubCurMercIndex) ].uiAlternateIndex != 255)
 			{
 				gubCurMercIndex--;
 			}
@@ -1332,7 +1333,7 @@ void HandleMercsFilesKeyBoardInput( )
 						gubCurMercIndex--;
 					// WANNE: If current profile has an alternate profile, skip the previous one, because it is the alternate profile,
 					// otherwise we have both profiles available in MERC!
-					if (gConditionsForMercAvailability[ GetAvailableMercIndex(gubCurMercIndex) ].uiAlternateIndex != 255)
+					if (gubCurMercIndex > 0 && gConditionsForMercAvailability[ GetAvailableMercIndex(gubCurMercIndex) ].uiAlternateIndex != 255)
 						gubCurMercIndex--;
 
 					RenderMercsFiles( );
@@ -1368,7 +1369,7 @@ void HandleMercsFilesKeyBoardInput( )
 						gubCurMercIndex = 0;
 					// WANNE: If current profile has an alternate profile, skip the previous one, because it is the alternate profile,
 					// otherwise we have both profiles available in MERC!
-					if (gConditionsForMercAvailability[ GetAvailableMercIndex(gubCurMercIndex) ].uiAlternateIndex != 255)
+					if (gubCurMercIndex > 0 && gConditionsForMercAvailability[ GetAvailableMercIndex(gubCurMercIndex) ].uiAlternateIndex != 255)
 						gubCurMercIndex--;
 
 					RenderMercsFiles( );
@@ -1507,7 +1508,7 @@ void HandleMercsFilesKeyBoardInput( )
 						gubCurMercIndex--;
 					// WANNE: If current profile has an alternate profile, skip the previous one, because it is the alternate profile,
 					// otherwise we have both profiles available in MERC!
-					if (gConditionsForMercAvailability[ GetAvailableMercIndex(gubCurMercIndex) ].uiAlternateIndex != 255)
+					if (gubCurMercIndex > 0 && gConditionsForMercAvailability[ GetAvailableMercIndex(gubCurMercIndex) ].uiAlternateIndex != 255)
 						gubCurMercIndex--;
 
 					RenderMercsFiles( );

@@ -18,7 +18,7 @@
 #include <string.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.0"
+#define JA2N_VERSION "1.6.2"
 #endif
 
 #define SETUP_W 860
@@ -94,14 +94,18 @@ static bool find_pkg_cb(const char* rel_path, const char* full_path, bool is_dir
         if (p) {
             size_t root_len = strlen(full_path) - strlen(rel_path) + (size_t)(p - rel_path);
             snprintf(pkg_root, JA2C_MAX_PATH, "%.*s", (int)root_len, full_path);
+            return false;
         }
-        return false;
     }
     return true;
 }
 
 static bool fetch_online_payload_if_needed(SetupGuiState* st, char* err, size_t errsz) {
     if (has_bundled_engine(&st->opts)) return true;
+    if (!st->opts.prefix[0]) {
+        snprintf(err, errsz, "Missing install prefix");
+        return false;
+    }
     if (st->opts.offline_only) {
         snprintf(err, errsz, "Offline mode (--offline): bundled engine missing and network downloads disabled");
         return false;
@@ -381,6 +385,8 @@ static void render_step1(SDL_Renderer* r, const SetupGuiState* st) {
         } else if (i == 1) {
             ja2ui_draw_text(r, 448, ys[1], ub_val[0] ? "[SET]" : "[NOT SET - UB Optional]", 1, ub_val[0] ? JA2UI_GREEN : JA2UI_GOLD);
             ja2ui_draw_button(r, (SDL_Rect){770, 220, 54, 20}, "Clear", false, true, false);
+        } else if (i == 2) {
+            ja2ui_draw_text(r, 390, ys[2], st->opts.prefix[0] ? "[SET]" : "[MISSING - Required]", 1, st->opts.prefix[0] ? JA2UI_GREEN : JA2UI_RED);
         }
         ja2ui_fill_rect(r, 36, ys[i] + 18, 560, 32, JA2UI_CARD);
         ja2ui_draw_rect(r, 36, ys[i] + 18, 560, 32, st->active_field == i ? JA2UI_GOLD : JA2UI_DIM);
@@ -396,7 +402,7 @@ static void render_step1(SDL_Renderer* r, const SetupGuiState* st) {
     ja2ui_draw_button(r, (SDL_Rect){36, 500, 140, 34}, "View Credits", false, true, false);
     ja2ui_draw_button(r, (SDL_Rect){496, 500, 100, 34}, "<- Back", false, true, false);
     ja2ui_draw_button(r, (SDL_Rect){606, 500, 100, 34}, "Cancel", false, true, false);
-    ja2ui_draw_button(r, (SDL_Rect){716, 500, 108, 34}, "Next ->", true, src_val[0] != '\0', false);
+    ja2ui_draw_button(r, (SDL_Rect){716, 500, 108, 34}, "Next ->", true, src_val[0] != '\0' && st->opts.prefix[0] != '\0', false);
 }
 
 static void render_step2(SDL_Renderer* r, const SetupGuiState* st) {
@@ -553,7 +559,7 @@ static void handle_click(SetupGuiState* st, int mx, int my) {
         else if (ja2ui_hit_box(mx, my, 606, 500, 100, 34)) st->quit_req = true;
         else if (ja2ui_hit_box(mx, my, 716, 500, 108, 34)) {
             normalize_step1_paths(st);
-            if (st->opts.original[0] || st->opts.gog_installer[0]) {
+            if ((st->opts.original[0] || st->opts.gog_installer[0]) && st->opts.prefix[0]) {
                 st->step = 2;
             }
         }
@@ -721,7 +727,7 @@ int main(int argc, char** argv) {
                         st.step = 1;
                     } else if (st.step == 1) {
                         normalize_step1_paths(&st);
-                        if (st.opts.original[0] || st.opts.gog_installer[0]) {
+                        if ((st.opts.original[0] || st.opts.gog_installer[0]) && st.opts.prefix[0]) {
                             st.step = 2;
                         }
                     } else if (st.step == 2) {

@@ -1956,26 +1956,26 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 	{
 		if ( gfUIMouseOnValidCatcher == 1 && pSoldier->ubID == gubUIValidCatcherID )
 		{
-			swprintf( NameStr, TacticalStr[ CATCH_STR ] );
+			swprintf( NameStr, u"%s", TacticalStr[ CATCH_STR ] );
 			FindFontCenterCoordinates( sXPos, (INT16)(sYPos ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-			gprintfdirty( sX, sY, NameStr );
-			mprintf( sX, sY, NameStr );
+			gprintfdirty( sX, sY, u"%s", NameStr );
+			mprintf( sX, sY, u"%s", NameStr );
 			fRaiseName = TRUE;
 		}
 		else if ( gfUIMouseOnValidCatcher == 3 && pSoldier->ubID == gubUIValidCatcherID )
 		{
-			swprintf( NameStr, TacticalStr[ RELOAD_STR ] );
+			swprintf( NameStr, u"%s", TacticalStr[ RELOAD_STR ] );
 			FindFontCenterCoordinates( sXPos, (INT16)(sYPos ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-			gprintfdirty( sX, sY, NameStr );
-			mprintf( sX, sY, NameStr );
+			gprintfdirty( sX, sY, u"%s", NameStr );
+			mprintf( sX, sY, u"%s", NameStr );
 			fRaiseName = TRUE;
 		}
 		else if ( gfUIMouseOnValidCatcher == 4 && pSoldier->ubID == gubUIValidCatcherID )
 		{
-			swprintf( NameStr, pMessageStrings[ MSG_PASS ] );
+			swprintf( NameStr, u"%s", pMessageStrings[ MSG_PASS ] );
 			FindFontCenterCoordinates( sXPos, (INT16)(sYPos ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-			gprintfdirty( sX, sY, NameStr );
-			mprintf( sX, sY, NameStr );
+			gprintfdirty( sX, sY, u"%s", NameStr );
+			mprintf( sX, sY, u"%s", NameStr );
 			fRaiseName = TRUE;
 		}
 		// anv: if soldier is in vehicle, write its name instead of "vehicle"
@@ -1983,8 +1983,8 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 		{
 			swprintf( NameStr, u"(%s)", GetSoldierStructureForVehicle( pSoldier->iVehicleId )->GetName() );
 			FindFontCenterCoordinates( sXPos, (INT16)(sYPos ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-			gprintfdirty( sX, sY, NameStr );
-			mprintf( sX, sY, NameStr );
+			gprintfdirty( sX, sY, u"%s", NameStr );
+			mprintf( sX, sY, u"%s", NameStr );
 			fRaiseName = TRUE;
 		}
 		else if ( pSoldier->bAssignment >= ON_DUTY )
@@ -1992,20 +1992,20 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 			SetFontForeground( FONT_YELLOW );
 			swprintf( NameStr, u"(%s)", pAssignmentStrings[ pSoldier->bAssignment ] );
 			FindFontCenterCoordinates( sXPos, (INT16)(sYPos ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-			gprintfdirty( sX, sY, NameStr );
-			mprintf( sX, sY, NameStr );
+			gprintfdirty( sX, sY, u"%s", NameStr );
+			mprintf( sX, sY, u"%s", NameStr );
 			fRaiseName = TRUE;
 		}
 		else if ( pSoldier->bTeam == gbPlayerNum &&	pSoldier->bAssignment < ON_DUTY && pSoldier->bAssignment != CurrentSquad() && !( pSoldier->flags.uiStatusFlags & SOLDIER_MULTI_SELECTED ) )
 		{
 			if ( gGameExternalOptions.fUseXMLSquadNames )
-				swprintf( NameStr, SquadNames[ pSoldier->bAssignment ].squadname );
+				swprintf( NameStr, u"%s", SquadNames[ pSoldier->bAssignment ].squadname );
 			else
 				swprintf( NameStr, gzLateLocalizedString[ 34 ], ( pSoldier->bAssignment + 1 ) );
 
 			FindFontCenterCoordinates( sXPos, (INT16)(sYPos ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-			gprintfdirty( sX, sY, NameStr );
-			mprintf( sX, sY, NameStr );
+			gprintfdirty( sX, sY, u"%s", NameStr );
+			mprintf( sX, sY, u"%s", NameStr );
 			fRaiseName = TRUE;
 		}
 
@@ -2030,16 +2030,16 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 			//legion2 jazz
 			if ( pSoldier->ubBodyType == ROBOTNOWEAPON && pSoldier->bTeam == ENEMY_TEAM )
 			{
-				swprintf( NameStr, zGrod[0] );
+				swprintf( NameStr, u"%s", zGrod[0] );
 			}
 			//Legion	
 			else if ( pSoldier->ubBodyType == TANK_NE || pSoldier->ubBodyType == TANK_NW )
 			{
-				swprintf( NameStr, gNewVehicle[164].NewVehicleStrings );
+				swprintf( NameStr, u"%s", gNewVehicle[164].NewVehicleStrings );
 			}
 			else if ( zHiddenNames[pSoldier->ubProfile].Hidden == TRUE )
 			{
-				swprintf( NameStr, u"???" );
+				swprintf( NameStr, u"%s", u"???" );
 			}
 			else
 			{
@@ -2048,8 +2048,8 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 
 			INT16 sNameY = fRaiseName ? sYPos - 10 : sYPos;
 			FindFontCenterCoordinates( sXPos, sNameY, (INT16)(80), 1, NameStr, TINYFONT1, &sX, &sY );
-			gprintfdirty( sX, sY, NameStr );
-			mprintf( sX, sY, NameStr );
+			gprintfdirty( sX, sY, u"%s", NameStr );
+			mprintf( sX, sY, u"%s", NameStr );
 		}
 
 //		if ( pSoldier->ubProfile < FIRST_RPC || pSoldier->ubProfile >= GASTON || RPC_RECRUITED( pSoldier ) || AM_AN_EPC( pSoldier ) || ( pSoldier->flags.uiStatusFlags & SOLDIER_VEHICLE ) )
@@ -2085,8 +2085,8 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 							SetFontForeground( FONT_YELLOW );
 						else
 							SetFontForeground( FONT_MCOLOR_DKRED );
-						gprintfdirty( sXPos-2-len, sYPos-2, NameStr );
-						mprintf( sXPos-2-len, sYPos-2, NameStr );
+						gprintfdirty( sXPos-2-len, sYPos-2, u"%s", NameStr );
+						mprintf( sXPos-2-len, sYPos-2, u"%s", NameStr );
 					}
 				}
 				else
@@ -2134,10 +2134,10 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 				SetFontBackground( FONT_MCOLOR_BLACK );
 				SetFontForeground( FONT_MCOLOR_WHITE );
 
-				swprintf( NameStr, TacticalStr[ GIVE_STR ] );
+				swprintf( NameStr, u"%s", TacticalStr[ GIVE_STR ] );
 				FindFontCenterCoordinates( sXPos, (INT16)(sYPos + 10 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-				gprintfdirty( sX, sY, NameStr );
-				mprintf( sX, sY, NameStr );
+				gprintfdirty( sX, sY, u"%s", NameStr );
+				mprintf( sX, sY, u"%s", NameStr );
 			}
 			else
 			{
@@ -2148,8 +2148,8 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 				pStr = GetSoldierHealthString( pSoldier );
 
 				FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 10 ), (INT16)(80 ), 1, pStr, TINYFONT1, &sX, &sY );
-				gprintfdirty( sX, sY, pStr );
-				mprintf( sX, sY, pStr );
+				gprintfdirty( sX, sY, u"%s", pStr );
+				mprintf( sX, sY, u"%s", pStr );
 			
 				//-----------------	
 				if ( pSoldier->bInSector && pSoldier->ubProfile == NO_PROFILE )
@@ -2159,13 +2159,13 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 						// Flugente: soldier profiles
 						if ( gGameExternalOptions.fSoldierProfiles_Enemy && pSoldier->usSoldierProfile )
 						{					
-							swprintf(NameStr, pSoldier->GetName());
+							swprintf(NameStr, u"%s", pSoldier->GetName());
 
 							SetFontForeground( FONT_YELLOW );
 
 							FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-							gprintfdirty( sX, sY, NameStr );
-							mprintf( sX, sY, NameStr );
+							gprintfdirty( sX, sY, u"%s", NameStr );
+							mprintf( sX, sY, u"%s", NameStr );
 						}
 						else if (gGameExternalOptions.fEnemyNames == TRUE && gGameExternalOptions.fEnemyRank == FALSE)
 						{
@@ -2175,14 +2175,14 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 								{
 									if ( pSoldier->sSectorX == zEnemyName[iCounter2].SectorX && pSoldier->sSectorY == zEnemyName[iCounter2].SectorY )
 									{
-										swprintf(NameStr, zEnemyName[iCounter2].szCurGroup);
+										swprintf(NameStr, u"%s", zEnemyName[iCounter2].szCurGroup);
 
 										SetFontForeground( FONT_YELLOW );
 					
 										//legion2
 										FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-										gprintfdirty( sX, sY, NameStr );
-										mprintf( sX, sY, NameStr );
+										gprintfdirty( sX, sY, u"%s", NameStr );
+										mprintf( sX, sY, u"%s", NameStr );
 				
 										break;
 									}
@@ -2197,14 +2197,14 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 								{		
 									if ( zEnemyRank[iCounter2].Stats == 0 && pSoldier->stats.bExpLevel == zEnemyRank[iCounter2].ExpLevel )  
 									{
-										swprintf(NameStr, zEnemyRank[iCounter2].szCurRank);
+										swprintf(NameStr, u"%s", zEnemyRank[iCounter2].szCurRank);
 
 										SetFontForeground( FONT_YELLOW );
 								
 										//legion2
 										FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-										gprintfdirty( sX, sY, NameStr );
-										mprintf( sX, sY, NameStr );
+										gprintfdirty( sX, sY, u"%s", NameStr );
+										mprintf( sX, sY, u"%s", NameStr );
 
 										break;
 									}
@@ -2216,26 +2216,26 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 					else if ( pSoldier->bTeam == MILITIA_TEAM && gGameExternalOptions.fSoldierProfiles_Militia && pSoldier->usSoldierProfile )
 					{
 						// get a proper chaos name							
-						swprintf(NameStr, pSoldier->GetName());
+						swprintf(NameStr, u"%s", pSoldier->GetName());
 
 						SetFontForeground( FONT_YELLOW );
 
 						FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-						gprintfdirty( sX, sY, NameStr );
-						mprintf( sX, sY, NameStr );
+						gprintfdirty( sX, sY, u"%s", NameStr );
+						mprintf( sX, sY, u"%s", NameStr );
 					}
 					else if (gGameExternalOptions.fCivGroupName == TRUE && pSoldier->ubCivilianGroup > 0 )
 					{
 						if (zCivGroupName[pSoldier->ubCivilianGroup].Enabled == 1)
 						{	
-							swprintf(NameStr, zCivGroupName[pSoldier->ubCivilianGroup].szCurGroup);
+							swprintf(NameStr, u"%s", zCivGroupName[pSoldier->ubCivilianGroup].szCurGroup);
 
 							SetFontForeground( FONT_YELLOW );
 								
 							//legion2
 							FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-							gprintfdirty( sX, sY, NameStr );
-							mprintf( sX, sY, NameStr );
+							gprintfdirty( sX, sY, u"%s", NameStr );
+							mprintf( sX, sY, u"%s", NameStr );
 						}
 					}
 				}
@@ -2255,10 +2255,10 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 				SetFontBackground( FONT_MCOLOR_BLACK );
 				SetFontForeground( FONT_YELLOW );
 
-				swprintf( NameStr, gzLateLocalizedString[ 15 ] );
+				swprintf( NameStr, u"%s", gzLateLocalizedString[ 15 ] );
 				FindFontCenterCoordinates( sXPos, (INT16)(sYPos + 10), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-				gprintfdirty( sX, sY, NameStr );
-				mprintf( sX, sY, NameStr );
+				gprintfdirty( sX, sY, u"%s", NameStr );
+				mprintf( sX, sY, u"%s", NameStr );
 			}
 		}
 
@@ -2275,23 +2275,23 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 		SetFontForeground( FONT_MCOLOR_DKRED );
 
 		FindFontCenterCoordinates( sXPos, sYPos, (INT16)(80 ), 1, pStr, TINYFONT1, &sX, &sY );
-		gprintfdirty( sX, sY, pStr );
-		mprintf( sX, sY, pStr );
+		gprintfdirty( sX, sY, u"%s", pStr );
+		mprintf( sX, sY, u"%s", pStr );
 		
 		//-----------------	
 		if ( pSoldier->bInSector && pSoldier->ubProfile == NO_PROFILE )
 		{
 			if ( pSoldier->IsZombie() )
 			{
-				swprintf(NameStr, pSoldier->name);
+				swprintf(NameStr, u"%s", pSoldier->name);
 							
 				// Display name
 				SetFontForeground( FONT_MCOLOR_WHITE );
 								
 				//legion2
 				FindFontCenterCoordinates( sXPos, (INT16)( sYPos -10 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-				gprintfdirty( sX, sY, NameStr );
-				mprintf( sX, sY, NameStr );
+				gprintfdirty( sX, sY, u"%s", NameStr );
+				mprintf( sX, sY, u"%s", NameStr );
 			}
 			else if ( pSoldier->bTeam == ENEMY_TEAM )
 			{
@@ -2299,13 +2299,13 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 				if ( gGameExternalOptions.fSoldierProfiles_Enemy && pSoldier->usSoldierProfile )
 				{
 					// get a proper chaos name							
-					swprintf(NameStr, pSoldier->GetName());
+					swprintf(NameStr, u"%s", pSoldier->GetName());
 
 					SetFontForeground( FONT_YELLOW );
 
 					FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-					gprintfdirty( sX, sY, NameStr );
-					mprintf( sX, sY, NameStr );	
+					gprintfdirty( sX, sY, u"%s", NameStr );
+					mprintf( sX, sY, u"%s", NameStr );	
 				}
 				else if (gGameExternalOptions.fEnemyNames == TRUE)
 				{
@@ -2315,14 +2315,14 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 						{
 							if ( pSoldier->sSectorX == zEnemyName[iCounter2].SectorX && pSoldier->sSectorY == zEnemyName[iCounter2].SectorY )
 							{
-								swprintf(NameStr, zEnemyName[iCounter2].szCurGroup);
+								swprintf(NameStr, u"%s", zEnemyName[iCounter2].szCurGroup);
 
 								SetFontForeground( FONT_YELLOW );
 								
 								//legion2
 								FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-								gprintfdirty( sX, sY, NameStr );
-								mprintf( sX, sY, NameStr );
+								gprintfdirty( sX, sY, u"%s", NameStr );
+								mprintf( sX, sY, u"%s", NameStr );
 		
 								break;
 							}
@@ -2338,7 +2338,7 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 						{
 							if ( zEnemyRank[iCounter2].Stats == 0 && pSoldier->stats.bExpLevel == zEnemyRank[iCounter2].ExpLevel )  
 							{
-								swprintf(NameStr, zEnemyRank[iCounter2].szCurRank);
+								swprintf(NameStr, u"%s", zEnemyRank[iCounter2].szCurRank);
 
 								SetFontForeground( FONT_YELLOW );
 
@@ -2350,8 +2350,8 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 									FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
 
 								//legion2
-								gprintfdirty( sX, sY, NameStr );
-								mprintf( sX, sY, NameStr );
+								gprintfdirty( sX, sY, u"%s", NameStr );
+								mprintf( sX, sY, u"%s", NameStr );
 
 								break;
 							}
@@ -2371,26 +2371,26 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 			else if ( pSoldier->bTeam == MILITIA_TEAM && gGameExternalOptions.fSoldierProfiles_Militia && pSoldier->usSoldierProfile )
 			{
 				// get a proper name							
-				swprintf(NameStr, pSoldier->GetName());
+				swprintf(NameStr, u"%s", pSoldier->GetName());
 
 				SetFontForeground( FONT_YELLOW );
 
 				FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-				gprintfdirty( sX, sY, NameStr );
-				mprintf( sX, sY, NameStr );	
+				gprintfdirty( sX, sY, u"%s", NameStr );
+				mprintf( sX, sY, u"%s", NameStr );	
 			}
 			else if (gGameExternalOptions.fCivGroupName == TRUE && pSoldier->ubCivilianGroup > 0 )
 			{
 				if (zCivGroupName[pSoldier->ubCivilianGroup].Enabled == 1)
 				{	
-					swprintf(NameStr, zCivGroupName[pSoldier->ubCivilianGroup].szCurGroup);
+					swprintf(NameStr, u"%s", zCivGroupName[pSoldier->ubCivilianGroup].szCurGroup);
 
 					SetFontForeground( FONT_YELLOW );
 								
 					//legion2
 					FindFontCenterCoordinates( sXPos, (INT16)( sYPos + 20 ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-					gprintfdirty( sX, sY, NameStr );
-					mprintf( sX, sY, NameStr );
+					gprintfdirty( sX, sY, u"%s", NameStr );
+					mprintf( sX, sY, u"%s", NameStr );
 				}
 
 				// sevenfm: show weapon name and additional info
@@ -4723,7 +4723,7 @@ void BeginUIMessage( STR16 pFontString, ... )
 	vswprintf(MsgString, pFontString, argptr);	// process gprintf string (get output str)
 	va_end(argptr);
 
-	InternalBeginUIMessage( FALSE, MsgString );
+	InternalBeginUIMessage( FALSE, u"%s", MsgString );
 }
 
 
@@ -6447,8 +6447,8 @@ void ShowEnemyWeapon( INT16 sX, INT16 sY, SOLDIERTYPE* pTargetSoldier )
 		sX -= usTotalWidth/2;
 		
 		// print item name
-		gprintfdirty( sX, sY + 10, NameStr );
-		mprintf( sX, sY + 10, NameStr );
+		gprintfdirty( sX, sY + 10, u"%s", NameStr );
+		mprintf( sX, sY + 10, u"%s", NameStr );
 	}
 }
 

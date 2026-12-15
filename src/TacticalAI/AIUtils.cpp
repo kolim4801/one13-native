@@ -460,7 +460,7 @@ void NewDest(SOLDIERTYPE *pSoldier, INT32 usGridNo)
 }
 
 
-BOOLEAN IsActionAffordable(SOLDIERTYPE *pSoldier)
+BOOLEAN IsActionAffordable(SOLDIERTYPE *pSoldier, INT8 bAction)
 {
 	INT16	bMinPointsNeeded = 0;
 	INT8 bAPForStandUp = 0;
@@ -468,7 +468,12 @@ BOOLEAN IsActionAffordable(SOLDIERTYPE *pSoldier)
 
 	//NumMessage("AffordableAction - Guy#",pSoldier->ubID);
 
-	switch (pSoldier->aiData.bAction)
+	if( bAction == AI_ACTION_NONE )
+	{
+		bAction = pSoldier->aiData.bAction;
+	}
+
+	switch (bAction)
 	{
 		case AI_ACTION_NONE:                  // maintain current position & facing
 			// no cost for doing nothing!
@@ -3080,7 +3085,7 @@ UINT8 GetClosestFlaggedSoldierID( SOLDIERTYPE * pSoldier, INT16 aRange, UINT8 au
 	INT16				range = aRange;
 
 	// go through each soldier, looking for "friends" (soldiers on same team)
-	for (uiLoop = gTacticalStatus.Team[ auTeam ].bFirstID; uiLoop < gTacticalStatus.Team[ auTeam ].bLastID; ++uiLoop)
+	for (uiLoop = gTacticalStatus.Team[ auTeam ].bFirstID; uiLoop <= gTacticalStatus.Team[ auTeam ].bLastID; ++uiLoop)
 	{
 		pFriend = MercPtrs[ uiLoop ];
 
@@ -3098,7 +3103,7 @@ UINT8 GetClosestFlaggedSoldierID( SOLDIERTYPE * pSoldier, INT16 aRange, UINT8 au
 
 		// this is not for tanks
 		if ( TANK(pFriend) )
-			return FALSE;
+			continue;
 		
 		// skip if this guy is dead
 		if ( pFriend->stats.bLife <= 0 )
@@ -3133,7 +3138,7 @@ UINT8 GetClosestWoundedSoldierID( SOLDIERTYPE * pSoldier, INT16 aRange, UINT8 au
 	INT16				range = aRange;
 
 	// go through each soldier, looking for "friends" (soldiers on same team)
-	for (uiLoop = gTacticalStatus.Team[ auTeam ].bFirstID; uiLoop < gTacticalStatus.Team[ auTeam ].bLastID; ++uiLoop)
+	for (uiLoop = gTacticalStatus.Team[ auTeam ].bFirstID; uiLoop <= gTacticalStatus.Team[ auTeam ].bLastID; ++uiLoop)
 	{
 		pFriend = MercPtrs[ uiLoop ];
 
@@ -3151,7 +3156,7 @@ UINT8 GetClosestWoundedSoldierID( SOLDIERTYPE * pSoldier, INT16 aRange, UINT8 au
 
 		// this is not for tanks
 		if ( TANK(pFriend) )
-			return FALSE;
+			continue;
 		
 		// skip if this guy is dead, or not wounded (enough)
 		if ( pFriend->stats.bLife <= 0 || pFriend->iHealableInjury < gGameExternalOptions.sEnemyMedicsWoundMinAmount )
@@ -3182,7 +3187,7 @@ UINT8 GetClosestMedicSoldierID( SOLDIERTYPE * pSoldier, INT16 aRange, UINT8 auTe
 	INT16				range = aRange;
 
 	// go through each soldier, looking for "friends" (soldiers on same team)
-	for (uiLoop = gTacticalStatus.Team[ auTeam ].bFirstID; uiLoop < gTacticalStatus.Team[ auTeam ].bLastID; ++uiLoop)
+	for (uiLoop = gTacticalStatus.Team[ auTeam ].bFirstID; uiLoop <= gTacticalStatus.Team[ auTeam ].bLastID; ++uiLoop)
 	{
 		pFriend = MercPtrs[ uiLoop ];
 
@@ -3200,7 +3205,7 @@ UINT8 GetClosestMedicSoldierID( SOLDIERTYPE * pSoldier, INT16 aRange, UINT8 auTe
 
 		// this is not for tanks
 		if ( TANK(pFriend) )
-			return FALSE;
+			continue;
 
 		// skip this guy if he is dead or unconscious
 		if ( pFriend->stats.bLife < OKLIFE )

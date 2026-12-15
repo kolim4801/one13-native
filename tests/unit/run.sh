@@ -191,6 +191,8 @@ sdl_window_test wait_screen_test -Wl,--wrap=SDL_GetTicks
 # installs its own audio sink.
 $CC -std=c11 -O1 -w $cross_inc -c src/ext/libsmacker/smacker.c -o "$out/smacker.o" 2>"$out/smk_test.smacker.log" || { echo "FAIL smk_test (smacker build, see $out/smk_test.smacker.log)"; fail=$((fail + 1)); }
 t smk_test c++17 -I src/platform -I src/platform/include -I src/ext/libsmacker tests/unit/smk_test.cpp src/platform/ja2_smk.cpp "$out/smacker.o"
+t critsec_test c++17 -ffunction-sections -fdata-sections -Wl,--gc-sections -I src/platform -pthread tests/unit/critsec_test.cpp src/platform/win_api.cpp
+
 
 # ---- P-9b: push the static tests to the live VIM1S and run them natively (Cortex-A35) ----
 if [ -n "$board" ]; then

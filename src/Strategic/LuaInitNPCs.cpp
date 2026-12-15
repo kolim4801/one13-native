@@ -2,6 +2,7 @@
 // Modified 2026-12-02 by the JA2 Native Port contributors: StartNPCDialogue core-talk Lua hook + JA2N_LuaRunChunk one-shot chunks (E-5-Lang-2a4c) + MercPtsrTeleportToSector timing/ID fix (E-5-Lang-2a) + strategic teleport map-entry unlock (E-5-Lang-2a2) + r7609 Lua API compat (GetStartingCash<Level>) + Legion 2 Lua registration. Modified 2026-12-12: preserve NPC insertion positions on large maps.
 #include <iostream>
 #include <sstream>
+#include <vector>
 
 #include "Lua Interpreter.h"
 #include "Strategic Mines.h"
@@ -42,6 +43,7 @@
 #include "Action Items.h"
 #include "AIInternals.h"
 #include "Handle Doors.h"
+#include "Keys.h"
 #include "soldier profile type.h"
 #include "history.h"
 #include "Merc Hiring.h"
@@ -1295,7 +1297,7 @@ void IniFunction(lua_State *L, BOOLEAN bQuests )
 	lua_register(L, "ActionDoorClose", l_Action_door_close);	
 
 	//------Fact and Quest------
-	if ( bQuests = TRUE )
+	if ( bQuests == TRUE )
 	{
 	lua_register(L, "SetFactTrue", l_SetFactTrue);
 	lua_register(L, "SetFactFalse", l_SetFactFalse);
@@ -1303,7 +1305,7 @@ void IniFunction(lua_State *L, BOOLEAN bQuests )
 	
 	lua_register(L, "CheckFact", l_CheckFact);
 	lua_register(L, "CheckQuest", l_gubQuest);
-	if ( bQuests = TRUE )
+	if ( bQuests == TRUE )
 	{
 	lua_register(L, "StartQuest", l_StartQuest);
 	lua_register(L, "EndQuest", l_EndQuest);
@@ -8608,10 +8610,10 @@ static int l_CreateItem (lua_State *L)
 	int i;
 	INT32				iWorldItem;
 	OBJECTTYPE	Object;	
-	INT32 sGridNo;
-	UINT16 usItem;
-	INT16 bStatus;
-	UINT8 bLevel;
+	INT32 sGridNo = 0;
+	UINT16 usItem = 0;
+	INT16 bStatus = 0;
+	UINT8 bLevel = 0;
 
 	for (i= 1; i<=n; i++ )
 	{
@@ -8621,8 +8623,8 @@ static int l_CreateItem (lua_State *L)
 		if (i == 4 ) bLevel = lua_tointeger(L,i);
 	}
 
-	CreateItem( usItem, bStatus, &Object ); 
-	AddItemToPoolAndGetIndex( sGridNo, &Object, -1, bLevel, 0, 0, -1, &iWorldItem );
+	if ( CreateItem( usItem, bStatus, &Object ) )
+		AddItemToPoolAndGetIndex( sGridNo, &Object, -1, bLevel, 0, 0, -1, &iWorldItem );
 
 	return 0;
 }
@@ -8658,33 +8660,38 @@ static int l_CreateKeyProfInvAndAddItemToPool (lua_State *L)
 {
 	UINT8  n = lua_gettop(L);
 	int i;
-	OBJECTTYPE	Object;	
-	UINT8 ubNumberOfKeys;
-	UINT8 ubKeyIdValue;
-	UINT8 ubTargetNPC;
+	lua_Integer iTargetNPC = -1;
+	lua_Integer iNumberOfKeys = 0;
+	lua_Integer iKeyIdValue = -1;
 	SOLDIERTYPE *pSoldier;
-	INT32	iWorldItem;
-	INT32 sGridNo;
-	UINT8 bLevel;
+	INT32	iWorldItem = -1;
+	INT32 sGridNo = 0;
+	UINT8 bLevel = 0;
 	
 	for (i= 1; i<=n; i++ )
 	{
-		if (i == 1 ) ubTargetNPC = lua_tointeger(L,i);
-		if (i == 2 ) ubNumberOfKeys = lua_tointeger(L,i);
-		if (i == 3 ) ubKeyIdValue = lua_tointeger(L,i);
+		if (i == 1 ) iTargetNPC = lua_tointeger(L,i);
+		if (i == 2 ) iNumberOfKeys = lua_tointeger(L,i);
+		if (i == 3 ) iKeyIdValue = lua_tointeger(L,i);
 		if (i == 4 ) sGridNo = lua_tointeger(L,i);
 		if (i == 5 ) bLevel = lua_tointeger(L,i);
 	}
 	
-		pSoldier = FindSoldierByProfileID( ubTargetNPC, FALSE );
+	if ( iTargetNPC >= 0 && iTargetNPC < NUM_PROFILES && iNumberOfKeys > 0 && iNumberOfKeys <= 255 && iKeyIdValue >= 0 && iKeyIdValue < NUM_LOCKS )
+	{
+		pSoldier = FindSoldierByProfileID( (UINT8)iTargetNPC, FALSE );
 
 		if ( pSoldier )
+		{
+			OBJECTTYPE Key;
+			if ( CreateKeyObject( &Key, (UINT8)iNumberOfKeys, (UINT8)iKeyIdValue ) )
 			{
-				OBJECTTYPE Key;
-				CreateKeyObject( &Key , ubNumberOfKeys, ubKeyIdValue );
 				AutoPlaceObject( pSoldier, &Key, TRUE );
-				AddItemToPoolAndGetIndex( sGridNo, &Key, -1, bLevel, 0, 0, -1, &iWorldItem );
-			}	
+				if ( Key.exists() )
+					AddItemToPoolAndGetIndex( sGridNo, &Key, -1, bLevel, 0, 0, -1, &iWorldItem );
+			}
+		}
+	}
 
 	return 0;
 }
@@ -8693,24 +8700,26 @@ static int l_CreateKeyAndAddItemToPool (lua_State *L)
 {
 	UINT8  n = lua_gettop(L);
 	int i;
-	OBJECTTYPE	Object;	
-	UINT8 ubNumberOfKeys;
-	UINT8 ubKeyIdValue;
-	INT32	iWorldItem;
-	INT32 sGridNo;
-	UINT8 bLevel;
+	lua_Integer iNumberOfKeys = 0;
+	lua_Integer iKeyIdValue = -1;
+	INT32	iWorldItem = -1;
+	INT32 sGridNo = 0;
+	UINT8 bLevel = 0;
 	
 	for (i= 1; i<=n; i++ )
 	{
-		if (i == 1 ) ubNumberOfKeys = lua_tointeger(L,i);
-		if (i == 2 ) ubKeyIdValue = lua_tointeger(L,i);
+		if (i == 1 ) iNumberOfKeys = lua_tointeger(L,i);
+		if (i == 2 ) iKeyIdValue = lua_tointeger(L,i);
 		if (i == 3 ) sGridNo = lua_tointeger(L,i);
 		if (i == 4 ) bLevel = lua_tointeger(L,i);
 	}
-				OBJECTTYPE Key;
-				CreateKeyObject( &Key , ubNumberOfKeys, ubKeyIdValue );
-				AddItemToPoolAndGetIndex( sGridNo, &Key, -1, bLevel, 0, 0, -1, &iWorldItem );
-			
+
+	if ( iNumberOfKeys > 0 && iNumberOfKeys <= 255 && iKeyIdValue >= 0 && iKeyIdValue < NUM_LOCKS )
+	{
+		OBJECTTYPE Key;
+		if ( CreateKeyObject( &Key, (UINT8)iNumberOfKeys, (UINT8)iKeyIdValue ) )
+			AddItemToPoolAndGetIndex( sGridNo, &Key, -1, bLevel, 0, 0, -1, &iWorldItem );
+	}
 
 	return 0;
 }
@@ -8721,18 +8730,18 @@ static int l_CreateToUnLoadedSector (lua_State *L)
 	UINT8  n = lua_gettop(L);
 	int i;
 	OBJECTTYPE	Object;	
-	INT32 sGridNo;
-	UINT16 usItem;
-	INT16 bStatus;
-	INT16 sMapX;
-	INT16 sMapY; 
-	INT8 bMapZ;
-	UINT32 uiNumberOfItems;
-	UINT8 ubLevel;
+	INT32 sGridNo = 0;
+	UINT16 usItem = 0;
+	INT16 bStatus = 0;
+	INT16 sMapX = 0;
+	INT16 sMapY = 0; 
+	INT8 bMapZ = 0;
+	lua_Integer iNumberOfItems = 0;
+	UINT8 ubLevel = 0;
 	//UINT16 usFlags; 
-	INT8 bRenderZHeightAboveLevel;
-	INT8 bVisible;
-	BOOLEAN fReplaceEntireFile;
+	INT8 bRenderZHeightAboveLevel = 0;
+	INT8 bVisible = 0;
+	BOOLEAN fReplaceEntireFile = FALSE;
 
 	for (i= 1; i<=n; i++ )
 	{
@@ -8742,7 +8751,7 @@ static int l_CreateToUnLoadedSector (lua_State *L)
 		if (i == 4 ) sMapY = lua_tointeger(L,i);
 		if (i == 5 ) bMapZ = lua_tointeger(L,i);
 		if (i == 6 ) sGridNo = lua_tointeger(L,i);
-		if (i == 7 ) uiNumberOfItems = lua_tointeger(L,i);
+		if (i == 7 ) iNumberOfItems = lua_tointeger(L,i);
 		if (i == 8 ) ubLevel = lua_tointeger(L,i);
 		//if (i == 9 ) usFlags = lua_tointeger(L,i);
 		if (i == 9 ) bRenderZHeightAboveLevel = lua_tointeger(L,i);
@@ -8750,8 +8759,24 @@ static int l_CreateToUnLoadedSector (lua_State *L)
 		if (i == 11 ) fReplaceEntireFile = lua_toboolean(L,i);
 	}
 
-	CreateItem( usItem, bStatus, &Object ); 
-	AddItemsToUnLoadedSector( sMapX, sMapY, bMapZ, sGridNo, uiNumberOfItems, &Object, ubLevel, WORLD_ITEM_REACHABLE, bRenderZHeightAboveLevel, bVisible, fReplaceEntireFile );
+	if ( sMapX < 1 || sMapX > 16 || sMapY < 1 || sMapY > 16 || bMapZ < 0 || bMapZ > 3 )
+		return 0;
+
+	if ( iNumberOfItems <= 0 )
+	{
+		if ( fReplaceEntireFile )
+			AddItemsToUnLoadedSector( sMapX, sMapY, bMapZ, sGridNo, 0, NULL, ubLevel, WORLD_ITEM_REACHABLE, bRenderZHeightAboveLevel, bVisible, fReplaceEntireFile );
+		return 0;
+	}
+
+	if ( iNumberOfItems > 1000 )
+		iNumberOfItems = 1000;
+
+	if ( CreateItem( usItem, bStatus, &Object ) )
+	{
+		std::vector<OBJECTTYPE> objects( (size_t)iNumberOfItems, Object );
+		AddItemsToUnLoadedSector( sMapX, sMapY, bMapZ, sGridNo, (UINT32)objects.size(), &objects[0], ubLevel, WORLD_ITEM_REACHABLE, bRenderZHeightAboveLevel, bVisible, fReplaceEntireFile );
+	}
 
 	return 0;
 }
@@ -8761,27 +8786,29 @@ static int l_CreateKeyProfInv (lua_State *L)
 {
 	UINT8  n = lua_gettop(L);
 	int i;
-	OBJECTTYPE	Object;	
-	UINT8 ubNumberOfKeys;
-	UINT8 ubKeyIdValue;
-	UINT8 ubTargetNPC;
+	lua_Integer iNumberOfKeys = 0;
+	lua_Integer iKeyIdValue = -1;
+	lua_Integer iTargetNPC = -1;
 	SOLDIERTYPE *pSoldier;
 	
 	for (i= 1; i<=n; i++ )
 	{
-		if (i == 1 ) ubTargetNPC = lua_tointeger(L,i);
-		if (i == 2 ) ubNumberOfKeys = lua_tointeger(L,i);
-		if (i == 3 ) ubKeyIdValue = lua_tointeger(L,i);
+		if (i == 1 ) iTargetNPC = lua_tointeger(L,i);
+		if (i == 2 ) iNumberOfKeys = lua_tointeger(L,i);
+		if (i == 3 ) iKeyIdValue = lua_tointeger(L,i);
 	}
 	
-		pSoldier = FindSoldierByProfileID( ubTargetNPC, FALSE );
+	if ( iTargetNPC >= 0 && iTargetNPC < NUM_PROFILES && iNumberOfKeys > 0 && iNumberOfKeys <= 255 && iKeyIdValue >= 0 && iKeyIdValue < NUM_LOCKS )
+	{
+		pSoldier = FindSoldierByProfileID( (UINT8)iTargetNPC, FALSE );
 
 		if ( pSoldier )
-			{
-				OBJECTTYPE Key;
-				CreateKeyObject( &Key , ubNumberOfKeys, ubKeyIdValue );
+		{
+			OBJECTTYPE Key;
+			if ( CreateKeyObject( &Key, (UINT8)iNumberOfKeys, (UINT8)iKeyIdValue ) )
 				AutoPlaceObject( pSoldier, &Key, TRUE );
-			}	
+		}
+	}
 
 	return 0;
 }
@@ -8792,27 +8819,27 @@ static int l_CreateItemToPool (lua_State *L)
 	UINT8  n = lua_gettop(L);
 	int i;
 	OBJECTTYPE	Object;	
-	INT32 sGridNo;
-	UINT16 usItem;
-	INT16 bStatus;
-	UINT8 ubLevel;
-	INT8 bVisible;
+	INT32 sGridNo = 0;
+	UINT16 usItem = 0;
+	INT16 bStatus = 0;
+	UINT8 ubLevel = 0;
+	INT8 bVisible = 0;
 	//UINT16 usFlags;
-	INT8 bRenderZHeightAboveLevel;
+	INT8 bRenderZHeightAboveLevel = 0;
 
 	for (i= 1; i<=n; i++ )
 	{
 		if (i == 1 ) usItem = lua_tointeger(L,i);
 		if (i == 2 ) bStatus = lua_tointeger(L,i);
 		if (i == 3 ) sGridNo = lua_tointeger(L,i);
-		if (i == 5 ) bVisible = lua_tointeger(L,i);
+		if (i == 4 ) bVisible = lua_tointeger(L,i);
 		if (i == 5 ) ubLevel = lua_tointeger(L,i);
 		//if (i == 6 ) usFlags = lua_tointeger(L,i);
 		if (i == 6 ) bRenderZHeightAboveLevel = lua_tointeger(L,i);
 	}
 
-	CreateItem( usItem, bStatus, &Object ); 
-	AddItemToPool( sGridNo, &Object, bVisible, ubLevel, WORLD_ITEM_REACHABLE, bRenderZHeightAboveLevel );
+	if ( CreateItem( usItem, bStatus, &Object ) )
+		AddItemToPool( sGridNo, &Object, bVisible, ubLevel, WORLD_ITEM_REACHABLE, bRenderZHeightAboveLevel );
 
 	return 0;
 }
@@ -12536,28 +12563,29 @@ static int l_HireMerc (lua_State *L)
 	MERC_HIRE_STRUCT HireMercStruct;
 	
 	INT16	sSoldierID=0;
-	INT16	iTotalContract = 7;
-	UINT32  iTimeTillMercArrives = 0;
+	lua_Integer	iTotalContract = 7;
+	lua_Integer	iTimeTillMercArrives = 0;
 	
 	UINT8 n = lua_gettop(L);
 	
 	int i = 0;
-	UINT8 ubCurrentSoldier = 0;
+	lua_Integer iCurrentSoldier = -1;
 	
 	
 	for (i= 1; i<=n; i++ )
 	{
-		if (i == 1 ) ubCurrentSoldier = lua_tointeger(L,i);
+		if (i == 1 ) iCurrentSoldier = lua_tointeger(L,i);
 		if (i == 2 ) iTotalContract = lua_tointeger(L,i);
 		if (i == 3 ) iTimeTillMercArrives = lua_tointeger(L,i);	
 	}
 		
-	if ( ubCurrentSoldier <= NUM_PROFILES && ubCurrentSoldier != -1 )
+	if ( iCurrentSoldier >= 0 && iCurrentSoldier < NUM_PROFILES )
 	{		
 		memset(&HireMercStruct, 0, sizeof(MERC_HIRE_STRUCT));
 		
 		//HireMercStruct.bMercStatus  = MERC_OK;
 
+		const UINT8 ubCurrentSoldier = (UINT8)iCurrentSoldier;
 		HireMercStruct.ubProfileID = ubCurrentSoldier;
 
 		HireMercStruct.sSectorX = gsMercArriveSectorX;
@@ -12567,31 +12595,45 @@ static int l_HireMerc (lua_State *L)
 		HireMercStruct.fCopyProfileItemsOver =	TRUE;
 		HireMercStruct.ubInsertionCode		= INSERTION_CODE_CHOPPER;
 
-		HireMercStruct.iTotalContractLength = iTotalContract;
+		if ( iTotalContract < 1 || iTotalContract > 127 )
+			iTotalContract = 7;
+		HireMercStruct.iTotalContractLength = (INT32)iTotalContract;
+
+		if ( iTimeTillMercArrives < 0 )
+			iTimeTillMercArrives = 0;
+		else if ( iTimeTillMercArrives > 0xFFFFFFFFu )
+			iTimeTillMercArrives = 0xFFFFFFFFu;
 
 		//specify when the merc should arrive
-		HireMercStruct.uiTimeTillMercArrives = iTimeTillMercArrives;
+		HireMercStruct.uiTimeTillMercArrives = (UINT32)iTimeTillMercArrives;
 
 		//if we succesfully hired the merc
-		if( !HireMerc( &HireMercStruct ) )
+		if( HireMerc( &HireMercStruct ) == MERC_HIRE_OK )
 		{
 			sSoldierID = GetSoldierIDFromMercID( ubCurrentSoldier );
-			if( sSoldierID > -1 )
-				Menptr[ sSoldierID ].bTypeOfLastContract = CONTRACT_EXTEND_1_WEEK;
-
-			gMercProfiles[ubCurrentSoldier].bMercStatus  = MERC_OK;
-		
-			//add an entry in the finacial page for the hiring of the merc
-			AddTransactionToPlayersBook(HIRED_MERC, ubCurrentSoldier, GetWorldTotalMin(), -(INT32) gMercProfiles[ubCurrentSoldier].uiWeeklySalary );
-
-			if( gMercProfiles[ ubCurrentSoldier ].bMedicalDeposit )
+			if ( gProfilesAIM[ ubCurrentSoldier ].ProfilId == ubCurrentSoldier )
 			{
-				//add an entry in the finacial page for the medical deposit
-				AddTransactionToPlayersBook(MEDICAL_DEPOSIT, ubCurrentSoldier, GetWorldTotalMin(), -(gMercProfiles[ubCurrentSoldier].sMedicalDepositAmount) );
+				if( sSoldierID > -1 && iTotalContract != 1 && iTotalContract != 7 && iTotalContract != 14 )
+					Menptr[ sSoldierID ].bTypeOfLastContract = CONTRACT_EXTEND_1_WEEK;
+
+				INT32 iSalary = (iTotalContract == 1) ? gMercProfiles[ubCurrentSoldier].sSalary : (iTotalContract == 14) ? (INT32)gMercProfiles[ubCurrentSoldier].uiBiWeeklySalary : (iTotalContract == 7) ? (INT32)gMercProfiles[ubCurrentSoldier].uiWeeklySalary : (INT32)gMercProfiles[ubCurrentSoldier].sSalary * (INT32)iTotalContract;
+				//add an entry in the finacial page for the hiring of the merc
+				AddTransactionToPlayersBook(HIRED_MERC, ubCurrentSoldier, GetWorldTotalMin(), -iSalary );
+
+				if( gMercProfiles[ ubCurrentSoldier ].bMedicalDeposit )
+				{
+					//add an entry in the finacial page for the medical deposit
+					AddTransactionToPlayersBook(MEDICAL_DEPOSIT, ubCurrentSoldier, GetWorldTotalMin(), -(gMercProfiles[ubCurrentSoldier].sMedicalDepositAmount) );
+				}
+
+				//add an entry in the history page for the hiring of the merc
+				AddHistoryToPlayersLog( HISTORY_HIRED_MERC_FROM_AIM, ubCurrentSoldier, GetWorldTotalMin(), -1, -1 );
 			}
 
-			//add an entry in the history page for the hiring of the merc
-			AddHistoryToPlayersLog( HISTORY_HIRED_MERC_FROM_AIM, ubCurrentSoldier, GetWorldTotalMin(), -1, -1 );
+			if ( HireMercStruct.uiTimeTillMercArrives == 0 && sSoldierID > -1 && Menptr[ sSoldierID ].bAssignment == IN_TRANSIT )
+			{
+				MercArrivesCallback( (UINT8)sSoldierID );
+			}
 		}
 	}
 
