@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: expose scoped Field Web persistence.
 /* JA2 Native Port daily Field Web publication journal. */
 #ifndef JA2N_FIELD_WEB_DAILY_STORE_H
 #define JA2N_FIELD_WEB_DAILY_STORE_H
@@ -8,6 +9,8 @@
 #include <vector>
 
 namespace ja2n_field_web {
+
+bool write_shared_profile(const std::string& path, const std::string& data);
 
 struct DailyPost {
     std::uint32_t minute;

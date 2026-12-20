@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: clear native tactical overlays and guard vehicle lookups, vehicle seats, and NCTH cursor calculations.
 // Modified 2026-12-12 by the JA2 Native Port contributors: draw turn messages as tactical overlays.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-12-11 by the JA2 Native Port contributors: keep native door actions consistent and menu controls visible.
@@ -1058,9 +1059,12 @@ void PopupMovementMenu( UI_EVENT *pUIEvent )
 	// anv: don't switch if passengers are blocked from attacking
 	if( pSoldier->flags.uiStatusFlags & ( SOLDIER_DRIVER | SOLDIER_PASSENGER ) )
 	{
-		SOLDIERTYPE *pVehicle = GetSoldierStructureForVehicle( pSoldier->iVehicleId );
-		INT8 bSeatIndex = GetSeatIndexFromSoldier( pSoldier );
-		if( gNewVehicle[ pVehicleList[ pSoldier->iVehicleId ].ubVehicleType ].VehicleSeats[bSeatIndex].fBlockedShots == TRUE )
+		const BOOLEAN fValidVehicle = VehicleIdIsValid( pSoldier->iVehicleId );
+		const INT32 iVehicleType = fValidVehicle ? pVehicleList[ pSoldier->iVehicleId ].ubVehicleType : -1;
+		const INT8 bSeatIndex = fValidVehicle ? GetSeatIndexFromSoldier( pSoldier ) : -1;
+		if( !fValidVehicle || iVehicleType < 0 || iVehicleType >= NUM_PROFILES ||
+			bSeatIndex < 0 || bSeatIndex >= MAXPASSENGERS ||
+			gNewVehicle[ iVehicleType ].VehicleSeats[bSeatIndex].fBlockedShots == TRUE )
 		{
 			fDisableAction = TRUE;
 		}
@@ -1981,11 +1985,15 @@ void DrawSelectedUIAboveGuy( UINT16 usSoldierID )
 		// anv: if soldier is in vehicle, write its name instead of "vehicle"
 		else if ( pSoldier->bAssignment == VEHICLE )
 		{
-			swprintf( NameStr, u"(%s)", GetSoldierStructureForVehicle( pSoldier->iVehicleId )->GetName() );
-			FindFontCenterCoordinates( sXPos, (INT16)(sYPos ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
-			gprintfdirty( sX, sY, u"%s", NameStr );
-			mprintf( sX, sY, u"%s", NameStr );
-			fRaiseName = TRUE;
+			SOLDIERTYPE *pVeh = GetSoldierStructureForVehicle(pSoldier->iVehicleId);
+			if (pVeh != NULL)
+			{
+				swprintf( NameStr, u"(%s)", pVeh->GetName() );
+				FindFontCenterCoordinates( sXPos, (INT16)(sYPos ), (INT16)(80 ), 1, NameStr, TINYFONT1, &sX, &sY );
+				gprintfdirty( sX, sY, u"%s", NameStr );
+				mprintf( sX, sY, u"%s", NameStr );
+				fRaiseName = TRUE;
+			}
 		}
 		else if ( pSoldier->bAssignment >= ON_DUTY )
 		{
@@ -2435,7 +2443,8 @@ BOOLEAN DrawCTHIndicator()
 
 	// Find the shooter.
 	SOLDIERTYPE *pSoldier;
-	GetSoldier( &pSoldier, gusSelectedSoldier );
+	if ( !GetSoldier( &pSoldier, gusSelectedSoldier ) || pSoldier == NULL )
+		return 0;
 
 	OBJECTTYPE* pWeapon = pSoldier->GetUsedWeapon( &pSoldier->inv[ pSoldier->ubAttackingHand ] );
 
@@ -2944,7 +2953,7 @@ BOOLEAN DrawCTHIndicator()
 				uiMaxBulletsToDisplay = __min(uiMaxAutofire, 15);
 
 			// Calculate how many spaces to display. Currently, a space is displayed after every 5 bullets.
-			uiSpacesToDisplay = (uiMaxBulletsToDisplay-1) / 5;
+			uiSpacesToDisplay = (uiMaxBulletsToDisplay > 0) ? (uiMaxBulletsToDisplay - 1) / 5 : 0;
 
 			// Calculate the total width of this display in pixels. Spaces and bullets have the same width.
 			ubTotalWidth = ubBulletWidth * (uiMaxBulletsToDisplay + uiSpacesToDisplay);
@@ -2958,7 +2967,7 @@ BOOLEAN DrawCTHIndicator()
 			uiMaxBulletsToDisplay = __min(ubNumBullets, 15);
 
 			// Calculate how many spaces to display. Currently, a space is displayed after every 5 bullets.
-			uiSpacesToDisplay = (uiMaxBulletsToDisplay-1) / 5;
+			uiSpacesToDisplay = (uiMaxBulletsToDisplay > 0) ? (uiMaxBulletsToDisplay - 1) / 5 : 0;
 
 			// Calculate the total width of this display in pixels. Spaces and bullets have the same width.
 			ubTotalWidth = ubBulletWidth * (uiMaxBulletsToDisplay + uiSpacesToDisplay);
@@ -3679,6 +3688,8 @@ void ClearInterface( )
 		return;
 	}
 
+	ja2_tactical_actions_clear_for_scroll();
+
 	// Stop any UI menus!
 	if ( gCurrentUIMode == MENU_MODE )
 	{
@@ -3765,7 +3776,7 @@ void BlitPopupText( VIDEO_OVERLAY *pBlitter )
 	SetFontBackground( pBlitter->ubFontBack );
 	SetFontForeground( pBlitter->ubFontFore );
 
-	mprintf_buffer( pDestBuf, uiDestPitchBYTES, pBlitter->uiFontID, pBlitter->sX, pBlitter->sY, pBlitter->zText );
+	mprintf_buffer( pDestBuf, uiDestPitchBYTES, pBlitter->uiFontID, pBlitter->sX, pBlitter->sY, u"%s", pBlitter->zText );
 
 	UnLockVideoSurface( pBlitter->uiDestBuff );
 
@@ -3953,7 +3964,16 @@ void ja2_tactical_cancel_lock_pointer()
     pressedDoorTool = {};
 }
 
-bool ja2_tactical_lock_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
+bool ja2_tactical_lock_pointer_captured_device(uintptr_t *device)
+{
+    if (!doorToolPress.captured)
+        return false;
+    if (device)
+        *device = doorToolPress.device;
+    return true;
+}
+
+bool ja2_tactical_lock_pointer(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool allowed)
 {
     if (!gfInOpenDoorMenu && !doorToolPress.captured)
         return false;
@@ -3973,7 +3993,7 @@ bool ja2_tactical_lock_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t
     const auto held = doorToolPress.held;
     if (phase == JA2_TACTICAL_DOWN && !doorToolPress.captured && hit != JA2_TACTICAL_NONE)
         pressedDoorTool = DoorMenuTool(hit - 1);
-    const auto event = ja2_tactical_press(&doorToolPress, phase, hit, device);
+    const auto event = ja2_tactical_press(&doorToolPress, phase, hit, static_cast<uintptr_t>(device));
 
     if (held != doorToolPress.held) {
         if (auto *button = DoorToolButton(held)) {
@@ -4642,7 +4662,8 @@ void RenderUIMessage( VIDEO_OVERLAY *pBlitter )
 
 	RenderMercPopUpBoxFromIndex( iUIMessageBox, pBlitter->sX, pBlitter->sY,	pBlitter->uiDestBuff );
 
-	InvalidateRegion( pBlitter->sX, pBlitter->sY, pBlitter->sX + gusUIMessageWidth, pBlitter->sY + gusUIMessageHeight );
+	if ( pBlitter->uiDestBuff == FRAME_BUFFER )
+		InvalidateRegion( pBlitter->sX, pBlitter->sY, pBlitter->sX + gusUIMessageWidth, pBlitter->sY + gusUIMessageHeight );
 }
 
 
@@ -5147,8 +5168,9 @@ static void RenderTopMessageOverlay(VIDEO_OVERLAY *overlay)
 	blit.SrcRect = gTopMessage.source;
 	BltVideoSurface(overlay->uiDestBuff, gTopMessage.uiSurface, 0,
 		blit.SrcRect.iLeft, topMessageInset, VS_BLT_SRCSUBRECT, &blit);
-	InvalidateRegion(blit.SrcRect.iLeft, topMessageInset, blit.SrcRect.iRight,
-		topMessageInset + HEIGHT_PROGRESSBAR);
+	if (overlay->uiDestBuff == FRAME_BUFFER)
+		InvalidateRegion(blit.SrcRect.iLeft, topMessageInset, blit.SrcRect.iRight,
+			topMessageInset + HEIGHT_PROGRESSBAR);
 }
 
 void HandleTopMessages( )
@@ -6892,32 +6914,35 @@ void NCTHDrawScopeModeIcon( SOLDIERTYPE* pSoldier, INT16 sNewX, INT16 sNewY )
 			VOBJECT_DESC    VObjectDesc;
 			VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
 			strcpy( VObjectDesc.ImageFile, "INTERFACE\\ItemInfoAdvancedIcons.STI" );
-			AddVideoObject( &VObjectDesc, &uiItemInfoAdvancedIcon);
+			if ( AddVideoObject( &VObjectDesc, &uiItemInfoAdvancedIcon ) )
+			{
+				std::map<INT8, OBJECTTYPE*> ObjList;
+				GetScopeLists(&pSoldier->inv[HANDPOS], ObjList);
 
-			std::map<INT8, OBJECTTYPE*> ObjList;
-			GetScopeLists(&pSoldier->inv[HANDPOS], ObjList);
+				if ( pSoldier->bScopeMode == USE_ALT_WEAPON_HOLD )
+				{
+					BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 56, sNewX, sNewY+1, VO_BLT_TRANSSHADOW, NULL );
+				}
+				else if (ObjList[pSoldier->bScopeMode] != NULL && IsAttachmentClass(ObjList[pSoldier->bScopeMode]->usItem, AC_SCOPE ) )
+				{
+					BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 54, sNewX, sNewY+1, VO_BLT_TRANSSHADOW, NULL );
+				}
+				// improved iron sights are attachable iron sights (the 'normal' iron sight is the gun itself)
+				else if (ObjList[pSoldier->bScopeMode] != NULL &&  IsAttachmentClass(ObjList[pSoldier->bScopeMode]->usItem, AC_IRONSIGHT ) )
+				{
+					BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 52, sNewX, sNewY-1, VO_BLT_TRANSSHADOW, NULL );
+				}
+				else if (ObjList[pSoldier->bScopeMode] != NULL && IsAttachmentClass(ObjList[pSoldier->bScopeMode]->usItem, AC_SIGHT ) )
+				{
+					BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 53, sNewX, sNewY, VO_BLT_TRANSSHADOW, NULL );
+				}
+				else
+				{
+					BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 52, sNewX, sNewY-1, VO_BLT_TRANSSHADOW, NULL );
+				}
 
-			if ( pSoldier->bScopeMode == USE_ALT_WEAPON_HOLD )
-			{		
-				BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 56, sNewX, sNewY+1, VO_BLT_TRANSSHADOW, NULL );
+				DeleteVideoObjectFromIndex( uiItemInfoAdvancedIcon );
 			}
-			else if (ObjList[pSoldier->bScopeMode] != NULL && IsAttachmentClass(ObjList[pSoldier->bScopeMode]->usItem, AC_SCOPE ) )
-			{					
-				BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 54, sNewX, sNewY+1, VO_BLT_TRANSSHADOW, NULL );
-			}
-			// improved iron sights are attachable iron sights (the 'normal' iron sight is the gun itself)
-			else if (ObjList[pSoldier->bScopeMode] != NULL &&  IsAttachmentClass(ObjList[pSoldier->bScopeMode]->usItem, AC_IRONSIGHT ) )
-			{
-				BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 52, sNewX, sNewY-1, VO_BLT_TRANSSHADOW, NULL );
-			}
-			else if (ObjList[pSoldier->bScopeMode] != NULL && IsAttachmentClass(ObjList[pSoldier->bScopeMode]->usItem, AC_SIGHT ) )
-			{
-				BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 53, sNewX, sNewY, VO_BLT_TRANSSHADOW, NULL );
-			}
-			else
-			{
-				BltVideoObjectFromIndex( FRAME_BUFFER, uiItemInfoAdvancedIcon, 52, sNewX, sNewY-1, VO_BLT_TRANSSHADOW, NULL );
-			}								
 		}
 	}
 }

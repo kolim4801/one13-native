@@ -8,6 +8,8 @@
 #include "tactical_roster.h"
 #include "hud_art.h"
 #include "hud_log_game.h"
+#include "strategy_side_game.h"
+#include "strategy_actions_game.h"
 
 #include "sgp.h"
 #include "Animation Control.h"
@@ -90,6 +92,8 @@ struct EnemyPress {
     unsigned aim_step = 0;
     int holder = 0;
     bool confirmed = false, valid = false;
+    uintptr_t device = 0;
+    bool has_device = false;
 
     bool operator==(const EnemyPress &other) const
     {
@@ -107,6 +111,8 @@ struct EquipmentPress {
     const void *previous_hand = nullptr;
     unsigned actor = 0;
     int holder = 0;
+    uintptr_t device = 0;
+    bool has_device = false;
 
     bool operator==(const EquipmentPress &other) const
     {
@@ -137,7 +143,10 @@ struct PersonalPress {
     unsigned instance = 0;
     int holder = 0;
     TacticalConsumable choice{};
+    uintptr_t device = 0;
+    bool has_device = false;
 } personal_press;
+PersonalPress compact_personal_choice{};
 constexpr unsigned personal_rows = JA2_TACTICAL_PERSONAL_LAST - JA2_TACTICAL_PERSONAL_FIRST + 1;
 Ja2TacticalLayout compact_personal{};
 Ja2TacticalPress compact_personal_press{};
@@ -147,7 +156,7 @@ bool compact_personal_from_sidebar = false;
 int aim_target = NOBODY;
 unsigned aid_actor = NOBODY;
 unsigned aid_ally = NOBODY;
-struct AidPress { unsigned actor = NOBODY; unsigned patient = NOBODY; };
+struct AidPress { unsigned actor = NOBODY; unsigned patient = NOBODY; unsigned actor_instance = 0; unsigned patient_instance = 0; uintptr_t device = 0; bool has_device = false; };
 AidPress aid_press{};
 struct FieldChip {
     TacticalField view;
@@ -158,6 +167,8 @@ struct FieldChip {
 FieldChip field_chip;
 FieldChip pending_touch_field;
 Ja2FieldIdentity context_target{}, context_pressed{}, context_preferred{};
+uintptr_t context_pressed_device = 0;
+bool has_context_pressed_device = false;
 bool pending_context = false;
 Ja2TacticalRect context_button{};
 Ja2TacticalPress context_press{};
@@ -504,6 +515,11 @@ bool tactical_surface_allowed()
         !gfInItemPickupMenu;
 }
 
+bool modal_inventory_popup()
+{
+    return InItemDescriptionBox() || InItemStackPopup() || InSectorStackPopup() || InKeyRingPopup();
+}
+
 Ja2TacticalRect team_gap_on_screen()
 {
     if (gsCurInterfacePanel != TEAM_PANEL || !blank_team_gap.w)
@@ -594,9 +610,15 @@ Ja2TacticalLayout active_layout(bool apply_gear = true)
     if (tactical_setting() != "1" && current.left.y != hud_y && !current.roster_gap.w)
         return {};
     ja2_tactical_fit_aim_buttons(&current, labels.aim, labels.fire);
+    const bool modal = modal_inventory_popup();
+    const bool drawer_blocked = modal || gpItemPointer || gfDisableTacticalPanelButtons;
     if (apply_gear)
-        ja2_tactical_gear_menu(&current, offered_gear, gear_open, personal_open);
+        ja2_tactical_gear_menu(&current, offered_gear, !drawer_blocked && gear_open, !drawer_blocked && personal_open);
     hide_inventory_duplicates(current);
+    if (modal && current.left.w && current.left.y < hud_y)
+        return {};
+    if ((gfScrollPending || gfScrollInertia) && current.left.w && current.left.y < gsVIEWPORT_WINDOW_END_Y)
+        return {};
     return current;
 }
 
@@ -637,6 +659,7 @@ SOLDIERTYPE *active_soldier()
 bool available(const SOLDIERTYPE *soldier)
 {
     return soldier && !gpItemPointer && actionable_mode() &&
+        !InItemDescriptionBox() && !InItemStackPopup() && !InKeyRingPopup() && !gfDisableTacticalPanelButtons &&
         (!turn_based() || gTacticalStatus.ubCurrentTeam == gbPlayerNum) &&
         gTacticalStatus.ubAttackBusyCount == 0 &&
         !(gAnimControl[soldier->usAnimState].uiFlags & ANIM_FIRE);
@@ -967,7 +990,7 @@ void update_aid_hover(SOLDIERTYPE *actor, bool over_ally_button)
 
 OBJECTTYPE *used_weapon(SOLDIERTYPE *actor)
 {
-    if (!actor || !actor->inv[HANDPOS].exists())
+    if (!actor || AM_AN_EPC(actor) || !actor->inv[HANDPOS].exists())
         return nullptr;
     OBJECTTYPE *weapon = actor->GetUsedWeapon(&actor->inv[HANDPOS]);
     if (attached_launcher(actor))
@@ -1292,6 +1315,7 @@ void close_compact_personal()
         SetRenderFlags(RENDER_FLAG_FULL);
     compact_personal = {};
     compact_personal_press = {};
+    compact_personal_choice = {};
     compact_personal_actor = 0;
 }
 
@@ -1348,9 +1372,9 @@ bool canteen_shortcut(SOLDIERTYPE *actor, const TacticalEquipment &gear)
     return context_target.action != JA2_FIELD_DRINK && actor->bBreath < 50 && gear.status == JA2_GEAR_READY;
 }
 
-void capture_personal_choice(Ja2TacticalAction action)
+void capture_personal_choice(Ja2TacticalAction action, uintptr_t device, PersonalPress *target)
 {
-    personal_press = {};
+    *target = {};
     auto *actor = active_soldier();
     const unsigned index = personal_index(action);
     if (!personal_ready(actor) || actor->ubID != personal_actor || index >= personal_inventory.count)
@@ -1362,11 +1386,18 @@ void capture_personal_choice(Ja2TacticalAction action)
         return;
     const auto &choice = personal_inventory.items[index];
     if (ja2_tactical_consumable_ready(actor, choice))
-        personal_press = {personal_actor, actor->uiUniqueSoldierIdValue, holder, choice};
+        *target = {personal_actor, actor->uiUniqueSoldierIdValue, holder, choice, device, true};
 }
 
-void dispatch(Ja2TacticalAction action, bool physical = false)
+void dispatch(Ja2TacticalAction action, bool physical = false, const AidPress &aid_snapshot = aid_press, const PersonalPress &personal_snapshot = personal_press, uintptr_t dispatch_device = 0)
 {
+    if (modal_inventory_popup())
+        return;
+    if (((action >= JA2_TACTICAL_GEAR && action <= JA2_TACTICAL_CAMO) ||
+         (action >= JA2_TACTICAL_PERSONAL && action <= JA2_TACTICAL_PERSONAL_NEXT)) &&
+        (modal_inventory_popup() || gpItemPointer || gfDisableTacticalPanelButtons))
+        return;
+
     if (physical && action == JA2_TACTICAL_PERSONAL) {
         open_compact_personal(active_soldier(), true);
         return;
@@ -1396,19 +1427,21 @@ void dispatch(Ja2TacticalAction action, bool physical = false)
                    (personal_page + 1) * personal_rows < personal_inventory.count) {
             ++personal_page;
         } else if ((personal_open || compact_personal.gear.w) && personal_choice(action)) {
+            if (!personal_snapshot.has_device || personal_snapshot.device != dispatch_device)
+                return;
             SOLDIERTYPE *actor = active_soldier();
             const unsigned index = personal_index(action);
-            if (!personal_ready(actor) || actor->ubID != personal_press.actor ||
-                actor->uiUniqueSoldierIdValue != personal_press.instance || index >= personal_inventory.count)
+            if (!personal_ready(actor) || actor->ubID != personal_snapshot.actor ||
+                actor->uiUniqueSoldierIdValue != personal_snapshot.instance || index >= personal_inventory.count)
                 return;
             const auto &shown = personal_inventory.items[index];
             const auto *coop = ja2n_coop_arbiter();
             const int holder = coop ? coop->holder() : 0;
             const int owner = coop ? coop->owner(actor->ubProfile) : 0;
             if ((!coop || coop->pass_through() || !owner || owner == holder) &&
-                holder == personal_press.holder && shown.slot == personal_press.choice.slot &&
-                shown.entry == personal_press.choice.entry &&
-                ja2_tactical_use_consumable(actor, personal_press.choice))
+                holder == personal_snapshot.holder && shown.slot == personal_snapshot.choice.slot &&
+                shown.entry == personal_snapshot.choice.entry &&
+                ja2_tactical_use_consumable(actor, personal_snapshot.choice))
                 ja2_tactical_consume_fire(&aim);
         }
         return;
@@ -1439,7 +1472,7 @@ void dispatch(Ja2TacticalAction action, bool physical = false)
     case JA2_TACTICAL_AID_SELF:
     case JA2_TACTICAL_AID_ALLY: {
         SOLDIERTYPE *patient = aid_patient(actor, action);
-        if (patient && actor->ubID == aid_press.actor && patient->ubID == aid_press.patient &&
+        if (patient && actor->ubID == aid_snapshot.actor && actor->uiUniqueSoldierIdValue == aid_snapshot.actor_instance && patient->ubID == aid_snapshot.patient && patient->uiUniqueSoldierIdValue == aid_snapshot.patient_instance &&
             ja2_tactical_start_aid(actor, patient))
             ja2_tactical_consume_fire(&aim);
         break;
@@ -2106,6 +2139,32 @@ void hide_context_control()
     context_target = {};
 }
 
+void disarm_blocked_context_press()
+{
+    if (context_press.captured)
+        context_press.held = JA2_TACTICAL_NONE;
+    context_pressed = {};
+    context_pressed_device = 0;
+    has_context_pressed_device = false;
+    hide_context_control();
+}
+
+void disarm_blocked_touch_field_press()
+{
+    if (touch_field_press.captured)
+        touch_field_press.held = JA2_TACTICAL_NONE;
+    pending_touch_field = {};
+    pending_context = false;
+}
+
+void disarm_blocked_field_press()
+{
+    if (field_press.captured)
+        field_press.held = JA2_TACTICAL_NONE;
+    field_pressed = {};
+    clear_field_chip();
+}
+
 Ja2TacticalRect context_location()
 {
     if (!fRenderRadarScreen)
@@ -2138,9 +2197,23 @@ SOLDIERTYPE *context_soldier()
 
 bool context_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
 {
-    const bool over = allowed && ja2_field_chip_at({context_button, 0, 0}, x, y);
-    if (over && !context_press.captured && phase == JA2_TACTICAL_DOWN)
+    if (modal_inventory_popup()) {
+        context_press = {};
+        context_pressed = {};
+        context_pressed_device = 0;
+        has_context_pressed_device = false;
+        hide_context_control();
+        return false;
+    }
+    const bool blocked = gpItemPointer != nullptr || gfDisableTacticalPanelButtons;
+    if (blocked)
+        disarm_blocked_context_press();
+    const bool over = allowed && !blocked && ja2_field_chip_at({context_button, 0, 0}, x, y);
+    if (over && !context_press.captured && phase == JA2_TACTICAL_DOWN) {
         context_pressed = context_target;
+        context_pressed_device = device;
+        has_context_pressed_device = (context_pressed.action != JA2_FIELD_NONE);
+    }
     const auto hit = over ? JA2_TACTICAL_BACKGROUND : JA2_TACTICAL_NONE;
     const auto release = ja2_tactical_press(&context_press, phase, hit, device);
     if (release.action != JA2_TACTICAL_NONE && ja2_field_same(&context_pressed, &context_target)) {
@@ -2151,6 +2224,11 @@ bool context_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, b
             context_preferred = {};
             hide_context_control();
         }
+    }
+    if (!context_press.captured) {
+        context_pressed = {};
+        context_pressed_device = 0;
+        has_context_pressed_device = false;
     }
     return release.consumed;
 }
@@ -2181,7 +2259,8 @@ void refresh_field_chip(SOLDIERTYPE *actor, bool can_act)
     }
 
     clear_field_chip();
-    if (!actor || !actionable_mode() || gCurrentUIMode == LOOKCURSOR_MODE || commands_open ||
+    if (modal_inventory_popup() || gpItemPointer != nullptr || gfDisableTacticalPanelButtons ||
+        !actor || !actionable_mode() || gCurrentUIMode == LOOKCURSOR_MODE || commands_open ||
         ja2_tactical_hit(&layout, x, y) != JA2_TACTICAL_NONE)
         return;
 
@@ -2195,6 +2274,18 @@ void refresh_field_chip(SOLDIERTYPE *actor, bool can_act)
 bool touch_field_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
 {
     if (device != JA2_TACTICAL_TOUCH_POINTER) return false;
+    if (modal_inventory_popup()) {
+        touch_field_press = {};
+        pending_touch_field = {};
+        pending_context = false;
+        return false;
+    }
+    if (gpItemPointer != nullptr || gfDisableTacticalPanelButtons) {
+        disarm_blocked_touch_field_press();
+        if (!touch_field_press.captured)
+            return false;
+        return ja2_tactical_press(&touch_field_press, phase, JA2_TACTICAL_NONE, device).consumed;
+    }
     if (!touch_field_press.captured && phase == JA2_TACTICAL_DOWN) {
         if (!allowed || ja2_field_chip_at(field_chip.position, x, y) || gpItemPointer ||
             (gCurrentUIMode != IDLE_MODE && gCurrentUIMode != MOVE_MODE))
@@ -2248,7 +2339,16 @@ bool touch_field_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t devic
 
 bool field_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
 {
-    const bool over = allowed && ja2_field_chip_at(field_chip.position, x, y);
+    if (modal_inventory_popup()) {
+        field_press = {};
+        field_pressed = {};
+        clear_field_chip();
+        return false;
+    }
+    const bool blocked = gpItemPointer != nullptr || gfDisableTacticalPanelButtons;
+    if (blocked)
+        disarm_blocked_field_press();
+    const bool over = allowed && !blocked && ja2_field_chip_at(field_chip.position, x, y);
     if (!field_press.captured && phase == JA2_TACTICAL_DOWN) {
         if (over)
             field_pressed = field_chip.view.identity;
@@ -2264,6 +2364,8 @@ bool field_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, boo
             clear_field_chip();
         }
     }
+    if (!field_press.captured)
+        field_pressed = {};
     return release.consumed;
 }
 
@@ -2686,7 +2788,11 @@ TacticalInventoryAttach attach_cursor_mode(SOLDIERTYPE *actor)
 {
     if (gsCurInterfacePanel != SM_PANEL || !actor || !gpItemPointer || gpItemPointerSoldier != actor ||
         !tactical_surface_allowed() || !actionable_mode() ||
-        InItemDescriptionBox() || InItemStackPopup() || InKeyRingPopup())
+        InItemDescriptionBox() || InItemStackPopup() || InKeyRingPopup() ||
+        (turn_based() && gTacticalStatus.ubCurrentTeam != gbPlayerNum) || gTacticalStatus.ubAttackBusyCount != 0 ||
+        (gAnimControl[actor->usAnimState].uiFlags & (ANIM_MOVING | ANIM_SPECIALMOVE | ANIM_FIRE)) ||
+        actor->aiData.ubPendingAction != NO_PENDING_ACTION || actor->ubServicePartner != NOBODY ||
+        actor->ubServiceCount != 0)
         return {};
     return ja2_tactical_attach_quote(actor, command_item);
 }
@@ -2829,6 +2935,13 @@ Ja2TacticalAction equipment_command_action(Ja2TacticalCommand command)
 
 bool command_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
 {
+    if (modal_inventory_popup()) {
+        close_commands();
+        command_layout = {};
+        command_press = {};
+        command_look = {};
+        return false;
+    }
     if (!command_layout.toggle.w && !command_layout.panel.w && !command_press.captured && !commands_open)
         return false;
     auto *actor = active_soldier();
@@ -3001,6 +3114,35 @@ void draw_commands()
         command_inventory = inventory;
     }
     commands_docked = docked;
+    const auto host = !docked && !context_button.w ? context_location() : Ja2TacticalRect{};
+    if (modal_inventory_popup()) {
+        if (commands_open || command_layout.toggle.w || command_layout.panel.w) {
+            SetRenderFlags(RENDER_FLAG_FULL);
+            fInterfacePanelDirty = DIRTYLEVEL2;
+        }
+        close_commands();
+        command_layout = {};
+        command_press = {};
+        command_look = {};
+        return;
+    }
+    if (gfScrollPending || gfScrollInertia) {
+        if (commands_open) {
+            close_commands();
+            command_press = {};
+            command_look = {};
+        }
+        if (!docked && (!host.w || host.y < gsVIEWPORT_WINDOW_END_Y)) {
+            if (command_layout.toggle.w) {
+                SetRenderFlags(RENDER_FLAG_FULL);
+                fInterfacePanelDirty = DIRTYLEVEL2;
+            }
+            close_commands();
+            command_layout = {};
+            command_press = {};
+            return;
+        }
+    }
     const auto attach = attach_cursor_mode(actor);
     if (!docked && !command_available(JA2_COMMAND_TOGGLE, actor) && !give.recipient && !attach.valid) {
         if (command_layout.toggle.w) {
@@ -3018,7 +3160,6 @@ void draw_commands()
         command_width = std::max({text_width(command_labels.run), text_width(command_labels.look),
             text_width(command_labels.center), text_width(command_labels.stop), text_width(command_labels.cancel)});
     }
-    const auto host = !docked && !context_button.w ? context_location() : Ja2TacticalRect{};
     const auto previous_toggle = command_layout.toggle;
     const auto previous_panel = command_layout.panel;
     const bool consumables = commands_open && command_available(JA2_COMMAND_CONSUMABLES, actor);
@@ -3171,7 +3312,7 @@ void draw_route_list()
 {
     if (!route_list.open)
         return;
-    if (!tactical_surface_allowed() || !route_list_matches_selection()) {
+    if (modal_inventory_popup() || !tactical_surface_allowed() || !route_list_matches_selection()) {
         close_route_list();
         route_list.count = 0;
         return;
@@ -3235,7 +3376,7 @@ bool route_list_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device
 {
     const Ja2RouteListLayout empty{};
     const auto &panel = !side && route_list.open ? route_list.panel : empty;
-    const bool usable = allowed && tactical_surface_allowed() && route_list_available();
+    const bool usable = allowed && !modal_inventory_popup() && tactical_surface_allowed() && route_list_available();
     auto hit = usable ? ja2_field_route_list_hit(&panel, route_list.toggle[side], x, y) : JA2_ROUTE_LIST_NONE;
     route_list.hover[side] = hit == JA2_ROUTE_LIST_TOGGLE;
     if (route_list.press.captured && route_list.side_pressed != side)
@@ -3409,7 +3550,8 @@ void draw_equipment(bool can_act)
 {
     if (!layout.buttons[JA2_TACTICAL_GEAR].w)
         return;
-    action_button(JA2_TACTICAL_GEAR, actionable_mode());
+    action_button(JA2_TACTICAL_GEAR,
+        actionable_mode() && !modal_inventory_popup() && !gpItemPointer && !gfDisableTacticalPanelButtons);
     const auto gear_button = layout.buttons[JA2_TACTICAL_GEAR];
     InvalidateRegion(gear_button.x, gear_button.y, gear_button.x + gear_button.w, gear_button.y + gear_button.h);
     if (!layout.gear.w)
@@ -3485,6 +3627,8 @@ struct ReloadPress {
     unsigned soldier;
     UINT16 primary_item, offhand_item;
     int action, ap;
+    uintptr_t device = 0;
+    bool has_device = false;
     bool operator==(const ReloadPress &other) const
     {
         return action && action == other.action && soldier == other.soldier &&
@@ -3519,6 +3663,34 @@ struct TacticalSidebar {
     bool hover_game = false;
 };
 TacticalSidebar sidebar;
+
+bool gear_or_personal_action(Ja2TacticalAction action)
+{
+    return (action >= JA2_TACTICAL_GEAR && action <= JA2_TACTICAL_CAMO) ||
+           (action >= JA2_TACTICAL_PERSONAL && action <= JA2_TACTICAL_PERSONAL_NEXT);
+}
+
+void disarm_blocked_gear_presses()
+{
+    disarm_blocked_context_press();
+    disarm_blocked_touch_field_press();
+    disarm_blocked_field_press();
+    if (press.captured && gear_or_personal_action(press.held)) {
+        press.held = JA2_TACTICAL_NONE;
+        equipment_press = {};
+        personal_press = {};
+    }
+    if (compact_personal_press.captured) {
+        compact_personal_press.held = JA2_TACTICAL_NONE;
+        compact_personal_choice = {};
+    }
+    if (sidebar.press.captured && gear_or_personal_action(sidebar.press.held)) {
+        sidebar.press.held = JA2_TACTICAL_NONE;
+        sidebar.equipment_pressed = {};
+        sidebar.actor = 0;
+        ++sidebar.revision;
+    }
+}
 
 bool action_in_sidebar(Ja2TacticalAction action)
 {
@@ -3581,6 +3753,7 @@ unsigned sample_sidebar(int width, int height)
         sidebar_clear();
         return sidebar.revision;
     }
+    if (gpItemPointer || gfDisableTacticalPanelButtons) disarm_blocked_gear_presses();
     physical_sidebar_drawn = true;
     hide_inventory_duplicates(boxes);
     if (resized) {
@@ -4066,7 +4239,150 @@ bool portrait_dock_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t dev
     return event.consumed;
 }
 
+bool is_valid_pointer_device(uintptr_t device)
+{
+    return device >= static_cast<uintptr_t>(JA2_TACTICAL_TOUCH_POINTER) &&
+           device <= static_cast<uintptr_t>(JA2_TACTICAL_POINTER_DEVICE_COUNT);
+}
+
+struct AbandonedSlot {
+    bool active = false;
+    bool release_only = false;
+};
+std::array<AbandonedSlot, JA2_TACTICAL_POINTER_DEVICE_COUNT> modal_abandoned_devices{};
+
+void record_abandoned_device(uintptr_t device, bool release_only = false)
+{
+    if (!is_valid_pointer_device(device))
+        return;
+    AbandonedSlot &slot = modal_abandoned_devices[static_cast<size_t>(device) - 1];
+    if (slot.active) {
+        if (!release_only)
+            slot.release_only = false;
+        return;
+    }
+    slot.active = true;
+    slot.release_only = release_only;
+}
+
+void mark_abandoned_devices_release_only()
+{
+    for (AbandonedSlot &slot : modal_abandoned_devices) {
+        if (slot.active)
+            slot.release_only = true;
+    }
+}
+
+bool consume_abandoned_device(Ja2TacticalPointer phase, uintptr_t device)
+{
+    if (!is_valid_pointer_device(device))
+        return false;
+    AbandonedSlot &slot = modal_abandoned_devices[static_cast<size_t>(device) - 1];
+    if (!slot.active)
+        return false;
+    if (phase == JA2_TACTICAL_MOVE)
+        return !slot.release_only;
+    slot = {};
+    return phase != JA2_TACTICAL_DOWN;
+}
+
+void cancel_pointer_state(bool cancel_sidebar = false)
+{
+    ja2_tactical_cancel_lock_pointer();
+    close_commands();
+    close_compact_personal();
+    command_press = {};
+    command_look = {};
+    close_route_list();
+    if (cancel_sidebar || !route_list.side_pressed) {
+        route_list.press = {};
+        if (cancel_sidebar)
+            route_list.side_pressed = false;
+    }
+    route_list.hover[0] = false;
+    press = {};
+    crew_press = {};
+    portrait_press = {};
+    aid_press = {};
+    personal_press = {};
+    field_press = {};
+    touch_field_press = {};
+    context_press = {};
+    context_preferred = {};
+    hide_context_control();
+    field_pressed = {};
+    clear_field_chip();
+    ja2_hud_log_cancel_pointer();
+    reload_press = {};
+    enemy_press = {};
+    equipment_press = {};
+    pending_touch_field = {};
+    pending_context = false;
+    context_pressed = {};
+    context_pressed_device = 0;
+    has_context_pressed_device = false;
+}
+
+void abandon_modal_captures()
+{
+    uintptr_t captured_device = 0;
+    if (ja2_tactical_lock_pointer_captured_device(&captured_device))
+        record_abandoned_device(captured_device);
+    if (ja2_hud_log_pointer_captured_device(&captured_device))
+        record_abandoned_device(captured_device);
+    if (ja2_hud_log_side_pointer_captured_device(&captured_device))
+        record_abandoned_device(captured_device);
+    if (ja2_strategy_field_pointer_captured_device(&captured_device))
+        record_abandoned_device(captured_device);
+    if (ja2_strategy_touch_pointer_captured_device(&captured_device))
+        record_abandoned_device(captured_device);
+    for (const Ja2TacticalPress *p : {&compact_personal_press, &command_press, &context_press,
+                                      &crew_press, &portrait_press, &touch_field_press,
+                                      &field_press, &press})
+        if (p->captured)
+            record_abandoned_device(p->device);
+    if (route_list.press.captured)
+        record_abandoned_device(route_list.press.device);
+    if (sidebar.press.captured)
+        record_abandoned_device(sidebar.press.device);
+    ja2_tactical_sidebar_cancel_pointer();
+    ja2_hud_log_side_cancel_pointer();
+    ja2_strategy_field_cancel_pointer();
+    ja2_strategy_touch_cancel_pointer();
+    cancel_pointer_state(true);
+}
+
 } // namespace
+
+bool ja2_tactical_modal_popup_open() { return modal_inventory_popup(); }
+
+bool ja2_tactical_modal_abandon_pointer(Ja2TacticalPointer phase, Ja2TacticalPointerDevice device)
+{
+    const uintptr_t device_id = static_cast<uintptr_t>(device);
+    if (!is_valid_pointer_device(device_id))
+        return false;
+    abandon_modal_captures();
+    return consume_abandoned_device(phase, device_id);
+}
+
+bool ja2_tactical_consume_abandoned_pointer(Ja2TacticalPointer phase, Ja2TacticalPointerDevice device)
+{
+    const uintptr_t device_id = static_cast<uintptr_t>(device);
+    if (!is_valid_pointer_device(device_id))
+        return false;
+    return consume_abandoned_device(phase, device_id);
+}
+
+void ja2_tactical_modal_popup_opened()
+{
+    abandon_modal_captures();
+}
+
+void ja2_tactical_modal_popup_closed()
+{
+    if (!modal_inventory_popup())
+        mark_abandoned_devices_release_only();
+}
 
 void ja2_tactical_cancel_reload_for(unsigned soldier_instance)
 {
@@ -4310,17 +4626,31 @@ bool ja2_tactical_sidebar_render(uint32_t surface)
     return true;
 }
 
-bool ja2_tactical_sidebar_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed, bool over_game)
+bool ja2_tactical_sidebar_pointer(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool allowed, bool over_game)
 {
     sidebar_cursor(over_game);
-    if (route_list_pointer(phase, x, y, device, allowed, true)) {
+    const uintptr_t device_id = static_cast<uintptr_t>(device);
+    if (!is_valid_pointer_device(device_id))
+        return false;
+    if (modal_inventory_popup()) {
+        abandon_modal_captures();
+        return consume_abandoned_device(phase, device_id);
+    }
+    if (consume_abandoned_device(phase, device_id))
+        return true;
+    if (route_list_pointer(phase, x, y, device_id, allowed, true)) {
         ++sidebar.revision;
         sidebar.refreshed = 0;
         return true;
     }
     if (!sidebar.boxes.left.w && !sidebar.press.captured)
         return false;
-    const auto hit = allowed && tactical_surface_allowed() ? ja2_tactical_hit(&sidebar.boxes, x, y) : JA2_TACTICAL_NONE;
+    const bool gear_blocked = gpItemPointer != nullptr || gfDisableTacticalPanelButtons;
+    if (gear_blocked)
+        disarm_blocked_gear_presses();
+    auto hit = allowed && tactical_surface_allowed() ? ja2_tactical_hit(&sidebar.boxes, x, y) : JA2_TACTICAL_NONE;
+    if (gear_blocked && gear_or_personal_action(hit))
+        hit = JA2_TACTICAL_BACKGROUND;
     const auto held = sidebar.press.held;
     if (phase == JA2_TACTICAL_DOWN && !sidebar.press.captured) {
         SOLDIERTYPE *actor = active_soldier();
@@ -4328,15 +4658,17 @@ bool ja2_tactical_sidebar_pointer(Ja2TacticalPointer phase, int x, int y, uintpt
         const bool enabled = hit > JA2_TACTICAL_NONE && hit < JA2_TACTICAL_ACTIONS &&
             (sidebar.enabled & JA2_TACTICAL_BUTTON(hit)) &&
             ((hit == JA2_TACTICAL_NEXT_MERC || hit >= JA2_TACTICAL_PREV_MERC) ? crew_input_allowed() : available(actor));
+        if (hit > JA2_TACTICAL_NONE && hit < JA2_TACTICAL_ACTIONS && !enabled)
+            hit = JA2_TACTICAL_BACKGROUND;
         sidebar.actor = enabled ? soldier_key(actor) + 1 : 0;
         if (hit == JA2_TACTICAL_RELOAD)
             sidebar.reload_pressed = enabled ? current_reload_press(actor, weapon) : ReloadPress{};
         sidebar.enemy_pressed = enabled ? offered_enemy_action(hit, actor) : EnemyPress{};
         sidebar.equipment_pressed = enabled ? offered_equipment_action(hit, actor) : EquipmentPress{};
         const SOLDIERTYPE *patient = aid_action(hit) ? aid_patient(actor, hit) : nullptr;
-        sidebar.aid_target = {actor ? unsigned(actor->ubID) : NOBODY, patient ? unsigned(patient->ubID) : NOBODY};
+        sidebar.aid_target = {actor ? unsigned(actor->ubID) : NOBODY, patient ? unsigned(patient->ubID) : NOBODY, actor ? unsigned(actor->uiUniqueSoldierIdValue) : 0, patient ? unsigned(patient->uiUniqueSoldierIdValue) : 0, device_id, enabled && aid_action(hit)};
     }
-    const auto event = ja2_tactical_press(&sidebar.press, phase, hit, device);
+    const auto event = ja2_tactical_press(&sidebar.press, phase, hit, device_id);
     if (held != sidebar.press.held)
         ++sidebar.revision;
     if (event.action > JA2_TACTICAL_NONE && event.action < JA2_TACTICAL_ACTIONS && sidebar.actor) {
@@ -4347,11 +4679,16 @@ bool ja2_tactical_sidebar_pointer(Ja2TacticalPointer phase, int x, int y, uintpt
             (action != JA2_TACTICAL_RELOAD || sidebar.reload_pressed == current_reload_press(actor, weapon)) &&
             (!enemy_action(action) || sidebar.enemy_pressed == offered_enemy_action(action, actor)) &&
             (!captured_equipment_action(action) || sidebar.equipment_pressed == offered_equipment_action(action, actor))) {
-            if (aid_action(action))
-                aid_press = sidebar.aid_target;
-            dispatch(action, true);
+            dispatch(action, true, sidebar.aid_target);
         }
         sidebar.refreshed = 0;
+    }
+    if (!sidebar.press.captured) {
+        sidebar.actor = 0;
+        sidebar.reload_pressed = {};
+        sidebar.enemy_pressed = {};
+        sidebar.equipment_pressed = {};
+        sidebar.aid_target = {};
     }
     return event.consumed;
 }
@@ -4384,14 +4721,36 @@ void ja2_tactical_sidebar_cancel_pointer()
     }
 }
 
-bool ja2_tactical_command_sidebar_pointer(Ja2TacticalPointer phase, uintptr_t device)
+bool ja2_tactical_command_sidebar_pointer(Ja2TacticalPointer phase, Ja2TacticalPointerDevice device)
 {
+    const uintptr_t device_id = static_cast<uintptr_t>(device);
+    if (!is_valid_pointer_device(device_id))
+        return false;
+    if (modal_inventory_popup()) {
+        abandon_modal_captures();
+        return consume_abandoned_device(phase, device_id);
+    }
+    if (consume_abandoned_device(phase, device_id))
+        return true;
     if (compact_personal.gear.w) {
+        if (!compact_personal_ready(active_soldier())) {
+            const bool had_capture = compact_personal_press.captured &&
+                compact_personal_press.device == device_id && phase != JA2_TACTICAL_DOWN;
+            if (compact_personal_press.captured &&
+                (compact_personal_press.device != device_id || phase == JA2_TACTICAL_MOVE))
+                record_abandoned_device(compact_personal_press.device, true);
+            close_compact_personal();
+            if (had_capture)
+                return true;
+            if (gpItemPointer || gfDisableTacticalPanelButtons)
+                return false;
+            return phase == JA2_TACTICAL_DOWN;
+        }
         if (phase == JA2_TACTICAL_DOWN && !compact_personal_press.captured) {
             close_compact_personal();
             return true;
         }
-        if (compact_personal_press.captured && compact_personal_press.device == device) {
+        if (compact_personal_press.captured && compact_personal_press.device == device_id) {
             if (phase == JA2_TACTICAL_UP) {
                 compact_personal_press = {};
             } else if (phase == JA2_TACTICAL_MOVE) {
@@ -4407,7 +4766,7 @@ bool ja2_tactical_command_sidebar_pointer(Ja2TacticalPointer phase, uintptr_t de
         close_commands();
         return true;
     }
-    if (command_press.captured && command_press.device == device) {
+    if (command_press.captured && command_press.device == device_id) {
         if (phase == JA2_TACTICAL_UP) {
             command_press = {};
         } else if (phase == JA2_TACTICAL_MOVE) {
@@ -4418,20 +4777,30 @@ bool ja2_tactical_command_sidebar_pointer(Ja2TacticalPointer phase, uintptr_t de
     return phase == JA2_TACTICAL_DOWN;
 }
 
-extern bool ja2_tactical_lock_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed);
-extern void ja2_tactical_cancel_lock_pointer();
-
-bool ja2_tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
+bool ja2_tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool allowed)
 {
+    const uintptr_t device_id = static_cast<uintptr_t>(device);
+    if (!is_valid_pointer_device(device_id))
+        return false;
+    if (modal_inventory_popup()) {
+        abandon_modal_captures();
+        return consume_abandoned_device(phase, device_id);
+    }
+    if (consume_abandoned_device(phase, device_id))
+        return true;
     if (ja2_tactical_lock_pointer(phase, x, y, device, allowed))
         return true;
 
     if (compact_personal.gear.w) {
         auto *actor = active_soldier();
         if (!compact_personal_ready(actor)) {
-            const bool had_capture = compact_personal_press.captured && compact_personal_press.device == device;
+            const bool had_capture = compact_personal_press.captured &&
+                compact_personal_press.device == device_id && phase != JA2_TACTICAL_DOWN;
+            if (compact_personal_press.captured &&
+                (compact_personal_press.device != device_id || phase == JA2_TACTICAL_MOVE))
+                record_abandoned_device(compact_personal_press.device, true);
             close_compact_personal();
-            if (had_capture || (allowed && phase != JA2_TACTICAL_UP))
+            if (had_capture || (allowed && phase != JA2_TACTICAL_UP && !gpItemPointer && !gfDisableTacticalPanelButtons))
                 return true;
         } else {
             const auto hit = allowed ? ja2_tactical_hit(&compact_personal, x, y) : JA2_TACTICAL_NONE;
@@ -4441,11 +4810,13 @@ bool ja2_tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, uintpt
                     return true;
                 }
                 if (personal_choice(hit))
-                    capture_personal_choice(hit);
+                    capture_personal_choice(hit, device_id, &compact_personal_choice);
             }
-            const auto event = ja2_tactical_press(&compact_personal_press, phase, hit, device);
+            const auto event = ja2_tactical_press(&compact_personal_press, phase, hit, device_id);
             if (event.action != JA2_TACTICAL_NONE)
-                dispatch(event.action);
+                dispatch(event.action, false, aid_press, compact_personal_choice, device_id);
+            if (!compact_personal_press.captured)
+                compact_personal_choice = {};
             if (event.consumed || (allowed && phase != JA2_TACTICAL_UP))
                 return true;
         }
@@ -4455,21 +4826,21 @@ bool ja2_tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, uintpt
 
     if (allowed)
         sidebar_cursor(x >= 0 && x < SCREEN_WIDTH && y >= gsVIEWPORT_WINDOW_START_Y && y < gsVIEWPORT_WINDOW_END_Y);
-    if (command_pointer(phase, x, y, device, allowed))
+    if (command_pointer(phase, x, y, device_id, allowed))
         return true;
     if (commands_open)
         allowed = false;
     // The preview replaces this part of the HUD, including inactive tactical hit targets.
-    if (ja2_hud_log_aid_preview_pointer(phase, x, y, device, allowed && tactical_surface_allowed()))
+    if (ja2_hud_log_aid_preview_pointer(phase, x, y, device_id, allowed && !modal_inventory_popup() && tactical_surface_allowed()))
         return true;
-    if (context_pointer(phase, x, y, device, allowed && tactical_surface_allowed()))
+    if (context_pointer(phase, x, y, device_id, allowed && tactical_surface_allowed()))
         return true;
-    if (crew_dock_pointer(phase, x, y, device, allowed))
+    if (crew_dock_pointer(phase, x, y, device_id, allowed))
         return true;
-    if (route_list_pointer(phase, x, y, device, allowed, false))
+    if (route_list_pointer(phase, x, y, device_id, allowed, false))
         return true;
     if ((portrait_layout.target_in_roster || portrait_press.captured) &&
-        portrait_dock_pointer(phase, x, y, device, allowed))
+        portrait_dock_pointer(phase, x, y, device_id, allowed))
         return true;
     Ja2TacticalLayout current = allowed && drawn ? active_layout() : Ja2TacticalLayout{};
     if (current.buttons[JA2_TACTICAL_NEXT].w)
@@ -4479,35 +4850,45 @@ bool ja2_tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, uintpt
     if (current.right.w)
         ja2_tactical_show_aid(&current, layout.buttons[JA2_TACTICAL_AID_SELF].w != 0,
             layout.buttons[JA2_TACTICAL_AID_ALLY].w != 0);
-    const Ja2TacticalAction hit = ja2_tactical_hit(&current, x, y);
+    const bool gear_blocked = gpItemPointer != nullptr || gfDisableTacticalPanelButtons;
+    if (gear_blocked)
+        disarm_blocked_gear_presses();
+    Ja2TacticalAction hit = ja2_tactical_hit(&current, x, y);
+    if (gear_blocked && gear_or_personal_action(hit))
+        hit = JA2_TACTICAL_BACKGROUND;
     const bool field_allowed = allowed && hit == JA2_TACTICAL_NONE && tactical_surface_allowed();
     if (context_preferred.action != JA2_FIELD_NONE && field_allowed && phase == JA2_TACTICAL_DOWN && field_position(x, y).chip.w)
         context_preferred = {};
-    if ((!press.captured || (touch_field_press.captured && touch_field_press.device == device)) &&
-        touch_field_pointer(phase, x, y, device, field_allowed))
+    if ((!press.captured || (touch_field_press.captured && touch_field_press.device == device_id)) &&
+        touch_field_pointer(phase, x, y, device_id, field_allowed))
         return true;
-    if ((!press.captured || (field_press.captured && field_press.device == device)) &&
-        field_pointer(phase, x, y, device, field_allowed))
+    if ((!press.captured || (field_press.captured && field_press.device == device_id)) &&
+        field_pointer(phase, x, y, device_id, field_allowed))
         return true;
-    if ((!press.captured || ja2_hud_log_pointer_captured(device)) &&
-        ja2_hud_log_pointer(phase, x, y, device, current.right.w != 0 && hit == JA2_TACTICAL_NONE))
+    if ((!press.captured || ja2_hud_log_pointer_captured(device_id)) &&
+        ja2_hud_log_pointer(phase, x, y, device_id, current.right.w != 0 && hit == JA2_TACTICAL_NONE))
         return true;
     if (!press.captured && phase == JA2_TACTICAL_DOWN && aid_action(hit)) {
         SOLDIERTYPE *actor = active_soldier();
         SOLDIERTYPE *patient = aid_patient(actor, hit);
-        aid_press = {actor ? unsigned(actor->ubID) : NOBODY, patient ? unsigned(patient->ubID) : NOBODY};
+        aid_press = {actor ? unsigned(actor->ubID) : NOBODY, patient ? unsigned(patient->ubID) : NOBODY, actor ? unsigned(actor->uiUniqueSoldierIdValue) : 0, patient ? unsigned(patient->uiUniqueSoldierIdValue) : 0, device_id, true};
     }
     if (!press.captured && phase == JA2_TACTICAL_DOWN && hit == JA2_TACTICAL_RELOAD) {
         auto *actor = active_soldier();
         reload_press = current_reload_press(actor, used_weapon(actor));
+        if (reload_press.action) { reload_press.device = device_id; reload_press.has_device = true; }
     }
     if (!press.captured && phase == JA2_TACTICAL_DOWN && personal_choice(hit))
-        capture_personal_choice(hit);
-    if (!press.captured && phase == JA2_TACTICAL_DOWN && enemy_action(hit))
+        capture_personal_choice(hit, device_id, &personal_press);
+    if (!press.captured && phase == JA2_TACTICAL_DOWN && enemy_action(hit)) {
         enemy_press = offered_enemy_action(hit, active_soldier());
-    if (!press.captured && phase == JA2_TACTICAL_DOWN && captured_equipment_action(hit))
+        if (enemy_press.valid) { enemy_press.device = device_id; enemy_press.has_device = true; }
+    }
+    if (!press.captured && phase == JA2_TACTICAL_DOWN && captured_equipment_action(hit)) {
         equipment_press = offered_equipment_action(hit, active_soldier());
-    const Ja2TacticalRelease event = ja2_tactical_press(&press, phase, hit, device);
+        if (equipment_press.gear.source_entry) { equipment_press.device = device_id; equipment_press.has_device = true; }
+    }
+    const Ja2TacticalRelease event = ja2_tactical_press(&press, phase, hit, device_id);
     if (event.action == JA2_TACTICAL_RELOAD) {
         auto *actor = active_soldier();
         if (reload_press == current_reload_press(actor, used_weapon(actor)))
@@ -4515,39 +4896,27 @@ bool ja2_tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, uintpt
     } else if (event.action != JA2_TACTICAL_NONE &&
                (!enemy_action(event.action) || enemy_press == offered_enemy_action(event.action, active_soldier())) &&
                (!captured_equipment_action(event.action) || equipment_press == offered_equipment_action(event.action, active_soldier()))) {
-        dispatch(event.action);
+        dispatch(event.action, false, aid_press, personal_press, device_id);
+    }
+    if (!press.captured) {
+        aid_press = {};
+        reload_press = {};
+        enemy_press = {};
+        equipment_press = {};
+        personal_press = {};
     }
     return event.consumed;
 }
 
 void ja2_tactical_actions_cancel_pointer()
 {
-    ja2_tactical_cancel_lock_pointer();
-    close_commands();
-    close_compact_personal();
-    command_press = {};
-    command_look = {};
-    close_route_list();
-    if (!route_list.side_pressed)
-        route_list.press = {};
-    route_list.hover[0] = false;
-    press = {};
-    crew_press = {};
-    portrait_press = {};
-    aid_press = {};
-    personal_press = {};
-    field_press = {};
-    touch_field_press = {};
-    context_press = {};
-    context_preferred = {};
-    hide_context_control();
-    field_pressed = {};
-    clear_field_chip();
-    ja2_hud_log_cancel_pointer();
+    mark_abandoned_devices_release_only();
+    cancel_pointer_state();
 }
 
 void ja2_tactical_actions_leave()
 {
+    mark_abandoned_devices_release_only();
     if (command_layout.toggle.w) {
         SetRenderFlags(RENDER_FLAG_FULL);
         fInterfacePanelDirty = DIRTYLEVEL2;
@@ -4578,9 +4947,17 @@ void ja2_tactical_actions_leave()
     cover_sample = {};
     aid_actor = aid_ally = NOBODY;
     aid_press = {};
+    reload_press = {};
+    enemy_press = {};
+    equipment_press = {};
     field_press = {};
     touch_field_press = {};
     context_press = {};
+    context_pressed = {};
+    context_pressed_device = 0;
+    has_context_pressed_device = false;
+    pending_touch_field = {};
+    pending_context = false;
     context_preferred = {};
     hide_context_control();
     field_pressed = {};
@@ -4591,8 +4968,97 @@ void ja2_tactical_actions_leave()
     aim_target = NOBODY;
 }
 
+static void abandon_press_release_only(Ja2TacticalPress &target)
+{
+    if (target.captured)
+        record_abandoned_device(target.device, true);
+    target = {};
+}
+
+static void clear_strip_press()
+{
+    abandon_press_release_only(press);
+    aid_press = {};
+    reload_press = {};
+    enemy_press = {};
+    equipment_press = {};
+    personal_press = {};
+}
+
+void ja2_tactical_actions_clear_for_scroll()
+{
+    if (field_chip.position.chip.w || field_press.captured) {
+        clear_field_chip();
+        abandon_press_release_only(field_press);
+        field_pressed = {};
+    }
+    if (touch_field_press.captured || pending_touch_field.position.chip.w || pending_context) {
+        abandon_press_release_only(touch_field_press);
+        pending_touch_field = {};
+        pending_context = false;
+    }
+    if (route_list.open)
+        close_route_list();
+    if (!route_list.side_pressed && (route_list.press.captured || route_list.hover[0])) {
+        abandon_press_release_only(route_list.press);
+        route_list.hover[0] = false;
+    }
+    if (compact_personal.gear.w) {
+        if (compact_personal_press.captured) record_abandoned_device(compact_personal_press.device, true);
+        close_compact_personal();
+    }
+    if (commands_open) {
+        close_commands();
+        abandon_press_release_only(command_press);
+        command_look = {};
+    }
+    if (!commands_docked && command_layout.toggle.w && command_layout.toggle.y < gsVIEWPORT_WINDOW_END_Y) {
+        command_layout.toggle = {};
+        abandon_press_release_only(command_press);
+        SetRenderFlags(RENDER_FLAG_FULL);
+    }
+    if (gear_open || personal_open || (layout.gear.w && layout.gear.y < gsVIEWPORT_WINDOW_END_Y)) {
+        gear_open = personal_open = false;
+        layout.gear = {};
+        clear_strip_press();
+        SetRenderFlags(RENDER_FLAG_FULL);
+    }
+    const auto self_aid = layout.buttons[JA2_TACTICAL_AID_SELF];
+    const auto ally_aid = layout.buttons[JA2_TACTICAL_AID_ALLY];
+    if ((self_aid.w && self_aid.y < gsVIEWPORT_WINDOW_END_Y) ||
+        (ally_aid.w && ally_aid.y < gsVIEWPORT_WINDOW_END_Y)) {
+        layout.buttons[JA2_TACTICAL_AID_SELF] = {};
+        layout.buttons[JA2_TACTICAL_AID_ALLY] = {};
+        clear_strip_press();
+        SetRenderFlags(RENDER_FLAG_FULL);
+    }
+    if (drawn && layout.left.w && layout.left.y < gsVIEWPORT_WINDOW_END_Y) {
+        drawn = false;
+        layout = {};
+        clear_strip_press();
+        SetRenderFlags(RENDER_FLAG_FULL);
+        fInterfacePanelDirty = DIRTYLEVEL2;
+    }
+    if (context_button.w && context_button.y < gsVIEWPORT_WINDOW_END_Y) {
+        hide_context_control();
+        abandon_press_release_only(context_press);
+        context_pressed = {};
+        context_pressed_device = 0;
+        has_context_pressed_device = false;
+        SetRenderFlags(RENDER_FLAG_FULL);
+    }
+}
+
 void ja2_tactical_actions_render()
 {
+    const bool scrolling = (gfScrollPending || gfScrollInertia);
+    const bool modal = modal_inventory_popup();
+    if (modal)
+        abandon_modal_captures();
+    if (gpItemPointer || gfDisableTacticalPanelButtons)
+        disarm_blocked_gear_presses();
+    if (scrolling)
+        ja2_tactical_actions_clear_for_scroll();
     route_list.toggle[false] = {};
     static const bool side_log = ja2n_want_crt(std::getenv("JA2N_SIDE_FIELDS"), ja2n_native_ini("side_fields").c_str());
     if (side_log && !native_hud_loaded && guiCurrentScreen == GAME_SCREEN && gfWorldLoaded)
@@ -4603,8 +5069,9 @@ void ja2_tactical_actions_render()
     }
     const Ja2TacticalLayout previous = layout;
     layout = active_layout(false);
-    const auto context_box = tactical_surface_allowed() ? context_location() : Ja2TacticalRect{};
-    auto *context_actor = context_box.w ? context_soldier() : nullptr;
+    const auto context_box = !modal && !gpItemPointer && !gfDisableTacticalPanelButtons && tactical_surface_allowed() ? context_location() : Ja2TacticalRect{};
+    auto *context_actor = context_box.w && (!scrolling || context_box.y >= gsVIEWPORT_WINDOW_END_Y)
+        ? context_soldier() : nullptr;
     const auto context = context_actor ? ja2_tactical_field_context(context_actor, available(context_actor), context_preferred) : TacticalField{};
     if (context.status == JA2_FIELD_READY) {
         context_button = context_box;
@@ -4641,14 +5108,23 @@ void ja2_tactical_actions_render()
         if (physical_sidebar_drawn)
             draw_portrait_dock();
         draw_crew_dock();
+        if (modal) {
+            clear_field_chip();
+            close_compact_personal();
+            close_route_list();
+            route_list.count = 0;
+        }
         if (tactical_surface_allowed()) {
-            auto *actor = active_soldier();
-            refresh_field_chip(actor, available(actor));
             SaveFontSettings();
-            draw_field_chip();
+            if (!scrolling && !modal) {
+                auto *actor = active_soldier();
+                refresh_field_chip(actor, available(actor));
+                draw_field_chip();
+            }
             draw_context_control(context_actor, context);
-            if (compact_personal.gear.w) {
-                refresh_compact_personal(actor);
+            if (!scrolling && !modal && compact_personal.gear.w) {
+                if (compact_personal_press.captured && !compact_personal_ready(active_soldier())) record_abandoned_device(compact_personal_press.device, true);
+                refresh_compact_personal(active_soldier());
                 if (compact_personal.gear.w) {
                     body(compact_personal.gear);
                     draw_personal_choices(compact_personal, true, compact_personal_press.held, command_labels.close);
@@ -4656,11 +5132,13 @@ void ja2_tactical_actions_render()
             }
             RestoreFontSettings();
         }
-        draw_route_list();
+        if (!scrolling && !modal)
+            draw_route_list();
         draw_commands();
         return;
     }
 
+    if (compact_personal_press.captured) record_abandoned_device(compact_personal_press.device, true);
     close_compact_personal();
     SOLDIERTYPE *actor = active_soldier();
     const unsigned selected = actor ? unsigned(actor->ubID) : NOBODY;
@@ -4690,11 +5168,13 @@ void ja2_tactical_actions_render()
         personal_open = false;
     const unsigned final_page = personal_inventory.count ? (personal_inventory.count - 1) / personal_rows : 0;
     personal_page = std::min(personal_page, final_page);
-    ja2_tactical_gear_menu(&layout, offered_gear, gear_open, personal_open);
+    const bool drawer_blocked = scrolling || modal || gpItemPointer || gfDisableTacticalPanelButtons;
+    ja2_tactical_gear_menu(&layout, offered_gear,
+        !drawer_blocked && gear_open, !drawer_blocked && personal_open);
     drawn = true;
     if (!layout.buttons[JA2_TACTICAL_GEAR].w)
         gear_open = personal_open = false;
-    if (previous.gear.w && (previous.gear.y != layout.gear.y || previous.gear.x != layout.gear.x))
+    if (previous.gear.w && (!layout.gear.w || previous.gear.y != layout.gear.y || previous.gear.x != layout.gear.x))
         SetRenderFlags(RENDER_FLAG_FULL);
     const auto hover = actor && actor->ubID == aid_actor ?
         ja2_tactical_hit(&previous, gusMouseXPos, gusMouseYPos) : JA2_TACTICAL_NONE;
@@ -4706,7 +5186,10 @@ void ja2_tactical_actions_render()
     const auto *ally = aid_patient(actor, JA2_TACTICAL_AID_ALLY);
     const bool ally_aid = ally && !ja2_hud_log_has_ready_aid(ally->ubID, ally->uiUniqueSoldierIdValue) &&
         (context_target.action != JA2_FIELD_AID_ALLY || context_target.structure != aid_ally);
-    if ((self_aid || ally_aid) && ja2_tactical_aid_has_kit(actor))
+    // ja2_tactical_show_aid places one or two 32-pixel rows above the right strip.
+    const int aid_top = layout.right.y - (self_aid && ally_aid && layout.right.w < 216 ? 64 : 32);
+    if ((!scrolling || aid_top >= gsVIEWPORT_WINDOW_END_Y) && !modal &&
+        (self_aid || ally_aid) && ja2_tactical_aid_has_kit(actor))
         ja2_tactical_show_aid(&layout, self_aid, ally_aid);
     for (Ja2TacticalAction action : {JA2_TACTICAL_AID_SELF, JA2_TACTICAL_AID_ALLY}) {
         const auto old = previous.buttons[action];
@@ -4717,7 +5200,10 @@ void ja2_tactical_actions_render()
     OBJECTTYPE *weapon = used_weapon(actor);
     SOLDIERTYPE *target = selected_target(actor, weapon);
     const bool can_act = available(actor);
-    refresh_field_chip(actor, can_act);
+    if (!scrolling && !modal)
+        refresh_field_chip(actor, can_act);
+    else
+        clear_field_chip();
     const Reload reload = reload_state(actor, weapon);
     if (!reload.has_action)
         layout.buttons[JA2_TACTICAL_RELOAD] = {};
@@ -4801,7 +5287,8 @@ void ja2_tactical_actions_render()
         text(layout.target, digits, aim.confirmed ? FONT_MCOLOR_LTYELLOW : FONT_MCOLOR_WHITE);
     }
     draw_shot_passage(layout.shot_passage, shot);
-    draw_field_chip();
+    if (!scrolling && !modal)
+        draw_field_chip();
     draw_aid(actor, can_act);
     draw_equipment(can_act);
     if (layout.buttons[JA2_TACTICAL_FIRE_MODE].w) {
@@ -4814,6 +5301,11 @@ void ja2_tactical_actions_render()
     draw_context_control(context_actor, context);
     RestoreFontSettings();
     draw_crew_dock();
-    draw_route_list();
+    if (modal) {
+        close_route_list();
+        route_list.count = 0;
+    } else if (!scrolling) {
+        draw_route_list();
+    }
     draw_commands();
 }

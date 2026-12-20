@@ -1,4 +1,6 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix tactical AI grid, item drop, and direction checks, exclude both recent tiles, guard item scoring divisions, and narrow item names in debug logs.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+#include "wstr16.h"
 #ifdef PRECOMPILEDHEADERS
 	#include "AI All.h"
 #else
@@ -526,7 +528,7 @@ UINT8 NumberOfTeamMatesAdjacent( SOLDIERTYPE * pSoldier, INT32 sGridNo )
 		sTempGridNo = NewGridNo( sGridNo, DirectionInc( ubLoop ) );
 		if ( sTempGridNo != sGridNo )
 		{
-			ubWhoIsThere = WhoIsThere2( sGridNo, pSoldier->pathing.bLevel );
+			ubWhoIsThere = WhoIsThere2( sTempGridNo, pSoldier->pathing.bLevel );
 			if ( ubWhoIsThere != NOBODY && ubWhoIsThere != pSoldier->ubID && MercPtrs[ ubWhoIsThere ]->bTeam == pSoldier->bTeam )
 			{
 				ubCount++;
@@ -1315,7 +1317,7 @@ INT32 FindSpotMaxDistFromOpponents(SOLDIERTYPE *pSoldier)
 	//dnl ch58 170813 also don't use last two locations to avoid looping same decisions per turn
 	if(!TileIsOutOfBounds(pSoldier->sLastTwoLocations[0]))
 		gpWorldLevelData[pSoldier->sLastTwoLocations[0]].uiFlags &= ~(MAPELEMENT_REACHABLE);
-	else if(!TileIsOutOfBounds(pSoldier->sLastTwoLocations[1]))
+	if(!TileIsOutOfBounds(pSoldier->sLastTwoLocations[1]))
 		gpWorldLevelData[pSoldier->sLastTwoLocations[1]].uiFlags &= ~(MAPELEMENT_REACHABLE);
 
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -1529,7 +1531,7 @@ INT32 FindNearestUngassedLand(SOLDIERTYPE *pSoldier)
 	return(sClosestLand);
 }
 
-INT16 FindNearbyDarkerSpot( SOLDIERTYPE *pSoldier )
+INT32 FindNearbyDarkerSpot( SOLDIERTYPE *pSoldier )
 {
 	INT32 sGridNo, sClosestSpot = NOWHERE, sPathCost;
 	INT32	iSpotValue, iBestSpotValue = 1000;
@@ -1815,7 +1817,14 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 								}
 								else
 								{
-									iTempValue = (*pObj)[0]->data.gun.ubGunShotsLeft * Weapon[pObj->usItem].ubDeadliness / Weapon[usItem].ubDeadliness;
+									if ( Weapon[usItem].ubDeadliness != 0 )
+									{
+										iTempValue = (*pObj)[0]->data.gun.ubGunShotsLeft * Weapon[pObj->usItem].ubDeadliness / Weapon[usItem].ubDeadliness;
+									}
+									else
+									{
+										iTempValue = (*pObj)[0]->data.gun.ubGunShotsLeft * Weapon[pObj->usItem].ubDeadliness;
+									}
 								}
 							}
 							else if (ValidAmmoType( usItem, pObj->usItem ) )
@@ -1850,7 +1859,14 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 								{
 									if (Weapon[pObj->usItem].ubDeadliness > Weapon[pSoldier->inv[HANDPOS].usItem].ubDeadliness)
 									{
-										iTempValue = 100 * Weapon[pObj->usItem].ubDeadliness / Weapon[pSoldier->inv[HANDPOS].usItem].ubDeadliness;
+										if ( Weapon[pSoldier->inv[HANDPOS].usItem].ubDeadliness != 0 )
+										{
+											iTempValue = 100 * Weapon[pObj->usItem].ubDeadliness / Weapon[pSoldier->inv[HANDPOS].usItem].ubDeadliness;
+										}
+										else
+										{
+											iTempValue = 100 * Weapon[pObj->usItem].ubDeadliness;
+										}
 									}
 									else
 									{
@@ -2000,7 +2016,7 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 	
 	if (!TileIsOutOfBounds(sBestSpot))
 	{
-		DebugAI( String( "%d decides to pick up %S", pSoldier->ubID, ItemNames[ gWorldItems[ iBestItemIndex ].object.usItem ] ) );
+		DebugAI( String( "%d decides to pick up %s", pSoldier->ubID, ja2_narrow( ItemNames[ gWorldItems[ iBestItemIndex ].object.usItem ] ).c_str() ) );
 		if (Item[gWorldItems[ iBestItemIndex ].object.usItem].usItemClass == IC_GUN)
 		{
 			//CHRISL: This is the line from ADB's code but I removed it, for now, to match what 0verhaul has been working on
@@ -2014,18 +2030,19 @@ INT8 SearchForItems( SOLDIERTYPE * pSoldier, INT8 bReason, UINT16 usItem )
 				if (pSoldier->inv[HANDPOS].fFlags & OBJECT_UNDROPPABLE)
 				{
 					// destroy this item!
-					DebugAI( String( "%d decides he must drop %S first so destroys it", pSoldier->ubID, ItemNames[ pSoldier->inv[HANDPOS].usItem ] ) );
+					DebugAI( String( "%d decides he must drop %s first so destroys it", pSoldier->ubID, ja2_narrow( ItemNames[ pSoldier->inv[HANDPOS].usItem ] ).c_str() ) );
 					DeleteObj( &(pSoldier->inv[HANDPOS]) );
 					DeductPoints( pSoldier, GetBasicAPsToPickupItem( pSoldier ), 0, AFTERACTION_INTERRUPT );
 				}
 				else
 				{
 					// we want to drop this item!
-					DebugAI( String( "%d decides he must drop %S first", pSoldier->ubID, ItemNames[ pSoldier->inv[HANDPOS].usItem ] ) );
+					DebugAI( String( "%d decides he must drop %s first", pSoldier->ubID, ja2_narrow( ItemNames[ pSoldier->inv[HANDPOS].usItem ] ).c_str() ) );
 
 					pSoldier->aiData.bNextAction = AI_ACTION_PICKUP_ITEM;
 					pSoldier->aiData.usNextActionData = sBestSpot;
 					pSoldier->iNextActionSpecialData = iBestItemIndex;
+					pSoldier->inv[HANDPOS].fFlags |= OBJECT_AI_UNUSABLE;
 					return( AI_ACTION_DROP_ITEM );
 				}
 			}
@@ -2346,7 +2363,7 @@ INT32 FindClosestBoxingRingSpot( SOLDIERTYPE * pSoldier, BOOLEAN fInRing )
 			sGridNo = pSoldier->sGridNo + sXOffset + (MAXCOL * sYOffset);
 			if ( InARoom( sGridNo, &usRoom ))
 			{
-				if ( (fInRing && usRoom == BOXING_RING) || (!fInRing && usRoom != BOXING_RING ) && LegalNPCDestination(pSoldier,sGridNo,IGNORE_PATH,NOWATER,0) )
+				if ( ((fInRing && usRoom == BOXING_RING) || (!fInRing && usRoom != BOXING_RING)) && LegalNPCDestination(pSoldier,sGridNo,IGNORE_PATH,NOWATER,0) )
 				{
 					iDistance = abs( sXOffset ) + abs( sYOffset );
 					if ( iDistance < iClosestDistance && WhoIsThere2( sGridNo, 0 ) == NOBODY )
@@ -2546,7 +2563,7 @@ INT32 FindFlankingSpot(SOLDIERTYPE *pSoldier, INT32 sPos, INT8 bAction )
 	if ( sDesiredDir < 0 )
 		sDesiredDir += 8;
 
-	if ( sDesiredDir > 8 )
+	if ( sDesiredDir >= 8 )
 		sDesiredDir -= 8;
 
 	DebugMsg ( TOPIC_JA2AI , DBG_LEVEL_3 , String("FindFlankingSpot: direction to loc = %d, dir to flank = %d", sDir , sDesiredDir ));
@@ -2589,12 +2606,12 @@ INT32 FindFlankingSpot(SOLDIERTYPE *pSoldier, INT32 sPos, INT8 bAction )
 			// allow an extra direction for flanking
 			if ( bAction == AI_ACTION_FLANK_LEFT )
 			{
-				if ( sTempDir != sDesiredDir && sTempDir != ( sDesiredDir + 1 ) )
+				if ( sTempDir != sDesiredDir && sTempDir != ( sDesiredDir + 1 ) % 8 )
 					continue;
 			}
 			else if ( bAction == AI_ACTION_FLANK_RIGHT )
 			{
-				if ( sTempDir != sDesiredDir && sTempDir != ( sDesiredDir - 1 ) )
+				if ( sTempDir != sDesiredDir && sTempDir != ( sDesiredDir + 7 ) % 8 )
 					continue;
 			}
 			else
@@ -2696,7 +2713,8 @@ INT32 FindClosestClimbPoint (SOLDIERTYPE *pSoldier, BOOLEAN fClimbUp )
 							(WhoIsThere2( sGridNo, 0 ) == NOBODY) )
 						{
 							// Good climb point.  Is it closer than the previous point?
-							if ( GetRangeInCellCoordsFromGridNoDiff( pSoldier->sGridNo , sGridNo ) < 
+							if ( TileIsOutOfBounds(sBestSpot) ||
+								GetRangeInCellCoordsFromGridNoDiff( pSoldier->sGridNo , sGridNo ) <
 								GetRangeInCellCoordsFromGridNoDiff( pSoldier->sGridNo , sBestSpot ))
 							{
 								// If not, we have a new winnar!
@@ -2845,7 +2863,7 @@ INT32 FindBestCoverNearTheGridNo(SOLDIERTYPE *pSoldier, INT32 sGridNo, UINT8 ubS
 {
 	INT32 iPercentBetter;
 //	INT16 sTrueGridNo;
-	INT16 sResultGridNo;
+	INT32 sResultGridNo;
 	INT8 bRealWisdom = pSoldier->stats.bWisdom;
 
 //	sTrueGridNo = pSoldier->sGridNo;

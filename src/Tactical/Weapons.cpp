@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix XML loader resource cleanup and reject empty files.
+// Modified 2026-12-15 by the JA2 Native Port contributors: guard Classic Arulco JOE against the JA2UB Oskar slot collision.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log. Updated 2026-12-03 to track Plus AI attack flags in FireWeapon.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -752,7 +754,6 @@ BOOLEAN ReadInWeaponStats(STR fileName)
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;
 	CHAR8 *		lpcBuffer;
-	XML_Parser	parser = XML_ParserCreate(NULL);
 
 	weaponParseData pData;
 
@@ -764,11 +765,23 @@ BOOLEAN ReadInWeaponStats(STR fileName)
 		return( FALSE );
 
 	uiFSize = FileGetSize(hFile);
-	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize+1);
+	if ( uiFSize == 0 )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
+
+	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize + 1);
+	if ( !lpcBuffer )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
 
 	//Read in block
 	if ( !FileRead( hFile, lpcBuffer, uiFSize, &uiBytesRead ) )
 	{
+		FileClose( hFile );
 		MemFree(lpcBuffer);
 		return( FALSE );
 	}
@@ -777,6 +790,13 @@ BOOLEAN ReadInWeaponStats(STR fileName)
 
 	FileClose( hFile );
 
+
+	XML_Parser parser = XML_ParserCreate(NULL);
+	if ( !parser )
+	{
+		MemFree(lpcBuffer);
+		return( FALSE );
+	}
 
 	XML_SetElementHandler(parser, weaponStartElementHandle, weaponEndElementHandle);
 	XML_SetCharacterDataHandler(parser, weaponCharacterDataHandle);
@@ -797,6 +817,7 @@ BOOLEAN ReadInWeaponStats(STR fileName)
 		LiveMessage(errorBuf);
 
 		MemFree(lpcBuffer);
+		XML_ParserFree(parser);
 		return FALSE;
 	}
 
@@ -4842,7 +4863,7 @@ void StructureHit( INT32 iBullet, UINT16 usWeaponIndex, INT16 bWeaponStatus, UIN
 							}
 							else
 							{
-								iGridNo += WORLD_ROWS;
+								iGridNo += WORLD_COLS;
 							}
 						}
 					}
@@ -4865,7 +4886,7 @@ void StructureHit( INT32 iBullet, UINT16 usWeaponIndex, INT16 bWeaponStatus, UIN
 						else
 						{
 							// heading north, place to south of structure
-							iGridNo += WORLD_ROWS;
+							iGridNo += WORLD_COLS;
 						}
 					}
 
@@ -5730,7 +5751,9 @@ else
 		{
 			case CARMEN:
 			case QUEEN:
+#ifndef JA2UB
 			case JOE:
+#endif
 			case ANNIE:
 			case CHRIS:
 			case KINGPIN:
@@ -7615,7 +7638,9 @@ UINT32 CalcChanceToHitGun(SOLDIERTYPE *pSoldier, INT32 sGridNo, INT16 ubAimTime,
 		{
 			case CARMEN:
 			case QUEEN:
+#ifndef JA2UB
 			case JOE:
+#endif
 			case ANNIE:
 			case CHRIS:
 			case KINGPIN:
@@ -9043,7 +9068,9 @@ UINT32 CalcChanceToHitGun(SOLDIERTYPE *pSoldier, INT32 sGridNo, INT16 ubAimTime,
 		{
 			case CARMEN:
 			case QUEEN:
+#ifndef JA2UB
 			case JOE:
+#endif
 			case ANNIE:
 			case CHRIS:
 			case KINGPIN:
@@ -12882,7 +12909,9 @@ FLOAT CalcNewChanceToHitBaseSpecialBonus(SOLDIERTYPE *pSoldier)
 		{
 			case CARMEN:
 			case QUEEN:
+#ifndef JA2UB
 			case JOE:
+#endif
 			case ANNIE:
 			case CHRIS:
 			case KINGPIN:

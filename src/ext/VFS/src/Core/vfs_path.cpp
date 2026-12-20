@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix dot-segment normalization, separator metadata, and the extension length guard.
 /* 
  * bfVFS : vfs/Core/vfs_path.cpp
  *  - Path class, stores and validates a file/directory path string, offers meaningful path operations
@@ -168,107 +169,54 @@ static void removeLastSeparator(vfs::String::str_t &str)
 
 static void removeDots(vfs::String::str_t &str, vfs::UInt32 number_of_separators)
 {
-	vfs::String::char_t&	raw = str[0];
-	vfs::String::ptr_t	old_ptr = &raw;
-	vfs::String::ptr_t	new_ptr = &raw;
-	vfs::String::size_t	LENGTH = str.length();
-	bool dirty = false;
-
-	// see if we start with ./ (not . as this might be a hidden files on unix systems)
-	if( (LENGTH > 1) && (*old_ptr == vfs::Const::DOT_CHAR()) && (*(old_ptr+1) == vfs::Const::SEPARATOR_CHAR()) )
+	vfs::String::ptr_t str_begin = &str[0];
+	vfs::String::ptr_t old_ptr = str_begin;
+	vfs::String::ptr_t new_ptr = str_begin;
+	const vfs::String::char_t sep = vfs::Const::SEPARATOR_CHAR();
+	const vfs::String::char_t dot = vfs::Const::DOT_CHAR();
+	const bool absolute = *old_ptr == sep;
+	if(absolute)
 	{
-		old_ptr += 2;
-		dirty = true;
+		*new_ptr++ = *old_ptr++;
 	}
 
-	std::vector<vfs::String::ptr_t> sub_strings;
-	sub_strings.resize(number_of_separators);
-	int pos=0;
-
-	if(*old_ptr != 0 && *old_ptr == vfs::Const::SEPARATOR_CHAR())
-	{
-		if(!dirty)
-		{
-			// in-place : just move along
-			new_ptr++;
-			old_ptr++;
-		}
-		else
-		{
-			*new_ptr++ = *old_ptr++;
-		}
-	}
-	else
-	{
-	}
-	sub_strings[pos++] = new_ptr;
-	
+	std::vector<vfs::String::ptr_t> components;
+	components.reserve(number_of_separators);
+	vfs::String::ptr_t component = new_ptr;
 	while(*old_ptr != 0)
 	{
-		if(*old_ptr != vfs::Const::SEPARATOR_CHAR())
+		*new_ptr++ = *old_ptr++;
+		if(*(new_ptr-1) != sep)
 		{
-			if(!dirty)
-			{
-				new_ptr++;
-				old_ptr++;
-			}
-			else
-			{
-				*new_ptr++ = *old_ptr++;
-			}
 			continue;
 		}
 
-		*new_ptr++ = *old_ptr++;
-		sub_strings[pos++] = new_ptr;
-
-		if((&raw+3) < old_ptr)
+		// Inspect the copied component before advancing to the next one.
+		const vfs::String::size_t length = new_ptr - component - 1;
+		if(length == 1 && component[0] == dot)
 		{
-			if( (*(old_ptr-4) == vfs::Const::SEPARATOR_CHAR()) && 
-				(*(old_ptr-3) == vfs::Const::DOT_CHAR()) && 
-				(*(old_ptr-2) == vfs::Const::DOT_CHAR()) && 
-				(*(old_ptr-1) == vfs::Const::SEPARATOR_CHAR()) )
+			new_ptr = component;
+		}
+		else if(length == 2 && component[0] == dot && component[1] == dot)
+		{
+			if(!components.empty())
 			{
-				if(pos > 1)
-				{
-					new_ptr = sub_strings[pos-3];
-					pos -= 2;
-					dirty = true;
-				}
+				new_ptr = components.back();
+				components.pop_back();
 			}
-			else if((*(old_ptr-3) == vfs::Const::SEPARATOR_CHAR()) && 
-					(*(old_ptr-2) == vfs::Const::DOT_CHAR()) && 
-					(*(old_ptr-1) == vfs::Const::SEPARATOR_CHAR()) )
+			else if(absolute)
 			{
-				if(pos > 0)
-				{
-					new_ptr = sub_strings[pos-2];
-					pos -= 1;
-					dirty = true;
-				}
+				new_ptr = component;
 			}
 		}
-		else if((&raw+2) < old_ptr)
+		else
 		{
-			if( (*(old_ptr-3) == vfs::Const::SEPARATOR_CHAR()) && 
-				(*(old_ptr-2) == vfs::Const::DOT_CHAR()) && 
-				(*(old_ptr-1) == vfs::Const::SEPARATOR_CHAR()) )
-			{
-				if(pos > 0)
-				{
-					new_ptr = sub_strings[pos-2];
-					pos -= 1;
-					dirty = true;
-				}
-			}
+			components.push_back(component);
 		}
+		component = new_ptr;
 	}
 
-	::size_t ttt = (new_ptr - &raw);
-	if(ttt < LENGTH)
-	{
-		str.erase(ttt);
-	}
+	str.erase(new_ptr - str_begin);
 }
 
 static void getFirstLastSeparator(const vfs::String::char_t* sPath, vfs::size_t &iFirst, vfs::size_t &iLast)
@@ -388,6 +336,7 @@ vfs::String::size_t vfs::Path::length() const
 
 void vfs::Path::doCheck()
 {
+	_sep.first = _sep.last = vfs::npos;
 	if(!_path.empty())
 	{
 		unifySeparators(_path);
@@ -396,7 +345,7 @@ void vfs::Path::doCheck()
 
 		if(number_of_separators>0)
 		{
-			removeDots(_path,number_of_separators+1);
+			removeDots(_path,number_of_separators);
 			getFirstLastSeparator(_path.c_str(),_sep.first,_sep.last);
 		}
 	}
@@ -514,11 +463,11 @@ void vfs::Path::splitFirst(vfs::Path &rsFirst, vfs::Path &rsTail) const
 
 bool vfs::Path::extension(vfs::String &sExt) const
 {
-	if(_path.empty())
+	vfs::String::size_t SIZE = _path.length();
+	if(SIZE < 2)
 	{
 		return false;
 	}
-	vfs::String::size_t SIZE = _path.length();
 	if(_path.at(SIZE-1) == L'.')
 	{
 		// not an extension
@@ -545,6 +494,7 @@ vfs::Path& vfs::Path::operator+=(vfs::Path const& p)
 	if(_path.empty())
 	{
 		_path = p._path;
+		_sep = p._sep;
 	}
 	else if(!p.empty())
 	{

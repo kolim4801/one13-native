@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: convert exception file and function names to UTF-16.
 // Modified 2026-12-06 by the JA2 Native Port contributors: enforce ja2n_adult_content() and guard missing luckysmile.sti in SexScreenHandle.
 // Modified 2026-11-19 by the JA2 Native Port contributors: skip the intro when opening controller mapping from the launcher.
 // Modified 2026-10-30 by the JA2 Native Port contributors: game text as char16_t, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
@@ -1149,13 +1150,13 @@ void PrintExceptionList()
 		SetFontForeground( FONT_YELLOW );
 		SetFontShadow( 60 );		//60 is near black
 		mprintf( 50, iStartY+(i*iDiffY)   , u"File");
-		mprintf( 100, iStartY+(i*iDiffY)   , u":  %s", it->file.c_str() );
+		mprintf( 100, iStartY+(i*iDiffY)   , u":  %s", ja2_to_u16(it->file.c_str()).c_str() );
 
 		mprintf( 50, iStartY+(i*iDiffY)+14, u"Line");
 		mprintf( 100, iStartY+(i*iDiffY)+14, u":  %i", it->line );
 
 		mprintf( 50, iStartY+(i*iDiffY)+28, u"Function");
-		mprintf( 100, iStartY+(i*iDiffY)+28, u":  %s", it->function.c_str() );
+		mprintf( 100, iStartY+(i*iDiffY)+28, u":  %s", ja2_to_u16(it->function.c_str()).c_str() );
 
 		SetFontForeground( FONT_LTRED );
 		DisplayWrappedString( 60, iStartY+(i*iDiffY) + 44, SCREEN_WIDTH - 100, 2, FONT12ARIAL, FONT_RED, const_cast<STR16>(ja2_to_u16(it->message.c_str()).c_str()), FONT_BLACK, TRUE, LEFT_JUSTIFIED );

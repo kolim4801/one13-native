@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Correct cover evaluation, candidate tile distances, boxing destination checks, and clear both recent locations.
+// Modified 2026-12-15 by the JA2 Native Port contributors: check nearby tiles from the soldier's original grid and level, and restore position after each evaluation.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
@@ -234,6 +236,9 @@ INT8 CalcAverageCTGTForPosition( SOLDIERTYPE * pSoldier, UINT8 ubOppID, INT32 sO
 
 INT8 CalcCTGTForPositionNearby(SOLDIERTYPE *pSoldier, UINT8 ubOppID, INT32 sOppGridNo, INT8 bLevel, INT32 iMyAPsLeft)
 {
+	const INT32 sOrigGridNo = pSoldier->sGridNo;
+	const FLOAT dOrigXPos = pSoldier->dXPos;
+	const FLOAT dOrigYPos = pSoldier->dYPos;
 	INT8	bCTGT, bBestCTGT = 0;
 	UINT8	ubMovementCost;
 	INT32	sTempSpot;
@@ -242,21 +247,25 @@ INT8 CalcCTGTForPositionNearby(SOLDIERTYPE *pSoldier, UINT8 ubOppID, INT32 sOppG
 	// check adjacent reachable tiles
 	for (ubDirection = 0; ubDirection < NUM_WORLD_DIRECTIONS; ubDirection++)
 	{
-		sTempSpot = NewGridNo(pSoldier->sGridNo, DirectionInc(ubDirection));
+		sTempSpot = NewGridNo(sOrigGridNo, DirectionInc(ubDirection));
 
-		if (sTempSpot != pSoldier->sGridNo)
+		if (sTempSpot != sOrigGridNo)
 		{
-			ubMovementCost = gubWorldMovementCosts[sTempSpot][ubDirection][bLevel];
+			ubMovementCost = gubWorldMovementCosts[sTempSpot][ubDirection][pSoldier->pathing.bLevel];
 
 			if (ubMovementCost < TRAVELCOST_BLOCKED && 
 				!InWaterOrGas(pSoldier, sTempSpot) &&
-				NewOKDestination(pSoldier, sTempSpot, FALSE, bLevel) )
+				NewOKDestination(pSoldier, sTempSpot, FALSE, pSoldier->pathing.bLevel) )
 			{
 				// pretend he's standing at sTempSpot
 				pSoldier->sGridNo = sTempSpot;
 				AICenterXY(sTempSpot, &(pSoldier->dXPos), &(pSoldier->dYPos));
 
 				bCTGT = CalcCTGTForPosition(pSoldier, ubOppID, sOppGridNo, bLevel, iMyAPsLeft);
+
+				pSoldier->sGridNo = sOrigGridNo;
+				pSoldier->dXPos = dOrigXPos;
+				pSoldier->dYPos = dOrigYPos;
 
 				if (bCTGT > bBestCTGT)
 				{
@@ -393,8 +402,8 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 	BOOLEAN fMyCurrentSight = FALSE;	// sight to prone enemy at current spot
 	BOOLEAN fHisCurrentSight = FALSE;		// sight to prone enemy at new spot
 	//INT16	sHisSightRange = CALC_FROM_ALL_DIRS;
-	BOOLEAN fMyGun = AICheckHasGun(pHim);
-	BOOLEAN fHisGun = AICheckHasGun(pMe);
+	BOOLEAN fMyGun = AICheckHasGun(pMe);
+	BOOLEAN fHisGun = AICheckHasGun(pHim);
 
 	BOOLEAN fForceRaise = TRUE;
 	BOOLEAN fMyAttack = FALSE;
@@ -1715,7 +1724,7 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 	}*/
 	if (pSoldier->aiData.bAlertStatus < STATUS_BLACK)
 	{
-		iMinPercentbetter += iMinPercentbetter * pSoldier->usSkillCounter[SOLDIER_COUNTER_COVER];
+		iMinPercentbetter += iMinPercentbetter * ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_COVER];
 	}	
 
 	// if a better cover location was found	
@@ -1892,7 +1901,7 @@ INT32 FindSpotMaxDistFromOpponents(SOLDIERTYPE *pSoldier)
 	//dnl ch58 170813 also don't use last two locations to avoid looping same decisions per turn
 	if(!TileIsOutOfBounds(pSoldier->sLastTwoLocations[0]))
 		gpWorldLevelData[pSoldier->sLastTwoLocations[0]].uiFlags &= ~(MAPELEMENT_REACHABLE);
-	else if(!TileIsOutOfBounds(pSoldier->sLastTwoLocations[1]))
+	if(!TileIsOutOfBounds(pSoldier->sLastTwoLocations[1]))
 		gpWorldLevelData[pSoldier->sLastTwoLocations[1]].uiFlags &= ~(MAPELEMENT_REACHABLE);
 
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
@@ -2141,7 +2150,7 @@ INT32 FindNearestUngassedLand(SOLDIERTYPE *pSoldier)
 				
 				if (fAvoidEnemy)
 				{
-					sDistance = DistanceToClosestActiveOpponent(pSoldier, pSoldier->sGridNo);
+					sDistance = DistanceToClosestActiveOpponent(pSoldier, sGridNo);
 
 					// penalty if moving closer to enemy
 					if (sDistance >= 0 && sOriginalDistance >= 0 && sDistance < sOriginalDistance)
@@ -2330,7 +2339,7 @@ INT32 FindNearbyDarkerSpot( SOLDIERTYPE *pSoldier )
 
 				if (fAvoidEnemy)
 				{
-					sDistance = DistanceToClosestActiveOpponent(pSoldier, pSoldier->sGridNo);
+					sDistance = DistanceToClosestActiveOpponent(pSoldier, sGridNo);
 
 					// penalty if moving closer to enemy
 					if (sDistance >= 0 && sOriginalDistance >= 0 && sDistance < sOriginalDistance)
@@ -3156,7 +3165,7 @@ INT32 FindClosestBoxingRingSpot( SOLDIERTYPE * pSoldier, BOOLEAN fInRing )
 						break;
 					}
 				}*/
-				if ( (fInRing && usRoom == BOXING_RING) || (!fInRing && usRoom != BOXING_RING ) && 
+				if ( ((fInRing && usRoom == BOXING_RING) || (!fInRing && usRoom != BOXING_RING)) &&
 					LegalNPCDestination(pSoldier,sGridNo,IGNORE_PATH,NOWATER,0) )
 				{
 					// sevenfm: for player merc, find spot closest to Darren

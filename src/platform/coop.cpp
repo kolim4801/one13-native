@@ -19,7 +19,7 @@ int Arbiter::connected() const {
   return n;
 }
 
-int Arbiter::pad_added(int instance, const std::string &guid) {
+int Arbiter::pad_added(int instance, const std::string &guid, bool defer_fix) {
   if (instance < 0) return 0;
   if (int id = player_of(instance)) return id;
   if (guid.empty()) return 0;
@@ -31,7 +31,7 @@ int Arbiter::pad_added(int instance, const std::string &guid) {
     }
   if (!match || match->instance >= 0) return 0;
   match->instance = instance;
-  fix_holder();
+  if (!defer_fix) fix_holder();
   return match->id;
 }
 
@@ -229,7 +229,7 @@ Meta Arbiter::save_meta() const {
   return m;
 }
 
-int Arbiter::load_meta(const Meta &m, bool keep_live) {
+int Arbiter::load_meta(const Meta &m, bool keep_live, bool defer_fix) {
   for (Player &p : p_) if (!keep_live || p.instance < 0) p = Player();
   int reserved = 0;
   for (const auto &sp : m.players) {
@@ -242,7 +242,7 @@ int Arbiter::load_meta(const Meta &m, bool keep_live) {
   owners_.clear();
   for (const auto &w : m.owners) if (player(w.second)) set_owner(w.first, w.second);
   if (player(m.holder)) holder_ = m.holder;
-  fix_holder();
+  if (!defer_fix) fix_holder();
   return reserved;
 }
 

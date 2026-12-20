@@ -95,6 +95,18 @@ int main() {
     CHECK(l.owner(99) == 0 && l.owner(51) == 1 && l.owner(52) == 2 && l.connected() == 1 && l.pass_through());
     CHECK(l.pad_added(10, "gB") == 2 && l.connected() == 2);  // unique GUID gets the reserved P2 back
     CHECK(l.holder() == 1 && l.pad_allowed(9) && !l.pad_allowed(10));
+    // P1 can bind before the saved holder during a load.
+    for (bool keep_live : {false, true}) {
+      for (bool holder_present : {false, true}) {
+        Arbiter restored;
+        CHECK(restored.pad_button(9, "gA") == 1);
+        CHECK(restored.load_meta(m, keep_live, true) == (keep_live ? 2 : 3));
+        CHECK(restored.pad_added(9, "gA", true) == 1 && restored.holder() == 2);
+        if (holder_present) CHECK(restored.pad_added(10, "gB", true) == 2);
+        restored.fix_holder();
+        CHECK(restored.holder() == (holder_present ? 2 : 1));
+      }
+    }
     // a later load drops the slots reserved for the earlier save (P3), live pads keep theirs
     { Meta b; b.players = {{2, "gD"}}; CHECK(l.load_meta(b) == 0 && !l.player(3) && l.player(2)->instance == 10); }
     // A controller that had the provisional P1 menu seat must still confirm its slot from the first save.

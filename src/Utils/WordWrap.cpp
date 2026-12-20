@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Guard against exhausted records in GetFirstStringOnThisPage.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
@@ -2003,7 +2004,7 @@ FileStringPtr GetFirstStringOnThisPage( FileStringPtr RecordList, UINT32 uiFont,
 		}
 
 		// build record list to this point
-		while( ( iCurrentPositionOnThisPage + IanWrappedStringHeight(0, 0, usCurrentWidth, ubGap,
+		while( CurrentRecord != NULL && ( iCurrentPositionOnThisPage + IanWrappedStringHeight(0, 0, usCurrentWidth, ubGap,
 															uiFont, 0, CurrentRecord->pString,
 															0, 0, 0 ) )	< iPageSize )
 		{
@@ -2020,6 +2021,8 @@ FileStringPtr GetFirstStringOnThisPage( FileStringPtr RecordList, UINT32 uiFont,
 
 			// next record
 			CurrentRecord = CurrentRecord->Next;
+			if( CurrentRecord == NULL )
+				return NULL;
 			iCounter++;
 
 			usCurrentWidth = usWidth;

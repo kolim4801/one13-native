@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: read focus and cover counters from Plus AI state, fix class logging bounds and cover lookup, and restrict fence cutting to wire fences.
+// Modified 2026-12-15 by the JA2 Native Port contributors: fix inventory and facing bounds, knife sequencing, adrenaline targeting, boxer path selection, squadleader thresholds, and UB profile handling.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
@@ -65,7 +67,7 @@ STR8 gStr8AlertStatus[] = {"Green", "Yellow", "Red", "Black"};
 STR8 gStr8Attitude[] = {"DEFENSIVE", "BRAVESOLO", "BRAVEAID", "CUNNINGSOLO", "CUNNINGAID", "AGGRESSIVE", "MAXATTITUDES", "ATTACKSLAYONLY"};
 STR8 gStr8Orders[] = {"STATIONARY", "ONGUARD", "CLOSEPATROL", "FARPATROL", "POINTPATROL", "ONCALL", "SEEKENEMY", "RNDPTPATROL", "SNIPER"};
 STR8 gStr8Team[] = {"OUR_TEAM", "ENEMY_TEAM", "CREATURE_TEAM", "MILITIA_TEAM", "CIV_TEAM", "LAST_TEAM", "PLAYER_PLAN", "LAN_TEAM_ONE", "LAN_TEAM_TWO", "LAN_TEAM_THREE", "LAN_TEAM_FOUR"};
-STR8 gStr8Class[] = {"SOLDIER_CLASS_NONE", "SOLDIER_CLASS_ADMINISTRATOR", "SOLDIER_CLASS_ELITE", "SOLDIER_CLASS_ARMY", "SOLDIER_CLASS_GREEN_MILITIA", "SOLDIER_CLASS_REG_MILITIA", "SOLDIER_CLASS_ELITE_MILITIA", "SOLDIER_CLASS_CREATURE", "SOLDIER_CLASS_MINER", "SOLDIER_CLASS_ZOMBIE"};
+STR8 gStr8Class[] = {"SOLDIER_CLASS_NONE", "SOLDIER_CLASS_ADMINISTRATOR", "SOLDIER_CLASS_ELITE", "SOLDIER_CLASS_ARMY", "SOLDIER_CLASS_GREEN_MILITIA", "SOLDIER_CLASS_REG_MILITIA", "SOLDIER_CLASS_ELITE_MILITIA", "SOLDIER_CLASS_CREATURE", "SOLDIER_CLASS_MINER", "SOLDIER_CLASS_ZOMBIE", "SOLDIER_CLASS_TANK"};
 STR8 gStr8Knowledge[] = {"HEARD_3_TURNS_AGO", "HEARD_2_TURNS_AGO", "HEARD_LAST_TURN", "HEARD_THIS_TURN", "NOT_HEARD_OR_SEEN", "SEEN_CURRENTLY", "SEEN_THIS_TURN", "SEEN_LAST_TURN", "SEEN_2_TURNS_AGO", "SEEN_3_TURNS_AGO"};
 
 extern STR szAction[];
@@ -727,8 +729,8 @@ INT8 DecideActionGreen(SOLDIERTYPE *pSoldier)
 	// sevenfm: chance to stop focusing
 	if (pSoldier->CheckInitialAP() &&
 		pSoldier->IsFocusing() &&
-		pSoldier->usSkillCounter[SOLDIER_COUNTER_FOCUS] > 1 &&
-		Chance(pSoldier->usSkillCounter[SOLDIER_COUNTER_FOCUS] * 10))
+		ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_FOCUS] > 1 &&
+		Chance(ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_FOCUS] * 10))
 	{
 		DebugAI(AI_MSG_INFO, pSoldier, String("stop focusing"));
 		return AI_ACTION_STOP_FOCUS;
@@ -1270,7 +1272,7 @@ INT8 DecideActionGreen(SOLDIERTYPE *pSoldier)
 					// sevenfm: call friends
 					if (IsActionAffordable(pSoldier, AI_ACTION_FAKE_ALERT) &&
 						gTacticalStatus.Team[pSoldier->bTeam].bMenInSector > 1 &&
-						ubFriendsNearby < 1 + gGameOptions.fNewTraitSystem ? NUM_SKILL_TRAITS(pSoldier, SQUADLEADER_NT) : 0 &&
+						ubFriendsNearby < 1 + (gGameOptions.fNewTraitSystem ? NUM_SKILL_TRAITS(pSoldier, SQUADLEADER_NT) : 0) &&
 						Chance(10 * ubSoldierDifficulty))
 					{
 						// sevenfm: fake alert by showing radio animation
@@ -1896,7 +1898,7 @@ INT8 DecideActionGreen(SOLDIERTYPE *pSoldier)
 				{
 					// if man has a LEGAL dominant facing, and isn't facing it, he will turn
 					// back towards that facing 50% of the time here (normally just enemies)
-					if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir <= 8) &&
+					if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir < 8) &&
 						(pSoldier->ubDirection != pSoldier->aiData.bDominantDir) && PreRandom(2))
 					{
 						pSoldier->aiData.usActionData = pSoldier->aiData.bDominantDir;
@@ -2062,8 +2064,8 @@ INT8 DecideActionYellow(SOLDIERTYPE *pSoldier)
 	// sevenfm: chance to stop focusing
 	if (pSoldier->CheckInitialAP() &&
 		pSoldier->IsFocusing() &&
-		pSoldier->usSkillCounter[SOLDIER_COUNTER_FOCUS] > 1 &&
-		Chance(pSoldier->usSkillCounter[SOLDIER_COUNTER_FOCUS] * 10))
+		ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_FOCUS] > 1 &&
+		Chance(ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_FOCUS] * 10))
 	{
 		DebugAI(AI_MSG_INFO, pSoldier, String("stop focusing"));
 		return AI_ACTION_STOP_FOCUS;
@@ -2463,7 +2465,7 @@ INT8 DecideActionYellow(SOLDIERTYPE *pSoldier)
 					// chance to raise alert 30%
 					if (IsActionAffordable(pSoldier, AI_ACTION_FAKE_ALERT) &&
 						gTacticalStatus.Team[pSoldier->bTeam].bMenInSector > 1 &&
-						ubFriendsNearby < 1 + gGameOptions.fNewTraitSystem ? NUM_SKILL_TRAITS(pSoldier, SQUADLEADER_NT) : 0 &&
+						ubFriendsNearby < 1 + (gGameOptions.fNewTraitSystem ? NUM_SKILL_TRAITS(pSoldier, SQUADLEADER_NT) : 0) &&
 						Chance(10 * ubSoldierDifficulty))
 					{
 						// sevenfm: use fake alert to show radio animation
@@ -3240,7 +3242,11 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier)
 	DebugAI( AI_MSG_TOPIC, pSoldier, String("[Queen/Joe]"));
 	if ( pSoldier->ubProfile != NO_PROFILE )
 	{
+#ifndef JA2UB
 		if ( (pSoldier->ubProfile == QUEEN || pSoldier->ubProfile == JOE) && ubCanMove )
+#else
+		if ( (pSoldier->ubProfile == QUEEN) && ubCanMove )
+#endif
 		{
 			if ( gWorldSectorX == 3 && gWorldSectorY == MAP_ROW_P && gbWorldSectorZ == 0 && !gfUseAlternateQueenPosition )
 			{
@@ -3331,8 +3337,8 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier)
 	// sevenfm: chance to stop focusing
 	if (pSoldier->CheckInitialAP() &&
 		pSoldier->IsFocusing() &&
-		pSoldier->usSkillCounter[SOLDIER_COUNTER_FOCUS] > 1 &&
-		Chance(pSoldier->usSkillCounter[SOLDIER_COUNTER_FOCUS] * 10))
+		ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_FOCUS] > 1 &&
+		Chance(ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_FOCUS] * 10))
 	{
 		DebugAI(AI_MSG_INFO, pSoldier, String("stop focusing"));
 		return AI_ACTION_STOP_FOCUS;
@@ -3969,14 +3975,14 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier)
 			!AISpecialRole(pSoldier) &&
 			GuySawEnemy(pSoldier, SEEN_LAST_TURN) &&
 			!TileIsOutOfBounds(sClosestOpponent) &&
-			PythSpacesAway(pSoldier->sGridNo, sClosestDisturbance) < TACTICAL_RANGE * 2 &&
+			PythSpacesAway(pSoldier->sGridNo, sClosestOpponent) < TACTICAL_RANGE * 2 &&
 			Chance(10 * CountSeenEnemiesLastTurn(pSoldier) + 10 * pSoldier->aiData.bUnderFire + pSoldier->ShockLevelPercent() / 2) &&
 			FindDrug(pSoldier, DRUG_ADRENALINE) &&
 			(!AICheckHasGun(pSoldier) || AICheckShortWeaponRange(pSoldier) || pSoldier->ubSoldierClass == SOLDIER_CLASS_ADMINISTRATOR))
 		{
 			BOOLEAN fClimbingNecessary;
 			INT32 sClimbGridNo;
-			INT32 sPathCost = EstimatePathCostToLocation(pSoldier, sClosestDisturbance, bClosestDisturbanceLevel, FALSE, &fClimbingNecessary, &sClimbGridNo);
+			INT32 sPathCost = EstimatePathCostToLocation(pSoldier, sClosestOpponent, bOpponentLevel, FALSE, &fClimbingNecessary, &sClimbGridNo);
 
 			if (sPathCost != 0 && sPathCost < APBPConstants[AP_MAXIMUM] * 2)
 			{
@@ -3991,14 +3997,14 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier)
 			pSoldier->ShockLevelPercent() > 75 &&
 			!AICheckSuccessfulAttack(pSoldier, TRUE) &&			
 			!TileIsOutOfBounds(sClosestOpponent) &&
-			PythSpacesAway(pSoldier->sGridNo, sClosestDisturbance) < TACTICAL_RANGE * 2 &&
+			PythSpacesAway(pSoldier->sGridNo, sClosestOpponent) < TACTICAL_RANGE * 2 &&
 			Chance(10 * CountSeenEnemiesLastTurn(pSoldier) + 10 * pSoldier->aiData.bUnderFire + pSoldier->ShockLevelPercent() / 2) &&
 			FindDrug(pSoldier, DRUG_ADRENALINE) &&
-			(!AnyCoverAtSpot(pSoldier, TRUE) && !SightCoverAtSpot(pSoldier, pSoldier->sGridNo, ANIM_PRONE, FALSE) || AICheckSpotUnderAttack(pSoldier, pSoldier->sGridNo, FALSE)))
+			(!AnyCoverAtSpot(pSoldier, pSoldier->sGridNo, TRUE) && !SightCoverAtSpot(pSoldier, pSoldier->sGridNo, ANIM_PRONE, FALSE) || AICheckSpotUnderAttack(pSoldier, pSoldier->sGridNo, FALSE)))
 		{
 			BOOLEAN fClimbingNecessary;
 			INT32 sClimbGridNo;
-			INT32 sPathCost = EstimatePathCostToLocation(pSoldier, sClosestDisturbance, bClosestDisturbanceLevel, FALSE, &fClimbingNecessary, &sClimbGridNo);
+			INT32 sPathCost = EstimatePathCostToLocation(pSoldier, sClosestOpponent, bOpponentLevel, FALSE, &fClimbingNecessary, &sClimbGridNo);
 
 			if (sPathCost != 0 && sPathCost < APBPConstants[AP_MAXIMUM] * 2)
 			{
@@ -4325,14 +4331,17 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier)
 				BOOLEAN fBigMagazine = FALSE;
 				BOOLEAN fSpareMagazine = FALSE;
 
-				if (pSoldier->inv[BestShot.bWeaponIn][0]->data.gun.ubGunShotsLeft == GetMagSize(&pSoldier->inv[BestShot.bWeaponIn]))
-					fFullmagazine = TRUE;
+				if (BestShot.ubPossible && BestShot.bWeaponIn != NO_SLOT && BestShot.bWeaponIn >= 0 && BestShot.bWeaponIn < NUM_INV_SLOTS)
+				{
+					if (pSoldier->inv[BestShot.bWeaponIn][0]->data.gun.ubGunShotsLeft == GetMagSize(&pSoldier->inv[BestShot.bWeaponIn]))
+						fFullmagazine = TRUE;
 
-				if (pSoldier->inv[BestShot.bWeaponIn][0]->data.gun.ubGunShotsLeft >= gGameExternalOptions.ubAISuppressionMinimumMagSize)
-					fBigMagazine = TRUE;
+					if (pSoldier->inv[BestShot.bWeaponIn][0]->data.gun.ubGunShotsLeft >= gGameExternalOptions.ubAISuppressionMinimumMagSize)
+						fBigMagazine = TRUE;
 
-				if (FindAmmoToReload(pSoldier, BestShot.bWeaponIn, NO_SLOT) != NO_SLOT)
-					fSpareMagazine = TRUE;
+					if (FindAmmoToReload(pSoldier, BestShot.bWeaponIn, NO_SLOT) != NO_SLOT)
+						fSpareMagazine = TRUE;
+				}
 
 				if (BestShot.ubPossible &&
 					BestShot.bWeaponIn != NO_SLOT &&
@@ -5739,15 +5748,16 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier)
 				sNewSpot = NewGridNo(pSoldier->sGridNo, DirectionInc(ubCheckDir));
 				sNextSpot = NewGridNo(sNewSpot, DirectionInc(ubCheckDir));
 
+				// HandleItem (src/Tactical/Handle Items.cpp) only cuts IsCuttableWireFenceAtGridNo(), not concertina.
 				if (sNewSpot != pSoldier->sGridNo &&
 					sNextSpot != sNewSpot &&
 					!Water(sNewSpot, pSoldier->pathing.bLevel) &&
 					!Water(sNextSpot, pSoldier->pathing.bLevel) &&
-					(IsCuttableWireFenceAtGridNo(sNewSpot) && !IsCutWireFenceAtGridNo(sNewSpot) || FindConcertina(sNewSpot)) &&
+					(IsCuttableWireFenceAtGridNo(sNewSpot) && !IsCutWireFenceAtGridNo(sNewSpot)) &&
 					IsLocationSittable(sNextSpot, pSoldier->pathing.bLevel) &&
 					NewOKDestination(pSoldier, sNextSpot, TRUE, pSoldier->pathing.bLevel))
 				{
-					DebugAI(AI_MSG_INFO, pSoldier, String("found cuttable fence or concertina at %d", sNewSpot));
+					DebugAI(AI_MSG_INFO, pSoldier, String("found cuttable fence at %d", sNewSpot));
 
 					// check if cutting the fence improves situation
 					sPathCost = EstimatePlotPath(pSoldier, sClosestOpponent, FALSE, FALSE, FALSE, RUNNING, pSoldier->bStealthMode, FALSE, 0);
@@ -6478,7 +6488,7 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier)
 					bSeekPts = -99;
 					bHelpPts = -99;
 				}
-				if (pSoldier->usSkillCounter[SOLDIER_COUNTER_COVER])
+				if (ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_COVER])
 				{
 					DebugAI(AI_MSG_INFO, pSoldier, String("soldier executed AI_ACTION_TAKE_COVER this turn - disable seek and help"));
 					bSeekPts = -99;
@@ -8576,8 +8586,8 @@ INT8 DecideActionBlack(SOLDIERTYPE *pSoldier)
 	// sevenfm: chance to stop focusing
 	/*if (pSoldier->CheckInitialAP() &&
 		pSoldier->IsFocusing() &&
-		pSoldier->usSkillCounter[SOLDIER_COUNTER_FOCUS] > 1 &&
-		Chance(pSoldier->usSkillCounter[SOLDIER_COUNTER_FOCUS] * 10))
+		ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_FOCUS] > 1 &&
+		Chance(ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_FOCUS] * 10))
 	{
 		DebugAI(AI_MSG_INFO, pSoldier, String("stop focusing"));
 		return AI_ACTION_STOP_FOCUS;
@@ -9304,14 +9314,15 @@ INT8 DecideActionBlack(SOLDIERTYPE *pSoldier)
 			sNewSpot = NewGridNo(pSoldier->sGridNo, DirectionInc(ubCheckDir));
 			sNextSpot = NewGridNo(sNewSpot, DirectionInc(ubCheckDir));
 
+			// HandleItem (src/Tactical/Handle Items.cpp) only cuts IsCuttableWireFenceAtGridNo(), not concertina.
 			if (sNewSpot != pSoldier->sGridNo &&
 				sNextSpot != sNewSpot &&
 				!Water(sNewSpot, pSoldier->pathing.bLevel) &&
 				!Water(sNextSpot, pSoldier->pathing.bLevel) &&
-				(IsCuttableWireFenceAtGridNo(sNewSpot) && !IsCutWireFenceAtGridNo(sNewSpot) || FindConcertina(sNewSpot)) &&
+				(IsCuttableWireFenceAtGridNo(sNewSpot) && !IsCutWireFenceAtGridNo(sNewSpot)) &&
 				IsLocationSittable(sNextSpot, pSoldier->pathing.bLevel))
 			{
-				DebugAI(AI_MSG_INFO, pSoldier, String("found cuttable fence or concertina at %d", sNewSpot));
+				DebugAI(AI_MSG_INFO, pSoldier, String("found cuttable fence at %d", sNewSpot));
 
 				// check if cutting the fence improves situation
 				sPathCost = EstimatePlotPath(pSoldier, sClosestOpponent, FALSE, FALSE, FALSE, RUNNING, pSoldier->bStealthMode, FALSE, 0);
@@ -10039,7 +10050,7 @@ INT8 DecideActionBlack(SOLDIERTYPE *pSoldier)
 						AIDirection(BestStab.sTarget, sTempGridNo) != MercPtrs[BestStab.ubOpponent]->ubDirection)
 					{
 						sPathCost = PlotPath(pSoldier, sTempGridNo, FALSE, FALSE, FALSE, DetermineMovementMode(pSoldier, AI_ACTION_GET_CLOSER), pSoldier->bStealthMode, pSoldier->bReverse, 0);
-						if (TileIsOutOfBounds(sBestSpot) || sPathCost < sBestPathCost)
+						if (sPathCost > 0 && (TileIsOutOfBounds(sBestSpot) || sPathCost < sBestPathCost))
 						{
 							sBestSpot = sTempGridNo;
 							sBestPathCost = sPathCost;
@@ -10049,7 +10060,7 @@ INT8 DecideActionBlack(SOLDIERTYPE *pSoldier)
 			}
 
 			if (!TileIsOutOfBounds(sBestSpot) && 
-				pSoldier->bActionPoints >= sPathCost + GetAPsToLook(pSoldier) + MinAPsToAttack(pSoldier, pSoldier->sLastTarget, FALSE, 0, 0))
+				pSoldier->bActionPoints >= sBestPathCost + GetAPsToLook(pSoldier) + MinAPsToAttack(pSoldier, pSoldier->sLastTarget, FALSE, 0, 0))
 			{
 				pSoldier->aiData.usActionData = sBestSpot;
 				DebugAI(AI_MSG_INFO, pSoldier, String("boxer: get closer to opponent, avoid front direction"));
@@ -11823,11 +11834,8 @@ INT8 DecideActionBlack(SOLDIERTYPE *pSoldier)
 				{
 					pSoldier->aiData.bAction = AI_ACTION_LOWER_GUN;
 					pSoldier->aiData.usActionData = 0;
-
-					// queue up attack for after we lower weapon if any
-					pSoldier->aiData.bNextAction = AI_ACTION_THROW_KNIFE;
-					pSoldier->aiData.usNextActionData = BestAttack.sTarget;
-					pSoldier->aiData.bNextTargetLevel = BestAttack.bTargetLevel;
+					pSoldier->aiData.bNextAction = AI_ACTION_NONE;
+					return( AI_ACTION_LOWER_GUN );
 				}
 				else
 				{
@@ -12832,7 +12840,7 @@ void LogDecideInfo( SOLDIERTYPE *pSoldier )
 {
 	DebugAI(AI_MSG_INFO, pSoldier, String("Turn num %d aware %d", ja2n_plus_ai_combat_turn(), gTacticalStatus.Team[pSoldier->bTeam].bAwareOfOpposition));
 	DebugAI(AI_MSG_INFO, pSoldier, String("current team %d interrupt (top message) %d interrupt occurred %d", gTacticalStatus.ubCurrentTeam, AICheckInterrupt(), gTacticalStatus.fInterruptOccurred));
-	DebugAI( AI_MSG_INFO, pSoldier, String("AP=%d/%d %s %s %s %s %s", pSoldier->bActionPoints, pSoldier->bInitialActionPoints, gStr8AlertStatus[pSoldier->aiData.bAlertStatus], gStr8Orders[pSoldier->aiData.bOrders], gStr8Attitude[pSoldier->aiData.bAttitude], gStr8Team[pSoldier->bTeam], gStr8Class[pSoldier->ubSoldierClass]) );
+	DebugAI( AI_MSG_INFO, pSoldier, String("AP=%d/%d %s %s %s %s %s", pSoldier->bActionPoints, pSoldier->bInitialActionPoints, gStr8AlertStatus[pSoldier->aiData.bAlertStatus], gStr8Orders[pSoldier->aiData.bOrders], gStr8Attitude[pSoldier->aiData.bAttitude], gStr8Team[pSoldier->bTeam], (pSoldier->ubSoldierClass < sizeof(gStr8Class) / sizeof(gStr8Class[0]) ? gStr8Class[pSoldier->ubSoldierClass] : "SOLDIER_CLASS_UNKNOWN")) );
 	DebugAI( AI_MSG_INFO, pSoldier, String("Health %d/%d Breath %d/%d Shock %d Tolerance %d AI Morale %d Morale %d", pSoldier->stats.bLife, pSoldier->stats.bLifeMax, pSoldier->bBreath, pSoldier->bBreathMax, pSoldier->aiData.bShock, CalcSuppressionTolerance(pSoldier), pSoldier->aiData.bAIMorale, pSoldier->aiData.bMorale) );
 	DebugAI(AI_MSG_INFO, pSoldier, String("Spot %d level %d opponents %d", pSoldier->sGridNo, pSoldier->pathing.bLevel, pSoldier->aiData.bOppCnt));
 	DebugAI(AI_MSG_INFO, pSoldier, String("ubServiceCount %d ubServicePartner %d fDoingSurgery %d", pSoldier->ubServiceCount, pSoldier->ubServicePartner, pSoldier->fDoingSurgery));
@@ -12841,7 +12849,7 @@ void LogDecideInfo( SOLDIERTYPE *pSoldier )
 	if(pSoldier->IsGivingAid())
 		DebugAI(AI_MSG_INFO, pSoldier, String("Giving aid"));
 	if(pSoldier->IsFocusing())
-		DebugAI(AI_MSG_INFO, pSoldier, String("Focusing at spot %d level %d turns %d", ja2n_plus_ai_state(pSoldier->ubID).sFocusGridNo, ja2n_plus_ai_state(pSoldier->ubID).bFocusLevel, pSoldier->usSkillCounter[SOLDIER_COUNTER_FOCUS]));
+		DebugAI(AI_MSG_INFO, pSoldier, String("Focusing at spot %d level %d turns %d", ja2n_plus_ai_state(pSoldier->ubID).sFocusGridNo, ja2n_plus_ai_state(pSoldier->ubID).bFocusLevel, ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_FOCUS]));
 	if (pSoldier->IsSpotting())
 		DebugAI(AI_MSG_INFO, pSoldier, String("Spotting at spot %d level %d turns %d", ja2n_plus_ai_state(pSoldier->ubID).sFocusGridNo, ja2n_plus_ai_state(pSoldier->ubID).bFocusLevel, pSoldier->usSkillCounter[SOLDIER_COUNTER_SPOTTER]));
 	if (pSoldier->IsFlanking())

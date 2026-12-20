@@ -42,7 +42,19 @@ UINT16 SCREEN_WIDTH = WIN_W;
 #include "vfs/Tools/vfs_hp_timer.h"
 #include "vfs/Tools/vfs_log.h"
 
-namespace vfs { HPTimer::HPTimer() {} HPTimer::~HPTimer() {} Log& Log::operator<<(char const*) { return *this; } Log& Log::operator<<(String const&) { return *this; } String::String(const char*) {} String::size_t String::length() const { return 0; } }
+namespace vfs {
+HPTimer::HPTimer() {}
+HPTimer::~HPTimer() {}
+Aspects::Mutex::~Mutex() {}
+Log::~Log() {}
+int Log::Reserve() { return 1; }
+int Log::Release() { return 0; }
+int Log::RefCount() { return 1; }
+Log& Log::operator<<(char const*) { return *this; }
+Log& Log::operator<<(String const&) { return *this; }
+String::String(const char*) {}
+String::size_t String::length() const { return 0; }
+}
 namespace sgp {
 Logger::Logger() {}
 Logger::~Logger() {}
@@ -484,12 +496,82 @@ static const SGPRect g_clips[] = {
 	{ 0, 8, WIN_W, 24 },
 };
 
+static void testOverlappingBlits()
+{
+	const int sx = 3, sy = 4;
+	const UINT16 trans = 0x1234;
+	const int shifts[][2] = {
+		{0, -1}, {0, 1}, {-1, 0}, {1, 0},
+		{-1, -1}, {1, -1}, {-1, 1}, {1, 1},
+	};
+	const UINT32 sizes[][2] = {{13, 9}, {0, 9}, {13, 0}};
+	std::vector<UINT16> initial16(WIN_W * WIN_H);
+	std::vector<UINT8> initial8(WIN_W * WIN_H);
+	for (int i = 0; i < WIN_W * WIN_H; ++i)
+	{
+		initial16[i] = i % 5 == 0 ? trans : (UINT16)(i * 37 + 1);
+		initial8[i] = (UINT8)(i * 29 + 7);
+	}
+
+	for (const auto &shift : shifts)
+	{
+		const int dx = sx + shift[0], dy = sy + shift[1];
+		for (const auto &size : sizes)
+		{
+			const UINT32 w = size[0], h = size[1];
+			auto want16 = initial16, wantTrans = initial16, wantShadow = initial16;
+			auto want8 = initial8;
+			// Read both source and destination pixels from the untouched snapshot.
+			for (UINT32 y = 0; y < h; ++y)
+			{
+				for (UINT32 x = 0; x < w; ++x)
+				{
+					const size_t src = (sy + y) * WIN_W + sx + x;
+					const size_t dst = (dy + y) * WIN_W + dx + x;
+					want16[dst] = initial16[src];
+					want8[dst] = initial8[src];
+					if (initial16[src] != trans)
+					{
+						wantTrans[dst] = initial16[src];
+						wantShadow[dst] = ShadeTable[initial16[dst]];
+					}
+				}
+			}
+
+			auto check = [&](const char *name, BOOLEAN ok, bool matches)
+			{
+				if (ok && matches) return;
+				printf("FAIL %s self-blit shift (%d,%d), size %ux%u: %s\n",
+					name, shift[0], shift[1], w, h, ok ? "buffer differs" : "returned false");
+				++fails;
+			};
+
+			auto got16 = initial16;
+			BOOLEAN ok = Blt16BPPTo16BPP(got16.data(), PITCH, got16.data(), PITCH, dx, dy, sx, sy, w, h);
+			check("Blt16BPPTo16BPP", ok, got16 == want16);
+
+			got16 = initial16;
+			ok = Blt16BPPTo16BPPTrans(got16.data(), PITCH, got16.data(), PITCH, dx, dy, sx, sy, w, h, trans);
+			check("Blt16BPPTo16BPPTrans", ok, got16 == wantTrans);
+
+			got16 = initial16;
+			ok = Blt16BPPTo16BPPTransShadow(got16.data(), PITCH, got16.data(), PITCH, dx, dy, sx, sy, w, h, trans);
+			check("Blt16BPPTo16BPPTransShadow", ok, got16 == wantShadow);
+
+			auto got8 = initial8;
+			ok = Blt8BPPTo8BPP(got8.data(), WIN_W, got8.data(), WIN_W, dx, dy, sx, sy, w, h);
+			check("Blt8BPPTo8BPP", ok, got8 == want8);
+		}
+	}
+}
+
 int main()
 {
 	// deterministic, non-trivial ShadeTable so shadow writes are data-dependent
 	for (int i = 0; i < 65536; i++) ShadeTable[i] = (UINT16)((unsigned)i * 2654435761u >> 13);
 	for (int i = 0; i < 65536; i++) IntensityTable[i] = (UINT16)((unsigned)i * 2246822519u >> 11);
 	for (int i = 0; i < 256; i++) g_shade8[i] = (UINT8)((unsigned)i * 53 + 11);
+	testOverlappingBlits();
 	const int N = 60;
 	SGPRect noClip{ 0, 0, WIN_W, WIN_H };
 	for (int i = 0; i < N; i++)
@@ -650,8 +732,7 @@ int main()
 		// A-D1f tranche 3 raw rect copies: 16bpp transparent-skip copy and the plain 8-bit
 		// row copy (both unclipped, so the rects stay in-window), plus the mirrored copy
 		// that clips through the global ClippingRect (its clipregion is hardcoded NULL).
-		// Upstream quirk kept byte-faithful: the mirror never reads iSrcXPos/iSrcYPos —
-		// its source always starts at the pSrc origin plus RightSkip.
+		// The mirrored copy honors the source origin as well as RightSkip.
 		{
 			enum { RW = 12, RH = 9 };
 			UINT16 src16[RH + 2][RW + 4];
@@ -704,7 +785,7 @@ int main()
 				Blt16BPPTo16BPPMirror(got.dst[0], PITCH, src16[0], (RW + 4) * 2, px, py, sx, sy, RW, RH);
 				for (int y = TS; y < (int)RH - BS; y++)
 					for (int k = 0; k < len; k++)
-						want.dst[py + y][cx + len - 1 - k] = src16[y][RS + k];
+						want.dst[py + y][cx + len - 1 - k] = src16[sy + y][sx + RS + k];
 				if (!(got == want))
 				{
 					int dx, dy; got.diffAt(want, dx, dy);

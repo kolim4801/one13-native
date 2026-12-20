@@ -19,7 +19,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.2"
+#define JA2N_VERSION "1.6.3"
 #endif
 
 static void camp_log(const char* msg, void* userdata) {
@@ -160,7 +160,8 @@ static int run_select(const char* game_dir, const char* bin_dir, const Ja2Catalo
         }
     }
     return ja2c_launch_campaign(game_dir, bin_dir, avail[chosen]->id, cat, lang, variant,
-                                artillery, chosen_ngp, pad_mapper, dry_run, err, errsz);
+                                artillery, (chosen_ngp && chosen_ngp[0]) ? chosen_ngp : NULL,
+                                pad_mapper, dry_run, err, errsz);
 }
 
 int main(int argc, char** argv) {
@@ -319,7 +320,8 @@ int main(int argc, char** argv) {
             printf("Installed/verified %d mod components\n", cnt);
         }
     } else if (act == ACT_PLAY) {
-        rc = ja2c_launch_campaign(game_dir, bin_dir, action_id, &cat, lang, variant, artillery, ngplus, pad_mapper, dry_run, err, sizeof(err));
+        rc = ja2c_launch_campaign(game_dir, bin_dir, action_id, &cat, lang, variant,
+                                  artillery, ngplus[0] ? ngplus : NULL, pad_mapper, dry_run, err, sizeof(err));
         if (rc != 0 && err[0]) fprintf(stderr, "ja2n-campaign: %s\n", err);
     } else if (act == ACT_NONE && pad_mapper) {
         Ja2CampaignState st;
@@ -330,7 +332,8 @@ int main(int argc, char** argv) {
         }
         if (!cid && st.count > 0) cid = st.campaigns[0].id;
         if (!cid) cid = "ja2-classic";
-        rc = ja2c_launch_campaign(game_dir, bin_dir, cid, &cat, lang, variant, artillery, ngplus, true, dry_run, err, sizeof(err));
+        rc = ja2c_launch_campaign(game_dir, bin_dir, cid, &cat, lang, variant,
+                                  artillery, ngplus[0] ? ngplus : NULL, true, dry_run, err, sizeof(err));
         if (rc != 0 && err[0]) fprintf(stderr, "ja2n-campaign: %s\n", err);
     } else {
         rc = run_select(game_dir, bin_dir, &cat, lang, variant, artillery, ngplus, pad_mapper, dry_run, err, sizeof(err));

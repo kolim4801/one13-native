@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix watched location row stride.
 // Modified 2026-12-14 by the JA2 Native Port contributors: reject invalid movement-noise actors and grids.
 // Modified 2026-12-13 by the JA2 Native Port contributors: share the native movement noise rules with the field preview.
 // Modified 2026-12-03 by the JA2 Native Port contributors: wire sevenfm Plus AI tactical state.
@@ -7682,7 +7683,7 @@ BOOLEAN WatchedLocLocationIsEmpty( INT32 sGridNo, INT8 bLevel, INT8 bTeam )
 	{
 		for ( sX = -WATCHED_LOC_RADIUS; sX <= WATCHED_LOC_RADIUS; sX++ )
 		{
-			sTempGridNo = sGridNo + sX + sY * WORLD_ROWS;
+			sTempGridNo = sGridNo + sX + sY * WORLD_COLS;
 			if ( sTempGridNo < 0 || sTempGridNo >= WORLD_MAX )
 			{
 				continue;

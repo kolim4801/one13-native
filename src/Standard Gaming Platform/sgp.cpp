@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: refill SDL audio while holding the high-speed game loop lock.
 // Modified 2026-12-13 by the JA2 Native Port contributors: route explicit editor map generation to a private writable VFS profile after startup.
 // Modified 2026-12-10 by the JA2 Native Port contributors: load optional HUD terrain rules after VFS startup.
 // Modified 2026-12-07 by the JA2 Native Port contributors: concise VFS missing-file logs.
@@ -158,6 +159,10 @@ extern	void		QueueEvent(UINT16 ubInputEvent, UINT32 usParam, UINT32 uiParam);
 // H-14 (D-040d): input.cpp -- fold a composed WM_CHAR character into the queued KEY_DOWN/KEY_REPEAT atom
 void ResetCharFold( void );
 BOOLEAN FoldCharIntoLastKeyDown( UINT32 usChar );
+#endif
+
+#ifdef JA2_SDL
+void ja2n_audio_pump(void);
 #endif
 
 // Prototype Declarations
@@ -2088,6 +2093,10 @@ static bool CallGameLoop(bool wait)
 	}
 	__finally
 	{
+#ifdef JA2_SDL
+		if (IsHiSpeedClockMode())
+			ja2n_audio_pump();
+#endif
 		LeaveCriticalSection(&gcsGameLoop);
 	}
 

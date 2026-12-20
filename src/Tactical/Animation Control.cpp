@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: flag crouched stealing as an attack and preserve full-width grid numbers for queen spit direction.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 #include "Tactical All.h"
@@ -1035,7 +1036,7 @@ ANIMCONTROLTYPE		gAnimControl[ NUMANIMATIONSTATES ] =
 	//GET ADJACENT ITEM CROUCHED
 	"GET ADJACENT ITEM CROUCHED"					, 0,			100,			(FLOAT)0, ANIM_STATIONARY | ANIM_TURNING | ANIM_FASTTURN | ANIM_NORESTART | ANIM_LOWER_WEAPON | ANIM_LIGHT_EFFORT,		ANIM_CROUCH,	ANIM_CROUCH, -1,
 	//STEAL ITEM CROUCHED
-	"STEAL ITEM CROUCHED"					, 0,			100,			(FLOAT)0, ANIM_STATIONARY | ANIM_TURNING | ANIM_FASTTURN | ANIM_NORESTART | ANIM_LOWER_WEAPON | ANIM_LIGHT_EFFORT,		ANIM_CROUCH,	ANIM_CROUCH, -1,
+	"STEAL ITEM CROUCHED"					, 0,			100,			(FLOAT)0, ANIM_STATIONARY | ANIM_TURNING | ANIM_FASTTURN | ANIM_NORESTART | ANIM_LOWER_WEAPON | ANIM_LIGHT_EFFORT | ANIM_ATTACK,		ANIM_CROUCH,	ANIM_CROUCH, -1,
 
 	// STAND BURST DUAL
 	{"STAND BURST DUAL"		, 0,			0,	(FLOAT)0,	ANIM_NORESTART | ANIM_STATIONARY | ANIM_TURNING | ANIM_RAISE_WEAPON | ANIM_LIGHT_EFFORT | ANIM_FIRE | ANIM_ATTACK,														ANIM_STAND, ANIM_STAND,	-1},
@@ -4027,7 +4028,7 @@ UINT16	DetermineSoldierAnimationSurface( SOLDIERTYPE *pSoldier, UINT16 usAnimSta
 
 		// Assume a target gridno is here.... get direction...
 		// ATE: use +2 in gridno because here head is far from body
-		bDir = (INT8)GetDirectionToGridNoFromGridNo( (INT16)( pSoldier->sGridNo + 2 ), pSoldier->sTargetGridNo );
+		bDir = (INT8)GetDirectionToGridNoFromGridNo( pSoldier->sGridNo + 2, pSoldier->sTargetGridNo );
 
 		return( gusQueenMonsterSpitAnimPerDir[ bDir ] );
 	}

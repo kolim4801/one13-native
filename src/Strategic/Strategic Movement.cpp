@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: record ground arrivals after taking sector control.
 // Modified 2026-12-12 by the JA2 Native Port contributors: record campaign recovery routes after a noncombat foot crossing.
 // Modified 2026-12-02 by the JA2 Native Port contributors: validate patrol routes and cancel illegal movement.
 // Modified 2026-12-01 by the JA2 Native Port contributors: treat unknown foot traversal types as impassable.
@@ -2196,12 +2197,6 @@ void HandleNonCombatGroupArrival( GROUP *pGroup, BOOLEAN fMainGroup, BOOLEAN fNe
 	{
 		//The group will always exist after the AI was processed.
 
-#ifdef JA2UB
-		if (!fNeverLeft && !pGroup->fVehicle && !pGroup->ubSectorZ && pGroup->pPlayerList)
-			RecordFieldWebGroundArrival(SECTOR(pGroup->ubPrevX, pGroup->ubPrevY),
-				SECTOR(pGroup->ubSectorX, pGroup->ubSectorY));
-#endif
-
 		//Determine if the group should rest, change routes, or continue moving.
 		// if on foot, or in a vehicle other than the helicopter
 		if( !pGroup->fVehicle || !IsGroupTheHelicopterGroup( pGroup ) )
@@ -2209,6 +2204,14 @@ void HandleNonCombatGroupArrival( GROUP *pGroup, BOOLEAN fMainGroup, BOOLEAN fNe
 			// take control of sector
 			SetThisSectorAsPlayerControlled( pGroup->ubSectorX, pGroup->ubSectorY, pGroup->ubSectorZ, FALSE );
 		}
+
+#ifdef JA2UB
+		if (!fNeverLeft && !pGroup->fVehicle && !pGroup->ubSectorZ && pGroup->pPlayerList &&
+			pGroup->ubPrevX >= 1 && pGroup->ubPrevX <= 16 &&
+			pGroup->ubPrevY >= 1 && pGroup->ubPrevY <= 16)
+			RecordFieldWebGroundArrival(SECTOR(pGroup->ubPrevX, pGroup->ubPrevY),
+				SECTOR(pGroup->ubSectorX, pGroup->ubSectorY));
+#endif
 
 		// if this is the last sector along their movement path (no more waypoints)
 		if ( GroupAtFinalDestination( pGroup ) )

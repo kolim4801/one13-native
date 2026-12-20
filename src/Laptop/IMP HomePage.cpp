@@ -1,3 +1,14 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: accept Unicode import nicknames, localize the New Game Plus prompt, and clamp the activation string length.
+#include "FieldWebLocale.h"
+#ifdef JA2_NATIVE
+#include "ja2n_unichar.h"
+#endif
+#ifdef USE_VFS
+#include <vfs/Core/vfs.h>
+#include <vfs/Aspects/vfs_settings.h>
+#endif
+#include <cstdlib>
+#include <cstring>
 // Modified 2026-10-30, 2026-11-23, 2026-11-24 by the JA2 Native Port contributors: I.M.P. creation blocked in New Game Plus (NG-2b); co-op I.M.P. per player (CO-11); I.M.P. slot check shared with IMP Confirm (CO-11 review 2); reset classic quiz flag on entry; clear activation box on slot refusal; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -39,7 +50,7 @@ void GetPlayerKeyBoardInputForIMPHomePage( void );
 void DisplayPlayerActivationString( void );
 void ProcessPlayerInputActivationString( void );
 void GetPlayerKeyBoardInputForIMPHomePage( void );
-void HandleTextEvent( UINT32 uiKey );
+void HandleTextEvent( UINT32 uiKey, BOOLEAN fUnicode );
 void CreateIMPHomePageButtons( void );
 void RemoveIMPHomePageButtons( void );
 void DisplayActivationStringCursor( void );
@@ -288,7 +299,7 @@ void GetPlayerKeyBoardInputForIMPHomePage( void )
 				default:
 					if(InputEvent.usEvent == KEY_DOWN || InputEvent.usEvent == KEY_REPEAT )
 					{
-						HandleTextEvent( InputEvent.usParam );
+						HandleTextEvent( InputEvent.usParam, (InputEvent.usKeyState & KEYSTATE_UNICODE_CHAR) != 0 );
 					}
 				break;
 			}
@@ -299,7 +310,7 @@ void GetPlayerKeyBoardInputForIMPHomePage( void )
 }
 
 
-void HandleTextEvent( UINT32 uiKey )
+void HandleTextEvent( UINT32 uiKey, BOOLEAN fUnicode )
 {
 	// this function checks to see if a letter or a backspace was pressed, if so, either put char to screen
 	// or delete it
@@ -332,10 +343,15 @@ void HandleTextEvent( UINT32 uiKey )
 		break;
 
 	default:
-	 if( uiKey >= 'A' && uiKey <= 'Z' ||
-					uiKey >= 'a' && uiKey <= 'z' ||
-					uiKey >= '0' && uiKey <= '9' ||
-					uiKey == '_' || uiKey == '.' || uiKey ==' ')
+#ifdef JA2_NATIVE
+		if( ja2n::name_char_allowed(uiKey, fUnicode) && uiKey != '/' && uiKey != '\\' )
+#else
+		(void)fUnicode;
+		if( (uiKey >= 'A' && uiKey <= 'Z') ||
+			(uiKey >= 'a' && uiKey <= 'z') ||
+			(uiKey >= '0' && uiKey <= '9') ||
+			uiKey == '_' || uiKey == '.' || uiKey == ' ' )
+#endif
 			{
 				// if the current string position is at max or great, do nothing
 		if( iStringPos >= 8 )
@@ -397,14 +413,33 @@ BOOLEAN Ja2nIMPSlotAvailable( void ) // also re-checked in IMP Confirm.cpp
 #endif
 void ProcessPlayerInputActivationString( void )
 {
-	// prcess string to see if it matches activation string
-	char charPlayerActivationString[32];
-	wcstombs(charPlayerActivationString,pPlayerActivationString,32);
+	// Eight BMP nickname characters fit in 24 UTF-8 bytes before the filename suffix.
+	char charPlayerActivationString[64] = {};
+	wchar_t activation[sizeof(pPlayerActivationString) / sizeof(pPlayerActivationString[0])];
+	for (std::size_t i = 0; i < sizeof(activation) / sizeof(activation[0]); ++i)
+		activation[i] = static_cast<wchar_t>(pPlayerActivationString[i]);
+#ifdef USE_VFS
+	if (vfs::Settings::getUseUnicode()) {
+		const auto utf8 = vfs::String::as_utf8(activation, 0);
+		std::strncpy(charPlayerActivationString, utf8.c_str(), sizeof(charPlayerActivationString) - 1);
+	} else {
+		vfs::String::narrow(activation, iStringPos > 0 ? static_cast<std::size_t>(iStringPos) : 0,
+			charPlayerActivationString, sizeof(charPlayerActivationString) - 1);
+	}
+#else
+	if (std::wcstombs(charPlayerActivationString, activation,
+		sizeof(charPlayerActivationString) - 1) == static_cast<std::size_t>(-1))
+		charPlayerActivationString[0] = '\0';
+#endif
 
 #ifdef JA2_NATIVE
 	if ( ja2n_ngplus_active() ) // NG-2b: the carried-over I.M.P. is the only custom merc of a New Game Plus run
 	{
-		static CHAR16 sNgPlus[] = u"New I.M.P. profiles are not available in New Game Plus.";
+		static CHAR16 sNgPlus[] = FW_TEXT("New I.M.P. profiles are not available in New Game Plus.",
+			"Keine neuen I.M.P.-Profile in Neues Spiel Plus.",
+			"Pas de nouveaux profils I.M.P. en Nouvelle Partie Plus.",
+			"Brak nowych profili I.M.P. w Nowej Grze Plus.",
+			"В Новой игре плюс нельзя создать профиль I.M.P.");
 		DoLapTopMessageBox( MSG_BOX_IMP_STYLE, sNgPlus, LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
 		ResetActivationStringTextBox( );
 		return;

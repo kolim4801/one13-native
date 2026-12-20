@@ -1,5 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // Modified 2026-12-11 by the JA2 Native Port contributors: keep editor popup state local.
+// Modified 2026-12-16 by the JA2 Native Port contributors: advance popup dividers within the column width bounds.
 // WANNE: EDITOR: todo
 
 //FUNCTIONALITY:
@@ -259,11 +260,11 @@ void RenderPopupMenu()
 	if( gPopup.ubColumns > 1 )
 	{ //draw a vertical line between each column
 		usStart = gPopup.usLeft + gPopup.ubColumnWidth[ 0 ];
-		for( ubColumn = 1; ubColumn < gPopup.ubColumns; ubColumn++ )
+		for( ubColumn = 1; ubColumn < gPopup.ubColumns && ubColumn < MAX_COLUMNS; ubColumn++ )
 		{
 			LineDraw( TRUE, usStart, gPopup.usTop, usStart, gPopup.usBottom, usLineColor, pDestBuf );
+			usStart += (UINT16)gPopup.ubColumnWidth[ ubColumn ];
 		}
-		usStart += (UINT16)gPopup.ubColumnWidth[ ubColumn ];
 	}
 	UnLockVideoSurface( FRAME_BUFFER );
 

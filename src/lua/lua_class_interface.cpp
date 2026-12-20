@@ -1,4 +1,6 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: format attribute errors as text.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-15 by the JA2 Native Port contributors: cache Lua userdata under the object pointer used for lookup.
 #include "lua_class_interface.h"
 
 #include <DEBUG.H>
@@ -140,7 +142,7 @@ LuaAttrib* LuaInterface::luaCommonGetSet(LuaState state)
 		}
 	}
 	std::string err = "No such field : " + std::string(AttrToFind);
-	luaL_error(L, err.c_str());
+	luaL_error(L, "%s", err.c_str());
 	return NULL;
 }
 
@@ -203,7 +205,7 @@ void LuaInterface::luaCreateObject( LuaState state, void *Ptr )
 	*ud = Ptr;
 	// save user data
 	state.registry().GetUserDataTable();
-	lua_pushlightuserdata(L, this);
+	lua_pushlightuserdata(L, Ptr);
 	lua_pushvalue(L, -3);
 	lua_rawset(L, -3);
 	lua_pop(L, 1);

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: correct autobandage climb spot levels.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "AI All.h"
@@ -59,12 +60,12 @@ BOOLEAN FindAutobandageClimbPoint( INT32 sDesiredGridNo, BOOLEAN fClimbUp )
 
 	for ( ubLoop = 0; ubLoop < ubNumClimbSpots; ubLoop++ )
 	{
-		ubWhoIsThere = WhoIsThere2( pBuilding->sUpClimbSpots[ ubLoop ], 1 );
+		ubWhoIsThere = WhoIsThere2( pBuilding->sUpClimbSpots[ ubLoop ], 0 );
 		if ( ubWhoIsThere != NOBODY && !CanCharacterAutoBandageTeammate( MercPtrs[ ubWhoIsThere ] ) )
 		{
 			continue;
 		}
-		ubWhoIsThere = WhoIsThere2( pBuilding->sDownClimbSpots[ ubLoop ], 0 );
+		ubWhoIsThere = WhoIsThere2( pBuilding->sDownClimbSpots[ ubLoop ], 1 );
 		if ( ubWhoIsThere != NOBODY && !CanCharacterAutoBandageTeammate( MercPtrs[ ubWhoIsThere ] ) )
 		{
 			continue;

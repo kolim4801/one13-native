@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: preserve open POSIX file handles when querying size and fix Win32 opens and write seeks.
 // Modified 2026-10-30 by the JA2 Native Port contributors: case-insensitive POSIX path resolution (D-022).
 /* 
  * bfVFS : vfs/Core/File/vfs_file.cpp
@@ -142,9 +143,9 @@ template<typename WriteType>
 void vfs::TFile<WriteType>::close()
 {
 	//VFS_LOCK(m_mutex);
-	if(m_file)
-	{
 #ifdef WIN32
+	if(m_file != NULL && m_file != INVALID_HANDLE_VALUE)
+	{
 		if(!CloseHandle(m_file))
 		{
 			DWORD err = GetLastError();
@@ -153,7 +154,10 @@ void vfs::TFile<WriteType>::close()
 				VFS_THROW( ERROR_FILE(_BS(L"Could not close file : ") << err << _BS::wget) );
 			}
 		}
+	}
 #else
+	if(m_file)
+	{
 		//clearerr(m_file);
 		fflush(m_file);
 		int error = fclose(m_file);
@@ -162,9 +166,9 @@ void vfs::TFile<WriteType>::close()
 			//const char* error_str = perror(error);
 			VFS_THROW( ERROR_FILE(_BS(L"Could not close file : ") << error << _BS::wget) );
 		}
-#endif
-		m_file = NULL;
 	}
+#endif
+	m_file = NULL;
 	m_isOpen_read = false;
 }
 
@@ -195,7 +199,11 @@ template<typename WriteType>
 bool vfs::TFile<WriteType>::isOpenRead()
 {
 	//VFS_LOCK(m_mutex);
+#ifdef WIN32
+	return m_isOpen_read && m_file != NULL && m_file != INVALID_HANDLE_VALUE;
+#else
 	return m_isOpen_read;
+#endif
 }
 
 template<typename WriteType>
@@ -208,9 +216,10 @@ bool vfs::TFile<WriteType>::_internalOpenRead(vfs::Path const& path)
 	m_file = vfs::Settings::getUseUnicode() ? 
 		CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL) :
 		CreateFileA(vfs::String::narrow(path.c_str(),path.length()).c_str(),GENERIC_READ,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
-	DWORD err = GetLastError();
-	if(err != NO_ERROR && err != ERROR_ALREADY_EXISTS)
+	if(m_file == INVALID_HANDLE_VALUE)
 	{
+		DWORD err = GetLastError();
+		m_file = NULL;
 		VFS_LOG_ERROR( ERROR_FILE(_BS(L"Error when opening file : ") << err << _BS::wget) );
 		return m_isOpen_read = false;
 	}
@@ -379,7 +388,11 @@ bool vfs::CFile::deleteFile()
 bool vfs::CFile::isOpenWrite()
 {
 	//VFS_LOCK(m_mutex);
+#ifdef WIN32
+	return m_isOpen_write && m_file != NULL && m_file != INVALID_HANDLE_VALUE;
+#else
 	return m_isOpen_write;
+#endif
 }
 
 bool vfs::CFile::_internalOpenWrite(vfs::Path const& path, bool createWhenNotExist, bool truncate)
@@ -388,34 +401,16 @@ bool vfs::CFile::_internalOpenWrite(vfs::Path const& path, bool createWhenNotExi
 	if( m_isOpen_write )
 		return true;
 #ifdef WIN32
-	DWORD Mode = 0;
-	if(createWhenNotExist)
-	{
-		Mode |= OPEN_ALWAYS;
-	}
-	else
-	{
-		Mode |= OPEN_EXISTING;
-	}
-	if(truncate)
-	{
-		Mode |= TRUNCATE_EXISTING;
-	}
+	const DWORD Mode = createWhenNotExist ? (truncate ? CREATE_ALWAYS : OPEN_ALWAYS)
+	                                      : (truncate ? TRUNCATE_EXISTING : OPEN_EXISTING);
 
 	m_file = vfs::Settings::getUseUnicode() ? 
 		CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,NULL,Mode,FILE_ATTRIBUTE_NORMAL,NULL) :
 		CreateFileA(vfs::String::narrow(path.c_str(),path.length()).c_str(),GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,NULL,Mode,FILE_ATTRIBUTE_NORMAL,NULL);
-	DWORD err = GetLastError();
-	if(truncate && err == ERROR_FILE_NOT_FOUND)
+	if(m_file == INVALID_HANDLE_VALUE)
 	{
-		Mode = CREATE_ALWAYS;
-		m_file = vfs::Settings::getUseUnicode() ? 
-			CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE,NULL,Mode,FILE_ATTRIBUTE_NORMAL,NULL) :
-			CreateFileA(vfs::String::narrow(path.c_str(),path.length()).c_str(),GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,NULL,Mode,FILE_ATTRIBUTE_NORMAL,NULL);
-		err = GetLastError();
-	}
-	if(err != NO_ERROR && err != ERROR_ALREADY_EXISTS)
-	{
+		DWORD err = GetLastError();
+		m_file = NULL;
 		VFS_LOG_ERROR(_BS(L"Error when opening file - ") << path << L" - [" << err << L"]" << _BS::wget);
 		return m_isOpen_write = false;
 	}
@@ -509,7 +504,7 @@ void vfs::CFile::setWritePosition(vfs::size_t positionInBytes)
 #ifdef WIN32
 	LARGE_INTEGER pos;
 	pos.QuadPart = positionInBytes;
-	if(!SetFilePointerEx(m_file, pos, NULL, FILE_CURRENT))
+	if(!SetFilePointerEx(m_file, pos, NULL, FILE_BEGIN))
 	{
 		DWORD err = GetLastError();
 		if(err != NO_ERROR)
@@ -600,10 +595,15 @@ vfs::size_t vfs::TFile<T>::getSize()
 	}
 	return size;
 #else
-	// if file was alredy opened, keep it open, otherwise close it
-	bool closeAtExit = !m_isOpen_read;
-
-	VFS_THROW_IFF( m_isOpen_read || this->openRead(), ERROR_FILE(L"could not open file") )
+	bool closeAtExit = (m_file == NULL);
+	if(closeAtExit)
+	{
+		VFS_THROW_IFF(this->openRead(), ERROR_FILE(L"could not open file"));
+	}
+	else
+	{
+		fflush(m_file);
+	}
 
 	// save current position 
 	long int current_position = ftell(m_file);

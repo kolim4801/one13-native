@@ -152,7 +152,8 @@ Choice inspect(SOLDIERTYPE *actor, bool can_act, INT32 grid, STRUCTURE *structur
     bool permitted = can_act && may_interact(actor) && !is_busy;
     if (openable && UsingNewInventorySystem() && (gTacticalStatus.uiFlags & INCOMBAT) && actor->flags.ZipperFlag)
         permitted = false;
-    if (!openable && (!IsValidStance(actor, ANIM_CROUCH) || WhoIsThere2(grid, actor->pathing.bLevel) != NOBODY ||
+    if (!openable && (AM_AN_EPC(actor) || !IsValidStance(actor, ANIM_CROUCH) ||
+        WhoIsThere2(grid, actor->pathing.bLevel) != NOBODY ||
         FindWorldItemForTripwireInGridNo(grid, actor->pathing.bLevel, TRUE) != -1))
         permitted = false;
 
@@ -198,7 +199,8 @@ bool player_field(SOLDIERTYPE *actor, INT32 grid)
 
 bool can_start_talk(SOLDIERTYPE *actor, bool can_act)
 {
-    return actor && can_act && may_interact(actor) && EnoughPoints(actor, APBPConstants[AP_TALK], 0, FALSE) &&
+    return actor && !AM_AN_EPC(actor) && can_act && may_interact(actor) &&
+        EnoughPoints(actor, APBPConstants[AP_TALK], 0, FALSE) &&
         (gCurrentUIMode == IDLE_MODE || gCurrentUIMode == MOVE_MODE);
 }
 
@@ -381,8 +383,10 @@ Choice vault(SOLDIERTYPE *actor, bool can_act, INT32 mouse_grid, Ja2FieldAction 
     const bool reachable = upper_occupant == NOBODY || upper_occupant == actor->ubID;
     choice.view.identity = {mouse_grid, loaded_sector(), actor->ubID, structure->usStructureID, 0,
         action, origin, direction, static_cast<uint64_t>(landing)};
-    choice.view.status = can_move && reachable && RoofClimbBlockedByBackpack(actor) ? JA2_FIELD_BACKPACK :
-        ja2_field_status({action, true, can_move, reachable, true, true, EnoughPoints(actor, gate_ap, bp, FALSE) != 0, false});
+    const bool backpack_blocked = wall && can_move && reachable && RoofClimbBlockedByBackpack(actor);
+    const bool enough = !backpack_blocked && EnoughPoints(actor, gate_ap, bp, FALSE) != 0;
+    choice.view.status = ja2_field_vault_status(
+        {action, true, can_move, reachable, true, true, enough, false}, backpack_blocked);
     return choice;
 }
 

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix image load cleanup, filename bounds, blit coordinates, and scanline copying.
 // Modified 2026-10-30 by the JA2 Native Port contributors: game text as char16_t, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef JA2_PRECOMPILED_HEADERS
 	#include "JA2 SGP ALL.H"
@@ -82,7 +83,15 @@ namespace ImageFileType
 	static int getFileReaderType(std::string& filename, TestOrder order)
 	{
 		std::string::size_type pos = filename.find_last_of(".");
-		std::string ext = filename.substr(pos+1, std::string::npos);
+		std::string ext;
+		if(pos == std::string::npos)
+		{
+			ext.clear();
+		}
+		else
+		{
+			ext = filename.substr(pos+1);
+		}
 		if(ext.empty())
 		{
 			ext = "pcx";
@@ -249,12 +258,22 @@ HIMAGE CreateImage( SGPFILENAME ImageFile, UINT16 fContents, ImageFileType::Test
 	//hImage->pui16BPPPalette = NULL;
 
 	// Set filename and loader
-	strncpy( hImage->ImageFile, /*ImageFile*/filename.c_str(), filename.length() );
+	strncpy( hImage->ImageFile, filename.c_str(), sizeof(hImage->ImageFile) - 1 );
+	hImage->ImageFile[sizeof(hImage->ImageFile) - 1] = '\0';
 	hImage->iFileLoader = iFileLoader;
 
-	if ( !LoadImageData( hImage, fContents ) )
+	try
 	{
-		return( NULL );
+		if ( !LoadImageData( hImage, fContents ) )
+		{
+			MemFree( hImage );
+			return NULL;
+		}
+	}
+	catch(...)
+	{
+		MemFree( hImage );
+		throw;
 	}
 
 	// All is fine, image is loaded and allocated, return pointer
@@ -434,7 +453,18 @@ BOOLEAN CopyImageToBuffer( HIMAGE hImage, UINT32 fBufferType, BYTE *pDestBuf, UI
 	if ( hImage->ubBitDepth == 32 && fBufferType == BUFFER_16BPP )
 	{
 		DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Copying 32 BPP Imagery to 16BPP Buffer." );
-		return Blt32BPPTo16BPPTrans((UINT16*)pDestBuf, usDestWidth * sizeof(UINT16), hImage->p32BPPData, usDestWidth*sizeof(UINT32), 0,0,0,0,usDestWidth, usDestHeight);
+		const SGPRect fullImage = { 0, 0, hImage->usWidth, hImage->usHeight };
+		const SGPRect& rect = srcRect ? *srcRect : fullImage;
+		CHECKF( rect.iLeft >= 0 && rect.iTop >= 0 );
+		CHECKF( rect.iRight <= hImage->usWidth && rect.iBottom <= hImage->usHeight );
+		CHECKF( rect.iLeft < rect.iRight && rect.iTop < rect.iBottom );
+		const INT32 width = rect.iRight - rect.iLeft;
+		const INT32 height = rect.iBottom - rect.iTop;
+		CHECKF( usX + width <= usDestWidth && usY + height <= usDestHeight );
+
+		return Blt32BPPTo16BPPTrans((UINT16*)pDestBuf, usDestWidth * sizeof(UINT16),
+			hImage->p32BPPData, hImage->usWidth * sizeof(UINT32),
+			usX, usY, rect.iLeft, rect.iTop, width, height);
 	}
 
 	return( FALSE );
@@ -522,6 +552,7 @@ BOOLEAN Copy8BPPCompressedImageTo8BPPBuffer( HIMAGE hImage, BYTE *pDestBuf, UINT
 //	memcpy( pDest, pScanLine + srcRect->iLeft, uiLineSize );
 
 	DecompressFini( pDecompPtr );
+	MemFree(pScanLine);
 	return( TRUE );
 }
 
@@ -598,7 +629,7 @@ BOOLEAN Copy8BPPCompressedImageTo16BPPBuffer( HIMAGE hImage, BYTE *pDestBuf, UIN
 
 	DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Actually Copying" );
 	// now we start Copying
-	for (uiLine = 0; uiLine < uiNumLines - 1; uiLine++)
+	for (uiLine = 0; uiLine < uiNumLines; uiLine++)
 	{
 		// decompress a scanline
 		uiDecompressed = Decompress( pDecompPtr, pScanLine, hImage->usWidth );
@@ -619,6 +650,7 @@ BOOLEAN Copy8BPPCompressedImageTo16BPPBuffer( HIMAGE hImage, BYTE *pDestBuf, UIN
 	DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, String( "End Copying at %p", pDest ) );
 
 	DecompressFini( pDecompPtr );
+	MemFree(pScanLine);
 	return( TRUE );
 }
 
@@ -639,7 +671,7 @@ BOOLEAN Copy8BPPImageTo8BPPBuffer( HIMAGE hImage, BYTE *pDestBuf, UINT16 usDestW
 
 	// Assertions
 	Assert( hImage != NULL );
-	Assert( hImage->p16BPPData != NULL );
+	Assert( hImage->p8BPPData != NULL );
 
 	// Validations
 	CHECKF( usX >= 0 );
@@ -685,10 +717,7 @@ BOOLEAN Copy16BPPImageTo16BPPBuffer( HIMAGE hImage, BYTE *pDestBuf, UINT16 usDes
 	Assert( hImage->p16BPPData != NULL );
 
 	// Validations
-	CHECKF( usX >= 0 );
-	CHECKF( usX < hImage->usWidth );
-	CHECKF( usY >= 0 );
-	CHECKF( usY < hImage->usHeight );
+	CHECKF( usX < usDestWidth && usY < usDestHeight );
 	CHECKF( srcRect->iRight > srcRect->iLeft );
 	CHECKF( srcRect->iBottom > srcRect->iTop );
 
@@ -698,8 +727,8 @@ BOOLEAN Copy16BPPImageTo16BPPBuffer( HIMAGE hImage, BYTE *pDestBuf, UINT16 usDes
 	uiNumLines = ( srcRect->iBottom - srcRect->iTop ) + 1;
 	uiLineSize = ( srcRect->iRight - srcRect->iLeft ) + 1;
 
-	CHECKF( usDestWidth >= uiLineSize );
-	CHECKF( usDestHeight >= uiNumLines );
+	CHECKF( uiLineSize <= (UINT32)(usDestWidth - usX) );
+	CHECKF( uiNumLines <= (UINT32)(usDestHeight - usY) );
 
 	// Copy line by line
 	pDest = ( UINT16*)pDestBuf + uiDestStart;
@@ -770,7 +799,7 @@ BOOLEAN Copy8BPPImageTo16BPPBuffer( HIMAGE hImage, BYTE *pDestBuf, UINT16 usDest
 	DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, String( "Start Copying at %p", pDest ) );
 
 	// For every entry, look up into 16BPP palette
-	for( rows = 0; rows < uiNumLines-1; rows++ )
+	for( rows = 0; rows < uiNumLines; rows++ )
 	{
 		pDestTemp = pDest;
 		pSrcTemp = pSrc;
@@ -785,7 +814,6 @@ BOOLEAN Copy8BPPImageTo16BPPBuffer( HIMAGE hImage, BYTE *pDestBuf, UINT16 usDest
 		pDest += usDestWidth;
 		pSrc	+= hImage->usWidth;
 	}
-	// Do last line
 	DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, String( "End Copying at %p", pDest ) );
 
 	return( TRUE );

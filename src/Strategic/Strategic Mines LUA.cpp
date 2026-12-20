@@ -1,4 +1,6 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate Lua mine strings, head miner quotes, and profile indices.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""); see git log.
+// Modified 2026-12-15 by the JA2 Native Port contributors: handle null Lua error and mine location strings.
 #include <vector>
 #include <cctype>
 #include <sstream>
@@ -64,7 +66,8 @@ void LuaMines::LoadScript()
 	if (luaL_dostring(m_L, &buffer[0]))
 	{
 		string error("lua parsing error: ");
-		error.append(lua_tostring(m_L, -1));
+		const char *err = lua_tostring(m_L, -1);
+		error.append(err ? err : "unknown lua error");
 		m_log << error << vfs::Log::endl;
 		lua_pop(m_L, 1);
 		SGP_THROW(error);
@@ -161,7 +164,8 @@ void LuaMines::InitializeMines()
 		lua_rawgeti(m_L, LUA_REGISTRYINDEX, m_initMinesFuncID);
 		if (lua_pcall(m_L, 0, 1, 0) != 0)
 		{
-			string error(lua_tostring(m_L, -1));
+			const char *err = lua_tostring(m_L, -1);
+			string error(err ? err : "unknown lua error");
 			lua_pop(m_L, 1);
 			SGP_THROW(error);
 		}
@@ -184,7 +188,8 @@ void LuaMines::InitializeMines()
 
 
 			lua_getfield(m_L, -1, "Location");
-			string loc = lua_tostring(m_L, -1);
+			const char *locStr = lua_tostring(m_L, -1);
+			string loc = locStr ? locStr : "";
 			lua_pop(m_L, 1);
 	        
 			lua_getfield(m_L, -1, "Type");
@@ -217,7 +222,8 @@ void LuaMines::InitializeMines()
 					if (lua_isnil(m_L, -1))
 						// done
 						break;
-					string str(lua_tostring(m_L, -1));
+					const char *location = lua_tostring(m_L, -1);
+					string str(location ? location : "");
 
 					AssociatedMineSector sector;
 					if (locationStringToCoordinates(str, &sector.x, &sector.y, &sector.z))
@@ -326,7 +332,8 @@ BOOLEAN LuaMines::InitializeHeadMiners(UINT8 firstMineID)
 
 	if (lua_pcall(m_L, 2, 1, 0) != 0)
 	{
-		string error(lua_tostring(m_L, -1));
+		const char *err = lua_tostring(m_L, -1);
+		string error(err ? err : "unknown lua error");
 		lua_pop(m_L, 1);
 		SGP_THROW(error);
 	}
@@ -356,11 +363,25 @@ BOOLEAN LuaMines::InitializeHeadMiners(UINT8 firstMineID)
 
 
 		lua_getfield(m_L, -1, "Profile");
-		headMiner.usProfileId = lua_tointeger(m_L, -1);
+		const lua_Integer profileId = lua_tointeger(m_L, -1);
 		lua_pop(m_L, 1);
+		if (profileId < 0 || profileId >= NUM_PROFILES)
+		{
+			m_log << "WARNING: not creating miner #" << currentTable << " due to illegal profile id (" << static_cast<vfs::Int64>(profileId) << ")" << vfs::Log::endl;
+			lua_pop(m_L, 1);	// pop current element
+			currentTable++;
+			continue;
+		}
+		headMiner.usProfileId = static_cast<UINT16>(profileId);
 
 
 		lua_getfield(m_L, -1, "Quotes");
+		if (!lua_istable(m_L, -1))
+		{
+			lua_pop(m_L, 2);	// pop Quotes and current element
+			currentTable++;
+			continue;
+		}
 		INT8 quotes[4] = { -1, -1, -1, -1 };
 		for (int quoteIndex = 0; quoteIndex < 4; quoteIndex++)
 		{

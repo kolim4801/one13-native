@@ -13,6 +13,7 @@
 #include "Overhead.h"
 #include "Points.h"
 #include "Soldier Control.h"
+#include "Soldier macros.h"
 #include "Weapons.h"
 #include "mapscreen.h"
 #include "opplist.h"
@@ -125,7 +126,7 @@ Choice optics(SOLDIERTYPE *actor)
 
 Choice choose(SOLDIERTYPE *actor, Ja2TacticalAction action)
 {
-    if (!actor)
+    if (!actor || AM_AN_EPC(actor))
         return {};
     switch (action) {
     case JA2_TACTICAL_DRINK:

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: guard ja2n_coop_pairing_options with game loop CS and modal/overhead UI checks.
 // Modified 2026-12-12 by the JA2 Native Port contributors: confirm controller slots for identical pads.
 // Modified 2026-12-12 by the JA2 Native Port contributors: assign co-op mercs from the controller mapper.
 // Modified 2026-12-12 by the JA2 Native Port contributors: localized touch controls for the controller mapper.
@@ -66,12 +67,16 @@ extern CPostalService gPostalService;
 #include "Interface Panels.h"
 #include "Map Screen Interface Bottom.h"
 #include "PreBattle Interface.h"
+#include "Tactical Placement GUI.h"
+#include "overhead map.h"
 #include "jascreens.h"
 #include "merc entering.h"
 #include "sgp.h"
 #include "vsurface.h"
 
 extern "C" bool ja2n_ngplus_on_chopper_extract(const char *campaign_id);
+CRITICAL_SECTION *ja2n_game_loop_cs();
+extern BOOLEAN gfInItemPickupMenu;
 
 static INT32 giPadMapperImage, giPadMapperButton;
 static bool gfPadMapperStockBackground;
@@ -98,6 +103,13 @@ static void OpenPadMapper()
 
 bool ja2n_coop_pairing_options(bool open, const CHAR16 *start)
 {
+	struct GameLoopLock
+	{
+		CRITICAL_SECTION *cs;
+		explicit GameLoopLock(CRITICAL_SECTION *section) : cs(section) { if (cs) EnterCriticalSection(cs); }
+		~GameLoopLock() { if (cs) LeaveCriticalSection(cs); }
+	} lock(ja2n_game_loop_cs());
+
 	if (!open)
 	{
 		if (guiCurrentScreen == GAME_SCREEN || guiCurrentScreen == MAP_SCREEN)
@@ -116,6 +128,8 @@ bool ja2n_coop_pairing_options(bool open, const CHAR16 *start)
 		return true;
 	}
 	if (guiCurrentScreen != GAME_SCREEN || gpItemPointer || gfDisableTacticalPanelButtons ||
+		!gfWorldLoaded || InOverheadMap() || gfTacticalPlacementGUIActive || gfInItemPickupMenu ||
+		InItemDescriptionBox() || InItemStackPopup() || InKeyRingPopup() ||
 		fDisableMapInterfaceDueToBattle || (gTacticalStatus.uiFlags & (ENGAGED_IN_CONV | LOADING_SAVED_GAME)) ||
 		(guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE))
 		return false;

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Correct the JA2UB quest completion fallback offset.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -1803,7 +1804,7 @@ void GetQuestEndedString( UINT8 ubQuestValue, STR16 sQuestString )
 	}
 	else
 	{
-	LoadEncryptedDataFromFile( QUEST_EDT_FILE_JA2, sQuestString, 160 * ( ubQuestValue * 2	), 160 );
+	LoadEncryptedDataFromFile( QUEST_EDT_FILE_JA2, sQuestString, 160 * ( ( ubQuestValue	* 2 ) + 1), 160 );
 	}
 #else
 	LoadEncryptedDataFromFile( "BINARYDATA\\quests.edt", sQuestString, 160 * ( ( ubQuestValue	* 2 ) + 1), 160 );

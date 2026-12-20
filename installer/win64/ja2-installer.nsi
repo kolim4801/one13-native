@@ -2,7 +2,7 @@
 ; Built on Linux via makensis (NSIS 3.x) by scripts/build-windows.sh
 
 !ifndef JA2N_VERSION
-  !define JA2N_VERSION "1.6.2"
+  !define JA2N_VERSION "1.6.3"
 !endif
 !ifndef JA2N_STAGE
   !if /FileExists "build\release-stage-win64\LICENSE"
@@ -87,6 +87,9 @@ Section "Native 64-Bit Engine & Setup Wizard" SecMain
   SetOutPath "$INSTDIR\src"
   File /r "${JA2N_STAGE}\src\*.*"
 
+  SetOutPath "$INSTDIR\Shaders"
+  File /r "${JA2N_STAGE}\Shaders\*.*"
+
   ; Start Menu & Desktop shortcuts
   CreateDirectory "$SMPROGRAMS\Jagged Alliance 2 Native Port"
   SetOutPath "$INSTDIR"
@@ -121,6 +124,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\manifests"
   RMDir /r "$INSTDIR\docs"
   RMDir /r "$INSTDIR\src"
+  RMDir /r "$INSTDIR\Shaders"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\CREDITS.md"
   Delete "$INSTDIR\CHANGELOG.md"

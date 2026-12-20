@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound schedule keywords and render sleep instructions.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // Modified 2026-12-11 by the JA2 Native Port contributors: use native text for civilian group labels.
@@ -2665,12 +2666,12 @@ void UpdateMercsInfo()
 			if( gubScheduleInstructions )
 			{
 				CHAR16 str[255];
-				CHAR16 keyword[10] = u"";
+				CHAR16 keyword[32] = u"";
 				ColorFillVideoSurfaceArea( FRAME_BUFFER, iScreenWidthOffset + 431, 2 * iScreenHeightOffset + 388, iScreenWidthOffset + 590, 2 * iScreenHeightOffset + 450, Get16BPPColor( FROMRGB( 32, 45, 72 ) ) );
 				switch( gCurrSchedule.ubAction[ gubCurrentScheduleActionIndex ] )
 				{
-					case SCHEDULE_ACTION_LOCKDOOR:			swprintf( keyword, pUpdateMercsInfoText[56] );		break;
-					case SCHEDULE_ACTION_UNLOCKDOOR:		swprintf( keyword, pUpdateMercsInfoText[57] );		break;
+					case SCHEDULE_ACTION_LOCKDOOR:			wcsncpy( keyword, pUpdateMercsInfoText[56], 31 ); keyword[31] = u'\0';		break;
+					case SCHEDULE_ACTION_UNLOCKDOOR:		wcsncpy( keyword, pUpdateMercsInfoText[57], 31 ); keyword[31] = u'\0';		break;
 					case SCHEDULE_ACTION_OPENDOOR:			swprintf( keyword, pUpdateMercsInfoText[58] );		break;
 					case SCHEDULE_ACTION_CLOSEDOOR:			swprintf( keyword, pUpdateMercsInfoText[59] );		break;
 				}	
@@ -2687,6 +2688,7 @@ void UpdateMercsInfo()
 						break;
 					case SCHEDULE_INSTRUCTIONS_SLEEP:
 						swprintf( str, pUpdateMercsInfoText[63] );
+						break;
 					default:
 						return;
 				}

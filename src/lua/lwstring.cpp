@@ -1,6 +1,9 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: report allocation failures in wide-string char, reverse, and upper.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+// Modified 2026-12-15 by the JA2 Native Port contributors: lowercase unsigned UTF-16 code units and guard wide-string allocation and repetition.
 #include "builddefines.h"
 #include <windows.h>
+#include <limits.h>
 
 #include "MemMan.h"
 
@@ -11,7 +14,7 @@ void luaWS_newlstr (lua_State *L, const CHAR16 *str, size_t l)
 	TWString *ts;
 
   // Create and initialize this data
-  int size = sizewstring( l);
+  size_t size = sizewstring( l);
   ts = (TWString*) lua_newuserdata( L, size );
   ts->len = l;
   memcpy( ts->data, str, l*sizeof(CHAR16)+sizeof(CHAR16));
@@ -79,6 +82,7 @@ static int LuaWStringChar( lua_State *L )
 {
 	int len = lua_gettop( L) + 1;
 	STR16 str = (STR16) MemAlloc( len * sizeof( CHAR16) );
+	if (!str) return luaL_error(L, "Out of memory");
 	int idx;
 
 	len--;
@@ -126,11 +130,12 @@ static int LuaWStringLower( lua_State *L )
 	TWString *tw = (TWString*) luaL_checkudata( L, 1, "wstring" );
 	int len = tw->len + 1;
 	STR16 str = (STR16) MemAlloc( len * sizeof( CHAR16) );
+	if (!str) return luaL_error(L, "Out of memory");
 	int idx;
 
 	for( idx=0; idx<len-1; idx++)
 	{
-		str[ idx ] = (CHAR16) towlower( tw->data[ idx ] );
+		str[ idx ] = (CHAR16) towlower( (wint_t)(UINT16)tw->data[idx] );
 	}
 	str[ idx ] = 0;
 
@@ -148,19 +153,29 @@ static int LuaWStringMatch( lua_State *L )
 static int LuaWStringRep( lua_State *L )
 {
 	TWString *tw = (TWString*) luaL_checkudata( L, 1, "wstring" );
-	int num = (luaL_checkint( L, 2) >= 0) ? lua_tointeger( L, 2) : 0;
-	int len = tw->len * num + 1;
-	STR16 str = (STR16) MemAlloc( len * sizeof( CHAR16) );
-	int idx;
+	lua_Integer num = luaL_checkinteger( L, 2 );
+	if (num < 0) num = 0;
+	if (num > 0 && tw->len > (INT_MAX - 1) / num)
+		return luaL_error(L, "string repeat overflow");
 
-	if (num > 0)
+	const CHAR16 *data = tw->data;
+	if (num > 0 && tw->len > 0 && !data)
+		return luaL_error(L, "Invalid wide string data");
+
+	int len = tw->len * num + 1;
+	STR16 str = (STR16) MemAlloc( static_cast<size_t>(len) * sizeof(CHAR16) );
+	if (!str) return luaL_error(L, "Out of memory");
+
+	str[0] = 0;
+	if (num > 0 && tw->len > 0)
 	{
-		wcscpy( str, tw->data);
+		const size_t bytes = static_cast<size_t>(tw->len) * sizeof(CHAR16);
+		for (int idx = 0; idx < num; idx++)
+		{
+			memcpy( str + idx * tw->len, data, bytes );
+		}
 	}
-	for( idx=1; idx<num; idx++)
-	{
-		wcscat( str, tw->data);
-	}
+	str[len - 1] = 0;
 
 	luaWS_newlstr( L, str, len-1);
 
@@ -173,6 +188,7 @@ static int LuaWStringReverse( lua_State *L )
 	TWString *tw = (TWString*) luaL_checkudata( L, 1, "wstring" );
 	int len = tw->len + 1;
 	STR16 str = (STR16) MemAlloc( len * sizeof( CHAR16) );
+	if (!str) return luaL_error(L, "Out of memory");
 	int idx;
 
 	for( idx=0; idx<len-1; idx++)
@@ -197,6 +213,7 @@ static int LuaWStringUpper( lua_State *L )
 	TWString *tw = (TWString*) luaL_checkudata( L, 1, "wstring" );
 	int len = tw->len + 1;
 	STR16 str = (STR16) MemAlloc( len * sizeof( CHAR16) );
+	if (!str) return luaL_error(L, "Out of memory");
 	int idx;
 
 	for( idx=0; idx<len-1; idx++)

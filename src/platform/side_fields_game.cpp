@@ -379,7 +379,7 @@ bool ja2_side_fields_frame(const Ja2SideLayout *layout, Ja2SideFrame *frame)
     return true;
 }
 
-bool ja2_side_fields_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uintptr_t device, bool visible)
+bool ja2_side_fields_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, Ja2TacticalPointerDevice device, bool visible)
 {
     if (phase == JA2_SIDE_CANCEL) {
         ja2_hud_log_side_cancel_pointer();
@@ -387,9 +387,15 @@ bool ja2_side_fields_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uint
         ja2_tactical_sidebar_cancel_pointer();
         return false;
     }
+    if (device < JA2_TACTICAL_TOUCH_POINTER || device > JA2_TACTICAL_POINTER_DEVICE_COUNT)
+        return false;
     const bool map = guiCurrentScreen == MAP_SCREEN;
     const auto tactical = phase == JA2_SIDE_DOWN ? JA2_TACTICAL_DOWN :
                           phase == JA2_SIDE_UP ? JA2_TACTICAL_UP : JA2_TACTICAL_MOVE;
+    if (ja2_tactical_modal_popup_open())
+        return ja2_tactical_modal_abandon_pointer(tactical, device);
+    if (ja2_tactical_consume_abandoned_pointer(tactical, device))
+        return true;
     if (visible && guiCurrentScreen == GAME_SCREEN &&
         (point.region == JA2_SIDE_LEFT || point.region == JA2_SIDE_RIGHT) &&
         ja2_tactical_command_sidebar_pointer(tactical, device))
@@ -397,7 +403,7 @@ bool ja2_side_fields_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uint
     const bool left_hit = visible && previous.map == map && point.region == JA2_SIDE_LEFT && hit_overlay(left_panel, point);
     const int sx = left_hit ? local_x(left_panel, point) : 0;
     const int sy = left_hit ? local_y(left_panel, point) : 0;
-    if (map ? ja2_strategy_field_pointer(phase, sx, sy, device, left_hit) :
+    if (map ? ja2_strategy_field_pointer(phase, sx, sy, static_cast<uintptr_t>(device), left_hit) :
         ja2_tactical_sidebar_pointer(tactical, sx, sy, device, left_hit, point.region == JA2_SIDE_GAME))
         return true;
 
@@ -405,5 +411,5 @@ bool ja2_side_fields_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uint
         point.region == JA2_SIDE_RIGHT && hit_overlay(log_panel, point) && previous.map == map;
     const int x = hit ? local_x(log_panel, point) : 0;
     const int y = hit ? local_y(log_panel, point) : 0;
-    return ja2_hud_log_side_pointer(tactical, x, y, device, hit, map);
+    return ja2_hud_log_side_pointer(tactical, x, y, static_cast<uintptr_t>(device), hit, map);
 }

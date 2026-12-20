@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound AIM biography decoding and close files on read errors.
 // Modified 2026-10-30 by the JA2 Native Port contributors: NG-2 New Game Plus gear refund (JA2_NATIVE); funds check honours the NG+ gear waiver
 // Modified 2026-12-03 by the JA2 Native Port contributors: guard missing AIM inventory graphics.
 // Modified 2026-12-11 by the JA2 Native Port contributors: show outside contracts separately from other unavailable profiles.
@@ -1366,9 +1367,7 @@ BOOLEAN	UpdateMercInfo(void)
 		if(!g_bUseXML_Strings)
 		{
 		//	LoadMercBioInfo( gbCurrentSoldier, MercInfoString, AdditionalInfoString);
-			if (gbCurrentSoldierBio != 255)
-				LoadMercBioInfo( gbCurrentSoldierBio, MercInfoString, AdditionalInfoString);
-			else
+			if (gbCurrentSoldierBio == 255 || !LoadMercBioInfo(gbCurrentSoldierBio, MercInfoString, AdditionalInfoString))
 			{
 				MercInfoString[0] = 0;
 				AdditionalInfoString[0] = 0;
@@ -1421,9 +1420,7 @@ BOOLEAN	UpdateMercInfo(void)
 		{
 //			LoadMercBioInfo( gbCurrentSoldier, MercInfoString, AdditionalInfoString);
 
-			if (gbCurrentSoldierBio != 255)
-				LoadMercBioInfo( gbCurrentSoldierBio, MercInfoString, AdditionalInfoString);
-			else
+			if (gbCurrentSoldierBio == 255 || !LoadMercBioInfo(gbCurrentSoldierBio, MercInfoString, AdditionalInfoString))
 			{
 				MercInfoString[0] = 0;
 				AdditionalInfoString[0] = 0;
@@ -1470,11 +1467,13 @@ BOOLEAN LoadMercBioInfo(UINT8 ubIndex, STR16 pInfoString, STR16 pAddInfo)
 
 	if ( FileSeek( hFile, uiStartSeekAmount, FILE_SEEK_FROM_START ) == FALSE )
 	{
+		FileClose(hFile);
 		return( FALSE );
 	}
 
 	if( !FileRead( hFile, pInfoString, SIZE_MERC_BIO_INFO, &uiBytesRead) )
 	{
+		FileClose(hFile);
 		return( FALSE );
 	}
 
@@ -1510,17 +1509,24 @@ BOOLEAN LoadMercBioInfo(UINT8 ubIndex, STR16 pInfoString, STR16 pAddInfo)
 	//	#endif
 	//}
 	
-	DecodeString(pInfoString, SIZE_MERC_BIO_INFO);
+	const UINT32 uiBioCapacity = SIZE_MERC_BIO_INFO / sizeof(CHAR16);
+	UINT32 uiBioCharsRead = uiBytesRead / sizeof(CHAR16);
+	if (uiBioCharsRead > uiBioCapacity)
+		uiBioCharsRead = uiBioCapacity;
+	pInfoString[uiBioCharsRead < uiBioCapacity ? uiBioCharsRead : uiBioCapacity - 1] = 0;
+	DecodeString(pInfoString, uiBioCharsRead);
 
 	// Get the additional info
 	uiStartSeekAmount = ((SIZE_MERC_BIO_INFO + SIZE_MERC_ADDITIONAL_INFO) * ubIndex )+ SIZE_MERC_BIO_INFO ;
 	if ( FileSeek( hFile, uiStartSeekAmount, FILE_SEEK_FROM_START ) == FALSE )
 	{
+		FileClose(hFile);
 		return( FALSE );
 	}
 
 	if( !FileRead( hFile, pAddInfo, SIZE_MERC_ADDITIONAL_INFO, &uiBytesRead) )
 	{
+		FileClose(hFile);
 		return( FALSE );
 	}
 
@@ -1556,7 +1562,12 @@ BOOLEAN LoadMercBioInfo(UINT8 ubIndex, STR16 pInfoString, STR16 pAddInfo)
 	//	#endif
 	//}
 
-	DecodeString(pAddInfo, SIZE_MERC_BIO_INFO);
+	const UINT32 uiAddInfoCapacity = SIZE_MERC_ADDITIONAL_INFO / sizeof(CHAR16);
+	UINT32 uiAddInfoCharsRead = uiBytesRead / sizeof(CHAR16);
+	if (uiAddInfoCharsRead > uiAddInfoCapacity)
+		uiAddInfoCharsRead = uiAddInfoCapacity;
+	pAddInfo[uiAddInfoCharsRead < uiAddInfoCapacity ? uiAddInfoCharsRead : uiAddInfoCapacity - 1] = 0;
+	DecodeString(pAddInfo, uiAddInfoCharsRead);
 
 	FileClose(hFile);
 	return(TRUE);

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix ETRLE pixel lookup and indexed outline blits.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-12-01: Skip missing subimages in legacy sprite files.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
@@ -1233,20 +1234,21 @@ BOOLEAN GetETRLEPixelValue( UINT8 * pDest, HVOBJECT hVObject, UINT16 usETRLEInde
 			}
 			else
 			{
-				pCurrent += *pCurrent & COMPRESS_RUN_MASK;
+				pCurrent += (*pCurrent & COMPRESS_RUN_MASK) + 1;
 			}
 		}
+		pCurrent++;
 		usLoopY++;
 	}
 
 	// Now look in this scanline for the appropriate byte
-	do
+	while( *pCurrent != 0 )
 	{
 		ubRunLength = *pCurrent & COMPRESS_RUN_MASK;
 
 		if (*pCurrent & COMPRESS_TRANSPARENT)
 		{
-			if (usLoopX + ubRunLength >= usX)
+			if (usLoopX + ubRunLength > usX)
 			{
 				*pDest = 0;
 				return( TRUE );
@@ -1258,7 +1260,7 @@ BOOLEAN GetETRLEPixelValue( UINT8 * pDest, HVOBJECT hVObject, UINT16 usETRLEInde
 		}
 		else
 		{
-			if (usLoopX + ubRunLength >= usX)
+			if (usLoopX + ubRunLength > usX)
 			{
 				// skip to the correct byte; skip at least 1 to get past the byte defining the run
 				pCurrent += (usX - usLoopX) + 1;
@@ -1272,8 +1274,6 @@ BOOLEAN GetETRLEPixelValue( UINT8 * pDest, HVOBJECT hVObject, UINT16 usETRLEInde
 		}
 		usLoopX += ubRunLength;
 	}
-	while( usLoopX < usX );
-	// huh???
 	return( FALSE );
 }
 
@@ -1547,7 +1547,11 @@ BOOLEAN BltVideoObjectOutlineFromIndex(UINT32 uiDestVSurface, UINT32 uiSrcVObjec
 	#ifdef _DEBUG
 		gubVODebugCode = DEBUGSTR_BLTVIDEOOBJECTOUTLINEFROMINDEX;
 	#endif
-	CHECKF( GetVideoObject( &hSrcVObject, uiSrcVObject ) );
+	if ( !GetVideoObject( &hSrcVObject, uiSrcVObject ) )
+	{
+		UnLockVideoSurface( uiDestVSurface );
+		return FALSE;
+	}
 
 	if ( usIndex >= hSrcVObject->usNumberOfObjects )
 	{
@@ -1623,16 +1627,24 @@ BOOLEAN BltVideoObjectOutlineShadowFromIndex(UINT32 uiDestVSurface, UINT32 uiSrc
 	#ifdef _DEBUG
 		gubVODebugCode = DEBUGSTR_BLTVIDEOOBJECTOUTLINESHADOWFROMINDEX;
 	#endif
-	CHECKF( GetVideoObject( &hSrcVObject, uiSrcVObject ) );
-
-	if(hSrcVObject->ubBitDepth == 8)
+	if ( !GetVideoObject( &hSrcVObject, uiSrcVObject ) )
 	{
-		if ( usIndex >= hSrcVObject->usNumberOfObjects )
-		{
-			UnLockVideoSurface( uiDestVSurface );
-			return FALSE;
-		}
+		UnLockVideoSurface( uiDestVSurface );
+		return FALSE;
+	}
 
+	// Direct-color objects may only have a count for p16BPPObject.
+	const bool indexed = hSrcVObject->ubBitDepth == 8;
+	const UINT16 objectCount = (indexed || hSrcVObject->usNumberOfObjects != 0)
+		? hSrcVObject->usNumberOfObjects : hSrcVObject->usNumberOf16BPPObjects;
+	if ( usIndex >= objectCount || (!indexed && usIndex >= hSrcVObject->usNumberOf16BPPObjects) )
+	{
+		UnLockVideoSurface( uiDestVSurface );
+		return FALSE;
+	}
+
+	if(indexed)
+	{
 		if( BltIsClipped( hSrcVObject, iDestX, iDestY, usIndex, &ClippingRect) )
 		{
 			Blt8BPPDataTo16BPPBufferOutlineShadowClip((UINT16*)pBuffer, uiPitch, hSrcVObject, iDestX, iDestY, usIndex, &ClippingRect );
@@ -1644,15 +1656,13 @@ BOOLEAN BltVideoObjectOutlineShadowFromIndex(UINT32 uiDestVSurface, UINT32 uiSrc
 	}
 	else if(hSrcVObject->ubBitDepth == 16)
 	{
-		SGP_THROW_IFFALSE(usIndex < hSrcVObject->usNumberOf16BPPObjects, u"index larger that number images");
-		SixteenBPPObjectInfo &image = hSrcVObject->p16BPPObject[0];
+		SixteenBPPObjectInfo &image = hSrcVObject->p16BPPObject[usIndex];
 		Blt16BPPTo16BPPTransShadow(pBuffer, uiPitch, image.p16BPPData, image.usWidth * sizeof(UINT16),
 			iDestX, iDestY, 0, 0, image.usWidth, image.usHeight, 0x1F);
 	}
 	else if(hSrcVObject->ubBitDepth == 32)
 	{
-		SGP_THROW_IFFALSE(usIndex < hSrcVObject->usNumberOf16BPPObjects, u"index larger that number images");
-		SixteenBPPObjectInfo &image = hSrcVObject->p16BPPObject[0];
+		SixteenBPPObjectInfo &image = hSrcVObject->p16BPPObject[usIndex];
 		Blt32BPPTo16BPPTransShadow(pBuffer, uiPitch, (UINT32*)image.p16BPPData, image.usWidth * sizeof(UINT32),
 			iDestX, iDestY, 0, 0, image.usWidth, image.usHeight);
 	}

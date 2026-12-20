@@ -208,7 +208,7 @@ static bool mounted_ub_map(const VfsMount* mounts, size_t count, int x, int y) {
                 return true;
         } else if (ja2c_strcasecmp(ja2c_basename(mount->path), "Maps.slf") == 0) {
             uint8_t* data = NULL;
-            const bool exists = ja2c_slf_extract_entry(mount->path, relative, &data, NULL);
+            const bool exists = ja2c_slf_extract_entry(mount->path, name, &data, NULL);
             free(data);
             if (exists) return true;
         }

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate ScrollJA2Background directions/increments and fall back to full viewport strip render on invalid/oversized scroll and clear pending scroll after a full framebuffer copy. Also release both temporary DirectDraw surface references in the PrintScreen path.
 // Modified 2026-11-23 by the JA2 Native Port contributors: enable JA2_NATIVE codepaths on MinGW/Windows.
 // Modified 2026-10-30 by the JA2 Native Port contributors: cursor drawn as a presenter overlay (D-031).
 // Modified 2026-11-08 by the JA2 Native Port contributors: FatalError prints the clean [ja2n] FATAL line and exits 1 unless JA2N_ERROR_SCREEN=1 (H-8/B-D22).
@@ -1103,8 +1104,19 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 
 
 	GetCurrentVideoSettings( &usWidth, &usHeight, &ubBitDepth );
+	if (usWidth == 0 || gsVIEWPORT_WINDOW_END_Y <= gsVIEWPORT_WINDOW_START_Y)
+		return;
+
 	usHeight=(gsVIEWPORT_WINDOW_END_Y - gsVIEWPORT_WINDOW_START_Y );
 	uiDestPitchBYTES = (usWidth * ubBitDepth) / 8;
+
+	const bool diagonal = uiDirection == SCROLL_UPLEFT || uiDirection == SCROLL_UPRIGHT
+		|| uiDirection == SCROLL_DOWNLEFT || uiDirection == SCROLL_DOWNRIGHT;
+	const bool usesX = diagonal || uiDirection == SCROLL_LEFT || uiDirection == SCROLL_RIGHT;
+	const bool usesY = diagonal || uiDirection == SCROLL_UP || uiDirection == SCROLL_DOWN;
+	const bool validScroll = (usesX || usesY)
+		&& (!usesX || (sScrollXIncrement > 0 && sScrollXIncrement < (INT16)usWidth))
+		&& (!usesY || (sScrollYIncrement > 0 && sScrollYIncrement < (INT16)usHeight));
 
 	//	pSource = gpFrameBuffer;
 	//	pDest = gpFrameBuffer;
@@ -1127,7 +1139,14 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 	usMouseXPos					= gMouseCursorBackground[ uiCurrentMouseBackbuffer ].usMouseXPos;
 	usMouseYPos					= gMouseCursorBackground[ uiCurrentMouseBackbuffer ].usMouseYPos;
 
-	switch (uiDirection)
+	if (!validScroll)
+	{
+		memset((UINT8 *)gpZBuffer + (size_t)gsVIEWPORT_WINDOW_START_Y * uiDestPitchBYTES,
+			0, (size_t)usHeight * uiDestPitchBYTES);
+		// StripRegions[0] already covers the full viewport.
+		usNumStrips = 1;
+	}
+	else switch (uiDirection)
 	{
 	case SCROLL_LEFT:
 
@@ -1135,6 +1154,8 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 		Region.top = gsVIEWPORT_WINDOW_START_Y;
 		Region.right = usWidth-(sScrollXIncrement);
 		Region.bottom = gsVIEWPORT_WINDOW_START_Y + usHeight;
+
+		if (Region.left >= Region.right || Region.top >= Region.bottom) break;
 
 		do
 		{
@@ -1176,10 +1197,7 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 		Region.right = usWidth;
 		Region.bottom = gsVIEWPORT_WINDOW_START_Y + usHeight;
 
-		if (Region.left >= Region.right)
-		{
-			break;
-		}
+		if (Region.left >= Region.right || Region.top >= Region.bottom) break;
 
 		do
 		{
@@ -1229,6 +1247,8 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 		Region.right = usWidth;
 		Region.bottom = gsVIEWPORT_WINDOW_START_Y + usHeight - sScrollYIncrement;
 
+		if (Region.left >= Region.right || Region.top >= Region.bottom) break;
+
 		do
 		{
 			ReturnCode = IDirectDrawSurface2_SGPBltFast(pDest, 0, gsVIEWPORT_WINDOW_START_Y + sScrollYIncrement, pSource, (LPRECT)&Region, DDBLTFAST_NOCOLORKEY);
@@ -1275,6 +1295,8 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 		Region.top = gsVIEWPORT_WINDOW_START_Y + sScrollYIncrement;
 		Region.right = usWidth;
 		Region.bottom = gsVIEWPORT_WINDOW_START_Y + usHeight;
+
+		if (Region.left >= Region.right || Region.top >= Region.bottom) break;
 
 		do
 		{
@@ -1323,6 +1345,8 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 		Region.top = gsVIEWPORT_WINDOW_START_Y;
 		Region.right = usWidth-(sScrollXIncrement);
 		Region.bottom = gsVIEWPORT_WINDOW_START_Y + usHeight - sScrollYIncrement;
+
+		if (Region.left >= Region.right || Region.top >= Region.bottom) break;
 
 		do
 		{
@@ -1373,6 +1397,8 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 		Region.right = usWidth;
 		Region.bottom = gsVIEWPORT_WINDOW_START_Y + usHeight - sScrollYIncrement;
 
+		if (Region.left >= Region.right || Region.top >= Region.bottom) break;
+
 		do
 		{
 			ReturnCode = IDirectDrawSurface2_SGPBltFast(pDest, 0, gsVIEWPORT_WINDOW_START_Y + sScrollYIncrement, pSource, (LPRECT)&Region, DDBLTFAST_NOCOLORKEY);
@@ -1421,6 +1447,8 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 		Region.top = gsVIEWPORT_WINDOW_START_Y + sScrollYIncrement;
 		Region.right = usWidth-(sScrollXIncrement);
 		Region.bottom = gsVIEWPORT_WINDOW_START_Y + usHeight;
+
+		if (Region.left >= Region.right || Region.top >= Region.bottom) break;
 
 		do
 		{
@@ -1471,6 +1499,8 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 		Region.top = gsVIEWPORT_WINDOW_START_Y + sScrollYIncrement;
 		Region.right = usWidth;
 		Region.bottom = gsVIEWPORT_WINDOW_START_Y + usHeight;
+
+		if (Region.left >= Region.right || Region.top >= Region.bottom) break;
 
 		do
 		{
@@ -1569,64 +1599,67 @@ void ScrollJA2Background(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScr
 			} while (ReturnCode != DD_OK);
 		}
 
-		sShiftX = 0;
-		sShiftY = 0;
-
-		switch (uiDirection)
+		if (validScroll)
 		{
-		case SCROLL_LEFT:
-
-			sShiftX = sScrollXIncrement;
-			sShiftY = 0;
-			break;
-
-		case SCROLL_RIGHT:
-
-			sShiftX = -sScrollXIncrement;
-			sShiftY = 0;
-			break;
-
-		case SCROLL_UP:
-
 			sShiftX = 0;
-			sShiftY = sScrollYIncrement;
-			break;
+			sShiftY = 0;
 
-		case SCROLL_DOWN:
+			switch (uiDirection)
+			{
+			case SCROLL_LEFT:
 
-			sShiftX = 0;
-			sShiftY = -sScrollYIncrement;
-			break;
+				sShiftX = sScrollXIncrement;
+				sShiftY = 0;
+				break;
 
-		case SCROLL_UPLEFT:
+			case SCROLL_RIGHT:
 
-			sShiftX = sScrollXIncrement;
-			sShiftY = sScrollYIncrement;
-			break;
+				sShiftX = -sScrollXIncrement;
+				sShiftY = 0;
+				break;
 
-		case SCROLL_UPRIGHT:
+			case SCROLL_UP:
 
-			sShiftX = -sScrollXIncrement;
-			sShiftY = sScrollYIncrement;
-			break;
+				sShiftX = 0;
+				sShiftY = sScrollYIncrement;
+				break;
 
-		case SCROLL_DOWNLEFT:
+			case SCROLL_DOWN:
 
-			sShiftX = sScrollXIncrement;
-			sShiftY = -sScrollYIncrement;
-			break;
+				sShiftX = 0;
+				sShiftY = -sScrollYIncrement;
+				break;
 
-		case SCROLL_DOWNRIGHT:
+			case SCROLL_UPLEFT:
 
-			sShiftX = -sScrollXIncrement;
-			sShiftY = -sScrollYIncrement;
-			break;
+				sShiftX = sScrollXIncrement;
+				sShiftY = sScrollYIncrement;
+				break;
+
+			case SCROLL_UPRIGHT:
+
+				sShiftX = -sScrollXIncrement;
+				sShiftY = sScrollYIncrement;
+				break;
+
+			case SCROLL_DOWNLEFT:
+
+				sShiftX = sScrollXIncrement;
+				sShiftY = -sScrollYIncrement;
+				break;
+
+			case SCROLL_DOWNRIGHT:
+
+				sShiftX = -sScrollXIncrement;
+				sShiftY = -sScrollYIncrement;
+				break;
 
 
+			}
+
+			// RESTORE SHIFTED
+			RestoreShiftedVideoOverlays( sShiftX, sShiftY );
 		}
-
-		// RESTORE SHIFTED
-		RestoreShiftedVideoOverlays( sShiftX, sShiftY );
 
 		// SAVE NEW
 		SaveVideoOverlaysArea( BACKBUFFER );
@@ -1863,6 +1896,10 @@ void RefreshScreen(void *DummyVariable)
 					}
 				} while (ReturnCode != DD_OK);
 
+				gfRenderScroll = FALSE;
+				gfScrollStart = FALSE;
+				gsScrollXIncrement = 0;
+				gsScrollYIncrement = 0;
 			}
 			else
 			{
@@ -1961,8 +1998,8 @@ void RefreshScreen(void *DummyVariable)
 
 	if (gfPrintFrameBuffer == TRUE)
 	{
-		LPDIRECTDRAWSURFACE	_pTmpBuffer;
-		LPDIRECTDRAWSURFACE2	pTmpBuffer;
+		LPDIRECTDRAWSURFACE	_pTmpBuffer = NULL;
+		LPDIRECTDRAWSURFACE2	pTmpBuffer = NULL;
 		DDSURFACEDESC			SurfaceDescription;
 #ifndef USE_VFS
 		FILE					*OutputFile;
@@ -1992,15 +2029,22 @@ void RefreshScreen(void *DummyVariable)
 		SurfaceDescription.dwWidth		= SCREEN_WIDTH;
 		SurfaceDescription.dwHeight		= SCREEN_HEIGHT;
 		ReturnCode = IDirectDraw2_CreateSurface ( gpDirectDrawObject, &SurfaceDescription, &_pTmpBuffer, NULL );
-		if ((ReturnCode != DD_OK)&&(ReturnCode != DDERR_WASSTILLDRAWING))
+		if (ReturnCode != DD_OK)
 		{
 			DirectXAttempt ( ReturnCode, __LINE__, __FILE__ );
+			goto PrintScreenCleanup;
 		}
 
 		ReturnCode = IDirectDrawSurface_QueryInterface(_pTmpBuffer, /*&*/IID_IDirectDrawSurface2, (LPVOID *)&pTmpBuffer); // (jonathanl)
-		if ((ReturnCode != DD_OK)&&(ReturnCode != DDERR_WASSTILLDRAWING))
+		if (ReturnCode != DD_OK)
 		{
 			DirectXAttempt ( ReturnCode, __LINE__, __FILE__ );
+			goto PrintScreenCleanup;
+		}
+		if (_pTmpBuffer)
+		{
+			IDirectDrawSurface_Release(_pTmpBuffer);
+			_pTmpBuffer = NULL;
 		}
 
 		//
@@ -2018,6 +2062,7 @@ void RefreshScreen(void *DummyVariable)
 			if ((ReturnCode != DD_OK)&&(ReturnCode != DDERR_WASSTILLDRAWING))
 			{
 				DirectXAttempt ( ReturnCode, __LINE__, __FILE__ );
+				goto PrintScreenCleanup;
 			}
 		} while (ReturnCode != DD_OK);
 
@@ -2054,9 +2099,13 @@ void RefreshScreen(void *DummyVariable)
 			ZEROMEM(SurfaceDescription);
 			SurfaceDescription.dwSize = sizeof(DDSURFACEDESC);
 			ReturnCode = IDirectDrawSurface2_Lock(pTmpBuffer, NULL, &SurfaceDescription, 0, NULL);
-			if ((ReturnCode != DD_OK)&&(ReturnCode != DDERR_WASSTILLDRAWING))
+			if (ReturnCode != DD_OK)
 			{
 				DirectXAttempt ( ReturnCode, __LINE__, __FILE__ );
+#ifndef USE_VFS
+				fclose(OutputFile);
+#endif
+				goto PrintScreenCleanup;
 			}
 
 			//
@@ -2122,6 +2171,10 @@ void RefreshScreen(void *DummyVariable)
 #ifdef USE_VFS
 		catch(std::exception& ex)
 		{
+			if (_pTmpBuffer)
+				IDirectDrawSurface_Release(_pTmpBuffer);
+			if (pTmpBuffer)
+				IDirectDrawSurface2_Release(pTmpBuffer);
 			SGP_RETHROW(u"", ex);
 		}
 #endif
@@ -2130,8 +2183,12 @@ void RefreshScreen(void *DummyVariable)
 		// Release temp surface
 		//
 
+	PrintScreenCleanup:
 		gfPrintFrameBuffer = FALSE;
-		IDirectDrawSurface2_Release(pTmpBuffer);
+		if (_pTmpBuffer)
+			IDirectDrawSurface_Release(_pTmpBuffer);
+		if (pTmpBuffer)
+			IDirectDrawSurface2_Release(pTmpBuffer);
 #ifndef USE_VFS
 		// Snap: Restore the data directory once we are finished.
 		SetFileManCurrentDirectory( DataDir );

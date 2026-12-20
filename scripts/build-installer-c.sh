@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-target='' ver='1.6.2' out='' cc='' sdl2_inc='' sdl2_lib='' sysroot=''
+target='' ver='1.6.3' out='' cc='' sdl2_inc='' sdl2_lib='' sysroot=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --target) target=${2:?}; shift 2 ;;
@@ -37,11 +37,13 @@ CAMP_GUI_CORE="$INST_CORE installer/c/ja2c_campaign_resolution.c installer/c/ja2
 
 CFLAGS="-std=c11 -O2 -Wall -Wextra -Werror -Iinstaller/c"
 GUI_EXTRA=''
+MATH_L=''
 STRIP_BIN='strip'
 EXE=''
 
 case "$target" in
   linux-x86_64|linux-aarch64)
+    MATH_L='-lm'
     if [ "$target" = linux-aarch64 ] && { [ "$(uname -sm)" != 'Linux aarch64' ] || [ -n "$sysroot" ]; }; then
       [ -n "$cc" ] || cc=aarch64-linux-gnu-gcc
       STRIP_BIN=aarch64-linux-gnu-strip
@@ -86,13 +88,13 @@ case "$target" in
 esac
 
 # shellcheck disable=SC2086
-"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $INST_CORE installer/c/ja2n_install_cli.c -o "$out/ja2n-install$EXE"
+"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $INST_CORE installer/c/ja2n_install_cli.c $MATH_L -o "$out/ja2n-install$EXE"
 # shellcheck disable=SC2086
-"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $CAMP_CORE installer/c/ja2n_campaign_cli.c -o "$out/ja2n-campaign$EXE"
+"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $CAMP_CORE installer/c/ja2n_campaign_cli.c $MATH_L -o "$out/ja2n-campaign$EXE"
 # shellcheck disable=SC2086
-"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $GUI_EXTRA $SDL_C $INST_CORE installer/c/ja2c_ui.c installer/c/ja2_setup_gui.c $SDL_L -o "$out/ja2-setup-gui$EXE"
+"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $GUI_EXTRA $SDL_C $INST_CORE installer/c/ja2c_ui.c installer/c/ja2_setup_gui.c $SDL_L $MATH_L -o "$out/ja2-setup-gui$EXE"
 # shellcheck disable=SC2086
-"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $GUI_EXTRA $SDL_C $CAMP_GUI_CORE installer/c/ja2c_ui.c -Isrc/platform -I"$out" installer/c/ja2_campaign_gui.c src/platform/xbr_gl.c $SDL_L -o "$out/ja2-campaign-gui$EXE"
+"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $GUI_EXTRA $SDL_C $CAMP_GUI_CORE installer/c/ja2c_ui.c -Isrc/platform -I"$out" installer/c/ja2_campaign_gui.c src/platform/xbr_gl.c $SDL_L $MATH_L -o "$out/ja2-campaign-gui$EXE"
 
 rm -f "$out/xbr-lv2-noblend.inc"
 for name in ja2n-install ja2n-campaign ja2-setup-gui ja2-campaign-gui; do

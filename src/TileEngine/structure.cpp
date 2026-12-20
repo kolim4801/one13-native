@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: clean up Z-strip allocations on allocation failure.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "TileEngine All.h"
@@ -2254,11 +2255,16 @@ BOOLEAN AddZStripInfoToVObject( HVOBJECT hVObject, STRUCTURE_FILE_REF * pStructu
 					if (hVObject->ppZStripInfo[ uiDestVoIndex ] == NULL)
 					{
 						// augh!! out of memory!	free everything allocated and abort
-						for (ubLoop2 = 0; ubLoop2 < uiLoop; ubLoop2++)
+						for (UINT32 uiClean = 0; uiClean < hVObject->usNumberOfObjects; uiClean++)
 						{
-							if (hVObject->ppZStripInfo[ubLoop2] != NULL)
+							if (hVObject->ppZStripInfo[uiClean] != NULL)
 							{
-								MemFree(hVObject->ppZStripInfo[uiLoop]);
+								if (hVObject->ppZStripInfo[uiClean]->pbZChange != NULL)
+								{
+									MemFree(hVObject->ppZStripInfo[uiClean]->pbZChange);
+								}
+								MemFree(hVObject->ppZStripInfo[uiClean]);
+								hVObject->ppZStripInfo[uiClean] = NULL;
 							}
 						}
 						MemFree( hVObject->ppZStripInfo );
@@ -2390,11 +2396,16 @@ BOOLEAN AddZStripInfoToVObject( HVOBJECT hVObject, STRUCTURE_FILE_REF * pStructu
 						if ( pCurr->pbZChange == NULL)
 						{
 							// augh!
-							for (ubLoop2 = 0; ubLoop2 < uiLoop; ubLoop2++)
+							for (UINT32 uiClean = 0; uiClean < hVObject->usNumberOfObjects; uiClean++)
 							{
-								if (hVObject->ppZStripInfo[ubLoop2] != NULL)
+								if (hVObject->ppZStripInfo[uiClean] != NULL)
 								{
-									MemFree(hVObject->ppZStripInfo[uiLoop]);
+									if (hVObject->ppZStripInfo[uiClean]->pbZChange != NULL)
+									{
+										MemFree(hVObject->ppZStripInfo[uiClean]->pbZChange);
+									}
+									MemFree(hVObject->ppZStripInfo[uiClean]);
+									hVObject->ppZStripInfo[uiClean] = NULL;
 								}
 							}
 							MemFree( hVObject->ppZStripInfo );

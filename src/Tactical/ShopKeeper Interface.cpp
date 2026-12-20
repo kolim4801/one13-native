@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate the selected merc and shopkeeper before entering the shopkeeper interface.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-11-09 by the JA2 Native Port contributors: stray ";" after #endif removed (A-D1d -Wendif-labels).
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
@@ -900,8 +901,12 @@ BOOLEAN EnterShopKeeperInterface()
 	//ADB if we are here, we must be able to talk with an extended ear (CheckIfRadioIsEquipped())
 	//but if we are physically too far away, we don't have extended arms!
 
+	if ( gusSelectedSoldier >= TOTAL_SOLDIERS ) return( FALSE );
+
 	SOLDIERTYPE* pSoldier = MercPtrs[ gusSelectedSoldier ];
 	SOLDIERTYPE* pShopkeeper = FindSoldierByProfileID( armsDealerInfo[ gbSelectedArmsDealerID ].ubShopKeeperID, FALSE );
+	if ( pSoldier == NULL || pShopkeeper == NULL ) return( FALSE );
+
 	if ( GetRangeFromGridNoDiff( pSoldier->sGridNo, pShopkeeper->sGridNo ) > NPC_TALK_RADIUS )
 	{
 		//so now we know we are too far away to trade, so instead of just quitting,
@@ -955,7 +960,7 @@ BOOLEAN EnterShopKeeperInterface()
 
 
 	// make sure current merc is close enough and eligible to talk to the shopkeeper.
-	AssertMsg( CanMercInteractWithSelectedShopkeeper( MercPtrs[ gusSelectedSoldier ] ), "Selected merc can't interact with shopkeeper.  Send save AM-1");
+	AssertMsg( CanMercInteractWithSelectedShopkeeper( pSoldier ), "Selected merc can't interact with shopkeeper.  Send save AM-1");
 
 	// Create a video surface to blt corner of the tactical screen that still shines through
 	vs_desc.fCreateFlags = VSURFACE_CREATE_DEFAULT | VSURFACE_SYSTEM_MEM_USAGE;

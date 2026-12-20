@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound the shifts when removing items from lists and ordered lists.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 //*****************************************************************************
 //
@@ -1499,7 +1500,7 @@ BOOLEAN RemfromList(HLIST hList, void *pdata, UINT32 uiPos)
 			DbgMessage(TOPIC_LIST_CONTAINERS, DBG_LEVEL_0, "Could not copy the data from list");
 			return FALSE;
 		}
-		if (do_copy(hList, uiOffsetDst, uiOffsetSrc, uiTail-uiOffsetSrc) == FALSE)
+		if (uiTail > uiOffsetDst && do_copy(hList, uiOffsetDst, uiOffsetSrc, uiTail - uiOffsetDst) == FALSE)
 		{
 			DbgMessage(TOPIC_LIST_CONTAINERS, DBG_LEVEL_0, "Could not remove the data the list");
 			return FALSE;
@@ -1649,7 +1650,7 @@ BOOLEAN RemfromOrdList(HORDLIST hOrdList, void *pdata, UINT32 uiPos)
 			return FALSE;
 		}
 
-		if (do_copy(hOrdList, uiOffsetDst, uiOffsetSrc, uiTail-uiOffsetSrc) == FALSE)
+		if (uiTail > uiOffsetDst && do_copy(hOrdList, uiOffsetDst, uiOffsetSrc, uiTail - uiOffsetDst) == FALSE)
 		{
 			DbgMessage(TOPIC_ORDLIST_CONTAINERS, DBG_LEVEL_0, "Could not remove the data from the ordered list");
 			return FALSE;

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix popup initialization, string cleanup, and rendering.
 #ifdef PRECOMPILEDHEADERS
 	#include "Utils All.h"
 #else
@@ -27,7 +28,7 @@ void RemoveCurrentBoxSecondaryText( INT32 hStringHandle );
 
 void InitPopUpBoxList()
 {
- memset(&PopUpBoxList, 0, sizeof(PopUpBoxPt));
+ memset(&PopUpBoxList, 0, sizeof(PopUpBoxList));
  return;
 }
 
@@ -1111,6 +1112,8 @@ void RemoveOneCurrentBoxString(INT32 hStringHandle, BOOLEAN fFillGaps)
 			PopUpBoxList[guiCurrentBox]->Text[uiCounter]=PopUpBoxList[guiCurrentBox]->Text[uiCounter+1];
 			PopUpBoxList[guiCurrentBox]->pSecondColumnString[uiCounter]=PopUpBoxList[guiCurrentBox]->pSecondColumnString[uiCounter+1];
 		}
+		PopUpBoxList[guiCurrentBox]->Text[MAX_POPUP_BOX_STRING_COUNT - 1] = NULL;
+		PopUpBoxList[guiCurrentBox]->pSecondColumnString[MAX_POPUP_BOX_STRING_COUNT - 1] = NULL;
 	}
 
 	PopUpBoxList[guiCurrentBox]->fUpdated = FALSE;
@@ -1321,7 +1324,11 @@ BOOLEAN DrawBox(UINT32 uiCounter)
 	// blit in texture first, then borders
 	// blit in surface
 	pDestBuf = (UINT16*)LockVideoSurface(PopUpBoxList[uiCounter]->uiBuffer, &uiDestPitchBYTES);
-	CHECKF( GetVideoSurface( &hSrcVSurface, PopUpBoxList[uiCounter]->iBackGroundSurface) );
+	if ( !GetVideoSurface( &hSrcVSurface, PopUpBoxList[uiCounter]->iBackGroundSurface ) )
+	{
+		UnLockVideoSurface( PopUpBoxList[uiCounter]->uiBuffer );
+		return FALSE;
+	}
 	pSrcBuf = LockVideoSurface( PopUpBoxList[uiCounter]->iBackGroundSurface, &uiSrcPitchBYTES);
 	Blt8BPPDataSubTo16BPPBuffer( pDestBuf, uiDestPitchBYTES, hSrcVSurface, pSrcBuf,uiSrcPitchBYTES,usTopX,usTopY, &clip);
 	UnLockVideoSurface( PopUpBoxList[uiCounter]->iBackGroundSurface);
@@ -1372,7 +1379,6 @@ BOOLEAN DrawBoxText(UINT32 uiCounter)
 {
  UINT32 uiCount=0;
  INT16 uX, uY;
- CHAR16 sString[100];
 
 
 	if ( ( uiCounter < 0 ) || ( uiCounter >= MAX_POPUP_BOX_COUNT ) )
@@ -1421,13 +1427,10 @@ BOOLEAN DrawBoxText(UINT32 uiCounter)
 		// set background
 	SetFontBackground(PopUpBoxList[uiCounter]->Text[uiCount]->ubBackgroundColor);
 
-		// copy string
-	wcsncpy(sString, PopUpBoxList[uiCounter]->Text[uiCount]->pString, wcslen(PopUpBoxList[uiCounter]->Text[uiCount]->pString)+1);
-
 		// cnetering?
 	if(PopUpBoxList[uiCounter]->uiFlags & POPUP_BOX_FLAG_CENTER_TEXT)
 		{
-		FindFontCenterCoordinates(((INT16)(PopUpBoxList[uiCounter]->Position.iX+PopUpBoxList[uiCounter]->uiLeftMargin)),((INT16)(PopUpBoxList[uiCounter]->Position.iY+uiCount*GetFontHeight(PopUpBoxList[uiCounter]->Text[uiCount]->uiFont)+PopUpBoxList[uiCounter]->uiTopMargin+uiCount*PopUpBoxList[uiCounter]->uiLineSpace)),((INT16)(PopUpBoxList[uiCounter]->Dimensions.iRight-(PopUpBoxList[uiCounter]->uiRightMargin+PopUpBoxList[uiCounter]->uiLeftMargin+2))),((INT16)GetFontHeight(PopUpBoxList[uiCounter]->Text[uiCount]->uiFont)),(sString),((INT32)PopUpBoxList[uiCounter]->Text[uiCount]->uiFont) ,&uX, &uY);
+		FindFontCenterCoordinates(((INT16)(PopUpBoxList[uiCounter]->Position.iX+PopUpBoxList[uiCounter]->uiLeftMargin)),((INT16)(PopUpBoxList[uiCounter]->Position.iY+uiCount*GetFontHeight(PopUpBoxList[uiCounter]->Text[uiCount]->uiFont)+PopUpBoxList[uiCounter]->uiTopMargin+uiCount*PopUpBoxList[uiCounter]->uiLineSpace)),((INT16)(PopUpBoxList[uiCounter]->Dimensions.iRight-(PopUpBoxList[uiCounter]->uiRightMargin+PopUpBoxList[uiCounter]->uiLeftMargin+2))),((INT16)GetFontHeight(PopUpBoxList[uiCounter]->Text[uiCount]->uiFont)),PopUpBoxList[uiCounter]->Text[uiCount]->pString,((INT32)PopUpBoxList[uiCounter]->Text[uiCount]->uiFont) ,&uX, &uY);
 		}
 	else
 		{
@@ -1437,7 +1440,7 @@ BOOLEAN DrawBoxText(UINT32 uiCounter)
 
 		// print
 	//gprintfdirty(uX,uY,PopUpBoxList[uiCounter]->Text[uiCount]->pString );
-	mprintf(uX,uY,PopUpBoxList[uiCounter]->Text[uiCount]->pString);
+	mprintf(uX, uY, const_cast<STR16>(u"%s"), PopUpBoxList[uiCounter]->Text[uiCount]->pString);
 	}
 
 
@@ -1469,13 +1472,10 @@ BOOLEAN DrawBoxText(UINT32 uiCounter)
 		// set background
 	SetFontBackground(PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->ubBackgroundColor);
 
-		// copy string
-	wcsncpy(sString, PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->pString, wcslen(PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->pString)+1);
-
 		// cnetering?
 	if(PopUpBoxList[uiCounter]->uiFlags & POPUP_BOX_FLAG_CENTER_TEXT)
 		{
-		FindFontCenterCoordinates(((INT16)(PopUpBoxList[uiCounter]->Position.iX+PopUpBoxList[uiCounter]->uiLeftMargin)),((INT16)(PopUpBoxList[uiCounter]->Position.iY+uiCount*GetFontHeight(PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->uiFont)+PopUpBoxList[uiCounter]->uiTopMargin+uiCount*PopUpBoxList[uiCounter]->uiLineSpace)),((INT16)(PopUpBoxList[uiCounter]->Dimensions.iRight-(PopUpBoxList[uiCounter]->uiRightMargin+PopUpBoxList[uiCounter]->uiLeftMargin+2))),((INT16)GetFontHeight(PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->uiFont)),(sString),((INT32)PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->uiFont) ,&uX, &uY);
+		FindFontCenterCoordinates(((INT16)(PopUpBoxList[uiCounter]->Position.iX+PopUpBoxList[uiCounter]->uiLeftMargin)),((INT16)(PopUpBoxList[uiCounter]->Position.iY+uiCount*GetFontHeight(PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->uiFont)+PopUpBoxList[uiCounter]->uiTopMargin+uiCount*PopUpBoxList[uiCounter]->uiLineSpace)),((INT16)(PopUpBoxList[uiCounter]->Dimensions.iRight-(PopUpBoxList[uiCounter]->uiRightMargin+PopUpBoxList[uiCounter]->uiLeftMargin+2))),((INT16)GetFontHeight(PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->uiFont)),PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->pString,((INT32)PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->uiFont) ,&uX, &uY);
 		}
 	else
 		{
@@ -1485,7 +1485,7 @@ BOOLEAN DrawBoxText(UINT32 uiCounter)
 
 		// print
 	//gprintfdirty(uX,uY,PopUpBoxList[uiCounter]->Text[uiCount]->pString );
-	mprintf(uX,uY,PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->pString);
+	mprintf(uX, uY, const_cast<STR16>(u"%s"), PopUpBoxList[uiCounter]->pSecondColumnString[uiCount]->pString);
 	}
  }
 

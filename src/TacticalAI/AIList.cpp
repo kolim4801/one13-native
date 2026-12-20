@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: correct the visibility check for cowering soldiers.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 /*
  *
@@ -239,7 +240,7 @@ BOOLEAN SatisfiesAIListConditions( SOLDIERTYPE * pSoldier, UINT8 * pubDoneCount,
 				// heard gunshots
 				if ( pSoldier->flags.uiStatusFlags & SOLDIER_COWERING )
 				{
-					if ( pSoldier->bVisible )
+					if ( pSoldier->bVisible == TRUE )
 					{
 						// if have profile, don't handle, don't want them running around
 						if ( pSoldier->ubProfile != NO_PROFILE )

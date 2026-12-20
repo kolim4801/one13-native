@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Preserve buffered lines and fix leading wildcard matching.
 /* 
  * bfVFS : vfs/Tools/vfs_parser_tools.cpp
  *  - read file line-wise,
@@ -30,6 +31,7 @@
 #include <vfs/Tools/vfs_tools.h>
 
 #include <cstring>
+#include <cwctype>
 
 /*************************************************************************************/
 /*************************************************************************************/
@@ -96,67 +98,37 @@ bool vfs::CReadLine::fillBuffer()
 
 bool vfs::CReadLine::fromBuffer(std::string& line)
 {
-	bool done = false;
-	while(!done)
+	while(true)
 	{
+		if(_buffer_pos >= _buffer_last && !fillBuffer())
+		{
+			return !line.empty();
+		}
+
+		vfs::size_t start_pos = _buffer_pos;
+		while(_buffer_pos < _buffer_last)
+		{
+			vfs::Byte current = _buffer[_buffer_pos];
+			if(current == '\n' || current == '\r' || current == 0)
+			{
+				break;
+			}
+			_buffer_pos++;
+		}
+		line.append((char*)&_buffer[start_pos], _buffer_pos - start_pos);
+
 		if(_buffer_pos < _buffer_last)
 		{
-			// start where we left last time
-			vfs::Byte *temp = &_buffer[_buffer_pos];
-			vfs::size_t start_pos = _buffer_pos;
-			// go until we hit 0. since our buffer is always 0 terminated, the second test should be redundant.
-			while(*temp && (_buffer_pos < _buffer_last))
+			// A CR ends the line. Consume an optional LF, even across a refill.
+			if(_buffer[_buffer_pos++] == '\r' &&
+			   (_buffer_pos < _buffer_last || fillBuffer()) &&
+			   _buffer_pos < _buffer_last && _buffer[_buffer_pos] == '\n')
 			{
-				// stop when we find a line terminator
-				if(*temp == '\n' || *temp == '\r' /* || *temp == '\0' */)
-				{
-					break;
-				}
-				temp++;
 				_buffer_pos++;
 			}
-			// need to append substring, as we might have refilles the buffer (because there was no \n or \r\n terminator)
-			line.append( (char*)&_buffer[start_pos], _buffer_pos - start_pos );
-
-			// if we reach the (real) end of the buffer (that always terminate with 0), this means
-			// that there was no line terminator and that we have to refill the buffer.
-			if( _buffer_pos < BUFFER_SIZE && (*temp == '\n' || *temp == '\r' || *temp == 0) )
-			{
-				// found the line terminator
-				if(*temp == '\r')
-				{
-					// the \r is most probably followed by \n. 'swallow' both characters
-					*temp++;
-					_buffer_pos++;
-					if( (_buffer_pos < BUFFER_SIZE) && (*temp == '\n' || *temp == 0) )
-					{
-						// increase buffer position, so that we can start with a valid character in the next run
-						_buffer_pos++;
-						return true;
-					}
-					else
-					{
-						done = !fillBuffer();
-					}
-				}
-				else if(*temp == '\n' || *temp == 0)
-				{
-					// increase buffer position, so that we can start with a valid character in the next run
-					_buffer_pos++;
-					return true;
-				}
-			}
-			else
-			{
-				done = !fillBuffer();
-			}
-		}
-		else
-		{
-			done = !fillBuffer();
+			return true;
 		}
 	}
-	return false;
 }
 
 bool vfs::CReadLine::getLine(std::string& line)
@@ -217,22 +189,23 @@ bool vfs::matchPattern(vfs::String const& sPattern, vfs::String::str_t const& sS
 	}
 	else if(star == 0)
 	{
-		if(pat.length() == 1)
+		vfs::String::size_t suffix_pos = pat.find_first_not_of(vfs::Const::STAR());
+		if(suffix_pos == vfs::String::str_t::npos)
 		{
-			// there is only the '*' -> matches all strings
 			return true;
 		}
-		vfs::String::char_t atpos1 = pat.at(1);
-		vfs::String::size_t match = vfs::String::size_t(-1);
-		do
+
+		const vfs::String suffix(pat.substr(suffix_pos));
+		const std::wint_t atpos1 = std::towlower(pat[suffix_pos]);
+		for(vfs::String::size_t match = 0; match < sStr.length(); match++)
 		{
-			match = sStr.find_first_of(atpos1,match+1);
-			if(match == vfs::String::str_t::npos)
+			if(std::towlower(sStr[match]) == atpos1 &&
+			   matchPattern(suffix, sStr.substr(match)))
 			{
-				return false;
+				return true;
 			}
-		} while(!matchPattern( pat.substr(1,pat.length()-1), sStr.substr(match,sStr.length()-match) ));
-		return true;
+		}
+		return false;
 	}
 	else // if(star > 0)
 	{

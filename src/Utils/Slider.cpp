@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: clear the active slider on removal and shutdown.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Utils All.h"
@@ -144,6 +145,8 @@ void ShutDownSlider()
 
 		//Report an error
 	}
+
+	gpCurrentSlider = NULL;
 
 	//if so report an errror
 	gfSliderInited = 0;
@@ -441,6 +444,8 @@ void RemoveSliderBar( UINT32 uiSliderID )
 		pSliderHead = NULL;
 
 	//Remove the slider node
+	if ( gpCurrentSlider == pNodeToRemove )
+		gpCurrentSlider = NULL;
 	MemFree( pNodeToRemove );
 	pNodeToRemove = NULL;
 }

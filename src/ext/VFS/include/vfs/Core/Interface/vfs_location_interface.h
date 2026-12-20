@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: check location casts against the actual typed location base.
 /* 
  * bfVFS : vfs/Core/Interface/vfs_location_interface.h
  *  - generic Location interface that allows retrieval of a file from a real location
@@ -67,6 +68,11 @@ namespace vfs
 		typedef WriteType									tWriteType;
 		typedef std::list<std::pair<tFileType*,vfs::Path> >	tListFilesWithPath;
 	public:
+		static tLocationType* cast(vfs::IBaseLocation* location)
+		{
+			return dynamic_cast<tLocationType*>(location);
+		}
+
 		TLocationTemplate(vfs::Path const& mountPoint)
 			: m_mountPoint(mountPoint)
 		{};
@@ -107,52 +113,16 @@ namespace vfs
 /**************************************************************************************/
 
 	template<typename WriteType=vfs::IWriteType>
-	class TReadLocation : public TLocationTemplate<IReadable,WriteType>
-	{
-	public:
-		typedef TReadLocation<WriteType> tLocationType;
+	using TReadLocation = TLocationTemplate<IReadable,WriteType>;
 
-		static tLocationType* cast(vfs::IBaseLocation* bl)
-		{
-			if(bl && bl->implementsReadable())
-			{
-				return static_cast<tLocationType*>(bl);
-			}
-			return NULL;
-		}
-	public:
-		TReadLocation(vfs::Path const& sLocalPath) 
-			: vfs::TLocationTemplate<IReadable,WriteType>(sLocalPath)
-		{};
-		virtual ~TReadLocation(){};
-	};
-
-	template<typename ReadType=vfs::IReadType>
-	class TWriteLocation : public vfs::TLocationTemplate<ReadType,vfs::IWritable>
-	{
-	public:
-		typedef TWriteLocation<ReadType> tLocationType;
-
-		static tLocationType* cast(vfs::IBaseLocation* bl)
-		{
-			if(bl && bl->implementsWritable())
-			{
-				return static_cast<tLocationType*>(bl);
-			}
-			return NULL;
-		}
-	public:
-		TWriteLocation(vfs::Path const& sLocalPath) 
-			: vfs::TLocationTemplate<ReadType,vfs::IWritable>(sLocalPath)
-		{};
-		virtual ~TWriteLocation(){};
-	};
+	template<typename ReadType=vfs::IReadable>
+	using TWriteLocation = TLocationTemplate<ReadType,IWritable>;
 
 	/**************************************************************************************/
 	/**************************************************************************************/
 
 	typedef TReadLocation<vfs::IWriteType> tReadLocation;
-	typedef TWriteLocation<vfs::IReadType> tWriteLocation;
+	typedef TWriteLocation<vfs::IReadable> tWriteLocation;
 	
 } // end namespace
 

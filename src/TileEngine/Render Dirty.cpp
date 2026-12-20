@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix background and overlay allocation cleanup and print overlay text literally.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #include "builddefines.h"
 
@@ -256,12 +257,20 @@ INT32 RegisterBackgroundRect(UINT32 uiFlags, INT16 *pSaveArea, INT16 sLeft, INT1
 		uiBufSize=((sRight-sLeft)*2)*(sBottom-sTop);
 
 		if(uiBufSize==0)
+		{
+			gBackSaves[iBackIndex].fAllocated=FALSE;
+			gBackSaves[iBackIndex].fFreeMemory=FALSE;
 			return(-1);
+		}
 
 		if ( uiFlags & BGND_FLAG_SAVERECT )
 		{
 			if((gBackSaves[iBackIndex].pSaveArea = (INT16 *) MemAlloc(uiBufSize))==NULL)
+			{
+				gBackSaves[iBackIndex].fAllocated=FALSE;
+				gBackSaves[iBackIndex].fFreeMemory=FALSE;
 				return(-1);
+			}
 			BYTE* data = (BYTE*)gBackSaves[iBackIndex].pSaveArea;
 			SurfaceData::SetApplicationData(data);
 			g_SurfaceRectangle[SurfaceData::GetSurfaceID(data)].SetRect(sRight-sLeft,sBottom-sTop);
@@ -271,7 +280,17 @@ INT32 RegisterBackgroundRect(UINT32 uiFlags, INT16 *pSaveArea, INT16 sLeft, INT1
 		if(uiFlags&BGND_FLAG_SAVE_Z)
 		{
 			if((gBackSaves[iBackIndex].pZSaveArea = (INT16 *) MemAlloc(uiBufSize))==NULL)
+			{
+				if ( gBackSaves[iBackIndex].pSaveArea != NULL )
+				{
+					SurfaceData::ReleaseApplicationData((BYTE*)gBackSaves[iBackIndex].pSaveArea);
+					MemFree(gBackSaves[iBackIndex].pSaveArea);
+					gBackSaves[iBackIndex].pSaveArea = NULL;
+				}
+				gBackSaves[iBackIndex].fAllocated=FALSE;
+				gBackSaves[iBackIndex].fFreeMemory=FALSE;
 				return(-1);
+			}
 			gBackSaves[iBackIndex].fZBuffer=TRUE;
 			BYTE* data = (BYTE*)gBackSaves[iBackIndex].pZSaveArea;
 			SurfaceData::SetApplicationData(data);
@@ -511,7 +530,12 @@ BOOLEAN FreeBackgroundRectNow(INT32 uiCount)
 {
 	if(gBackSaves[uiCount].fFreeMemory==TRUE)
 	{
-		//MemFree(gBackSaves[uiCount].pSaveArea);
+		if ((gBackSaves[uiCount].uiFlags & BGND_FLAG_SAVERECT) && gBackSaves[uiCount].pSaveArea != NULL)
+		{
+			SurfaceData::ReleaseApplicationData((BYTE*)gBackSaves[uiCount].pSaveArea);
+			MemFree(gBackSaves[uiCount].pSaveArea);
+		}
+
 		if(gBackSaves[uiCount].fZBuffer)
 		{
 			SurfaceData::ReleaseApplicationData((BYTE*)gBackSaves[uiCount].pZSaveArea);
@@ -539,7 +563,12 @@ UINT32 uiCount;
 		{
 			if(gBackSaves[uiCount].fFreeMemory==TRUE)
 			{
-				//MemFree(gBackSaves[uiCount].pSaveArea);
+				if ((gBackSaves[uiCount].uiFlags & BGND_FLAG_SAVERECT) && gBackSaves[uiCount].pSaveArea != NULL)
+				{
+					SurfaceData::ReleaseApplicationData((BYTE*)gBackSaves[uiCount].pSaveArea);
+					MemFree(gBackSaves[uiCount].pSaveArea);
+				}
+
 				if(gBackSaves[uiCount].fZBuffer)
 				{
 					SurfaceData::ReleaseApplicationData((BYTE*)gBackSaves[uiCount].pZSaveArea);
@@ -846,7 +875,7 @@ INT32 GetFreeVideoOverlay(void)
 			return((INT32)uiCount);
 	}
 
-	if( guiNumVideoOverlays < BACKGROUND_BUFFERS )
+	if( guiNumVideoOverlays < VIDEO_OVERLAYS )
 		return((INT32)guiNumVideoOverlays++);
 
 	return(-1);
@@ -868,8 +897,8 @@ void RecountVideoOverlays(void)
 
 INT32 RegisterVideoOverlay( UINT32 uiFlags, VIDEO_OVERLAY_DESC *pTopmostDesc )
 {
-	UINT32 iBlitterIndex;
-	UINT32 iBackIndex;
+	INT32 iBlitterIndex;
+	INT32 iBackIndex;
 	UINT16 uiStringLength, uiStringHeight;
 
 	if ( uiFlags & VOVERLAY_DIRTYBYTEXT )
@@ -898,7 +927,10 @@ INT32 RegisterVideoOverlay( UINT32 uiFlags, VIDEO_OVERLAY_DESC *pTopmostDesc )
 
 	// Get next free topmost blitter index
 	if( ( iBlitterIndex = GetFreeVideoOverlay())==(-1))
+	{
+		FreeBackgroundRectNow( iBackIndex );
 		return(-1);
+	}
 
 	// Init new blitter
 	memset(&gVideoOverlays[ iBlitterIndex ], 0, sizeof( VIDEO_OVERLAY ) );
@@ -1281,10 +1313,11 @@ BOOLEAN RestoreShiftedVideoOverlays( INT16 sShiftX, INT16 sShiftY )
 	ClipX1= 0;
 	ClipY1= gsVIEWPORT_WINDOW_START_Y;
 	ClipX2= SCREEN_WIDTH;
-	ClipY2= gsVIEWPORT_WINDOW_END_Y - 1;
+	ClipY2= gsVIEWPORT_WINDOW_END_Y;
 
 
 	pDestBuf = LockVideoSurface( BACKBUFFER, &uiDestPitchBYTES);
+	if ( pDestBuf == NULL ) return( FALSE );
 
 	for(uiCount=0; uiCount <	guiNumVideoOverlays; uiCount++)
 	{
@@ -1386,7 +1419,7 @@ void BlitMFont( VIDEO_OVERLAY *pBlitter )
 	SetFontBackground( pBlitter->ubFontBack );
 	SetFontForeground( pBlitter->ubFontFore );
 
-	mprintf_buffer( pDestBuf, uiDestPitchBYTES, pBlitter->uiFontID, pBlitter->sX, pBlitter->sY, pBlitter->zText );
+	mprintf_buffer( pDestBuf, uiDestPitchBYTES, pBlitter->uiFontID, pBlitter->sX, pBlitter->sY, u"%s", pBlitter->zText );
 
 	UnLockVideoSurface( pBlitter->uiDestBuff );
 }

@@ -4,7 +4,13 @@
 #include "pad_profile.h"
 #include "pad_overlay.h"
 #include "coop.h"
+#ifdef JA2_SDL
+#include "win_api.h"
+#endif
 #ifdef __ELF__
+#ifdef JA2_SDL
+CRITICAL_SECTION *ja2n_game_loop_cs() __attribute__((weak));
+#endif
 // CO-10 lockout feedback (badge flash + blip) lives in sdl_win.cpp; weak so pad_map_test links pad.cpp alone
 void ja2n_coop_feedback(int locked_player, int holder) __attribute__((weak));
 // CO-9 enemy/AI turn query (coop_game.cpp, reads the tactical status); weak for the same reason
@@ -15,16 +21,15 @@ bool ja2n_coop_pairing_options(bool open, const char16_t *start) __attribute__((
 void ja2n_coop_toast(int holder) __attribute__((weak));
 #define JA2N_HAVE_FN(fn) ((fn) != nullptr)
 #else
+#ifdef JA2_SDL
+CRITICAL_SECTION *ja2n_game_loop_cs();
+#endif
 void ja2n_coop_feedback(int locked_player, int holder);
 int ja2n_coop_ai_turn();
 bool ja2n_coop_pairing_options(bool open, const char16_t *start);
 void ja2n_coop_toast(int holder);
 #define JA2N_HAVE_FN(fn) (true)
 #endif
-static void coop_toast(int holder) {
-  if (JA2N_HAVE_FN(ja2n_coop_toast)) ja2n_coop_toast(holder);
-  ja2n_pad_rumble(10, 28, 55, holder);
-}
 #include "path_ci.h"
 #include <algorithm>
 #include <atomic>
@@ -37,6 +42,7 @@ static void coop_toast(int holder) {
 #include <fcntl.h>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <vector>
 #include "win_types.h"
@@ -261,6 +267,25 @@ bool write_file_atomic(const std::string &path, const std::string &data) {
 
 using namespace ja2n_pad;
 namespace {
+// The game loop can enter here with its critical section already held.
+// Take that section before g_pad_mtx whenever both are needed.
+std::recursive_mutex g_pad_mtx;
+using PadLock = std::unique_lock<std::recursive_mutex>;
+
+struct GameLoopLock {
+#ifdef JA2_SDL
+  CRITICAL_SECTION *cs;
+  explicit GameLoopLock(bool needed = true)
+      : cs(needed && JA2N_HAVE_FN(ja2n_game_loop_cs) ? ja2n_game_loop_cs() : nullptr) {
+    if (cs) EnterCriticalSection(cs);
+  }
+  ~GameLoopLock() { if (cs) LeaveCriticalSection(cs); }
+#else
+  explicit GameLoopLock(bool = true) {}
+  ~GameLoopLock() {}
+#endif
+};
+
 std::string g_input = "pad,touch,mouse,keyboard"; bool g_input_read = false;
 bool g_pad_on = false; Map g_map; std::string g_controls_ini;
 bool g_pad_focused = true;
@@ -307,12 +332,49 @@ struct Pad {
   int last_rumble_power = 0;
 };
 std::map<SDL_JoystickID, Pad> g_pads;
+struct RumbleRequest {
+  int low_pct, high_pct;
+  unsigned int duration_ms;
+  int target_player;
+};
+std::vector<RumbleRequest> g_pending_rumbles;
+constexpr size_t kMaxPendingRumbles = 32;
+SDL_threadID g_pad_thread = 0;
+int g_pending_toast = 0;
+int g_feedback_player = 0, g_feedback_holder = 0;
+bool g_hide_cheat = false, g_clear_vkb = false, g_close_vkb = false;
+Map g_pending_overlay_bindings;
+bool g_overlay_bindings_pending = false;
 SDL_Joystick *g_vpad[ja2n::coop::kMaxPlayers] = {};
 bool g_coop = false; ja2n::coop::Arbiter g_arb;
 bool g_loading = false;
 SDL_JoystickID g_cheat_owner = -1;
 
+void coop_toast(int holder) {
+  g_pending_toast = holder;
+  ja2n_pad_rumble(10, 28, 55, holder);
+}
+
+// Declare before both locks so callbacks run after they have been released.
+struct FlushPadFeedback {
+  ~FlushPadFeedback() {
+    PadLock lock(g_pad_mtx);
+    if (SDL_ThreadID() != g_pad_thread) return;
+    const int toast = g_pending_toast;
+    const int player = g_feedback_player, holder = g_feedback_holder;
+    g_pending_toast = g_feedback_player = g_feedback_holder = 0;
+    lock.unlock();
+    if (player && JA2N_HAVE_FN(ja2n_coop_feedback)) ja2n_coop_feedback(player, holder);
+    if (toast && JA2N_HAVE_FN(ja2n_coop_toast)) ja2n_coop_toast(toast);
+  }
+};
+
 void sync_overlay_bindings(const Map &m) {
+  if (SDL_ThreadID() != g_pad_thread) {
+    g_pending_overlay_bindings = m;
+    g_overlay_bindings_pending = true;
+    return;
+  }
   std::vector<ja2n::pad_overlay::BindingSummary> bindings;
   for (int i = 0; i < IN_COUNT; ++i) {
     std::string name = input_name(i);
@@ -322,6 +384,16 @@ void sync_overlay_bindings(const Map &m) {
   auto &overlay = ja2n_pad_overlay_controller();
   overlay.set_bindings(std::move(bindings));
   overlay.set_coop(g_coop, g_arb.holder());
+  g_overlay_bindings_pending = false;
+}
+
+void flush_pad_overlay() {
+  auto &overlay = ja2n_pad_overlay_controller();
+  if (g_hide_cheat) overlay.hide_cheat();
+  if (g_close_vkb) overlay.close_vkb();
+  else if (g_clear_vkb) overlay.clear_vkb_navigation();
+  g_hide_cheat = g_close_vkb = g_clear_vkb = false;
+  if (g_overlay_bindings_pending) sync_overlay_bindings(g_pending_overlay_bindings);
 }
 std::atomic<int> g_pending_select{0}; // deferred tactical merc select on co-op hand-over (BUG #2)
 SDL_JoystickID g_pairing_request = -1;
@@ -460,15 +532,22 @@ void flush_pending_stick(Pad &p) {
 }
 
 void release_pad(Pad &p) {
-  auto &overlay = ja2n_pad_overlay_controller();
   p.stick_pending = false;
   p.stick_pending_btn = -1;
   p.stick_committed[0] = p.stick_committed[1] = false;
   p.stick[0] = p.stick[1] = p.chord_consumed = false;
   p.back_pending_binding = Binding();
   if (p.back_hold.shown && g_cheat_owner == p.id) g_cheat_owner = -1;
-  p.back_hold.cancel(overlay);
-  overlay.release_vkb_pad(p.id, SDL_GetTicks());
+  if (SDL_ThreadID() == g_pad_thread) {
+    auto &overlay = ja2n_pad_overlay_controller();
+    p.back_hold.cancel(overlay);
+    overlay.release_vkb_pad(p.id, SDL_GetTicks());
+  } else {
+    // Game-thread mapper entry and rebind release every pad.
+    g_hide_cheat |= p.back_hold.shown;
+    g_clear_vkb = true;
+    p.back_hold = {};
+  }
   for (int i = 0; i < IN_COUNT; ++i)
     if (p.held[i].kind != NONE) act(p, i, false);
 }
@@ -486,6 +565,8 @@ void set_arrows(int arrows) {
 }
 
 void close_virtual_pads() {
+  PadLock lock(g_pad_mtx);
+  g_pending_rumbles.clear();
   if (!SDL_WasInit(SDL_INIT_JOYSTICK)) return;
   for (SDL_Joystick *&joystick : g_vpad) {
     if (!joystick) continue;
@@ -561,18 +642,21 @@ void open_pad(int index) {
   release_locked_pads();
 }
 // CO-9: follow the engine's current team (interrupts included) so an enemy turn locks every pad.
-void coop_sync_turn() {
-  if (!g_coop || !JA2N_HAVE_FN(ja2n_coop_ai_turn)) return;
-  bool on = ja2n_coop_ai_turn() != 0;
+bool coop_query_turn() {
+  return JA2N_HAVE_FN(ja2n_coop_ai_turn) && ja2n_coop_enabled() && ja2n_coop_ai_turn() != 0;
+}
+
+void coop_sync_turn(bool on) {
+  if (!g_coop) return;
   if (on == g_arb.ai_turn()) return;
   g_arb.set_ai_turn(on);
   if (on) fprintf(stderr, "[ja2n] coop: enemy turn, pads locked\n");
   else fprintf(stderr, "[ja2n] coop: enemy turn over, P%d holds\n", g_arb.holder());
 }
 // Co-op gate for one press/release of pad p. Releases always pass (act() releases only what was pressed).
-bool coop_gate(Pad &p, bool down) {
+bool coop_gate(Pad &p, bool down, bool ai_turn) {
   if (!g_coop || !down) return true;
-  coop_sync_turn();
+  coop_sync_turn(ai_turn);
   release_locked_pads();
   int pl = g_arb.player_of(p.id);
   if (!pl) {
@@ -590,9 +674,32 @@ bool coop_gate(Pad &p, bool down) {
   if (g_arb.pad_allowed(p.id)) return true;
   if (g_arb.ai_turn()) fprintf(stderr, "[ja2n] coop: P%d locked out (enemy turn)\n", pl);
   else fprintf(stderr, "[ja2n] coop: P%d locked out (holder P%d)\n", pl, g_arb.holder());
-  if (JA2N_HAVE_FN(ja2n_coop_feedback)) ja2n_coop_feedback(pl, g_arb.holder());
+  g_feedback_player = pl;
+  g_feedback_holder = g_arb.holder();
   ja2n_pad_rumble(35, 15, 70, pl);
   return false;
+}
+
+// Called only by the SDL pump, with the controller handles protected by g_pad_mtx.
+void dispatch_pad_rumbles(Uint32 now) {
+  if (g_pad_on && g_pad_focused) {
+    for (const RumbleRequest &request : g_pending_rumbles) {
+      const int target = request.target_player > 0 ? request.target_player : g_arb.holder();
+      const int power = request.low_pct + request.high_pct;
+      for (auto &kv : g_pads) {
+        if (g_coop && g_arb.player_of(kv.first) != target) continue;
+        Pad &pad = kv.second;
+        if (now - pad.last_rumble_ms < 80u && power <= pad.last_rumble_power) continue;
+        pad.last_rumble_ms = now;
+        pad.last_rumble_power = power;
+#if SDL_VERSION_ATLEAST(2, 0, 9)
+        SDL_GameControllerRumble(pad.gc, static_cast<Uint16>(request.low_pct * 65535 / 100),
+                                 static_cast<Uint16>(request.high_pct * 65535 / 100), request.duration_ms);
+#endif
+      }
+    }
+  }
+  g_pending_rumbles.clear();
 }
 } // namespace
 
@@ -612,29 +719,25 @@ bool ja2n_pad_rumble_enabled() {
   if (const char *value = getenv("JA2N_RUMBLE")) enabled = read_bool(value, enabled);
   return enabled;
 }
-void ja2n_pad_set_focused(bool focused) { g_pad_focused = focused; }
+void ja2n_pad_set_focused(bool focused) {
+  PadLock lock(g_pad_mtx);
+  g_pad_focused = focused;
+  if (!focused) g_pending_rumbles.clear();
+}
 void ja2n_pad_rumble(int low_pct, int high_pct, unsigned int duration_ms, int target_player) {
-  if (!g_pad_on || !g_pad_focused || !ja2n_pad_rumble_enabled()) return;
-  low_pct = low_pct < 0 ? 0 : low_pct > 100 ? 100 : low_pct;
-  high_pct = high_pct < 0 ? 0 : high_pct > 100 ? 100 : high_pct;
-  if (duration_ms > 450u) duration_ms = 450u;
+  low_pct = std::min(std::max(low_pct, 0), 100);
+  high_pct = std::min(std::max(high_pct, 0), 100);
+  duration_ms = std::min(duration_ms, 450u);
   if (!duration_ms || (!low_pct && !high_pct)) return;
-  const Uint32 now = SDL_GetTicks();
-  const int target = target_player > 0 ? target_player : g_arb.holder();
-  for (auto &kv : g_pads) {
-    if (g_coop && g_arb.player_of(kv.first) != target) continue;
-    Pad &pad = kv.second;
-    if ((Uint32)(now - pad.last_rumble_ms) < 80u && low_pct + high_pct <= pad.last_rumble_power) continue;
-    pad.last_rumble_ms = now;
-    pad.last_rumble_power = low_pct + high_pct;
-#if SDL_VERSION_ATLEAST(2, 0, 9)
-    SDL_GameControllerRumble(pad.gc, (Uint16)(low_pct * 65535 / 100),
-                             (Uint16)(high_pct * 65535 / 100), duration_ms);
-#endif
-  }
+  PadLock lock(g_pad_mtx);
+  if (!g_pad_on || !g_pad_focused || g_pending_rumbles.size() >= kMaxPendingRumbles ||
+      !ja2n_pad_rumble_enabled()) return;
+  g_pending_rumbles.push_back({low_pct, high_pct, duration_ms, target_player});
+  if (SDL_ThreadID() == g_pad_thread) dispatch_pad_rumbles(SDL_GetTicks());
 }
 
 bool ja2n_input_enabled(const char *cls) {
+  PadLock lock(g_pad_mtx);
   read_input_cfg(); std::string s = "," + g_input + ","; for (auto &c : s) if (c == ' ') c = ',';
   return s.find("," + std::string(cls) + ",") != std::string::npos;
 }
@@ -664,7 +767,10 @@ static void load_bundled_controller_db() {
 }
 
 void ja2n_pad_init() {
+  GameLoopLock game_lock(ja2n_coop_enabled());
+  PadLock lock(g_pad_mtx);
   if (g_pad_on) return;
+  g_pad_thread = SDL_ThreadID();
   if (!read_controls_file(ja2_ci_path("controls.ini"), g_controls_ini)) {
     fprintf(stderr, "[ja2n] pad: read failed controls.ini\n");
     g_controls_ini.clear();
@@ -692,6 +798,8 @@ void ja2n_pad_init() {
 }
 // Resets the shared map AND every connected pad's own map (input dispatch uses Pad::map).
 void ja2n_pad_reset_default() {
+  GameLoopLock game_lock(ja2n_coop_enabled());
+  PadLock lock(g_pad_mtx);
   load_controls(nullptr, nullptr, &g_map, nullptr);
   for (auto &kv : g_pads) kv.second.map = g_map;
   sync_overlay_bindings(g_map);
@@ -1015,10 +1123,13 @@ void mapper_button(SDL_GameControllerButton button) {
 } // namespace
 
 bool ja2n_pad_save(const char *guid) {
+  PadLock lock(g_pad_mtx);
   return save_map_for(guid, live_map_for(guid));
 }
 
 void ja2n_pad_mapper_open(int x, int y, Ja2nPadMapperTeam team) {
+  GameLoopLock game_lock(ja2n_coop_enabled());
+  PadLock lock(g_pad_mtx);
   g_mapper = Mapper();
   g_mapper.x = x;
   g_mapper.y = y;
@@ -1032,18 +1143,28 @@ void ja2n_pad_mapper_open(int x, int y, Ja2nPadMapperTeam team) {
   }
   g_pairing_request = -1;
   g_cheat_owner = -1;
-  auto &overlay = ja2n_pad_overlay_controller();
-  overlay.hide_cheat();
-  overlay.close_vkb();
+  g_hide_cheat = g_close_vkb = true;
+  if (SDL_ThreadID() == g_pad_thread) flush_pad_overlay();
   set_arrows(0);
   g_last = 0;
 }
 
-void ja2n_pad_mapper_close() { g_mapper = Mapper(); }
-bool ja2n_pad_mapper_active() { return g_mapper.open; }
-bool ja2n_pad_mapper_reconnect_requested() { return g_pairing_request >= 0; }
+void ja2n_pad_mapper_close() {
+  PadLock lock(g_pad_mtx);
+  g_mapper = Mapper();
+}
+bool ja2n_pad_mapper_active() {
+  PadLock lock(g_pad_mtx);
+  return g_mapper.open;
+}
+bool ja2n_pad_mapper_reconnect_requested() {
+  PadLock lock(g_pad_mtx);
+  return g_pairing_request >= 0;
+}
 
 bool ja2n_pad_mapper_view(Ja2nPadMapperView &view) {
+  GameLoopLock game_lock(ja2n_coop_enabled());
+  PadLock lock(g_pad_mtx);
   if (!g_mapper.open || !g_mapper.redraw) return false;
   g_mapper.redraw = false;
   view.guid = g_mapper.guid;
@@ -1140,6 +1261,9 @@ bool ja2n_pad_mapper_view(Ja2nPadMapperView &view) {
 }
 
 void ja2n_pad_mapper_key(const SDL_KeyboardEvent &key) {
+  GameLoopLock game_lock(ja2n_coop_enabled());
+  PadLock lock(g_pad_mtx);
+  if (!g_mapper.open) return;
   const auto sym = key.keysym.sym;
   if (g_mapper.reconnect_pad >= 0) {
     if (sym == SDLK_ESCAPE) mapper_cancel_reconnect();
@@ -1206,6 +1330,9 @@ void ja2n_pad_mapper_key(const SDL_KeyboardEvent &key) {
 }
 
 void ja2n_pad_mapper_click(int x, int y, bool down) {
+  GameLoopLock game_lock(ja2n_coop_enabled());
+  PadLock lock(g_pad_mtx);
+  if (!g_mapper.open) return;
   const int first = (mapper_row() / Ja2nPadMapperView::rows) * Ja2nPadMapperView::rows;
   const auto hit = ja2n_pad_mapper_hit(x - g_mapper.x, y - g_mapper.y,
       mapper_row_count() - first, g_coop, g_coop && !g_mapper.team.mercs.empty(), g_mapper.team_open);
@@ -1278,6 +1405,18 @@ void ja2n_pad_mapper_click(int x, int y, bool down) {
 }
 
 bool ja2n_pad_event(const SDL_Event &e) {
+  if (e.type < SDL_CONTROLLERAXISMOTION || e.type > SDL_CONTROLLERDEVICEREMOVED) return false;
+  FlushPadFeedback feedback;
+  GameLoopLock game_lock(ja2n_coop_enabled());
+  const bool reads_turn = e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP ||
+      (e.type == SDL_CONTROLLERAXISMOTION &&
+       (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+  const bool ai_turn = reads_turn && coop_query_turn();
+  PadLock lock(g_pad_mtx);
+  const SDL_threadID thread = SDL_ThreadID();
+  if (g_pad_thread && g_pad_thread != thread) return false;
+  g_pad_thread = thread;
+  flush_pad_overlay();
   if (!g_pad_on) return false;
   switch (e.type) {
   case SDL_CONTROLLERDEVICEADDED: open_pad(e.cdevice.which); return true;
@@ -1345,12 +1484,26 @@ bool ja2n_pad_event(const SDL_Event &e) {
     }
     if (pairing_slots(it->second)) {
       if (down && g_pairing_request < 0 && JA2N_HAVE_FN(ja2n_coop_pairing_options)) {
-        const bool open = button == SDL_CONTROLLER_BUTTON_START || !g_arb.connected();
-        if (open && !g_arb.dialog() && !g_loading && ja2n_coop_pairing_options(true, nullptr)) {
-          g_pairing_request = it->first;
-        } else if (!it->second.last_pairing_hint || ev_ms - it->second.last_pairing_hint >= 2000u) {
+        const SDL_JoystickID id = it->first;
+        const bool open = (button == SDL_CONTROLLER_BUTTON_START || !g_arb.connected()) &&
+            !g_arb.dialog() && !g_loading;
+        if (open) {
+          // Options can enter the recursive game-loop section and call back into the pad mapper.
+          lock.unlock();
+          const bool opened = ja2n_coop_pairing_options(true, nullptr);
+          lock.lock();
+          it = g_pads.find(id);
+          if (it == g_pads.end()) return true;
+          if (opened) {
+            g_pairing_request = id;
+            return true;
+          }
+        }
+        if (!it->second.last_pairing_hint || ev_ms - it->second.last_pairing_hint >= 2000u) {
           it->second.last_pairing_hint = ev_ms;
-          ja2n_coop_pairing_options(false, pairing_button(it->second, "start").c_str());
+          const auto start = pairing_button(it->second, "start");
+          lock.unlock();
+          ja2n_coop_pairing_options(false, start.c_str());
         }
       }
       return true;
@@ -1360,7 +1513,7 @@ bool ja2n_pad_event(const SDL_Event &e) {
       bool emit_tap = false;
       it->second.back_hold.on_back(false, it->first, ev_ms, overlay, emit_tap);
       if (g_cheat_owner == it->first && !overlay.cheat_visible()) g_cheat_owner = -1;
-      coop_sync_turn();
+      coop_sync_turn(ai_turn);
       if (emit_tap && (!g_coop || g_arb.pad_allowed(it->first))) {
         const Binding tap = it->second.back_pending_binding;
         act_binding(it->second, SDL_CONTROLLER_BUTTON_BACK, tap, true);
@@ -1370,7 +1523,7 @@ bool ja2n_pad_event(const SDL_Event &e) {
       release_locked_pads();
       return true;
     }
-    if (e.cbutton.button < SDL_CONTROLLER_BUTTON_MAX && coop_gate(it->second, down)) {
+    if (e.cbutton.button < SDL_CONTROLLER_BUTTON_MAX && coop_gate(it->second, down, ai_turn)) {
       Pad &pad = it->second;
       if (button == SDL_CONTROLLER_BUTTON_LEFTSTICK || button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
         const int sidx = button == SDL_CONTROLLER_BUTTON_RIGHTSTICK ? 1 : 0;
@@ -1468,7 +1621,7 @@ bool ja2n_pad_event(const SDL_Event &e) {
         pad.trig[t] = on;
         const int input = t ? IN_RT : IN_LT;
         const bool releasing = !on && pad.held[input].kind != NONE;
-        if (!g_mapper.open && (releasing || !ja2n_pad_vkb_active()) && coop_gate(pad, on)) {
+        if (!g_mapper.open && (releasing || !ja2n_pad_vkb_active()) && coop_gate(pad, on, ai_turn)) {
           act(pad, input, on);
           release_locked_pads();
         }
@@ -1479,12 +1632,21 @@ bool ja2n_pad_event(const SDL_Event &e) {
   }
 }
 void ja2n_pad_update(int cur_x, int cur_y, int w, int h) {
+  FlushPadFeedback feedback;
+  GameLoopLock game_lock(ja2n_coop_enabled());
+  const bool ai_turn = coop_query_turn();
+  PadLock lock(g_pad_mtx);
+  const SDL_threadID thread = SDL_ThreadID();
+  if (g_pad_thread && g_pad_thread != thread) return;
+  g_pad_thread = thread;
+  flush_pad_overlay();
   const Uint32 now = SDL_GetTicks();
+  dispatch_pad_rumbles(now);
   auto &overlay = ja2n_pad_overlay_controller();
   overlay.tick_toast(now);
   if (g_mapper.open) { g_last = 0; set_arrows(0); return; }
   if (!g_pads.empty()) {
-    coop_sync_turn();
+    coop_sync_turn(ai_turn);
     release_locked_pads();
   }
   if (g_pads.empty()) overlay.clear_vkb_navigation();
@@ -1545,25 +1707,45 @@ void ja2n_pad_update(int cur_x, int cur_y, int w, int h) {
 int ja2n_vpad_button(const char *name) { SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(name); return b == SDL_CONTROLLER_BUTTON_INVALID ? -1 : (int)b; }
 int ja2n_vpad_axis(const char *name) { SDL_GameControllerAxis a = SDL_GameControllerGetAxisFromString(name); return a == SDL_CONTROLLER_AXIS_INVALID ? -1 : (int)a; }
 void ja2n_vpad_set(bool axis, int index, int value, int pad) {
+  PadLock lock(g_pad_mtx);
   SDL_Joystick *j = pad >= 1 && pad <= ja2n::coop::kMaxPlayers ? g_vpad[pad - 1] : nullptr; if (!j) return;
   if (axis) SDL_JoystickSetVirtualAxis(j, index, (Sint16)value); else SDL_JoystickSetVirtualButton(j, index, (Uint8)value);
 }
-bool ja2n_coop_enabled() { read_input_cfg(); return g_coop; }
-ja2n::coop::Arbiter *ja2n_coop_arbiter() { read_input_cfg(); return g_coop ? &g_arb : nullptr; }  // CO-12 save companion
+bool ja2n_coop_enabled() {
+  PadLock lock(g_pad_mtx);
+  read_input_cfg();
+  return g_coop;
+}
+// Engine callers hold the game-loop section while using the returned arbiter.
+ja2n::coop::Arbiter *ja2n_coop_arbiter() {
+  PadLock lock(g_pad_mtx);
+  read_input_cfg();
+  return g_coop ? &g_arb : nullptr;
+}
 void ja2n_coop_rebind() {  // CO-12: pads opened before a save was loaded take their reserved slots now
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
   if (!g_coop) return;
   g_pairing_request = -1;
   for (auto &kv : g_pads) {
     int player = g_arb.player_of(kv.first);
-    if (!player) player = g_arb.pad_added(kv.first, kv.second.guid);
+    if (!player) player = g_arb.pad_added(kv.first, kv.second.guid, true);
     release_pad(kv.second);
     load_map_for(kv.second.guid.c_str(), kv.second.map, player);
     if (player) fprintf(stderr, "[ja2n] coop: pad %d restored as P%d\n", (int)kv.first, player);
     else if (pairing_slots(kv.second)) fprintf(stderr, "[ja2n] coop: pad %d requires slot confirmation\n", (int)kv.first);
   }
+  g_arb.fix_holder();
 }
-int ja2n_coop_holder() { return g_arb.holder(); }
+int ja2n_coop_holder() {
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
+  return g_arb.holder();
+}
 int ja2n_coop_handover() {
+  FlushPadFeedback feedback;
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
   const int before = g_arb.holder();
   const int holder = g_coop ? g_arb.handover() : before;
   if (holder != before) coop_toast(holder);
@@ -1571,6 +1753,8 @@ int ja2n_coop_handover() {
 }
 int ja2n_coop_take_pending_select() { return g_pending_select.exchange(0); }
 void ja2n_coop_modal(int source, int open) {
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
   if (g_arb.dialog(source) == (open != 0)) return;
   g_arb.set_dialog(open != 0, source);
   static const char *const kName[] = {"dialog", "sector-exit menu"};
@@ -1578,8 +1762,14 @@ void ja2n_coop_modal(int source, int open) {
                       open ? "opened, belongs to" : "closed", g_arb.holder());
 }
 // CO-8 merc ownership, called from the tactical select, hire/recruit and death/leave paths
-void ja2n_coop_loading(int on) { g_loading = on != 0; }  // LoadSavedGame until the owners are restored
+void ja2n_coop_loading(int on) {
+  PadLock lock(g_pad_mtx);
+  g_loading = on != 0;  // LoadSavedGame until the owners are restored
+}
 void ja2n_coop_merc_selected(int profile) {
+  FlushPadFeedback feedback;
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
   if (!g_coop || g_loading) return;  // a select made while loading must not act on the previous game's owners
   int o = g_arb.owner(profile), before = g_arb.holder(), h = g_arb.merc_selected(profile);
   if (g_arb.owner(profile) != o && g_arb.owner(profile) == h) fprintf(stderr, "[ja2n] coop: P%d claimed merc %d\n", h, profile);
@@ -1589,25 +1779,35 @@ void ja2n_coop_merc_selected(int profile) {
   }
 }
 void ja2n_coop_merc_joined(int profile) {
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
   if (!g_coop) return;
   g_arb.merc_joined(profile);
   if (int o = g_arb.owner(profile)) fprintf(stderr, "[ja2n] coop: merc %d hired for P%d\n", profile, o);
 }
 void ja2n_coop_merc_left(int profile) {
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
   if (!g_coop || !g_arb.owner(profile)) return;
   g_arb.merc_left(profile);
   fprintf(stderr, "[ja2n] coop: merc %d left, owner freed\n", profile);
 }
 int ja2n_coop_item_move_ok(int from_profile, int to_profile) {
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
   if (!g_coop || g_arb.item_move_ok(from_profile, to_profile)) return 1;
   fprintf(stderr, "[ja2n] coop: item move refused, merc %d (P%d) -> merc %d (P%d)\n", from_profile,
           g_arb.owner(from_profile), to_profile, g_arb.owner(to_profile));
   return 0;
 }
 int ja2n_coop_item_move_quiet(int from_profile, int to_profile) {  // CO-8: same rule without the log line (UI enable state)
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
   return !g_coop || g_arb.item_move_ok(from_profile, to_profile);
 }
 int ja2n_coop_imp_allowed(int filled, int base, int slots, const int *profiles, int n) {  // CO-11
+  GameLoopLock game_lock;
+  PadLock lock(g_pad_mtx);
   if (!g_coop) return filled < base;
   bool ok = g_arb.imp_allowed(filled, base, slots, std::vector<int>(profiles, profiles + (n > 0 ? n : 0)));
   if (!g_arb.pass_through())

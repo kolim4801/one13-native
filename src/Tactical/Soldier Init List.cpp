@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix randomized insertion offsets and row stride.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log. Modified 2026-12-12: preserve NPC insertion positions on large maps.
 #ifdef JA2_NATIVE
 #include "campaign_profiles.h"
@@ -722,8 +723,8 @@ BOOLEAN AddPlacementToWorld( SOLDIERINITNODE *curr, GROUP *pGroup = NULL )
 					{//dnl!!!
 						// these guys should be guarding Tony!
 						tempDetailedPlacement.sInsertionGridNo = gModSettings.iPornShopEntranceGridNo +
-							(INT16) ( PreRandom( 8 ) * ( PreRandom( 1 ) ? -1 : 1)
-							+ PreRandom( 8 ) * ( PreRandom( 1 ) ? -1 : 1) * WORLD_ROWS );
+							(INT16) ( PreRandom( 8 ) * ( PreRandom( 2 ) ? -1 : 1)
+							+ PreRandom( 8 ) * ( PreRandom( 2 ) ? -1 : 1) * WORLD_COLS );
 
 						switch( PreRandom( 3 ) )
 						{
@@ -743,8 +744,8 @@ BOOLEAN AddPlacementToWorld( SOLDIERINITNODE *curr, GROUP *pGroup = NULL )
 					{//dnl!!!
 						// billy should now be able to roam around
 						tempDetailedPlacement.sInsertionGridNo = gModSettings.iPornShopEntranceGridNo +
-							(INT16) ( PreRandom( 30 ) * ( PreRandom( 1 ) ? -1 : 1)
-							+ PreRandom( 30 ) * ( PreRandom( 1 ) ? -1 : 1) * WORLD_ROWS );
+							(INT16) ( PreRandom( 30 ) * ( PreRandom( 2 ) ? -1 : 1)
+							+ PreRandom( 30 ) * ( PreRandom( 2 ) ? -1 : 1) * WORLD_COLS );
 						tempDetailedPlacement.bOrders = SEEKENEMY;
 					}
 					else if ( tempDetailedPlacement.ubProfile == MADAME )

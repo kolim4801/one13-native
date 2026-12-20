@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: add localized New Game Plus options to Unfinished Business.
 // Modified 2026-10-30 by the JA2 Native Port contributors: NG-2 New Game Plus On/Off entry (JA2_NATIVE)
 // Modified 2026-12-11 by the JA2 Native Port contributors: start options use the player-based I.M.P. quota.
 #ifdef PRECOMPILEDHEADERS
@@ -29,6 +30,15 @@
 #include "gameloop.h"
 #include "connect.h"
 #include "SaveLoadScreen.h"
+#ifdef JA2_NATIVE
+	#include "Laptop/FieldWebLocale.h"
+
+static constexpr auto kNGPlusRunFormat = FW_TEXT("New Game Plus (run %d)",
+    "Neues Spiel Plus (Runde %d)",
+    "Nouvelle partie Plus (cycle %d)",
+    "Nowa gra Plus (cykl %d)",
+    "Новая игра плюс (цикл %d)");
+#endif
 
 #ifdef JA2UB
 	#include "ub_config.h"
@@ -825,6 +835,29 @@ UINT32	GameInitOptionsScreenShutdown( void )
 }
 
 
+#ifdef JA2_NATIVE
+// NG-2: New Game Plus entry (first column, below the Terrorists setting); shown only when a carry-over file is usable
+int ja2n_ngplus_offer(bool *preselect); // src/platform/ngplus_game.cpp
+void ja2n_ngplus_choose(bool on);
+#define		GIO_NGPLUS_SETTING_X					GIO_TERRORISTS_SETTING_X
+#define		GIO_NGPLUS_SETTING_Y					GIO_TERRORISTS_SETTING_Y + CHECK_Y_OFFSET + CORRECTION_Y_OFFSET
+static INT32	giNGPlusRun = 0;
+static UINT32	guiNGPlusTogglesImage[ 2 ];
+static UINT32	guiNGPlusToggles[ 2 ];
+static void BtnGIONGPlusCallback(GUI_BUTTON *btn,INT32 reason)
+{
+	if (!(btn->uiFlags & BUTTON_ENABLED))
+		return;
+	if( reason & MSYS_CALLBACK_REASON_LBUTTON_DWN )
+	{
+		INT32 on = MSYS_GetBtnUserData( btn, 0 );
+		RestoreExternBackgroundRect( (GIO_NGPLUS_SETTING_X), (GIO_NGPLUS_SETTING_Y + 10), 230, 40 );
+		ButtonList[ guiNGPlusToggles[ on ? 0 : 1 ] ]->uiFlags &= ~BUTTON_CLICKED_ON;
+		btn->uiFlags |= BUTTON_CLICKED_ON;
+		PlayButtonSound( guiNGPlusToggles[ on ? 1 : 0 ], BUTTON_SOUND_CLICKED_ON );
+	}
+}
+#endif
 BOOLEAN		EnterGIOScreen()
 {
 	VOBJECT_DESC	VObjectDesc, VObjectDesc2;
@@ -1025,6 +1058,30 @@ BOOLEAN		EnterGIOScreen()
 
 	iCurrentExtraDifficultySetting = gGameOptions.ubIronManMode;
 
+
+#ifdef JA2_NATIVE
+	// NG-2: New Game Plus On/Off (same toggle art as Inventory AP)
+	{
+		bool fPre = false;
+		giNGPlusRun = ja2n_ngplus_offer( &fPre );
+		if ( giNGPlusRun > 0 )
+		{
+			for ( INT32 i = 0; i < 2; ++i )
+			{
+				guiNGPlusTogglesImage[ i ] = UseLoadedButtonImage( guiTraitsOptionTogglesImage[ GIO_TRAITS_OLD ], -1,1,-1,3,-1 );
+				guiNGPlusToggles[ i ] = CreateIconAndTextButton( guiNGPlusTogglesImage[ i ], gzGIOScreenText[ i ? GIO_DROPALL_ON_TEXT : GIO_DROPALL_OFF_TEXT ], GIO_TOGGLE_TEXT_FONT,
+													GIO_TOGGLE_TEXT_COLOR, NO_SHADOW,
+													GIO_TOGGLE_TEXT_COLOR, NO_SHADOW,
+													TEXT_CJUSTIFIED,
+													(GIO_NGPLUS_SETTING_X + 74 * i), (GIO_NGPLUS_SETTING_Y + 10), BUTTON_TOGGLE, MSYS_PRIORITY_HIGH,
+													DEFAULT_MOVE_CALLBACK, BtnGIONGPlusCallback );
+				SpecifyButtonSoundScheme( guiNGPlusToggles[ i ], BUTTON_SOUND_SCHEME_BIGSWITCH3 );
+				MSYS_SetBtnUserData( guiNGPlusToggles[ i ], 0, i );
+			}
+			ButtonList[ guiNGPlusToggles[ fPre ? 1 : 0 ] ]->uiFlags |= BUTTON_CLICKED_ON;
+		}
+	}
+#endif
 
 	///////////////////////////////////////////////////////////////////////////////////////////////////////
 	// NUMBER OF TERRORISTS SETTING
@@ -2509,6 +2566,18 @@ BOOLEAN		ExitGIOScreen()
 	UnloadButtonImage( giGIOCancelBtnImage );
 	UnloadButtonImage( giGIODoneBtnImage );
 
+#ifdef JA2_NATIVE
+	if ( giNGPlusRun > 0 )
+	{
+		for ( cnt = 0; cnt < 2; cnt++ )
+		{
+			RemoveButton( guiNGPlusToggles[ cnt ] );
+			UnloadButtonImage( guiNGPlusTogglesImage[ cnt ] );
+		}
+		giNGPlusRun = 0;
+	}
+#endif
+
 	// Destroy Difficulty setting buttons
 	RemoveButton( giGIODifficultyButton[0] );
 	RemoveButton( giGIODifficultyButton[1] );
@@ -2805,6 +2874,15 @@ BOOLEAN		RenderGIOScreen()
 
 	//Display the Terrorists Settings Title Text
 	DrawGameOptionLabel( (GIO_TERRORISTS_SETTING_X - 6), (UINT16)(GIO_TERRORISTS_SETTING_Y-GIO_GAP_BN_SETTINGS + GIO_TITLE_DISTANCE), GIO_TERRORISTS_SETTING_WIDTH + 14, GIO_TOGGLE_TEXT_FONT, GIO_TOGGLE_TEXT_COLOR, gzGIOScreenText[ GIO_TERRORISTS_TITLE_TEXT ] );
+
+#ifdef JA2_NATIVE
+	if ( giNGPlusRun > 0 )
+	{
+		CHAR16 zNGPlus[ 64 ];
+		swprintf( zNGPlus, kNGPlusRunFormat, giNGPlusRun );
+		DrawGameOptionLabel( (GIO_NGPLUS_SETTING_X - 6), (UINT16)(GIO_NGPLUS_SETTING_Y-GIO_GAP_BN_SETTINGS + GIO_TITLE_DISTANCE), GIO_TERRORISTS_SETTING_WIDTH + 14, GIO_TOGGLE_TEXT_FONT, GIO_TOGGLE_TEXT_COLOR, zNGPlus );
+	}
+#endif
 
 	// Display Inventory Settings text
 	RenderGIOSmallSelectionFrame( (GIO_INV_SETTING_X + 36), (GIO_INV_SETTING_Y - 3) );
@@ -3172,6 +3250,9 @@ void DoneFadeOutForExitGameInitOptionScreen( void )
 	gGameOptions.fImprovedInterruptSystem = GetCurrentIISButtonSetting();
 	gGameOptions.fBackGround = GetCurrentBackGroundButtonSetting();
 	gGameOptions.fFoodSystem = GetCurrentFoodSystemButtonSetting();
+#ifdef JA2_NATIVE
+	ja2n_ngplus_choose( giNGPlusRun > 0 && ( ButtonList[ guiNGPlusToggles[ 1 ] ]->uiFlags & BUTTON_CLICKED_ON ) ); // NG-2
+#endif
 
 	gubGIOExitScreen = INIT_SCREEN;
 	
@@ -5937,7 +6018,7 @@ BOOLEAN		RenderGIOScreen()
 	if ( giNGPlusRun > 0 )
 	{
 		CHAR16 zNGPlus[ 64 ];
-		swprintf( zNGPlus, u"New Game Plus (run %d)", giNGPlusRun );
+		swprintf( zNGPlus, kNGPlusRunFormat, giNGPlusRun );
 		DrawGameOptionLabel( (GIO_NGPLUS_SETTING_X - 6), (UINT16)(GIO_NGPLUS_SETTING_Y-GIO_GAP_BN_SETTINGS + GIO_TITLE_DISTANCE), GIO_INVENTORY_AP_SETTING_WIDTH + 14, GIO_TOGGLE_TEXT_FONT, GIO_TOGGLE_TEXT_COLOR, zNGPlus );
 	}
 #endif

@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: persist shared profiles and record eligible ground arrivals.
 // Modified 2026-12-12 by the JA2 Native Port contributors: render local websites and campaign supply events.
 #include "sgp.h"
 #include "laptop.h"
@@ -75,7 +76,7 @@ BOOLEAN HandleExit();
 extern BOOLEAN fExitingLaptopFlag;
 extern UINT32 guiCurrentWWWMode;
 extern CPostalService gPostalService;
-namespace ja2n_pad { bool write_file_atomic(const std::string &path, const std::string &data); }
+#include "FieldWebDailyStore.h"
 
 namespace {
 enum Command { OPEN, BACK, THREAD, ARCHIVE, ARCHIVE_NEXT, ARCHIVE_PREV, FILTER,
@@ -312,7 +313,7 @@ bool store_profile(const std::vector<FieldWebRecord> &records = profile)
     for (const auto &row : records)
         data << std::hex << row.campaign << '\t' << row.run << '\t' << row.key << '\t' <<
              std::dec << row.kind << '\t' << row.value << '\t' << row.detail << '\n';
-    return ja2n_pad::write_file_atomic(ja2_ci_path(profile_path), data.str());
+    return ja2n_field_web::write_shared_profile(ja2_ci_path(profile_path), data.str());
 }
 
 bool append_profile(const FieldWebRecord &record)
@@ -8067,7 +8068,7 @@ void RecordFieldWebGroundArrival(uint8_t from, uint8_t to)
 {
     if (from == SEC_E4 && to == SEC_E5) {
         const auto *supply = campaign_supply(std::getenv("JA2N_CAMPAIGN_ID"));
-        if (supply && supply->id == FIELD_WEB_SIDE_RUBICON && rubicon_crossing_known(*supply))
+        if (supply && supply->id == FIELD_WEB_SIDE_RUBICON)
             SetSectorFlag(SECTORX(to), SECTORY(to), 0, SF_FIELD_WEB_SECTOR_RETURN);
         return;
     }
@@ -8076,9 +8077,33 @@ void RecordFieldWebGroundArrival(uint8_t from, uint8_t to)
     auto event = field_web_side_load(data);
     if (!field_web_hd_confirm_route(&event, to, GetWorldDay())) return;
     const auto *supply = campaign_supply(std::getenv("JA2N_CAMPAIGN_ID"));
-    if (supply && supply->id == event.id && hard_to_die_route_known(*supply, to))
+    if (supply && supply->id == event.id)
         field_web_side_save(data, event);
 }
+
+#ifdef JA2UB
+void RecordFieldWebConquestArrivals(int16_t x, int16_t y, int8_t z)
+{
+    if (z || x < 1 || x > 16 || y < 1 || y > 16) return;
+    bool recorded[256] = {};
+    for (const GROUP* group = gpGroupList; group; group = group->next) {
+        if (!group->fPlayer || group->fVehicle || group->fBetweenSectors ||
+            group->ubSectorX != x || group->ubSectorY != y || group->ubSectorZ ||
+            group->ubPrevX < 1 || group->ubPrevX > 16 ||
+            group->ubPrevY < 1 || group->ubPrevY > 16)
+            continue;
+        const auto from = SECTOR(group->ubPrevX, group->ubPrevY);
+        if (recorded[from]) continue;
+        for (const PLAYERGROUP* member = group->pPlayerList; member; member = member->next) {
+            if (member->pSoldier && member->pSoldier->stats.bLife > 0) {
+                RecordFieldWebGroundArrival(from, SECTOR(x, y));
+                recorded[from] = true;
+                break;
+            }
+        }
+    }
+}
+#endif
 
 void RecordFieldWebRepair(int16_t x, int16_t y, int8_t level)
 {

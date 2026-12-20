@@ -15,7 +15,9 @@
 #include <string.h>
 #include <stdarg.h>
 #include "ja2c_mod.h"
+#include "ja2c_core.h"
 
+JA2C_PRINTF_ATTR(3, 4)
 static void set_err(char* err, size_t errsz, const char* fmt, ...) {
     if (!err || errsz == 0) return;
     va_list ap;
@@ -173,7 +175,7 @@ static bool download_winhttp(const char* url, const char* part_path, uint64_t ex
         int fc = fclose(f);
         if (!rok || fc != 0) dl_ok = false;
         pWinHttpCloseHandle(hReq); pWinHttpCloseHandle(hCon); pWinHttpCloseHandle(hSes); FreeLibrary(hMod);
-        if (!dl_ok) { remove(part_path); set_err(err, errsz, rok ? "Write error" : "HTTP stream read interrupted"); return false; }
+        if (!dl_ok) { remove(part_path); set_err(err, errsz, "%s", rok ? "Write error" : "HTTP stream read interrupted"); return false; }
         return true;
     }
     set_err(err, errsz, "Too many HTTP redirects");

@@ -218,8 +218,10 @@ bool ja2n_touch_event(const SDL_Event &e) {
   if (!g_on) return false;
   if (e.type != SDL_FINGERDOWN && e.type != SDL_FINGERMOTION && e.type != SDL_FINGERUP) return false;
   if (SDL_Window *window = SDL_GetWindowFromID(e.tfinger.windowID)) {
-    int w, h;
-    SDL_GetWindowSize(window, &w, &h);
+    int w = 0, h = 0;
+    if (SDL_Renderer *renderer = SDL_GetRenderer(window)) SDL_GetRendererOutputSize(renderer, &w, &h);
+    else if (SDL_GetWindowFlags(window) & SDL_WINDOW_OPENGL) SDL_GL_GetDrawableSize(window, &w, &h);
+    if (w <= 0 || h <= 0) SDL_GetWindowSize(window, &w, &h);
     ja2n_touch_sizes(w, h, g_log_w, g_log_h, g_iscale, g_stretch);
   }
   return finger_event(e, e.tfinger.timestamp);

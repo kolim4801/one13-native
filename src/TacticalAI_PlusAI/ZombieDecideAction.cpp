@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: reject invalid dominant facing direction 8.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
@@ -337,7 +338,7 @@ INT8 ZombieDecideActionGreen(SOLDIERTYPE *pSoldier)
 				{
 					// if man has a LEGAL dominant facing, and isn't facing it, he will turn
 					// back towards that facing 50% of the time here (normally just enemies)
-					if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir <= 8) &&
+					if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir < 8) &&
 						(pSoldier->ubDirection != pSoldier->aiData.bDominantDir) && PreRandom(2))
 					{
 						pSoldier->aiData.usActionData = pSoldier->aiData.bDominantDir;

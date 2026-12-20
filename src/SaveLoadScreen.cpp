@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate the remembered save slot and bound page indexing.
 // Modified 2026-10-30 by the JA2 Native Port contributors: portability fixes for GCC/Linux, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // Modified 2026-11-19 by the JA2 Native Port contributors: profile Quickload through tactical fade-in.
 #ifdef PRECOMPILEDHEADERS
@@ -674,6 +675,9 @@ BOOLEAN	EnterSaveLoadScreen()
 	VAL_SLOT_START = 0;
 	RenderImage = TRUE;
 
+	if ( gGameSettings.bLastSavedGameSlot < -1 || gGameSettings.bLastSavedGameSlot >= NUM_SAVE_GAMES )
+		gGameSettings.bLastSavedGameSlot = -1;
+
 	// this is where we came from; if loading of resources fails, this is also where we go next/back
 	extern UINT32 guiPreviousScreen;
 	guiSaveLoadExitScreen = guiPreviousScreen;
@@ -885,6 +889,8 @@ BOOLEAN	EnterSaveLoadScreen()
 	if ( gGameSettings.bLastSavedGameSlot >= NUM_SLOT)
 	{
 		PAGE_SLOT = gGameSettings.bLastSavedGameSlot/NUM_SLOT;
+		if ( PAGE_SLOT > MAX_PAGE_SLOT )
+			PAGE_SLOT = MAX_PAGE_SLOT;
 		VAL_SLOT_START = (PAGE_SLOT * NUM_SLOT);
 		
 		if ( PAGE_SLOT > 0 ) 
@@ -1345,7 +1351,7 @@ BOOLEAN InitSaveGameArray()
 		if( FileExists( zSaveGameName ) )
 		{
 			//Get the header for the saved game
-			if( !LoadSavedGameHeader( cnt2, &SaveGameHeader ) )
+			if( !LoadSavedGameHeader( cnt, &SaveGameHeader ) )
 				gbSaveGameArray[VAL_SLOT_START + cnt] = FALSE;
 			else
 			{
@@ -1819,7 +1825,16 @@ BOOLEAN LoadSavedGameHeader( INT32 bEntry, SAVED_GAME_HEADER *pSaveGameHeader )
 		//
 
 		//Check to see if the desc field is bigger then it should be, ie no null char
-		if( wcslen( pSaveGameHeader->sSavedGameDesc ) >= SIZE_OF_SAVE_GAME_DESC )
+		bool descTerminated = false;
+		for ( UINT32 uiDescIdx = 0; uiDescIdx < SIZE_OF_SAVE_GAME_DESC; ++uiDescIdx )
+		{
+			if ( pSaveGameHeader->sSavedGameDesc[ uiDescIdx ] == 0 )
+			{
+				descTerminated = true;
+				break;
+			}
+		}
+		if ( !descTerminated )
 		{
 			memset( pSaveGameHeader, 0, sizeof( SAVED_GAME_HEADER ) );
 			gbSaveGameArray[ VAL_SLOT_START + bEntry ] = FALSE;
@@ -1827,10 +1842,10 @@ BOOLEAN LoadSavedGameHeader( INT32 bEntry, SAVED_GAME_HEADER *pSaveGameHeader )
 		}
 
 		//Check to see if the version # field is bigger then it should be, ie no null char
-		if( strlen( pSaveGameHeader->zGameVersionNumber ) >= GAME_VERSION_LENGTH )
+		if( memchr( pSaveGameHeader->zGameVersionNumber, '\0', GAME_VERSION_LENGTH ) == NULL )
 		{
 			memset( pSaveGameHeader, 0, sizeof( SAVED_GAME_HEADER ) );
-			gbSaveGameArray[ bEntry ] = FALSE;
+			gbSaveGameArray[ VAL_SLOT_START + bEntry ] = FALSE;
 			return(FALSE);
 		}
 	}

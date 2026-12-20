@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: set queen call priorities and reject invalid dominant directions.
+// Modified 2026-12-15 by the JA2 Native Port contributors: validate creature call IDs and corpse grids, and initialize stab evaluations with ATTACKTYPE::Init.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
@@ -50,11 +52,11 @@ enum
 
 INT8 gbCallPriority[NUM_CREATURE_CALLS][NUM_CREATURE_CALLERS] =
 {
-	{0, 0, 0 },//CALL_NONE
-	{3, 5, 12},//CALL_1_PREY
-	{5, 9, 12},//CALL_MULTIPLE_PREY
-	{4, 7, 12},//CALL_ATTACKED
-	{6, 9, 12},//CALL_CRIPPLED
+	{0, 0, 0, 0},//CALL_NONE
+	{3, 5, 12, 12},//CALL_1_PREY
+	{5, 9, 12, 12},//CALL_MULTIPLE_PREY
+	{4, 7, 12, 12},//CALL_ATTACKED
+	{6, 9, 12, 12},//CALL_CRIPPLED
 };
 
 INT8 gbHuntCallPriority[NUM_CREATURE_CALLS] =
@@ -105,11 +107,17 @@ void CreatureCall( SOLDIERTYPE * pCaller )
 	}
 	if (pCaller->aiData.bHunting) // which should only be set for females outside of the hive
 	{
-		bFullPriority = gbHuntCallPriority[pCaller->aiData.usActionData];
+		if (pCaller->aiData.usActionData >= CALL_1_PREY && pCaller->aiData.usActionData < NUM_CREATURE_CALLS)
+			bFullPriority = gbHuntCallPriority[pCaller->aiData.usActionData - 1];
+		else
+			bFullPriority = 0;
 	}
 	else
 	{
-		bFullPriority = gbCallPriority[pCaller->aiData.usActionData][ubCallerType];
+		if (pCaller->aiData.usActionData >= CALL_NONE && pCaller->aiData.usActionData < NUM_CREATURE_CALLS)
+			bFullPriority = gbCallPriority[pCaller->aiData.usActionData][ubCallerType];
+		else
+			bFullPriority = 0;
 	}
 
 	// OK, do animation based on body type...
@@ -409,7 +417,7 @@ INT8 CreatureDecideActionGreen( SOLDIERTYPE * pSoldier )
 				{
 					// if man has a LEGAL dominant facing, and isn't facing it, he will turn
 					// back towards that facing 50% of the time here (normally just enemies)
-					if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir <= 8) &&
+					if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir < 8) &&
 						(pSoldier->ubDirection != pSoldier->aiData.bDominantDir) && PreRandom(2))
 					{
 						pSoldier->aiData.usActionData = pSoldier->aiData.bDominantDir;
@@ -836,13 +844,13 @@ INT8 CreatureDecideActionRed(SOLDIERTYPE *pSoldier)
 		DebugAI(AI_MSG_TOPIC, pSoldier, String("[Find rotting corpse]"));
 		if (pSoldier->aiData.bHunting)
 		{
-			pSoldier->aiData.usActionData = FindNearestRottingCorpse( pSoldier );
+			INT32 sCorpseGrid = FindNearestRottingCorpse( pSoldier );
 			// need smell/visibility check?
-			if (PythSpacesAway( pSoldier->sGridNo, pSoldier->aiData.usActionData) < MAX_EAT_DIST )
+			if (!TileIsOutOfBounds(sCorpseGrid) && PythSpacesAway( pSoldier->sGridNo, sCorpseGrid ) < MAX_EAT_DIST)
 			{
 				INT32 sGridNo;
 
-				sGridNo = FindAdjacentGridEx( pSoldier, pSoldier->aiData.usActionData, &ubOpponentDir, &sAdjustedGridNo, FALSE, FALSE );
+				sGridNo = FindAdjacentGridEx( pSoldier, sCorpseGrid, &ubOpponentDir, &sAdjustedGridNo, FALSE, FALSE );
 
 				if ( sGridNo != -1 )
 				{
@@ -1308,8 +1316,8 @@ INT8 CreatureDecideActionBlack( SOLDIERTYPE * pSoldier )
 			// if we can afford the minimum AP cost to stab with this knife weapon
 			if (pSoldier->bActionPoints >= ubMinAPCost)
 			{
-				// then look around for a worthy target (which sets BestStab.ubPossible)
-
+				// Look for a worthy target with the current weapon.
+				CurrStab.Init();
 				if (pSoldier->ubBodyType == QUEENMONSTER)
 				{
 					CalcTentacleAttack( pSoldier, &CurrStab );

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: correct covert noise and patrol room checks.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "AI All.h"
@@ -195,7 +196,7 @@ INT32 MostImportantNoiseHeard( SOLDIERTYPE *pSoldier, INT32 *piRetValue, BOOLEAN
 		{
 			// green  AI state: always ignore
 			// yellow AI state: 50% chance to ignore
-			if ( pSoldier->aiData.bAlertStatus == STATUS_GREEN || (pSoldier->aiData.bAlertStatus == STATUS_GREEN && Random(2) < 1 ) )
+			if ( pSoldier->aiData.bAlertStatus == STATUS_GREEN || (pSoldier->aiData.bAlertStatus == STATUS_YELLOW && Random(2) < 1 ) )
 				continue;			// next merc
 		}
 
@@ -298,7 +299,7 @@ INT32 MostImportantNoiseHeard( SOLDIERTYPE *pSoldier, INT32 *piRetValue, BOOLEAN
 			// any other combo uses the default of ubRoom == 0, set above
 			if ( InARoom( pSoldier->aiData.sPatrolGrid[0], &usRoom ) )
 			{
-				if ( !InARoom( pSoldier->aiData.sPatrolGrid[0], &usNewRoom ) || usRoom != usNewRoom )
+				if ( !InARoom( sBestGridNo, &usNewRoom ) || usRoom != usNewRoom )
 				{
 					*pfReachable = FALSE;
 				}

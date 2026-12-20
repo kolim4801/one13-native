@@ -209,7 +209,7 @@ TacticalInventoryGive ja2_tactical_give_quote(SOLDIERTYPE *actor, const Tactical
     TacticalInventoryGive unavailable{};
     for (unsigned id = team.bFirstID; id <= team.bLastID; ++id) {
         auto *recipient = MercPtrs[id];
-        if (!recipient || recipient == actor || !recipient->bActive || !recipient->bInSector ||
+        if (!recipient || recipient == actor || AM_AN_EPC(recipient) || !recipient->bActive || !recipient->bInSector ||
             recipient->stats.bLife < OKLIFE || recipient->bCollapsed || recipient->flags.fMercAsleep ||
             (recipient->flags.uiStatusFlags & (SOLDIER_DEAD | SOLDIER_OFF_MAP | SOLDIER_VEHICLE |
                  SOLDIER_ROBOT | SOLDIER_DRIVER | SOLDIER_PASSENGER | SOLDIER_ENGAGEDINACTION)) ||

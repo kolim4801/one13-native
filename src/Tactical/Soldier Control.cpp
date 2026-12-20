@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound interrupt collection, clean up palette loading failures, advance Plus AI turn state, and guard mounted weapon seats and listening counters.
+// Modified 2026-12-15 by the JA2 Native Port contributors: guard Classic Arulco JOE against the JA2UB Oskar slot collision.
 // Modified 2026-12-11 by the JA2 Native Port contributors: report interrupted shots in the tactical log.
 // Modified 2026-12-11 by the JA2 Native Port contributors: complete scripted NPC punches using their dialogue animation.
 // Modified 2026-12-07 by the JA2 Native Port contributors: optional controller rumble feedback.
@@ -2120,7 +2122,9 @@ INT16 SOLDIERTYPE::CalcActionPoints( void )
 		{
 		case CARMEN:
 		case QUEEN:
+#ifndef JA2UB
 		case JOE:
+#endif
 		case ANNIE:
 		case CHRIS:
 		case KINGPIN:
@@ -2229,7 +2233,9 @@ void SOLDIERTYPE::CalcNewActionPoints( void )
 			{
 			case CARMEN:
 			case QUEEN:
+#ifndef JA2UB
 			case JOE:
+#endif
 			case ANNIE:
 			case CHRIS:
 			case KINGPIN:
@@ -9095,102 +9101,104 @@ void SetSoldierAniSpeed( SOLDIERTYPE *pSoldier )
 ///////////////////////////////////////////////////////
 BOOLEAN LoadPaletteData( )
 {
-	HWFILE		hFile;
-	UINT32			cnt, cnt2;
+	HWFILE hFile = 0;
+	UINT32 numReplacements;
 
-	hFile = FileOpen( PALETTEFILENAME, FILE_ACCESS_READ, FALSE );
-
-	// Read # of types
-	if ( !FileRead( hFile, &guiNumPaletteSubRanges, sizeof(guiNumPaletteSubRanges), (UINT32 *)NULL ) )
+	DeletePaletteData( );
+	try
 	{
-		return(FALSE);
-	}
+		hFile = FileOpen( PALETTEFILENAME, FILE_ACCESS_READ, FALSE );
+		if ( !hFile )
+			return FALSE;
 
-	// Malloc!
-	gpPaletteSubRanges = (PaletteSubRangeType *)MemAlloc( sizeof(PaletteSubRangeType)* guiNumPaletteSubRanges );
-	gubpNumReplacementsPerRange = (UINT8 *)MemAlloc( sizeof(UINT8)* guiNumPaletteSubRanges );
+		// Subrange types and replacement indices are both stored as UINT8.
+		if ( !FileRead( hFile, &guiNumPaletteSubRanges, sizeof(guiNumPaletteSubRanges), NULL ) ||
+			guiNumPaletteSubRanges > 256 )
+			goto failed;
 
-	// Read # of types for each!
-	for ( cnt = 0; cnt < guiNumPaletteSubRanges; cnt++ )
-	{
-		if ( !FileRead( hFile, &gubpNumReplacementsPerRange[cnt], sizeof(UINT8), (UINT32 *)NULL ) )
+		if ( guiNumPaletteSubRanges > 0 )
 		{
-			return(FALSE);
-		}
-	}
+			gpPaletteSubRanges = (PaletteSubRangeType *)MemAlloc( sizeof(PaletteSubRangeType) * guiNumPaletteSubRanges );
+			if ( !gpPaletteSubRanges )
+				goto failed;
+			gubpNumReplacementsPerRange = (UINT8 *)MemAlloc( guiNumPaletteSubRanges );
+			if ( !gubpNumReplacementsPerRange )
+				goto failed;
 
-	// Loop for each one, read in data
-	for ( cnt = 0; cnt < guiNumPaletteSubRanges; cnt++ )
-	{
-		if ( !FileRead( hFile, &gpPaletteSubRanges[cnt].ubStart, sizeof(UINT8), (UINT32 *)NULL ) )
-		{
-			return(FALSE);
-		}
-		if ( !FileRead( hFile, &gpPaletteSubRanges[cnt].ubEnd, sizeof(UINT8), (UINT32 *)NULL ) )
-		{
-			return(FALSE);
-		}
-	}
+			if ( !FileRead( hFile, gubpNumReplacementsPerRange, guiNumPaletteSubRanges, NULL ) )
+				goto failed;
 
-
-	// Read # of palettes
-	if ( !FileRead( hFile, &guiNumReplacements, sizeof(guiNumReplacements), (UINT32 *)NULL ) )
-	{
-		return(FALSE);
-	}
-
-	// Malloc!
-	gpPalRep = (PaletteReplacementType *)MemAlloc( sizeof(PaletteReplacementType)* guiNumReplacements );
-
-	// Read!
-	for ( cnt = 0; cnt < guiNumReplacements; cnt++ )
-	{
-		// type
-		if ( !FileRead( hFile, &gpPalRep[cnt].ubType, sizeof(gpPalRep[cnt].ubType), (UINT32 *)NULL ) )
-		{
-			return(FALSE);
-		}
-
-		if ( !FileRead( hFile, &gpPalRep[cnt].ID, sizeof(gpPalRep[cnt].ID), (UINT32 *)NULL ) )
-		{
-			return(FALSE);
-		}
-
-		// # entries
-		if ( !FileRead( hFile, &gpPalRep[cnt].ubPaletteSize, sizeof(gpPalRep[cnt].ubPaletteSize), (UINT32 *)NULL ) )
-		{
-			return(FALSE);
-		}
-
-		// Malloc
-		gpPalRep[cnt].r = (UINT8 *)MemAlloc( gpPalRep[cnt].ubPaletteSize );
-		CHECKF( gpPalRep[cnt].r != NULL );
-		gpPalRep[cnt].g = (UINT8 *)MemAlloc( gpPalRep[cnt].ubPaletteSize );
-		CHECKF( gpPalRep[cnt].g != NULL );
-		gpPalRep[cnt].b = (UINT8 *)MemAlloc( gpPalRep[cnt].ubPaletteSize );
-		CHECKF( gpPalRep[cnt].b != NULL );
-
-		for ( cnt2 = 0; cnt2 < gpPalRep[cnt].ubPaletteSize; cnt2++ )
-		{
-			if ( !FileRead( hFile, &gpPalRep[cnt].r[cnt2], sizeof(UINT8), (UINT32 *)NULL ) )
+			for ( UINT32 cnt = 0; cnt < guiNumPaletteSubRanges; ++cnt )
 			{
-				return(FALSE);
-			}
-			if ( !FileRead( hFile, &gpPalRep[cnt].g[cnt2], sizeof(UINT8), (UINT32 *)NULL ) )
-			{
-				return(FALSE);
-			}
-			if ( !FileRead( hFile, &gpPalRep[cnt].b[cnt2], sizeof(UINT8), (UINT32 *)NULL ) )
-			{
-				return(FALSE);
+				PaletteSubRangeType &range = gpPaletteSubRanges[cnt];
+				if ( !FileRead( hFile, &range.ubStart, sizeof(range.ubStart), NULL ) ||
+					!FileRead( hFile, &range.ubEnd, sizeof(range.ubEnd), NULL ) ||
+					range.ubStart > range.ubEnd )
+					goto failed;
 			}
 		}
 
+		if ( !FileRead( hFile, &numReplacements, sizeof(numReplacements), NULL ) ||
+			numReplacements > 256 )
+			goto failed;
+
+		if ( numReplacements > 0 )
+		{
+			gpPalRep = (PaletteReplacementType *)MemAlloc( sizeof(PaletteReplacementType) * numReplacements );
+			if ( !gpPalRep )
+				goto failed;
+		}
+
+		for ( UINT32 cnt = 0; cnt < numReplacements; ++cnt )
+		{
+			PaletteReplacementType &replacement = gpPalRep[cnt];
+			replacement = PaletteReplacementType{};
+			++guiNumReplacements; // Include this entry in cleanup if a read or allocation fails.
+
+			if ( !FileRead( hFile, &replacement.ubType, sizeof(replacement.ubType), NULL ) ||
+				replacement.ubType >= guiNumPaletteSubRanges ||
+				!FileRead( hFile, &replacement.ID, sizeof(replacement.ID), NULL ) ||
+				!memchr( replacement.ID, '\0', sizeof(replacement.ID) ) ||
+				!FileRead( hFile, &replacement.ubPaletteSize, sizeof(replacement.ubPaletteSize), NULL ) )
+				goto failed;
+
+			const PaletteSubRangeType &range = gpPaletteSubRanges[replacement.ubType];
+			if ( replacement.ubPaletteSize < range.ubEnd - range.ubStart + 1 )
+				goto failed;
+
+			replacement.r = (UINT8 *)MemAlloc( replacement.ubPaletteSize );
+			if ( !replacement.r )
+				goto failed;
+			replacement.g = (UINT8 *)MemAlloc( replacement.ubPaletteSize );
+			if ( !replacement.g )
+				goto failed;
+			replacement.b = (UINT8 *)MemAlloc( replacement.ubPaletteSize );
+			if ( !replacement.b )
+				goto failed;
+
+			for ( UINT32 cnt2 = 0; cnt2 < replacement.ubPaletteSize; ++cnt2 )
+			{
+				if ( !FileRead( hFile, &replacement.r[cnt2], sizeof(UINT8), NULL ) ||
+					!FileRead( hFile, &replacement.g[cnt2], sizeof(UINT8), NULL ) ||
+					!FileRead( hFile, &replacement.b[cnt2], sizeof(UINT8), NULL ) )
+					goto failed;
+			}
+		}
+	}
+	catch (...)
+	{
+		// VFS reads can report an I/O failure by throwing.
+		goto failed;
 	}
 
 	FileClose( hFile );
+	return TRUE;
 
-	return(TRUE);
+failed:
+	if ( hFile )
+		FileClose( hFile );
+	DeletePaletteData( );
+	return FALSE;
 }
 
 BOOLEAN	SetPaletteReplacement( SGPPaletteEntry *p8BPPPalette, PaletteRepID aPalRep )
@@ -9260,6 +9268,8 @@ BOOLEAN DeletePaletteData( )
 		gpPalRep = NULL;
 	}
 
+	guiNumPaletteSubRanges = 0;
+	guiNumReplacements = 0;
 	return(TRUE);
 }
 
@@ -14524,7 +14534,10 @@ BOOLEAN	SOLDIERTYPE::IsWeaponMounted( void )
 	// anv: passengers who can shoot can rest their guns
 	if ( this->flags.uiStatusFlags & ( SOLDIER_DRIVER | SOLDIER_PASSENGER ) )
 	{
-		if( !gNewVehicle[pVehicleList[this->iVehicleId].ubVehicleType].VehicleSeats[GetSeatIndexFromSoldier(this)].fBlockedShots )
+		if ( !VehicleIdIsValid( this->iVehicleId ) ) return FALSE;
+		INT8 bSeatIndex = GetSeatIndexFromSoldier( this );
+		if ( bSeatIndex < 0 ) return FALSE;
+		if( !gNewVehicle[pVehicleList[this->iVehicleId].ubVehicleType].VehicleSeats[bSeatIndex].fBlockedShots )
 			return( TRUE );
 		else
 			return( FALSE );
@@ -14742,7 +14755,9 @@ INT32 SOLDIERTYPE::GetDamageResistance( BOOLEAN fAutoResolve, BOOLEAN fCalcBreat
 		{
 		case CARMEN:
 		case QUEEN:
+#ifndef JA2UB
 		case JOE:
+#endif
 		case ANNIE:
 		case CHRIS:
 		case KINGPIN:
@@ -17538,6 +17553,36 @@ void SOLDIERTYPE::SoldierPropertyUpkeep( )
 		else
 			usSkillCounter[counter] = max( 0, usSkillCounter[counter] - 1 );
 	}
+
+#ifdef JA2_PLUS_AI
+	auto &state = ja2n_plus_ai_state( ubID );
+	if ( state.bTacticalOrder != TACTICAL_ORDER_NONE )
+	{
+		if ( state.ubTacticalTurns > 1 )
+			--state.ubTacticalTurns;
+		else
+			StopTacticalOrder( );
+	}
+
+	if ( state.counters[SOLDIER_COUNTER_RADIO_CALL] > 0 )
+		--state.counters[SOLDIER_COUNTER_RADIO_CALL];
+	if ( state.counters[SOLDIER_COUNTER_COVER] > 0 )
+		--state.counters[SOLDIER_COUNTER_COVER];
+	if ( state.counters[SOLDIER_COUNTER_INSPIRED] > 0 )
+		--state.counters[SOLDIER_COUNTER_INSPIRED];
+	if ( state.counters[SOLDIER_COUNTER_FOCUS] > 0 && state.counters[SOLDIER_COUNTER_FOCUS] < 255 )
+		++state.counters[SOLDIER_COUNTER_FOCUS];
+
+	if ( IsListening( ) )
+	{
+		if ( state.counters[SOLDIER_COUNTER_LISTEN_TURNS] < 255 )
+			++state.counters[SOLDIER_COUNTER_LISTEN_TURNS];
+	}
+	else
+	{
+		state.counters[SOLDIER_COUNTER_LISTEN_TURNS] = 0;
+	}
+#endif
 
 	// if soldier was seen this turn, increase his observed counter
 	if ( this->usSoldierFlagMask & SOLDIER_ENEMY_OBSERVEDTHISTURN )
@@ -20473,7 +20518,6 @@ void MercStealFromMerc( SOLDIERTYPE *pSoldier, SOLDIERTYPE *pTarget )
 	if ( sActionGridNo != -1 )
 	{
 		// SEND PENDING ACTION
-		pSoldier->aiData.ubPendingAction = MERC_STEAL;
 		pSoldier->bTargetLevel = pTarget->pathing.bLevel; // Overhaul:  Update the level too!
 		pSoldier->aiData.sPendingActionData2 = pTarget->sGridNo;
 		pSoldier->aiData.bPendingActionData3 = ubDirection;
@@ -20483,10 +20527,12 @@ void MercStealFromMerc( SOLDIERTYPE *pSoldier, SOLDIERTYPE *pTarget )
 		if ( pSoldier->sGridNo != sActionGridNo )
 		{
 			// WALK UP TO DEST FIRST
+			pSoldier->aiData.ubPendingAction = MERC_STEAL;
 			SendGetNewSoldierPathEvent( pSoldier, sActionGridNo, pSoldier->usUIMovementMode );
 		}
 		else
 		{
+			pSoldier->aiData.ubPendingAction = NO_PENDING_ACTION;
 			pSoldier->EVENT_SetSoldierDesiredDirection( ubDirection );
 
 			if ( gAnimControl[pTarget->usAnimState].ubEndHeight == ANIM_PRONE || gAnimControl[pSoldier->usAnimState].ubEndHeight == ANIM_PRONE || gAnimControl[pSoldier->usAnimState].ubEndHeight == ANIM_CROUCH )
@@ -21951,8 +21997,8 @@ BOOLEAN ResolvePendingInterrupt( SOLDIERTYPE * pSoldier, UINT8 ubInterruptType )
 		// Gather all interrupters //
 		/////////////////////////////
 		SOLDIERTYPE *pInterrupter;
-		UINT8 ubInterruptersFound = 0;
-		UINT8 ubaInterruptersList[64];
+		UINT16 ubInterruptersFound = 0;
+		UINT8 ubaInterruptersList[TOTAL_SOLDIERS];
 		UINT16 uCnt = 0, uiReactionTime;
 		INT16 iInjuryPenalty;
 
@@ -22043,7 +22089,8 @@ BOOLEAN ResolvePendingInterrupt( SOLDIERTYPE * pSoldier, UINT8 ubInterruptType )
 			/////////////////////////////////////////////
 
 			// if we have hit the needed amount, the actual interrupt occurs for the observer
-			if ( pInterrupter->aiData.ubInterruptCounter[pSoldier->ubID] >= uiReactionTime )
+			if ( ubInterruptersFound < TOTAL_SOLDIERS &&
+				pInterrupter->aiData.ubInterruptCounter[pSoldier->ubID] >= uiReactionTime )
 			{
 				///////////////////////////
 				// Success! Add to list! //
@@ -22070,9 +22117,8 @@ BOOLEAN ResolvePendingInterrupt( SOLDIERTYPE * pSoldier, UINT8 ubInterruptType )
 			////////////////////////////////////////////////
 			if ( gGameExternalOptions.fAllowCollectiveInterrupts )
 			{
-				SOLDIERTYPE *pTeammate;
 				UINT16 uCnt2 = 0, usColIntChance = 0;
-				UINT8 ubOriginalInterruptersCount = ubInterruptersFound, uCnt3 = 0;
+				UINT16 ubOriginalInterruptersCount = ubInterruptersFound, uCnt3 = 0;
 				BOOLEAN fAlreadyIn;
 
 				for ( uCnt = 0; uCnt < ubOriginalInterruptersCount; uCnt++ )
@@ -22080,8 +22126,9 @@ BOOLEAN ResolvePendingInterrupt( SOLDIERTYPE * pSoldier, UINT8 ubInterruptType )
 					pInterrupter = MercPtrs[ubaInterruptersList[uCnt]];
 
 					uCnt2 = gTacticalStatus.Team[pInterrupter->bTeam].bFirstID;
-					for ( pTeammate = MercPtrs[uCnt2]; uCnt2 <= gTacticalStatus.Team[pInterrupter->bTeam].bLastID; uCnt2++, pTeammate++ )
+					for ( ; uCnt2 < TOTAL_SOLDIERS && uCnt2 <= gTacticalStatus.Team[pInterrupter->bTeam].bLastID; uCnt2++ )
 					{
+						SOLDIERTYPE *pTeammate = MercPtrs[uCnt2];
 						if ( pTeammate == NULL )
 							continue;			// not valid
 						if ( pTeammate->bTeam != pInterrupter->bTeam )
@@ -22119,7 +22166,7 @@ BOOLEAN ResolvePendingInterrupt( SOLDIERTYPE * pSoldier, UINT8 ubInterruptType )
 							{
 								usColIntChance += gSkillTraitValues.ubSLCollectiveInterruptsBonus * NUM_SKILL_TRAITS( pInterrupter, SQUADLEADER_NT );
 							}
-							if ( PreChance( usColIntChance ) )
+							if ( ubInterruptersFound < TOTAL_SOLDIERS && PreChance( usColIntChance ) )
 							{
 								ubaInterruptersList[ubInterruptersFound] = pTeammate->ubID;
 								ubInterruptersFound++;

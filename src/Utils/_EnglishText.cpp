@@ -1,4 +1,5 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: complete weapon statistics tooltip entries.
+// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("ENGLISH")
 
@@ -4477,6 +4478,8 @@ STR16 pWebPagesTitles[] =
 	u"Encyclopedia - Data",
 	u"Briefing Room",
 	u"Briefing Room - Data",
+	u"Briefing Room",
+	u"A.I.M. Alumni",
 };
 
 STR16 pShowBookmarkString[] =
@@ -7511,6 +7514,7 @@ STR16 szUDBGenWeaponsStatsTooltipText[]=
 	u"|L|a|t|e|r|a|l |R|e|c|o|i|l",	// No longer used
 	u"|T|o|t|a|l |R|e|c|o|i|l",
 	u"|A|u|t|o|f|i|r|e |B|u|l|l|e|t|s |p|e|r |5 |A|P|s",
+	u"",
 };
 
 STR16 szUDBGenWeaponsStatsExplanationsTooltipText[]=

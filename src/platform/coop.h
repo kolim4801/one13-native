@@ -66,7 +66,7 @@ constexpr unsigned kToastMs = 900;    // how long the toast stays up
 class Arbiter {
  public:
   // Restore a disconnected player automatically only when their GUID is unique among known players.
-  int pad_added(int instance, const std::string &guid);
+  int pad_added(int instance, const std::string &guid, bool defer_fix = false);
   // A shared GUID requires the returning device to confirm a reserved slot, even if only one is vacant.
   unsigned reconnect_mask(const std::string &guid) const;
   bool confirm_reconnect(int instance, const std::string &guid, int id);
@@ -132,10 +132,12 @@ class Arbiter {
   // Owners are replaced by the saved map; the saved holder is restored if that player is known,
   // but a disconnected holder gives way to a connected player. On the first load, disregard menu-only seats.
   // Returns the number of reserved slots.
-  int load_meta(const Meta &m, bool keep_live = true);
+  int load_meta(const Meta &m, bool keep_live = true, bool defer_fix = false);
+
+  // Resolve the holder after all pads in a deferred rebind have been attached.
+  void fix_holder();
 
  private:
-  void fix_holder();
   Player p_[kMaxPlayers];
   int holder_ = 1;
   unsigned dialogs_ = 0;  // open modal UIs, one bit per DialogSource

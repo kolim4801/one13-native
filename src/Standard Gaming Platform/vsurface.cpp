@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: clip to exclusive surface bounds, unregister deleted surfaces, clean up failed from-file surface creation, and require two 16-bit surfaces for stretch blits.
+// Modified 2026-12-15 by the JA2 Native Port contributors: unlock destination surfaces when either shadow blitter fails.
 // Modified 2026-10-30 by the JA2 Native Port contributors: SurfaceData maps use a node pool on JA2_NATIVE (P-5 per-frame allocs); Modified 2026-11-23 for 64-bit Win64 uintptr_t cast
 #ifdef JA2_PRECOMPILED_HEADERS
 #include "JA2 SGP ALL.H"
@@ -290,31 +292,34 @@ void ClipRectangle::Set(int x1, int y1, int x2, int y2)
  */
 ClipRectangle::ClipType ClipRectangle::Clip(int& x, int& y, unsigned int& w, unsigned int& h)
 {
-	int right = x + w - 1;
-	int bottom = y + h - 1;
-	ClipType ct;
-	if( (ct = Clip(x,y,right,bottom)) == PartialClip)
-	{
-		w = right - x + 1;
-		h = bottom - y + 1;
-	}
-	return ct;
+	if( w == 0 || h == 0 || cr.iLeft >= cr.iRight || cr.iTop >= cr.iBottom )
+		return FullClip;
+
+	const long long x2 = (long long)x + w;
+	const long long y2 = (long long)y + h;
+	int right = (int)__min(x2, cr.iRight);
+	int bottom = (int)__min(y2, cr.iBottom);
+	const ClipType ct = Clip(x, y, right, bottom);
+	if( ct == FullClip )
+		return FullClip;
+	if( ct == NoClip && right == x2 && bottom == y2 )
+		return NoClip;
+
+	w = (unsigned int)((long long)right - x);
+	h = (unsigned int)((long long)bottom - y);
+	return PartialClip;
 }
 ClipRectangle::ClipType ClipRectangle::Clip(int& x1, int& y1, int& x2, int& y2)
 {
-	if( (x1 >= cr.iLeft)	&&
-		(x2 <= cr.iRight)	&&
-		(y1 >= cr.iTop)		&&
-		(y2 <= cr.iBottom) )
-	{
-		return NoClip;
-	}
-	if( (x1 > cr.iRight)	||	// right of rectangle
-		(x2 < cr.iLeft)		||	// left of rectangle
-		(y1 > cr.iBottom)	||	// below rectangle
-		(y2 < cr.iTop) )		// above rectangle
+	if( cr.iLeft >= cr.iRight || cr.iTop >= cr.iBottom ||
+		x1 >= x2 || y1 >= y2 ||
+		x1 >= cr.iRight || x2 <= cr.iLeft || y1 >= cr.iBottom || y2 <= cr.iTop )
 	{
 		return FullClip;
+	}
+	if( x1 >= cr.iLeft && x2 <= cr.iRight && y1 >= cr.iTop && y2 <= cr.iBottom )
+	{
+		return NoClip;
 	}
 	if( x1 < cr.iLeft)		x1 = cr.iLeft;
 	if( x2 > cr.iRight)		x2 = cr.iRight;
@@ -1291,11 +1296,53 @@ HVSURFACE CreateVideoSurface( VSURFACE_DESC *VSurfaceDesc )
 
 	if ( VSurfaceDesc->fCreateFlags & VSURFACE_CREATE_FROMFILE )
 	{
-		tempRect.iLeft = 0;
-		tempRect.iTop = 0;
-		tempRect.iRight = hImage->usWidth-1;
-		tempRect.iBottom = hImage->usHeight-1;
-		SetVideoSurfaceDataFromHImage( hVSurface, hImage, 0, 0, &tempRect );
+		BOOLEAN fCopied = FALSE;
+#ifdef NO_ZLIB_COMPRESSION
+		const BOOLEAN fSupportedEncoding = ( hImage->fFlags & ( IMAGE_TRLECOMPRESSED | IMAGE_COMPRESSED ) ) == 0;
+		const BOOLEAN fExclusive = ( hImage->ubBitDepth == 32 );
+#else
+		const BOOLEAN fSupportedEncoding = ( hImage->fFlags & IMAGE_TRLECOMPRESSED ) == 0 &&
+			( ( hImage->fFlags & IMAGE_COMPRESSED ) == 0 || hImage->ubBitDepth == 8 );
+		const BOOLEAN fExclusive = ( hImage->ubBitDepth == 32 ) || ( ( hImage->fFlags & IMAGE_COMPRESSED ) != 0 );
+#endif
+		if ( fSupportedEncoding && hImage->ubBitDepth != 24 && hImage->pImageData != NULL &&
+			hImage->usWidth > 0 && hImage->usHeight > 0 )
+		{
+			if ( fExclusive )
+			{
+				fCopied = SetVideoSurfaceDataFromHImage( hVSurface, hImage, 0, 0, NULL );
+			}
+			else
+			{
+				tempRect.iLeft = 0;
+				tempRect.iTop = 0;
+				tempRect.iRight = hImage->usWidth - 1;
+				tempRect.iBottom = hImage->usHeight - 1;
+				fCopied = SetVideoSurfaceDataFromHImage( hVSurface, hImage, 0, 0, &tempRect );
+			}
+		}
+		if ( !fCopied )
+		{
+			DbgMessage( TOPIC_VIDEOSURFACE, DBG_LEVEL_2, String( "Failed to copy HIMAGE to new Video Surface" ) );
+			DestroyImage( hImage );
+
+			LPDIRECTDRAWSURFACE2 lpFailDDSurface = (LPDIRECTDRAWSURFACE2)hVSurface->pSurfaceData;
+			if ( hVSurface->pSurfaceData1 != NULL || lpFailDDSurface != NULL )
+			{
+				DDReleaseSurface( (LPDIRECTDRAWSURFACE*)&hVSurface->pSurfaceData1, &lpFailDDSurface );
+			}
+			if ( hVSurface->pSavedSurfaceData1 != NULL || hVSurface->pSavedSurfaceData != NULL )
+			{
+				DDReleaseSurface( (LPDIRECTDRAWSURFACE*)&hVSurface->pSavedSurfaceData1,
+					(LPDIRECTDRAWSURFACE2*)&hVSurface->pSavedSurfaceData );
+			}
+			if ( hVSurface->RegionList != NULL )
+			{
+				DeleteList( hVSurface->RegionList );
+			}
+			MemFree( hVSurface );
+			return( NULL );
+		}
 
 		//
 		// Set palette from himage
@@ -1637,6 +1684,7 @@ BOOLEAN DeleteVideoSurfaceFromIndex( UINT32 uiIndex )
 		{ //Found the node, so detach it and delete it.
 
 			//Deallocate the memory for the video surface
+			SurfaceData::UnRegisterSurface(uiIndex);
 			DeleteVideoSurface( curr->hVSurface );
 
 			if( curr == gpVSurfaceHead )
@@ -2308,6 +2356,11 @@ BOOLEAN ClipReleatedSrcAndDestRectangles( HVSURFACE hDestVSurface, HVSURFACE hSr
 	Assert( hDestVSurface != NULL );
 	Assert( hSrcVSurface != NULL );
 
+	if ( DestRect->right <= 0 || DestRect->bottom <= 0 || SrcRect->right <= 0 || SrcRect->bottom <= 0 )
+	{
+		return( FALSE );
+	}
+
 	// Check for invalid start positions and clip by ignoring blit
 	if ( DestRect->left >= hDestVSurface->usWidth || DestRect->top >= hDestVSurface->usHeight )
 	{
@@ -2377,7 +2430,8 @@ BOOLEAN ClipReleatedSrcAndDestRectangles( HVSURFACE hDestVSurface, HVSURFACE hSr
 		DestRect->top = DestRect->bottom - ( SrcRect->bottom - SrcRect->top );
 	}
 
-	return( TRUE );
+	return( DestRect->left < DestRect->right && DestRect->top < DestRect->bottom &&
+			SrcRect->left < SrcRect->right && SrcRect->top < SrcRect->bottom );
 }
 
 
@@ -2485,8 +2539,8 @@ BOOLEAN BltVSurfaceUsingDD( HVSURFACE hDestVSurface, HVSURFACE hSrcVSurface, UIN
 			return( TRUE );
 		}
 
-		// Check values for 0 size
-		if ( DestRect.top == DestRect.bottom || DestRect.right == DestRect.left )
+		// Check for empty or inverted rectangles
+		if ( DestRect.top >= DestRect.bottom || DestRect.left >= DestRect.right )
 		{
 			return( TRUE );
 		}
@@ -2584,6 +2638,7 @@ BOOLEAN InternalShadowVideoSurfaceRect(  UINT32	uiDestVSurface, INT32 X1, INT32 
 		if(!Blt16BPPBufferShadowRect(pBuffer, uiPitch, &area))
 		{
 			// Blit has failed if false returned
+			UnLockVideoSurface( uiDestVSurface );
 			return( FALSE );
 		}
 	}
@@ -2593,6 +2648,7 @@ BOOLEAN InternalShadowVideoSurfaceRect(  UINT32	uiDestVSurface, INT32 X1, INT32 
 		if(!Blt16BPPBufferShadowRectAlternateTable(pBuffer, uiPitch, &area))
 		{
 			// Blit has failed if false returned
+			UnLockVideoSurface( uiDestVSurface );
 			return( FALSE );
 		}
 	}
@@ -2674,7 +2730,7 @@ BOOLEAN BltStretchVideoSurface(UINT32 uiDestVSurface, UINT32 uiSrcVSurface, INT3
 	}
 
 	//if the 2 images are not both 16bpp, return FALSE
-	if( (hDestVSurface->ubBitDepth != 16) && (hSrcVSurface->ubBitDepth != 16) )
+	if( (hDestVSurface->ubBitDepth != 16) || (hSrcVSurface->ubBitDepth != 16) )
 		return(FALSE);
 
 	if(!BltVSurfaceUsingDDBlt( hDestVSurface, hSrcVSurface, fBltFlags, iDestX, iDestY, (RECT*)SrcRect, (RECT*)DestRect ) )

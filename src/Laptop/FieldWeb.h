@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: declare conquest arrival recording.
 // Modified 2026-12-12 by the JA2 Native Port contributors: connect campaign notices to strategic events.
 #ifndef JA2N_FIELD_WEB_H
 #define JA2N_FIELD_WEB_H
@@ -11,6 +12,9 @@ void SaveFieldWebDailyGame();
 void RecordFieldWebEncounter(uint8_t npc, uint8_t merc, int8_t approach);
 void RecordFieldWebSectorReturn(int16_t x, int16_t y, int8_t level);
 void RecordFieldWebGroundArrival(uint8_t from, uint8_t to);
+#ifdef JA2UB
+void RecordFieldWebConquestArrivals(int16_t x, int16_t y, int8_t z);
+#endif
 void RecordFieldWebRepair(int16_t x, int16_t y, int8_t level);
 void RecordFieldWebLocalTraining(int16_t x, int16_t y, int8_t level);
 bool HasFieldWebEncounter(uint8_t npc);

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: reset large overview mode and validate scrolled mouse grid coordinates.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #include "builddefines.h"
 
@@ -618,6 +619,7 @@ void GoIntoOverheadMap( )
 		iOffsetVertical = 98;//(SCREEN_HEIGHT - 160) / 2 - 160;		// Vertical start position of the overview map
 		gfUseBiggerOverview = TRUE;
 	}else{
+		gfUseBiggerOverview = FALSE;
 	iOffsetHorizontal = (SCREEN_WIDTH / 2) - (640 / 2);		// Horizontal start postion of the overview map
 	iOffsetVertical = (SCREEN_HEIGHT - 160) / 2 - 160;		// Vertical start position of the overview map
 	//dnl ch85 060214 Calculate overhead map cords from your current position on big map
@@ -891,6 +893,7 @@ void ResetScrollOverheadMap(void)
 void KillOverheadMap()
 {
 	gfInOverheadMap = FALSE;
+	gfUseBiggerOverview = FALSE;
 	SetRenderFlags( RENDER_FLAG_FULL );
 	RenderWorld( );
 
@@ -2038,9 +2041,17 @@ BOOLEAN GetOverheadMouseGridNo( INT32 *psGridNo )
 
 		// Get new proposed center location.
 		GetFromAbsoluteScreenXYWorldXY( (INT32 *)&uiCellX, (INT32 *)&uiCellY, sWorldScreenX, sWorldScreenY );
+		uiCellX += ((giXA - 0) * CELL_X_SIZE);
+		uiCellY += ((giYA - WORLD_ROWS/2) * CELL_Y_SIZE);
+
+		if ( uiCellX < 0 || uiCellY < 0 ||
+			uiCellX >= WORLD_COLS * CELL_X_SIZE || uiCellY >= WORLD_ROWS * CELL_Y_SIZE )
+			return( FALSE );
 
 		// Get gridNo
 		(*psGridNo ) = MAPROWCOLTOPOS( ( uiCellY / CELL_Y_SIZE ), ( uiCellX / CELL_X_SIZE ) );
+		if ( *psGridNo < 0 || *psGridNo >= WORLD_MAX )
+			return( FALSE );
 
 		// Adjust for height.....
 		sWorldScreenY = sWorldScreenY + gpWorldLevelData[ (*psGridNo) ].sHeight;
@@ -2051,8 +2062,14 @@ BOOLEAN GetOverheadMouseGridNo( INT32 *psGridNo )
 		uiCellX += ((giXA - 0) * CELL_X_SIZE);
 		uiCellY += ((giYA - WORLD_ROWS/2) * CELL_Y_SIZE);
 
+		if ( uiCellX < 0 || uiCellY < 0 ||
+			uiCellX >= WORLD_COLS * CELL_X_SIZE || uiCellY >= WORLD_ROWS * CELL_Y_SIZE )
+			return( FALSE );
+
 		// Get gridNo
 		(*psGridNo ) = MAPROWCOLTOPOS( ( uiCellY / CELL_Y_SIZE ), ( uiCellX / CELL_X_SIZE ) );
+		if ( *psGridNo < 0 || *psGridNo >= WORLD_MAX )
+			return( FALSE );
 
 		return( TRUE );
 	}
@@ -2096,9 +2113,17 @@ BOOLEAN GetOverheadMouseGridNoForFullSoldiersGridNo( INT32 *psGridNo )
 
 		// Get new proposed center location.
 		GetFromAbsoluteScreenXYWorldXY( (INT32 *)&uiCellX, (INT32 *)&uiCellY, sWorldScreenX, sWorldScreenY );
+		uiCellX += ((giXA - 0) * CELL_X_SIZE);
+		uiCellY += ((giYA - WORLD_ROWS/2) * CELL_Y_SIZE);
+
+		if ( uiCellX < 0 || uiCellY < 0 ||
+			uiCellX >= WORLD_COLS * CELL_X_SIZE || uiCellY >= WORLD_ROWS * CELL_Y_SIZE )
+			return( FALSE );
 
 		// Get gridNo
 		(*psGridNo ) = MAPROWCOLTOPOS( ( uiCellY / CELL_Y_SIZE ), ( uiCellX / CELL_X_SIZE ) );
+		if ( *psGridNo < 0 || *psGridNo >= WORLD_MAX )
+			return( FALSE );
 
 		// Adjust for height.....
 		sWorldScreenY = sWorldScreenY + gpWorldLevelData[ (*psGridNo) ].sHeight;
@@ -2109,8 +2134,14 @@ BOOLEAN GetOverheadMouseGridNoForFullSoldiersGridNo( INT32 *psGridNo )
 		uiCellX += ((giXA - 0) * CELL_X_SIZE);
 		uiCellY += ((giYA - WORLD_ROWS/2) * CELL_Y_SIZE);
 
+		if ( uiCellX < 0 || uiCellY < 0 ||
+			uiCellX >= WORLD_COLS * CELL_X_SIZE || uiCellY >= WORLD_ROWS * CELL_Y_SIZE )
+			return( FALSE );
+
 		// Get gridNo
 		(*psGridNo ) = MAPROWCOLTOPOS( ( uiCellY / CELL_Y_SIZE ), ( uiCellX / CELL_X_SIZE ) );
+		if ( *psGridNo < 0 || *psGridNo >= WORLD_MAX )
+			return( FALSE );
 
 		return( TRUE );
 	}

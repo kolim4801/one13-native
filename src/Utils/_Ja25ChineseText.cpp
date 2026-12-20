@@ -1,4 +1,5 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-15 by the JA2 Native Port contributors: add the missing detailed cover display labels.
+// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("CHINESE")
 
@@ -503,7 +504,11 @@ STR16 gzDisplayCoverText[]=
 	u"沙漠和城市",
 	u"沙漠和雪地",
 	u"城市和雪地",
-	u"-" // yes empty for now
+	u"-", // yes empty for now
+	u"隐蔽程度: %d/100, 光亮度: %d/100",
+	u"脚步声音量",
+	u"潜行难度",
+	u"陷阱等级",
 };
 
 #endif

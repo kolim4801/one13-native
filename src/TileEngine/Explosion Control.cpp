@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: exclude Classic Joe from JA2UB blast damage resistance.
 // Modified 2026-12-07 by the JA2 Native Port contributors: optional controller rumble feedback.
 // Modified 2026-12-11 by the JA2 Native Port contributors: use the configured prison for blast-triggered escape checks.
 #ifdef JA2_SDL
@@ -1880,7 +1881,9 @@ BOOLEAN DamageSoldierFromBlast( UINT8 ubPerson, UINT8 ubOwner, INT32 sBombGridNo
 		{
 			case CARMEN:
 			case QUEEN:
+#ifndef JA2UB
 			case JOE:
+#endif
 			case ANNIE:
 			case CHRIS:
 			case KINGPIN:

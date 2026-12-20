@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate vehicle lookup before updating the squad movement group.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -242,6 +243,31 @@ BOOLEAN AddCharacterToSquad( SOLDIERTYPE *pCharacter, INT8 bSquadValue )
 		// free slot, add here
 		if( Squad[ bSquadValue ][ bCounter ] == NULL )
 		{
+			INT32 iMatchedVehicleId = -1;
+			if ( IsVehicle( pCharacter ) )
+			{
+				if ( VehicleIdIsValid( pCharacter->bVehicleID ) &&
+					 pVehicleList[ pCharacter->bVehicleID ].fValid &&
+					 pVehicleList[ pCharacter->bVehicleID ].ubProfileID == pCharacter->ubProfile )
+				{
+					iMatchedVehicleId = pCharacter->bVehicleID;
+				}
+				else
+				{
+					for ( INT32 iCounter = 0; iCounter < ubNumberOfVehicles; iCounter++ )
+					{
+						if ( pVehicleList[ iCounter ].fValid && pVehicleList[ iCounter ].ubProfileID == pCharacter->ubProfile )
+						{
+							iMatchedVehicleId = iCounter;
+							break;
+						}
+					}
+				}
+				if ( !VehicleIdIsValid( iMatchedVehicleId ) )
+				{
+					return ( FALSE );
+				}
+			}
 			// check if squad empty, if not check sector x,y,z are the same as this guys
 			if( SquadIsEmpty( bSquadValue ) == FALSE )
 			{
@@ -340,15 +366,9 @@ BOOLEAN AddCharacterToSquad( SOLDIERTYPE *pCharacter, INT8 bSquadValue )
 			}
 			else if( IsVehicle(pCharacter) )
 			{
-				INT32 iCounter = 0;
-				for( iCounter = 0; iCounter < ubNumberOfVehicles ; iCounter++ )
-				{
-					if(pVehicleList[ iCounter ].ubProfileID == pCharacter->ubProfile)
-						break;
-				}
-				//AddPlayerToGroup( pVehicleList[iCounter].ubMovementGroup, pCharacter	);
-				SetGroupSectorValue( pCharacter->sSectorX, pCharacter->sSectorY, pCharacter->bSectorZ, pVehicleList[iCounter].ubMovementGroup );
-				pCharacter->ubGroupID = pVehicleList[iCounter].ubMovementGroup;
+				//AddPlayerToGroup( pVehicleList[ iMatchedVehicleId ].ubMovementGroup, pCharacter	);
+				SetGroupSectorValue( pCharacter->sSectorX, pCharacter->sSectorY, pCharacter->bSectorZ, pVehicleList[ iMatchedVehicleId ].ubMovementGroup );
+				pCharacter->ubGroupID = pVehicleList[ iMatchedVehicleId ].ubMovementGroup;
 			}
 			else
 			{

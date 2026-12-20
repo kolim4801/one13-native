@@ -88,6 +88,7 @@ Ja2FieldAction ja2_field_pickup_action(unsigned visible_items);
 Ja2FieldAction ja2_field_climb_action(unsigned level, bool legitimate);
 uint64_t ja2_field_add_item(uint64_t contents, uint32_t world_index, unsigned item, unsigned quantity);
 Ja2FieldStatus ja2_field_status(Ja2FieldFacts facts);
+Ja2FieldStatus ja2_field_vault_status(Ja2FieldFacts facts, bool backpack_blocks_roof_climb);
 bool ja2_field_same(const Ja2FieldIdentity *first, const Ja2FieldIdentity *second);
 Ja2FieldPosition ja2_field_position(Ja2TacticalRect viewport, int x, int y);
 bool ja2_field_chip_at(Ja2FieldPosition position, int x, int y);

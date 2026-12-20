@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Pass dialogue buffer capacities and validate both opinion profiles.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""); see git log.
 /**
 * @file
@@ -1004,18 +1005,18 @@ BOOLEAN DynamicOpinionTacticalCharacterDialogue( DynamicOpinionSpeechEvent& aEve
 	}
 
 	// insert character nicknames
-	ReplaceTextWithOtherText( gzQuoteStr, u"$VICTIM$", gMercProfiles[aEvent.data.event.ubProfileComplainant].zNickname );
-	ReplaceTextWithOtherText( gzQuoteStr, u"$CAUSE$", gMercProfiles[aEvent.data.event.ubProfileCause].zNickname );
-	ReplaceTextWithOtherText( gzQuoteStr, u"$INTERJECTOR$", gMercProfiles[aEvent.data.ubProfileINTERJECTOR].zNickname );
-	ReplaceTextWithOtherText( gzQuoteStr, u"$SPEAKER$", gMercProfiles[aEvent.usSpeaker].zNickname );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$VICTIM$", gMercProfiles[aEvent.data.event.ubProfileComplainant].zNickname, 500 );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$CAUSE$", gMercProfiles[aEvent.data.event.ubProfileCause].zNickname, 500 );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$INTERJECTOR$", gMercProfiles[aEvent.data.ubProfileINTERJECTOR].zNickname, 500 );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$SPEAKER$", gMercProfiles[aEvent.usSpeaker].zNickname, 500 );
 
 	// insert 'he'/'she', 'him'/'her'
-	ReplaceTextWithOtherText( gzQuoteStr, u"$VICTIM_GENDER$", (gMercProfiles[aEvent.data.event.ubProfileComplainant].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1] );
-	ReplaceTextWithOtherText( gzQuoteStr, u"$VICTIM_PRONOUN$", (gMercProfiles[aEvent.data.event.ubProfileComplainant].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3] );
-	ReplaceTextWithOtherText( gzQuoteStr, u"$CAUSE_GENDER$", (gMercProfiles[aEvent.data.event.ubProfileCause].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1] );
-	ReplaceTextWithOtherText( gzQuoteStr, u"$CAUSE_PRONOUN$", (gMercProfiles[aEvent.data.event.ubProfileCause].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3] );
-	ReplaceTextWithOtherText( gzQuoteStr, u"$INTERJECTOR_GENDER$", (gMercProfiles[aEvent.data.ubProfileINTERJECTOR].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1] );
-	ReplaceTextWithOtherText( gzQuoteStr, u"$INTERJECTOR_PRONOUN$", (gMercProfiles[aEvent.data.ubProfileINTERJECTOR].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3] );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$VICTIM_GENDER$", (gMercProfiles[aEvent.data.event.ubProfileComplainant].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1], 500 );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$VICTIM_PRONOUN$", (gMercProfiles[aEvent.data.event.ubProfileComplainant].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3], 500 );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$CAUSE_GENDER$", (gMercProfiles[aEvent.data.event.ubProfileCause].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1], 500 );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$CAUSE_PRONOUN$", (gMercProfiles[aEvent.data.event.ubProfileCause].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3], 500 );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$INTERJECTOR_GENDER$", (gMercProfiles[aEvent.data.ubProfileINTERJECTOR].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1], 500 );
+	ReplaceTextWithOtherText( gzQuoteStr, u"$INTERJECTOR_PRONOUN$", (gMercProfiles[aEvent.data.ubProfileINTERJECTOR].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3], 500 );
 	
 	pDDBox->SetText( gzQuoteStr );
 	pDDBox->SetEvent( aEvent );
@@ -1034,16 +1035,16 @@ BOOLEAN DynamicOpinionTacticalCharacterDialogue( DynamicOpinionSpeechEvent& aEve
 			wcscpy( stupidarray[i], szDynamicDialogueText_DOST_INTERJECTOR_DIALOGUESELECTION_SHORTTEXT[i] );
 
 			// insert character nicknames
-			ReplaceTextWithOtherText( stupidarray[i], u"$VICTIM$", gMercProfiles[aEvent.data.event.ubProfileComplainant].zNickname );
-			ReplaceTextWithOtherText( stupidarray[i], u"$CAUSE$", gMercProfiles[aEvent.data.event.ubProfileCause].zNickname );
-			ReplaceTextWithOtherText( stupidarray[i], u"$INTERJECTOR$", gMercProfiles[aEvent.data.ubProfileINTERJECTOR].zNickname );
-			ReplaceTextWithOtherText( stupidarray[i], u"SPEAKER", gMercProfiles[aEvent.usSpeaker].zNickname );
+			ReplaceTextWithOtherText( stupidarray[i], u"$VICTIM$", gMercProfiles[aEvent.data.event.ubProfileComplainant].zNickname, 100 );
+			ReplaceTextWithOtherText( stupidarray[i], u"$CAUSE$", gMercProfiles[aEvent.data.event.ubProfileCause].zNickname, 100 );
+			ReplaceTextWithOtherText( stupidarray[i], u"$INTERJECTOR$", gMercProfiles[aEvent.data.ubProfileINTERJECTOR].zNickname, 100 );
+			ReplaceTextWithOtherText( stupidarray[i], u"SPEAKER", gMercProfiles[aEvent.usSpeaker].zNickname, 100 );
 
 			// insert 'he'/'she', 'him'/'her'
-			ReplaceTextWithOtherText( stupidarray[i], u"$VICTIM_GENDER$", (gMercProfiles[aEvent.data.event.ubProfileComplainant].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1] );
-			ReplaceTextWithOtherText( stupidarray[i], u"$VICTIM_PRONOUN$", (gMercProfiles[aEvent.data.event.ubProfileComplainant].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3] );
-			ReplaceTextWithOtherText( stupidarray[i], u"$CAUSE_GENDER$", (gMercProfiles[aEvent.data.event.ubProfileCause].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1] );
-			ReplaceTextWithOtherText( stupidarray[i], u"$CAUSE_PRONOUN$", (gMercProfiles[aEvent.data.event.ubProfileCause].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3] );
+			ReplaceTextWithOtherText( stupidarray[i], u"$VICTIM_GENDER$", (gMercProfiles[aEvent.data.event.ubProfileComplainant].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1], 100 );
+			ReplaceTextWithOtherText( stupidarray[i], u"$VICTIM_PRONOUN$", (gMercProfiles[aEvent.data.event.ubProfileComplainant].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3], 100 );
+			ReplaceTextWithOtherText( stupidarray[i], u"$CAUSE_GENDER$", (gMercProfiles[aEvent.data.event.ubProfileCause].bSex == MALE) ? szDynamicDialogueText_GenderText[0] : szDynamicDialogueText_GenderText[1], 100 );
+			ReplaceTextWithOtherText( stupidarray[i], u"$CAUSE_PRONOUN$", (gMercProfiles[aEvent.data.event.ubProfileCause].bSex == MALE) ? szDynamicDialogueText_GenderText[2] : szDynamicDialogueText_GenderText[3], 100 );
 
 			entryvec.push_back( std::make_pair( i, stupidarray[i] ) );
 		}
@@ -1248,7 +1249,7 @@ INT8 GetDynamicOpinionDay( UINT8 usProfileA, UINT8 usProfileB, UINT8 usDay )
 {
 	INT32 opinion = 0;
 
-	if ( usProfileA == NO_PROFILE || usProfileA == NO_PROFILE )
+	if ( usProfileA == NO_PROFILE || usProfileB == NO_PROFILE || usProfileA >= NUM_PROFILES || usProfileB >= NUM_PROFILES )
 		return opinion;
 
 	// only for today (0) or one of the last 3 days (1-3)
@@ -1275,7 +1276,7 @@ INT8 GetDynamicOpinion( UINT8 usProfileA, UINT8 usProfileB, UINT8 usEvent )
 {
 	INT32 opinion = 0;
 
-	if ( usProfileA == NO_PROFILE || usProfileA == NO_PROFILE )
+	if ( usProfileA == NO_PROFILE || usProfileB == NO_PROFILE || usProfileA >= NUM_PROFILES || usProfileB >= NUM_PROFILES )
 		return opinion;
 
 	if ( usEvent >= OPINIONEVENT_MAX )

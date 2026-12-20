@@ -1,4 +1,6 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: restore the item sale label and complete weapon and vehicle tooltips.
+// Modified 2026-12-15 by the JA2 Native Port contributors: add missing web titles and separate facility error messages.
+// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("GERMAN")
 
@@ -3242,7 +3244,7 @@ CHAR16 TacticalStr[][ MED_STRING_LENGTH ] =
 	u"Weiter",					//an abbrieviation for "Continued" (displayed on merc portrait)
 	u"Schleichen aus für %s.",
 	u"Schleichen an für %s.",
-	u"Fahrer",
+	u"Zustand: %d/%d\nTreibstoff: %d/%d",
 	u"Fahrzeug verlassen",
 	u"Trupp wechseln",
 	u"Fahren",
@@ -3877,6 +3879,7 @@ STR16 pTransactionText[] =
 	u"Miliz in %s ausbilden",		// initial cost to equip a town's militia
 	u"Gegenstände von %s gekauft.",	//is used for the Shop keeper interface. The dealers name will be appended to the end of the string.
 	u"%s hat Geld angelegt.",
+	u"Gegenstände an Einheimische verkauft",
 	u"Betriebskosten",			// HEADROCK HAM 3.6
 	u"Unterhaltskosten für Miliz",		// HEADROCK HAM 3.6
 	u"Lösegeld erpresst",	// Flugente: prisoner system
@@ -4423,6 +4426,8 @@ STR16 pWebPagesTitles[] =
 	u"Enzyklopädie - Daten",
 	u"Einsatzbesprechung",
 	u"Einsatzbesprechung - Daten",
+	u"Einsatzbesprechung",
+	u"A.I.M. Veteranen",
 };
 
 STR16 pShowBookmarkString[] = 
@@ -7052,8 +7057,8 @@ STR16 gzFacilityErrorMessage[]=
 	// 21 - 25
 	u"%s wurde verletzt beim Arbeiten in Sektor %s. Es scheint aber nichts Ernstes zu sein.",
 	u"%s wurde verletzt beim Arbeiten in der %s in %s. Es scheint aber nichts Ernstes zu sein.",
-	u"Die Einwohner von %s scheinen sich über die Anwesenheit von %s aufzuregen."
-	u"Die Einwohner von %s scheinen sich über die Arbeit von %s in der %s aufzuregen."
+	u"Die Einwohner von %s scheinen sich über die Anwesenheit von %s aufzuregen.",
+	u"Die Einwohner von %s scheinen sich über die Arbeit von %s in der %s aufzuregen.",
 	u"%ss Handeln im Sektor %s hat einen Loyalitätsverlust in der gesamten Region bewirkt!",
 	// 26 - 30
 	u"%ss Handeln in der %s in %s hat einen Loyalitätsverlust in der gesamten Region bewirkt!",
@@ -7341,6 +7346,7 @@ STR16 szUDBGenWeaponsStatsTooltipText[]=
 	u"",	// No longer used!
 	u"|G|e|s|a|m|t|e|r| |R|ü|c|k|s|t|o|ß",
 	u"|A|u|t|o|f|e|u|e|r |p|r|o |5 |A|P|s",
+	u"",
 };
 
 STR16 szUDBGenWeaponsStatsExplanationsTooltipText[]=

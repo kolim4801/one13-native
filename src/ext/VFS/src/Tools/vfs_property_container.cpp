@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: handle whitespace-only INI lines and clamp unsigned properties.
 /* 
  * bfVFS : vfs/Tools/vfs_property_container.cpp
  *  - <string,string> key-value map with capability to convert values to other types
@@ -348,6 +349,11 @@ bool vfs::PropertyContainer::writeToIniFile(vfs::Path const& sFilename, bool bCr
 			{
 				// remove leading white spaces
 				::size_t iStart = sBuffer.find_first_not_of(" \t",0);
+				if(iStart == std::string::npos)
+				{
+					outbuffer << ENDL;
+					continue;
+				}
 				char first = sBuffer.at(iStart);
 				switch(first)
 				{
@@ -581,7 +587,7 @@ vfs::Int64 vfs::PropertyContainer::getIntProperty(vfs::String const& sSection, v
 
 vfs::UInt64 vfs::PropertyContainer::getUIntProperty(vfs::String const& sSection, vfs::String const& sKey, vfs::UInt64 iDefaultValue, vfs::UInt64 iMinValue, vfs::UInt64 iMaxValue)
 {
-	return std::min<vfs::UInt64>(iMaxValue, std::max<vfs::UInt64>(iMinValue, this->getIntProperty(sSection, sKey, iDefaultValue)));
+	return std::min<vfs::UInt64>(iMaxValue, std::max<vfs::UInt64>(iMinValue, this->getUIntProperty(sSection, sKey, iDefaultValue)));
 }
 
 vfs::UInt64 vfs::PropertyContainer::getUIntProperty(vfs::String const& sSection, vfs::String const& sKey, vfs::UInt64 iDefaultValue)

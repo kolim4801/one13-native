@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: guard playable Speck dialogue against missing soldiers.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -1054,7 +1055,9 @@ void DailyUpdateOfMercSite( UINT16 usDate)
 			else
 			{
 				// anv: Have speck complain personally
-				TacticalCharacterDialogue( FindSoldierByProfileID( SPECK_PLAYABLE , TRUE ) , SPECK_PLAYABLE_QUOTE_PLAYER_OWES_SPECK_ACCOUNT_SUSPENDED );
+				SOLDIERTYPE *pSpeck = FindSoldierByProfileID(SPECK_PLAYABLE, TRUE);
+				if (pSpeck)
+					TacticalCharacterDialogue(pSpeck, SPECK_PLAYABLE_QUOTE_PLAYER_OWES_SPECK_ACCOUNT_SUSPENDED);
 			}
 		}
 	}
@@ -1073,7 +1076,9 @@ void DailyUpdateOfMercSite( UINT16 usDate)
 			else
 			{
 				// anv: Have speck complain personally
-				TacticalCharacterDialogue( FindSoldierByProfileID( SPECK_PLAYABLE , TRUE ) , SPECK_PLAYABLE_QUOTE_PLAYER_OWES_SPECK_ALMOST_BANKRUPT_2);
+				SOLDIERTYPE *pSpeck = FindSoldierByProfileID(SPECK_PLAYABLE, TRUE);
+				if (pSpeck)
+					TacticalCharacterDialogue(pSpeck, SPECK_PLAYABLE_QUOTE_PLAYER_OWES_SPECK_ALMOST_BANKRUPT_2);
 			}
 		}
 	}
@@ -1092,7 +1097,9 @@ void DailyUpdateOfMercSite( UINT16 usDate)
 			else
 			{
 				// anv: Have speck complain personally
-				TacticalCharacterDialogue( FindSoldierByProfileID( SPECK_PLAYABLE , TRUE ) , SPECK_PLAYABLE_QUOTE_PLAYER_OWES_SPECK_ALMOST_BANKRUPT_1 );
+				SOLDIERTYPE *pSpeck = FindSoldierByProfileID(SPECK_PLAYABLE, TRUE);
+				if (pSpeck)
+					TacticalCharacterDialogue(pSpeck, SPECK_PLAYABLE_QUOTE_PLAYER_OWES_SPECK_ALMOST_BANKRUPT_1);
 			}
 		}
 	}
@@ -2917,7 +2924,9 @@ void GetMercSiteBackOnline()
 	else
 	{
 		// anv: Have Speck inform player personally
-		TacticalCharacterDialogue( FindSoldierByProfileID( SPECK_PLAYABLE , TRUE ), SPECK_PLAYABLE_QUOTE_SERVER_WENT_DOWN );
+		SOLDIERTYPE *pSpeck = FindSoldierByProfileID(SPECK_PLAYABLE, TRUE);
+		if (pSpeck)
+			TacticalCharacterDialogue(pSpeck, SPECK_PLAYABLE_QUOTE_SERVER_WENT_DOWN);
 		// don't bring this up again
 		LaptopSaveInfo.fFirstVisitSinceServerWentDown = 2;
 	}
@@ -3223,7 +3232,9 @@ void NewMercsAvailableAtMercSiteCallBack( )
 				else
 				{
 					// anv: Have speck inform player personally
-					TacticalCharacterDialogue( FindSoldierByProfileID( SPECK_PLAYABLE, TRUE ), SPECK_PLAYABLE_QUOTE_NEW_MERCS_AVAILABLE );
+					SOLDIERTYPE *pSpeck = FindSoldierByProfileID(SPECK_PLAYABLE, TRUE);
+					if (pSpeck)
+						TacticalCharacterDialogue(pSpeck, SPECK_PLAYABLE_QUOTE_NEW_MERCS_AVAILABLE);
 				}
 #endif
 			}

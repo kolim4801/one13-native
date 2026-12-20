@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: guard short library names and free failed location allocations.
 /*
  * Modified 2026-11-08 by the JA2 Native Port contributors: optional LIBRARY locations whose
  * file is absent (e.g. German.slf in vfs_config.AR.ini) are skipped with an INFO log instead
@@ -45,6 +46,8 @@
 
 #include <vfs/Aspects/vfs_logging.h>
 #include <vfs/Aspects/vfs_settings.h>
+
+#include <memory>
 
 /////////////////////////////////
 
@@ -183,6 +186,7 @@ bool vfs_init::initWriteProfile(vfs::CVirtualProfile &rProf)
 		pDirTree = new vfs::CDirectoryTree(vfs::Path(vfs::Const::EMPTY()),rProf.cRoot);
 		if(!pDirTree->init())
 		{
+			delete pDirTree;
 			return false;
 		}
 		VFS_TRYCATCH_RETHROW( rProf.addLocation(pDirTree), L"" );
@@ -238,7 +242,7 @@ bool vfs_init::initVirtualFileSystem(vfs_init::VfsConfig const& conf)
 			if(vfs::StrCmp::Equal(loc->m_type,L"LIBRARY"))
 			{
 				vfs::tReadableFile *pLibFile = NULL;
-				bool bOwnFile = false;
+				std::unique_ptr<vfs::CFile> ownedLibFile;
 
 				vfs::Path fullpath = profileRoot + loc->m_path;
 				VFS_LOG_INFO( _BS(L"    library : \"") << fullpath << L"\"" << _BS::wget );
@@ -259,8 +263,8 @@ bool vfs_init::initVirtualFileSystem(vfs_init::VfsConfig const& conf)
 							continue;
 						}
 					}
-					pLibFile = vfs::tReadableFile::cast( new vfs::CFile(fullpath) );
-					bOwnFile = true;
+					ownedLibFile.reset(new vfs::CFile(fullpath));
+					pLibFile = vfs::tReadableFile::cast(ownedLibFile.get());
 				}
 				if(!pLibFile && !loc->m_vfs_path.empty())
 				{
@@ -270,12 +274,16 @@ bool vfs_init::initVirtualFileSystem(vfs_init::VfsConfig const& conf)
 				if(pLibFile)
 				{
 					vfs::String full_str = pLibFile->getName()();
-					vfs::String ext = full_str.c_wcs().substr(full_str.length()-3,3);
+					vfs::String ext;
+					if(full_str.length() >= 3)
+					{
+						ext = full_str.c_wcs().substr(full_str.length()-3,3);
+					}
 					vfs::ILibrary *pLib = NULL;
 					if(vfs::StrCmp::Equal(ext,L"slf"))
 					{
 #ifdef VFS_WITH_SLF
-						pLib = new vfs::CSLFLibrary( pLibFile, loc->m_mount_point );
+						pLib = new vfs::CSLFLibrary( pLibFile, loc->m_mount_point, ownedLibFile.get() != NULL );
 #else
 						VFS_LOG_ERROR(L"Trying to init slf library : SLF support disabled");
 						continue;
@@ -284,7 +292,7 @@ bool vfs_init::initVirtualFileSystem(vfs_init::VfsConfig const& conf)
 					else if(vfs::StrCmp::Equal(ext,L".7z"))
 					{
 #ifdef VFS_WITH_7ZIP
-						pLib = new vfs::CUncompressed7zLibrary( pLibFile, loc->m_mount_point );
+						pLib = new vfs::CUncompressed7zLibrary( pLibFile, loc->m_mount_point, ownedLibFile.get() != NULL );
 #else
 						VFS_LOG_ERROR(L"Trying to init 7z library : 7zip support disabled");
 						continue;
@@ -294,8 +302,10 @@ bool vfs_init::initVirtualFileSystem(vfs_init::VfsConfig const& conf)
 					{
 						VFS_THROW(_BS(L"File [") << loc->m_path << L"] in not an SLF or 7z library" << _BS::wget);
 					}
+					ownedLibFile.release();
 					if(!pLib->init())
 					{
+						delete pLib;
 						if(!bOptional)
 						{
 							VFS_THROW(_BS(L"Could not initialize library [ ") << loc->m_path << L" ]" <<
@@ -335,6 +345,7 @@ bool vfs_init::initVirtualFileSystem(vfs_init::VfsConfig const& conf)
 				}
 				if(!init_success)
 				{
+					delete pDirLocation;
 					VFS_THROW(_BS(L"Could not initialize directory [\"") << loc->m_path << L"\"]" <<
 						L" in : profile [\"" << prof->m_name << L"\"]," <<
 						L" path [\"" << fullpath << L"\"]" << _BS::wget);

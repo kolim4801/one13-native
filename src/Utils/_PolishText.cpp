@@ -1,4 +1,6 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: escape the militia loyalty percent sign, restore the SAM sector placeholder, complete weapon tooltips, and fix the multiplayer download placeholder.
+// Modified 2026-12-15 by the JA2 Native Port contributors: add missing laptop titles and restore commas in turn, helicopter ETA, and facility assignment strings.
+// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // Modified 2026-12-11 by the JA2 Native Port contributors: distinguish outside assignments from an existing hire.
 // WANNE: This pragma should not be needed anymore for Polish version, after we set the encoding to UTF8 
 // WANNE: Yes we need this here exclusivly in Polish version, because we do not have a codepage in the code like for other versions.
@@ -1651,7 +1653,7 @@ CHAR16 TeamTurnString[][STRING_LENGTH] =
 	u"Tura przeciwnika",
 	u"Tura stworzeń",
 	u"Tura samoobrony",
-	u"Tura cywili"
+	u"Tura cywili",
 	u"Player_Plan",// planning turn
 	u"Client #1",//hayden
 	u"Client #2",//hayden
@@ -3498,7 +3500,7 @@ STR16 pHelicopterEtaStrings[] =
 	u"Skyrider",
 	u"Pasażerowie",
 	u"Helikopter został poważnie uszkodzony i musi wylądować na terenie wroga!",	// warning that the sector the helicopter is going to use for refueling is under enemy control -> 
-	u"Helikopter powróci teraz wprost do bazy, czy chcesz najpierw wysadzić pasażerów?"
+	u"Helikopter powróci teraz wprost do bazy, czy chcesz najpierw wysadzić pasażerów?",
 	u"Remaining Fuel:",	// TODO.Translate
 	u"Dist. To Refuel Site:",	// TODO.Translate
 };
@@ -4015,7 +4017,7 @@ STR16 pMapErrorString[] =
 	u"Zaatakowały cię dzikie koty, w sektorze %s!",
 	u"W sektorze %s znajduje się coś, co wygląda na legowisko dzikich kotów!", 
 	u"", 
-	u"Baza rakiet Ziemia-Powietrze została przejęta.",
+	u"Baza rakiet Ziemia-Powietrze w sektorze %s została przejęta.",
 //16-20
 	u"%s - kopalnia została przejęta. Twój dzienny przychód został zredukowany do %s.",
 	u"Nieprzyjaciel bezkonfliktowo przejął sektor %s.",
@@ -4488,6 +4490,8 @@ STR16 pWebPagesTitles[] =
 	u"Encyclopedia - Dane",
 	u"Briefing Room",
 	u"Briefing Room - Dane",
+	u"Briefing Room",
+	u"A.I.M. Weterani",
 };
 
 STR16 pShowBookmarkString[] =
@@ -5567,7 +5571,7 @@ STR16 pMilitiaConfirmStrings[] =
 	u"",	// unused
 	u"Szkolenie samoobrony w %d sektorach będzie kosztowało $ %d. %s", // cost to train sveral sectors at once
 	u"Nie masz %d$, aby wyszkolić samoobronę w tym mieście.",
-	u"%s musi mieć %d% lojalności, aby można było kontynuować szkolenie samoobrony.",
+	u"%s musi mieć %d%% lojalności, aby można było kontynuować szkolenie samoobrony.",
 	u"Nie możesz już dłużej szkolić samoobrony w mieście %s.",
 	u"Nie masz %d$ i nie możesz trenować tutaj ruchomej samoobrony.", // HEADROCK HAM 3.6: Mobile Militia
 	u"Kontynuuj trening ruchomej samoobrony w %s (%s %d)?", // HEADROCK HAM 3.6: Mobile Militia
@@ -6999,7 +7003,7 @@ STR16 MPClientMessage[] =
 	// 60
 	u"Pobrano wszystkie pliki z serwera.",
 	u"Pobrano '%S' z serwera",
-	u"Rozpoczęto pobieranie '%s' z serwera",
+	u"Rozpoczęto pobieranie '%S' z serwera",
 	u"Nie można rozpocząć gry dopóki wszyscy nie zakończą pobierania plików z serwera",
 	u"Ten serwer przed rozpoczęciem gry wymaga pobrania zmodyfikowanych plików, czy chcesz kontynuować",
 	// 65
@@ -7277,7 +7281,7 @@ STR16 gzFacilityAssignmentStrings[]=
 	u"AMBIENT",
 	u"Staff",
 	u"Eat",// TODO.Translate
-	u"Odpoczywa"
+	u"Odpoczywa",
 	u"Naprawa ekwipunku",
 	u"Naprawa %s",
 	u"Naprawa Robota",
@@ -7531,6 +7535,7 @@ STR16 szUDBGenWeaponsStatsTooltipText[]=
 	u"",	// No longer used!
 	u"|T|o|t|a|l |R|e|c|o|i|l",		// TODO.Translate
 	u"|A|u|t|o|f|i|r|e |B|u|l|l|e|t|s |p|e|r |5 |A|P|s",
+	u"",
 };
 
 STR16 szUDBGenWeaponsStatsExplanationsTooltipText[]=

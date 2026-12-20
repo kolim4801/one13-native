@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: render item text with a literal format string.
 // Modified 2026-12-14 by the JA2 Native Port contributors: allow free-pickup held items to be dropped without AP.
 // Modified 2026-10-30 by the JA2 Native Port contributors: co-op item rule between owners (CO-8); CO-8 item rule on merc pass and catch
 // Modified 2026-12-02 by the JA2 Native Port contributors: render a placeholder for missing inventory graphics.
@@ -89,6 +90,7 @@
 #endif
 
 #include "Multi Language Graphic Utils.h"
+#include "tactical_actions_game.h"
 
 #ifdef JA2UB
 #include "Ja25_Tactical.h"
@@ -5573,7 +5575,12 @@ BOOLEAN InternalInitItemDescriptionBox( OBJECTTYPE *pObject, INT16 sX, INT16 sY,
 
 	gfInItemDescBox = TRUE;
 
-	CHECKF( ReloadItemDesc( ) );
+	if ( !ReloadItemDesc( ) )
+	{
+		gfInItemDescBox = FALSE;
+		return( FALSE );
+	}
+	ja2_tactical_modal_popup_opened();
 
 	if ( gpItemPointer )
 	{
@@ -8292,6 +8299,7 @@ void DeleteItemDescriptionBox( )
 	DeleteVideoObjectFromIndex( guiItemGraphic );
 
 	gfInItemDescBox = FALSE;
+	ja2_tactical_modal_popup_closed();
 
 //	if( guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN  )
 	if( guiCurrentItemDescriptionScreen == MAP_SCREEN )
@@ -9621,6 +9629,7 @@ BOOLEAN InitSectorStackPopup( SOLDIERTYPE *pSoldier, WORLDITEM *pInventoryPoolLi
 	fInterfacePanelDirty = DIRTYLEVEL2;
 
 	gfInSectorStackPopup = TRUE;
+	ja2_tactical_modal_popup_opened();
 	fShowInventoryFlag = TRUE;
 
 	//Restrict mouse cursor to panel
@@ -9792,6 +9801,7 @@ BOOLEAN InitItemStackPopup( SOLDIERTYPE *pSoldier, UINT8 ubPosition, INT16 sInvX
 	}
 
 	gfInItemStackPopup = TRUE;
+	ja2_tactical_modal_popup_opened();
 
 	//Restrict mouse cursor to panel
 	aRect.iLeft = sInvX + sOffSetX;
@@ -9980,6 +9990,7 @@ void DeleteItemStackPopup( )
 
 	gfInItemStackPopup = FALSE;
 	gfInSectorStackPopup = FALSE;
+	ja2_tactical_modal_popup_closed();
 
 	for ( cnt = 0; cnt < gubNumItemPopups; cnt++ )
 	{
@@ -10101,6 +10112,7 @@ BOOLEAN InitKeyRingPopup( SOLDIERTYPE *pSoldier, INT16 sInvX, INT16 sInvY, INT16
 	}
 
 	gfInKeyRingPopup = TRUE;
+	ja2_tactical_modal_popup_opened();
 
 	//Restrict mouse cursor to panel
 	aRect.iLeft = gsKeyRingPopupInvX + sOffSetX;
@@ -10229,6 +10241,7 @@ void DeleteKeyRingPopup( )
 
 
 	gfInKeyRingPopup = FALSE;
+	ja2_tactical_modal_popup_closed();
 
 	for ( cnt = 0; cnt < NUMBER_KEYS_ON_KEYRING; cnt++ )
 	{
@@ -11311,7 +11324,7 @@ void RenderItemPickupMenu( )
 				  swprintf( pStr, u"%d", pObject->ubNumberOfObjects );
 
 				  VarFindFontRightCoordinates( sCenX, sCenY, 42, 1 , ITEM_FONT, &sFontX, &sFontY, pStr );
-				  mprintf_buffer( pDestBuf, uiDestPitchBYTES, ITEM_FONT, sFontX, sFontY, pStr );
+				  mprintf_buffer( pDestBuf, uiDestPitchBYTES, ITEM_FONT, sFontX, sFontY, u"%s", pStr );
 				}
       	SetFont( ITEMDESC_FONT );
 
@@ -11330,7 +11343,7 @@ void RenderItemPickupMenu( )
 
 				  sNewX = sCenX + 43 - uiStringLength - 4;
 
-  				mprintf_buffer( pDestBuf, uiDestPitchBYTES, ITEMDESC_FONT, sNewX, sNewY, pStr );
+				mprintf_buffer( pDestBuf, uiDestPitchBYTES, ITEMDESC_FONT, sNewX, sNewY, u"%s", pStr );
 				  //gprintfinvalidate( sNewX, sNewY, pStr );
 			  }
 
@@ -11350,7 +11363,7 @@ void RenderItemPickupMenu( )
 
 					  sNewX = sCenX + 43 - uiStringLength - 4;
 
-  					mprintf_buffer( pDestBuf, uiDestPitchBYTES, ITEMDESC_FONT, sNewX, sNewY, pStr );
+					mprintf_buffer( pDestBuf, uiDestPitchBYTES, ITEMDESC_FONT, sNewX, sNewY, u"%s", pStr );
 					  //gprintfinvalidate( sNewX, sNewY, pStr );
 				  }
 			  }
@@ -11396,7 +11409,7 @@ void RenderItemPickupMenu( )
 					swprintf( pStr, u"%s", ShortItemNames[ pObject->usItem ] );
 				}
 				VarFindFontCenterCoordinates( sCenX, sCenY, ITEMPICK_TEXT_WIDTH, 1 , ITEMDESC_FONT, &sFontX, &sFontY, pStr );
-				mprintf_buffer( pDestBuf, uiDestPitchBYTES, ITEMDESC_FONT, sFontX, sFontY, pStr );
+				mprintf_buffer( pDestBuf, uiDestPitchBYTES, ITEMDESC_FONT, sFontX, sFontY, u"%s", pStr );
 
 				sY += ITEMPICK_GRAPHIC_YSPACE;
 			}

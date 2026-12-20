@@ -588,13 +588,13 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
         snprintf(bin, sizeof(bin), "%s", camp->engine);
     }
 
+    bool has_ngplus = ngplus_path && ngplus_path[0];
     if (dry_run) {
         if (pad_mapper) {
             printf("%s --pad-mapper\n", bin);
         } else {
-            printf("%s%s --campaign-id %s%s%s\n", ngplus_path ? "" : "JA2N_NGPLUS_DISABLE=1 ", bin, campaign_id,
-                   ngplus_path && ngplus_path[0] ? " --ngplus-import " : "",
-                   ngplus_path && ngplus_path[0] ? ngplus_path : "");
+            printf("%s%s --campaign-id %s%s%s\n", has_ngplus ? "" : "JA2N_NGPLUS_DISABLE=1 ", bin, campaign_id,
+                   has_ngplus ? " --ngplus-import " : "", has_ngplus ? ngplus_path : "");
         }
         return 0;
     }
@@ -670,7 +670,7 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
     snprintf(e1, sizeof(e1), "JA2N_CAMPAIGN_ID=%s", campaign_id);
     snprintf(e2, sizeof(e2), "JA2N_HANDOFF_PATH=%s", handoff);
     snprintf(e3, sizeof(e3), "JA2N_CAMPAIGN_HANDOFF=%s", handoff);
-    const char* env_kv[] = { e1, e2, e3, ngplus_path ? NULL : "JA2N_NGPLUS_DISABLE=1", NULL };
+    const char* env_kv[] = { e1, e2, e3, has_ngplus ? NULL : "JA2N_NGPLUS_DISABLE=1", NULL };
 
     const char* argv[8];
     int ac = 0;
@@ -680,7 +680,7 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
     } else {
         argv[ac++] = "--campaign-id";
         argv[ac++] = campaign_id;
-        if (ngplus_path && ngplus_path[0]) {
+        if (has_ngplus) {
             argv[ac++] = "--ngplus-import";
             argv[ac++] = ngplus_path;
         }

@@ -49,7 +49,19 @@ UINT16 SCREEN_WIDTH = WIN_W;
 #include "vfs/Tools/vfs_hp_timer.h"
 #include "vfs/Tools/vfs_log.h"
 
-namespace vfs { HPTimer::HPTimer() {} HPTimer::~HPTimer() {} Log& Log::operator<<(char const*) { return *this; } Log& Log::operator<<(String const&) { return *this; } String::String(const char*) {} String::size_t String::length() const { return 0; } }
+namespace vfs {
+HPTimer::HPTimer() {}
+HPTimer::~HPTimer() {}
+Aspects::Mutex::~Mutex() {}
+Log::~Log() {}
+int Log::Reserve() { return 1; }
+int Log::Release() { return 0; }
+int Log::RefCount() { return 1; }
+Log& Log::operator<<(char const*) { return *this; }
+Log& Log::operator<<(String const&) { return *this; }
+String::String(const char*) {}
+String::size_t String::length() const { return 0; }
+}
 namespace sgp {
 Logger::Logger() {}
 Logger::~Logger() {}

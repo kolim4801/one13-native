@@ -1,4 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-15 by the JA2 Native Port contributors: use wchar_t literals in transfer rule diagnostics.
+// Modified 2026-12-16 by the JA2 Native Port contributors: skip whitespace-only rules and reuse guarded diagnostic conversion.
 #include "transfer_rules.h"
 #include "DEBUG.H"
 #include <vfs/Core/vfs.h>
@@ -49,6 +51,7 @@ bool CTransferRules::initFromTxtFile(vfs::tReadableFile* pFile)
 			{
 				// remove leading white spaces
 				::size_t iStart = sBuffer.find_first_not_of(" \t",0);
+				if (iStart == std::string::npos) continue;
 				char first = sBuffer.at(iStart);
 				switch(first)
 				{
@@ -73,11 +76,11 @@ bool CTransferRules::initFromTxtFile(vfs::tReadableFile* pFile)
 						}
 						else
 						{
-							std::wstring trybuffer = u"Invalid UTF-8 character in string";
+							std::wstring trybuffer = L"Invalid UTF-8 character in string";
 							VFS_IGNOREEXCEPTION( trybuffer = vfs::String(sBuffer).c_wcs(), "" ); /* just make sure we don't break off when string conversion fails */
 							std::wstringstream wss;
-							wss << u"Unknown action in file \"" << pFile->getPath().c_wcs()
-								<< u", line " << line_counter << " : " << vfs::String(sBuffer).c_wcs();
+							wss << L"Unknown action in file \"" << pFile->getPath().c_wcs()
+								<< L", line " << line_counter << L" : " << trybuffer;
 							SGP_THROW(wss.str().c_str());
 						}
 						try
@@ -87,8 +90,8 @@ bool CTransferRules::initFromTxtFile(vfs::tReadableFile* pFile)
 						catch(vfs::Exception& ex)
 						{
 							std::wstringstream wss;
-							wss << u"Could not convert string, invalid utf8 encoding in file \"" << pFile->getPath().c_wcs()
-								<< u"\", line "  << line_counter;
+							wss << L"Could not convert string, invalid utf8 encoding in file \"" << pFile->getPath().c_wcs()
+								<< L"\", line "  << line_counter;
 							SGP_RETHROW(wss.str().c_str(), ex);
 						}
 						m_listRules.push_back(rule);

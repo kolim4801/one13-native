@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.3 (2026-12-20)
+
+Release summary covering the runtime, AI, HUD, localization, and C11 installer fixes landed in bugfix Rounds 16–20 since v1.6.2; this release commit bumps version strings, installer build defaults, installer test expectations, and release documentation to 1.6.3.
+
+- **Map Scroll-Up & Rendering Fixes.** Fixed map scroll-up graphic distortion (`video.cpp`, `vobject_blitters.cpp`, `renderworld.cpp` with `blit_test`/`zstrip_test`), double-scroll handling, `JA2_SDL` CMake definitions, and `vsurface.cpp`/`vfs_string.cpp` bounds and encoding safety.
+- **Tactical HUD Modal & Scroll Pointer Isolation.** Isolated modal inventory popups (including `gfInSectorStackPopup` on `MAP_SCREEN`), scroll gestures, side-log, and strategy-field captures using typed `Ja2TacticalPointerDevice` slots; fixed `sdl_win.cpp` mapper lock ordering and `AidPress` soldier instance verification.
+- **AI, Combat, Co-op, Save & Localization Hardening.** Fixed `JA2N_HISPEED` pad/audio race conditions, AI roof-climb/steal/deadlock/OOB bugs (`MercStealFromMerc` already-adjacent `ubPendingAction` stall, `TacticalAI`/`TacticalAI_PlusAI`), `JA2UB` snitch dialogue bit collision (`0x40000000`), `SaveLoadScreen` page-relative slot validation with bounded header checks, multiplayer grenade `ObjectSlots` bounds, and 16 localized `_*Text.cpp` syntax/alignment fixes.
+- **C11 Installer & Release Compliance.** Canonicalized `eff.pkg_root` before mod converter discovery under symlinked ancestors (e.g. macOS `/tmp`), linked `-lm` for Clang C11 builds (`build-installer-c.sh`, `ja2n-install`, `ja2n-campaign`), bumped all version strings to `1.6.3`, and passed ASan+UBSan, `aarch64` QEMU, installer, and 6-engine builds.
+
 ## 1.6.2 (2026-12-15)
 
 - **Tactical HUD, Side Panels & SDL2 Present Hardening.** Scoped pointer-cancel handling cleanly across HUD aid previews, compact action bars, route lists, and strategy side panels; cleared stale cross-edge drags and scheduled `g_present_pending` on critical-section contention.

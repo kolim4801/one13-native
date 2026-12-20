@@ -37,7 +37,9 @@ const char16_t *ja2_strategy_side_label(int action, const Ja2StrategyActionState
                                        int selected = 0, int rest_eligible = 0);
 Ja2StrategyCommand ja2_strategy_begin_command(int action);
 bool ja2_strategy_finish_command(const Ja2StrategyCommand &command);
-bool ja2_strategy_touch_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed);
+bool ja2_strategy_touch_pointer(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool allowed);
+bool ja2_strategy_touch_pointer_captured_device(uintptr_t *device);
+void ja2_strategy_touch_cancel_pointer();
 bool ja2_strategy_focus_log_sector(int x, int y, int z);
 
 #endif

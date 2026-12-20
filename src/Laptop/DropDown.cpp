@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: pair framebuffer locks and prevent entry index underflow.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""); see git log.
 /** 
  * @file
@@ -89,9 +90,9 @@ DropDownBase::Init(UINT16 sX, UINT16 sY)
 	SetX( sX );
 	SetY( sY );
 			
-	mSelectedEntry			= min(mSelectedEntry, mEntryVector.size() - 1);
+	mSelectedEntry			= !mEntryVector.empty() ? min(mSelectedEntry, mEntryVector.size() - 1) : 0;
 	mNumDisplayedEntries	= min(DROPDOWN_REGIONS, mEntryVector.size() );
-	mFirstShownEntry		= max(0, min(mFirstShownEntry, mEntryVector.size() - 1 - mNumDisplayedEntries));
+	mFirstShownEntry		= min(mFirstShownEntry, mEntryVector.size() - mNumDisplayedEntries);
 
 	musWidth = 0;
 	UINT8 size = mEntryVector.size();
@@ -391,10 +392,10 @@ DropDownBase::DrawSelectedCity()
 	UINT16 usMaxY = 0;
 
 	// make sure we dont go out of our array
-	if( mFirstShownEntry+mNumDisplayedEntries > (UINT8)(mEntryVector.size() ) )
-		mFirstShownEntry = mEntryVector.size() - mNumDisplayedEntries;
+	const UINT8 numDisplayedEntries = min(mNumDisplayedEntries, mEntryVector.size());
+	mFirstShownEntry = min(mFirstShownEntry, mEntryVector.size() - numDisplayedEntries);
 	
-	for( UINT8 i = mFirstShownEntry; i < mFirstShownEntry+mNumDisplayedEntries; ++i)
+	for( UINT8 i = mFirstShownEntry; i < mFirstShownEntry+numDisplayedEntries; ++i)
 	{
 		usMaxY = min(usPosY+musFontHeight+2, musStartY_Drop + musAreaHeight - 4);
 
@@ -470,10 +471,10 @@ DropDownBase::DrawGoldRectangle()
 		// draw the shadow line on the bottom and right
 		LineDraw( FALSE, usPosX, usPosY + usHeight, usPosX + usWidth, usPosY + usHeight, GetColorLineShadow( ), pDestBuf );
 		LineDraw( FALSE, usPosX + usWidth, usPosY, usPosX + usWidth, usPosY + usHeight, GetColorLineShadow(), pDestBuf );
-	}
 
-	// unlock frame buffer
-	UnLockVideoSurface( FRAME_BUFFER );
+		// unlock frame buffer
+		UnLockVideoSurface( FRAME_BUFFER );
+	}
 }
 
 void
@@ -507,7 +508,7 @@ DropDownBase::SelectDropDownRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason
 	else if (iReason & MSYS_CALLBACK_REASON_LBUTTON_UP)
 	{
 		UINT8 ubSelected = (UINT8)MSYS_GetRegionUserData( pRegion, 0 );
-		mSelectedEntry = min(ubSelected + mFirstShownEntry, (UINT8)(max(0, mEntryVector.size() -1)) );
+		mSelectedEntry = !mEntryVector.empty() ? min(ubSelected + mFirstShownEntry, mEntryVector.size() - 1) : 0;
 
 		Destroy_Drop();
 	}
@@ -519,7 +520,7 @@ DropDownBase::SelectUpDownArrowOnScrollAreaRegionCallBack(MOUSE_REGION * pRegion
 	if (iReason & MSYS_CALLBACK_REASON_INIT)
 	{
 	}
-	else if( iReason & MSYS_CALLBACK_REASON_LBUTTON_UP || iReason & MSYS_CALLBACK_REASON_LBUTTON_REPEAT )
+	else if( !mEntryVector.empty() && (iReason & (MSYS_CALLBACK_REASON_LBUTTON_UP | MSYS_CALLBACK_REASON_LBUTTON_REPEAT)) )
 	{
 		UINT8	ubDownArrow = (UINT8)MSYS_GetRegionUserData( pRegion, 0 );
 
@@ -530,7 +531,7 @@ DropDownBase::SelectUpDownArrowOnScrollAreaRegionCallBack(MOUSE_REGION * pRegion
 				++mSelectedEntry;
 			}
 
-			if( ( mSelectedEntry - mFirstShownEntry ) >= mNumDisplayedEntries && mFirstShownEntry <= mEntryVector.size() - 1 - mNumDisplayedEntries )
+			if( ( mSelectedEntry - mFirstShownEntry ) >= mNumDisplayedEntries && mFirstShownEntry + mNumDisplayedEntries < mEntryVector.size() )
 			{
 				++mFirstShownEntry;
 			}
@@ -562,7 +563,7 @@ DropDownBase::SelectScrollAreaDropDownMovementCallBack(MOUSE_REGION * pRegion, I
 	}
 	else if (reason & MSYS_CALLBACK_REASON_GAIN_MOUSE )
 	{
-		if( gfLeftButtonState )
+		if( gfLeftButtonState && !mEntryVector.empty() )
 		{
 			UINT8	ubCityNum = (UINT8)MSYS_GetRegionUserData( pRegion, 0 );
 
@@ -577,10 +578,10 @@ DropDownBase::SelectScrollAreaDropDownMovementCallBack(MOUSE_REGION * pRegion, I
 			}
 			else if( mFirstShownEntry + ubCityNum > mSelectedEntry )
 			{
-				mSelectedEntry = min( mFirstShownEntry + ubCityNum, (UINT8)(max( 0, mEntryVector.size( ) - 1 )) );
+				mSelectedEntry = min( mFirstShownEntry + ubCityNum, mEntryVector.size( ) - 1 );
 
 				if ( ubCityNum == mNumDisplayedEntries - 1 )
-					mFirstShownEntry = min( mFirstShownEntry + 1, (UINT8)(max( 0, mEntryVector.size( ) - 1 )) );
+					mFirstShownEntry = min( mFirstShownEntry + 1, mEntryVector.size( ) - 1 );
 			}
 			
 			InvalidateRegion(pRegion->RegionTopLeftX, pRegion->RegionTopLeftY, pRegion->RegionBottomRightX, pRegion->RegionBottomRightY);
@@ -672,7 +673,7 @@ DropDownBase::SetSelectedEntryKey( INT16 aKey )
 void
 DropDownBase::SetNthEntry( UINT8 aNr )
 {
-	mSelectedEntry = min( aNr, max(0, mEntryVector.size() - 1) );
+	mSelectedEntry = !mEntryVector.empty() ? min( aNr, mEntryVector.size() - 1 ) : 0;
 }
 
 void

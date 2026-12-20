@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound Windows font indices and print formatted text literally.
+// Modified 2026-12-15 by the JA2 Native Port contributors: fix Chinese font character type and width table bounds.
 // Modified 2026-10-30 by the JA2 Native Port contributors: game text as char16_t, include paths in on-disk case, portability fixes for GCC/Linux, re-encoded from UTF-16LE to UTF-8; see git log.
 
 //#define UNICODE
@@ -293,7 +295,7 @@ INT32 FindFreeWinFont( void )
 {
 	INT32 iCount;
 
-	for( iCount = 0; iCount < MAX_WINFONTMAP; iCount++ )
+	for( iCount = 0; iCount < WIN_LASTFONT; iCount++ )
 	{
 		if( WinFonts[ iCount ].hFont == NULL )
 	{
@@ -307,7 +309,7 @@ INT32 FindFreeWinFont( void )
 
 HWINFONT *GetWinFont( INT32 iFont )
 {
-	if ( iFont == -1 || iFont >=WIN_LASTFONT)
+	if ( iFont < 0 || iFont >= WIN_LASTFONT)
 	{
 	return( NULL );
 	}
@@ -472,13 +474,13 @@ INT16 WinFontStringPixLength( STR16 string2, INT32 iFont )
 	}
 
 #ifdef CHINESE
-	wchar_t *p=string2;
+	CHAR16 *p=string2;
     UINT32 size = 0;
 	while (*p!=0)
 	{
 		if (*p != u'|')
 		{
-		if (*p>0x80)
+		if (*p>=0x80)
 			{size+=pWinFont->Width[0];}
 		else
 			{size+=pWinFont->Width[*p];}
@@ -534,7 +536,7 @@ UINT32	WinFont_mprintf( INT32 iFont, INT32 x, INT32 y, STR16 pFontString, ...)
 	vswprintf(string, pFontString, argptr);	// process gprintf string (get output str)
 	va_end(argptr);
 
-	PrintWinFont( FontDestBuffer, iFont, x,	y, string );
+	PrintWinFont( FontDestBuffer, iFont, x,	y, const_cast<STR16>(u"%s"), string );
 
 	return( 1 );
 }

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: format log timestamps before widening them to UTF-16.
 // Modified 2026-11-08, 2026-11-24 by the JA2 Native Port contributors: screen log buffer and logger() prefix built as std::basic_stringstream<char16_t> (STR16 domain, A-D2) - also fixes u"" literals formatting as pointer addresses in the wide stream; _logs non-static member on Logger singleton.
 // Modified 2026-10-30 by the JA2 Native Port contributors: flushAll for the fatal exit (B-D9)
 #include "sgp_logger.h"
@@ -5,6 +6,7 @@
 #include "Font Control.h"
 
 #include "message.h"
+#include <cstdio>
 #include <iostream>
 
 static inline void flush_screen(std::basic_stringstream<char16_t>& stream)
@@ -190,9 +192,11 @@ sgp::Logger::LogInstance sgp::Logger::logger(sgp::Logger_ID id)
 	if(id < _logs.size())
 	{
 #if defined(USE_VFS)
-		std::basic_stringstream<char16_t> tmp;
-		tmp << u"[" << _logs[id].timer.running() << u"] : ";
-		std::u16string str(tmp.str());
+		char buf[64];
+		std::snprintf(buf, sizeof(buf), "[%g] : ", _logs[id].timer.running());
+		std::u16string str;
+		for(const char *p = buf; *p; ++p)
+			str.push_back(static_cast<char16_t>(static_cast<unsigned char>(*p)));
 
 		LogData& ld = _logs[id];
 		if(ld.file) {

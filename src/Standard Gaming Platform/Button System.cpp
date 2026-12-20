@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix button text formatting, bounds checks, mouse callbacks, and option flags.
 // Modified 2026-11-09 by the JA2 Native Port contributors: space between string literal and DEFAULT_GENERIC_BUTTON_* macro (A-D1d -Wliteral-suffix).
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 read HVOBJECT dialog args as pointers (va_arg), not UINT32.
 /***********************************************************************************************
@@ -2467,7 +2468,7 @@ BOOLEAN SpecifyButtonIcon( INT32 iButtonID, INT32 iVideoObjectID, UINT16 usVideo
 
 	b->bIconXOffset = bXOffset;
 	b->bIconYOffset = bYOffset;
-	b->fShiftImage = TRUE;
+	b->fShiftImage = fShiftImage;
 
 	b->uiFlags |= BUTTON_DIRTY;
 
@@ -2564,7 +2565,10 @@ void AllowDisabledButtonFastHelp( INT32 iButtonID, BOOLEAN fAllow )
 	b = ButtonList[ iButtonID ];
 	Assert( b );
 
-	b->Area.uiFlags |= MSYS_ALLOW_DISABLED_FASTHELP;
+	if( fAllow )
+		b->Area.uiFlags |= MSYS_ALLOW_DISABLED_FASTHELP;
+	else
+		b->Area.uiFlags &= ~MSYS_ALLOW_DISABLED_FASTHELP;
 }
 
 //=============================================================================
@@ -2575,7 +2579,7 @@ void AllowDisabledButtonFastHelp( INT32 iButtonID, BOOLEAN fAllow )
 void SetButtonFastHelpText(INT32 iButton, STR16 Text)
 {
 	GUI_BUTTON *b;
-	if(iButton<0 || iButton>MAX_BUTTONS)
+	if(iButton<0 || iButton>=MAX_BUTTONS)
 		return;
 	b = ButtonList[iButton];
 	AssertMsg( b, "Called SetButtonFastHelpText() with a non-existant button." );
@@ -2585,7 +2589,7 @@ void SetButtonFastHelpText(INT32 iButton, STR16 Text)
 void SetBtnHelpEndCallback( INT32 iButton, MOUSE_HELPTEXT_DONE_CALLBACK CallbackFxn )
 {
 	GUI_BUTTON *b;
-	if(iButton<0 || iButton>MAX_BUTTONS)
+	if(iButton<0 || iButton>=MAX_BUTTONS)
 		return;
 	b = ButtonList[iButton];
 	AssertMsg( b, "Called SetBtnHelpEndCallback() with a non-existant button." );
@@ -2630,7 +2634,7 @@ void QuickButtonCallbackMMove(MOUSE_REGION *reg,INT32 reason)
 	}
 
 	// Mouse moved on the button, so reset it's timer to maximum.
-	if( b->Area.uiFlags & MSYS_CALLBACK_REASON_GAIN_MOUSE )
+	if( reason & MSYS_CALLBACK_REASON_GAIN_MOUSE )
 	{
 		//check for sound playing stuff
 		if( b->ubSoundSchemeID )
@@ -3040,7 +3044,7 @@ void PausedMarkButtonsDirty( void )
 BOOLEAN DrawButton(INT32 iButtonID )
 {
 	// Fail if button handle out of range
-	if( iButtonID < 0 || iButtonID > MAX_BUTTONS )
+	if( iButtonID < 0 || iButtonID >= MAX_BUTTONS )
 		return FALSE;
 
 	// Fail if button handle is invalid
@@ -3595,13 +3599,13 @@ void DrawTextOnButton(GUI_BUTTON *b)
 		{
 			yp+= b->bTextYSubOffSet;
 			xp+= b->bTextXSubOffSet;
-			mprintf(xp, yp, b->string);
+			mprintf(xp, yp, const_cast<STR16>(u"%s"), b->string);
 		}
 #else
 		if(b->fMultiColor)
-			gprintf(xp, yp, b->string);
+			gprintf(xp, yp, const_cast<STR16>(u"%s"), b->string);
 		else
-			mprintf(xp, yp, b->string);
+			mprintf(xp, yp, const_cast<STR16>(u"%s"), b->string);
 #endif
 		// Restore the old text printing settings
 	}
@@ -4329,7 +4333,7 @@ void DisableButtonHelpTextRestore( void )
 
 void EnableButtonHelpTextRestore( void )
 {
-	fDisableHelpTextRestoreFlag = TRUE;
+	fDisableHelpTextRestoreFlag = FALSE;
 }
 
 void GiveButtonDefaultStatus( INT32 iButtonID, INT32 iDefaultStatus )

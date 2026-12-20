@@ -1,3 +1,5 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: localize body and rifle stance labels and tooltips.
+#include "FieldWebLocale.h"
 // Modified 2026-12-02, 2026-10-30, 2026-11-23 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; integrate rifle stance selector with live sprite previews; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -657,9 +659,9 @@ void AddIMPColorChoiceButtons()
 		if (giIMPColorChoiceButton[10] != -1)
 			SetButtonFastHelpText( giIMPColorChoiceButton[ 10 ], sBadAssHelpText );
 		if (giIMPColorChoiceButton[9] != -1)
-			SetButtonFastHelpText( giIMPColorChoiceButton[ 9 ], u"Large male build with standard two-handed rifle grip." );
+			SetButtonFastHelpText( giIMPColorChoiceButton[ 9 ], FW_TEXT("Large male build with standard two-handed rifle grip.", "Kräftiger Mann mit Zweihandgriff.", "Homme robuste, prise à deux mains.", "Rosły mężczyzna, chwyt oburącz.", "Крупный мужчина, хват двумя руками.") );
 		if (giIMPColorChoiceButton[8] != -1)
-			SetButtonFastHelpText( giIMPColorChoiceButton[ 8 ], u"Standard male build (eligible for Martial Arts)." );
+			SetButtonFastHelpText( giIMPColorChoiceButton[ 8 ], FW_TEXT("Standard male build (eligible for Martial Arts).", "Normaler Mann (Kampfsport möglich).", "Homme standard (arts martiaux possibles).", "Zwykła budowa (możliwe sztuki walki).", "Обычное телосложение (доступны боевые искусства).") );
 
 		// Clickable side-by-side rifle stance preview cards
 		MSYS_DefineRegion( &gMR_IMPStancePreview[ 0 ], IMP_STANCE_CARD0_X, IMP_STANCE_CARD_Y,
@@ -667,7 +669,7 @@ void AddIMPColorChoiceButtons()
 							MSYS_PRIORITY_HIGHEST - 3, CURSOR_WWW, MSYS_NO_CALLBACK, (MOUSE_CALLBACK)BtnIMPStancePreviewCallback );
 		MSYS_AddRegion( &gMR_IMPStancePreview[ 0 ] );
 		MSYS_SetRegionUserData( &gMR_IMPStancePreview[ 0 ], 0, 0 );
-		SetRegionFastHelpText( &gMR_IMPStancePreview[ 0 ], u"Big Body — Standard two-handed rifle grip." );
+		SetRegionFastHelpText( &gMR_IMPStancePreview[ 0 ], FW_TEXT("Big Body - Standard two-handed rifle grip.", "Kräftig - normaler Zweihandgriff.", "Robuste - prise normale à deux mains.", "Rosły - zwykły chwyt oburącz.", "Крупный - обычный хват двумя руками.") );
 		SetRegionHelpEndCallback( &gMR_IMPStancePreview[ 0 ], MSYS_NO_CALLBACK );
 
 		MSYS_DefineRegion( &gMR_IMPStancePreview[ 1 ], IMP_STANCE_CARD1_X, IMP_STANCE_CARD_Y,
@@ -1161,7 +1163,7 @@ void RenderStancePreviewCard( INT16 sCardX, INT16 sCardY, STR16 pTitle, STR8 zAn
 
 	if ( fShowStrHint )
 	{
-		DrawTextToScreen( u"STR 80+", sInnerX + 3, sInnerY + sInnerH - 11, sInnerW - 6, FONT10ARIAL,
+		DrawTextToScreen( FW_TEXT("STR 80+", "KRF 80+", "FOR 80+", "SIŁ 80+", "СИЛ 80+"), sInnerX + 3, sInnerY + sInnerH - 11, sInnerW - 6, FONT10ARIAL,
 						  fSelected ? FONT_YELLOW : FONT_MCOLOR_LTGRAY, FONT_MCOLOR_BLACK, FALSE, RIGHT_JUSTIFIED );
 	}
 }
@@ -1189,25 +1191,15 @@ void IMPColorChoiceDisplayBoxes()
 	if (haveBar)
 		BltVideoObject(FRAME_BUFFER, hImageHandle, fBig1HActive ? 1 : 0, sBarX, IMP_BODY_TYPE_BTN_POS_Y + 5 + 2 * IMP_BODY_TYPE_ROW_STEP, VO_BLT_SRCTRANSPARENCY, NULL);
 
-	CHAR16 sBig2HLabel[ 64 ];
-	CHAR16 sBig1HLabel[ 64 ];
-	if ( wcscmp( sColorChoiceExplanationTexts[5], u"Big Body" ) == 0 )
-	{
-		swprintf( sBig2HLabel, u"Big Body (2-Hand)" );
-		swprintf( sBig1HLabel, u"Big Body (1-Hand)" );
-	}
-	else
-	{
-		swprintf( sBig2HLabel, u"%s (2H)", sColorChoiceExplanationTexts[5] );
-		swprintf( sBig1HLabel, u"%s (1H)", sColorChoiceExplanationTexts[5] );
-	}
+	static CHAR16 sBig2HLabel[] = FW_TEXT("Big Body (2-Hand)", "Kräftig (2H)", "Robuste (2 mains)", "Rosły (2 ręce)", "Крупный (2 руки)");
+	static CHAR16 sBig1HLabel[] = FW_TEXT("Big Body (1-Hand)", "Kräftig (1H)", "Robuste (1 main)", "Rosły (1 ręka)", "Крупный (1 рука)");
 
 	DrawTextToScreen( sColorChoiceExplanationTexts[4], sTextX, IMP_BODY_TYPE_BTN_POS_Y + 12, 0, IMP_COLOR_CHOOSING__FONT, IMP_COLOR_CHOOSING__COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED );
 	DrawTextToScreen( sBig2HLabel, sTextX, IMP_BODY_TYPE_BTN_POS_Y + 12 + IMP_BODY_TYPE_ROW_STEP, 0, IMP_COLOR_CHOOSING__FONT, IMP_COLOR_CHOOSING__COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED );
 	DrawTextToScreen( sBig1HLabel, sTextX, IMP_BODY_TYPE_BTN_POS_Y + 12 + 2 * IMP_BODY_TYPE_ROW_STEP, 0, IMP_COLOR_CHOOSING__FONT, IMP_COLOR_CHOOSING__COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED );
 
-	RenderStancePreviewCard( IMP_STANCE_CARD0_X, IMP_STANCE_CARD_Y, u"2-Hand Rifle", "ANIMS\\M_MERC\\M_SR_AM2.STI", fBig2HActive, FALSE );
-	RenderStancePreviewCard( IMP_STANCE_CARD1_X, IMP_STANCE_CARD_Y, u"1-Hand Rifle", "ANIMS\\M_MERC\\M_SR_AIM.STI", fBig1HActive, gGameOptions.fNewTraitSystem ? TRUE : FALSE );
+	RenderStancePreviewCard( IMP_STANCE_CARD0_X, IMP_STANCE_CARD_Y, FW_TEXT("2-Hand Rifle", "Gewehr 2H", "Fusil 2 mains", "Karabin 2R", "Винтовка 2Р"), "ANIMS\\M_MERC\\M_SR_AM2.STI", fBig2HActive, FALSE );
+	RenderStancePreviewCard( IMP_STANCE_CARD1_X, IMP_STANCE_CARD_Y, FW_TEXT("1-Hand Rifle", "Gewehr 1H", "Fusil 1 main", "Karabin 1R", "Винтовка 1Р"), "ANIMS\\M_MERC\\M_SR_AIM.STI", fBig1HActive, gGameOptions.fNewTraitSystem ? TRUE : FALSE );
 }
 
 

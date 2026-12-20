@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Declare the dialogue replacement buffer capacity.
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 SpecialCharacterDialogueEvent data2 is uintptr_t (may hold an object pointer).
 #ifndef _DIALOG_CONTROL_H
 #define _DIALOG_CONTROL_H
@@ -279,7 +280,7 @@ enum DialogQuoteIDs
 #define			MULTIPURPOSE_SPECIAL_EVENT_TEAM_MEMBERS_DONE_TALKING	0x00000002
 #endif
 
-#define			MULTIPURPOSE_SPECIAL_EVENT_SNITCH_DIALOGUE				0x00000004
+#define			MULTIPURPOSE_SPECIAL_EVENT_SNITCH_DIALOGUE				0x40000000
 
 #ifdef JA2UB
 enum{
@@ -345,8 +346,10 @@ BOOLEAN TacticalCharacterDialogue( SOLDIERTYPE *pSoldier, UINT16 usQuoteNum );
 
 BOOLEAN SnitchTacticalCharacterDialogue( SOLDIERTYPE *pSoldier, UINT16 usQuoteNum, UINT8 ubEventType, UINT8 ubTargetProfile, UINT8 ubSecondaryTargetProfile );
 
+#define	QUOTE_MESSAGE_SIZE		520
+
 // Flugente: replace text with other text
-BOOLEAN ReplaceTextWithOtherText( CHAR16 *pFinishedString, CHAR16 compare[32], CHAR16 replace[32] );
+BOOLEAN ReplaceTextWithOtherText( CHAR16 *pFinishedString, const CHAR16 *compare, const CHAR16 *replace, size_t maxChars = QUOTE_MESSAGE_SIZE );
 
 // A higher level function used for tactical quotes
 BOOLEAN DelayedTacticalCharacterDialogue( SOLDIERTYPE *pSoldier, UINT16 usQuoteNum );

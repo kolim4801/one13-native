@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix XML loader resource cleanup and reject empty files.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -159,7 +160,6 @@ BOOLEAN ReadInAltSectors(STR fileName)
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;
 	CHAR8 *		lpcBuffer;
-	XML_Parser	parser = XML_ParserCreate(NULL);
 
 	altSectorsParseData pData;
 
@@ -169,11 +169,23 @@ BOOLEAN ReadInAltSectors(STR fileName)
 		return( FALSE );
 
 	uiFSize = FileGetSize(hFile);
-	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize+1);
+	if ( uiFSize == 0 )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
+
+	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize + 1);
+	if ( !lpcBuffer )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
 
 	//Read in block
 	if ( !FileRead( hFile, lpcBuffer, uiFSize, &uiBytesRead ) )
 	{
+		FileClose( hFile );
 		MemFree(lpcBuffer);
 		return( FALSE );
 	}
@@ -182,6 +194,13 @@ BOOLEAN ReadInAltSectors(STR fileName)
 
 	FileClose( hFile );
 
+
+	XML_Parser parser = XML_ParserCreate(NULL);
+	if ( !parser )
+	{
+		MemFree(lpcBuffer);
+		return( FALSE );
+	}
 
 	XML_SetElementHandler(parser, altSectorsStartElementHandle, altSectorsEndElementHandle);
 	XML_SetCharacterDataHandler(parser, altSectorsCharacterDataHandle);
@@ -199,6 +218,7 @@ BOOLEAN ReadInAltSectors(STR fileName)
 		LiveMessage(errorBuf);
 
 		MemFree(lpcBuffer);
+		XML_ParserFree(parser);
 		return FALSE;
 	}
 

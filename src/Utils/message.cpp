@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: validate saved map message sizes and terminate loaded strings.
 // Modified 2026-12-13 by the JA2 Native Port contributors: restore saved strategic messages to the HUD log.
 // Modified 2026-12-12 by the JA2 Native Port contributors: align the strategic message list with the map footer.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
@@ -1431,12 +1432,18 @@ BOOLEAN LoadMapScreenMessagesFromSaveGameFile( HWFILE hFile )
 		//if there is a message
 		if( uiSizeOfString )
 		{
+			if( uiSizeOfString > sizeof( SavedString ) || uiSizeOfString < sizeof( CHAR16 ) ||
+				( uiSizeOfString % sizeof( CHAR16 ) ) != 0 )
+				return( FALSE );
+
 			//	Read the message from the file
 			FileRead( hFile, SavedString, uiSizeOfString, &uiNumBytesRead );
 			if( uiNumBytesRead != uiSizeOfString )
 			{
 				return(FALSE);
 			}
+
+			SavedString[ ( uiSizeOfString / sizeof( CHAR16 ) ) - 1 ] = 0;
 
 			//if there is an existing string,delete it
 			if( gMapScreenMessageList[ uiCount ] )

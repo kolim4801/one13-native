@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: safely copy comparison quote text and release the first face image after blitting.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 /**
 * @file
@@ -307,7 +308,7 @@ void RenderMercCompareCustomers( )
 		// display bullet
 		BltVideoObject( FRAME_BUFFER, hPixHandle, 0, usPosX, usPosY, VO_BLT_SRCTRANSPARENCY, NULL );
 
-		swprintf( sText, szMercCompareWebSite[TEXT_MERCCOMPARE_QUOTE1 + 2 * (*it)] );
+		swprintf( sText, sizeof(sText) / sizeof(sText[0]), u"%s", szMercCompareWebSite[TEXT_MERCCOMPARE_QUOTE1 + 2 * (*it)] );
 		usPosY += DisplayWrappedString( usPosX + 25, usPosY, LAPTOP_SCREEN_LR_X - LAPTOP_SCREEN_UL_X - 25, 2, CAMPHIS_FONT_MED, MERCOMP_FONT_COLOR, sText, FONT_MCOLOR_BLACK, FALSE, 0 );
 
 		usPosY += 10;
@@ -506,6 +507,7 @@ BOOLEAN DisplayMercData( UINT8 usProfileA, UINT8 usProfileB )
 
 	//Get and display the mercs face
 	BltVideoObject( FRAME_BUFFER, hPixHandle, 0, usPosX + 5, usPosY + 4, VO_BLT_SRCTRANSPARENCY, NULL );
+	DeleteVideoObjectFromIndex( uiInsMercFaceImage );
 
 	usPosX += MCA_SIDEOFFSET;
 

@@ -327,6 +327,15 @@ void ja2_strategy_field_cancel_pointer()
     command = {};
 }
 
+bool ja2_strategy_field_pointer_captured_device(uintptr_t *device)
+{
+    if (!press.captured)
+        return false;
+    if (device)
+        *device = press.device;
+    return true;
+}
+
 int ja2_strategy_sector_update(int width, int height, unsigned &current_revision)
 {
     const int line = GetFontHeight(BLOCKFONT2) + 4;

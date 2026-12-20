@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: avoid inserting missing files during existence checks.
 /* 
  * bfVFS : vfs/Core/Location/vfs_lib_dir.cpp
  *  - class for readonly (sub)directories in archives/libraries
@@ -161,7 +162,8 @@ bool vfs::CLibDirectory::deleteFileFromDirectory(vfs::Path const& filename)
 
 bool vfs::CLibDirectory::fileExists(vfs::Path const& filename)
 {
-	return (m_files[filename] != NULL);
+	auto it = m_files.find(filename);
+	return it != m_files.end() && it->second != NULL;
 }
 
 vfs::IBaseFile*	vfs::CLibDirectory::getFile(vfs::Path const& filename)

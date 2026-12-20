@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix TGA color map offsets and bitmap cleanup.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 //**************************************************************************
 //
@@ -195,13 +196,16 @@ BOOLEAN ReadUncompRGBImage( HIMAGE hImage, HWFILE hFile, UINT8 uiImgID, UINT8 ui
 	// skip the colour map
 	if ( uiColMap != 0 )
 	{
-		FileSeek( hFile, uiColMapLength * (uiImagePixelSize / 8), FILE_SEEK_FROM_CURRENT );
+		FileSeek( hFile, uiColMapLength * ((uiColMapEntrySize + 7) / 8), FILE_SEEK_FROM_CURRENT );
 	}
 
 	// Set some HIMAGE data values
 	hImage->usWidth = uiWidth;
 	hImage->usHeight = uiHeight;
 	hImage->ubBitDepth = uiImagePixelSize;
+
+	if ( hImage->usWidth == 0 || hImage->usHeight == 0 )
+		goto end;
 
 	// Allocate memory based on bpp, height, width
 
@@ -220,18 +224,18 @@ BOOLEAN ReadUncompRGBImage( HIMAGE hImage, HWFILE hFile, UINT8 uiImgID, UINT8 ui
 				goto end;
 
 			// Get data pointer
-			pBMData = hImage->p8BPPData;
+			pBMData = (UINT8 *) hImage->p16BPPData;
 
 			// Start at end
-			pBMData += uiWidth * ( uiHeight - 1 ) * (uiImagePixelSize / 8);
+			pBMPtr = pBMData + uiWidth * ( uiHeight - 1 ) * 2;
 
 			// Data is stored top-bottom - reverse for SGP HIMAGE format
 			for ( cnt = 0; cnt < uiHeight-1; cnt++ )
 			{
-				if ( !FileRead( hFile, pBMData, uiWidth*2, &uiBytesRead ) )
+				if ( !FileRead( hFile, pBMPtr, uiWidth*2, &uiBytesRead ) )
 					goto freeEnd;
 
-				pBMData -= uiWidth * 2;
+				pBMPtr -= uiWidth * 2;
 			}
 			// Do first row
 			if ( !FileRead( hFile, pBMData, uiWidth*2, &uiBytesRead ) )
@@ -275,7 +279,8 @@ BOOLEAN ReadUncompRGBImage( HIMAGE hImage, HWFILE hFile, UINT8 uiImgID, UINT8 ui
 					pBMPtr[ i*3+1 ] = g;
 					pBMPtr[ i*3+2 ] = b;
 				}
-				pBMPtr -= uiWidth * 3;
+				if ( cnt + 1 < uiHeight )
+					pBMPtr -= uiWidth * 3;
 			}
 			hImage->fFlags |= IMAGE_BITMAPDATA;
 		}
@@ -311,7 +316,17 @@ end:
 	return( FALSE );
 
 freeEnd:
-	MemFree( pBMData );
+	// Both bitmap pointers share the same union storage.
+	if ( uiImagePixelSize == 16 )
+	{
+		MemFree( hImage->p16BPPData );
+		hImage->p16BPPData = NULL;
+	}
+	else
+	{
+		MemFree( hImage->p8BPPData );
+		hImage->p8BPPData = NULL;
+	}
 	return( FALSE );
 }
 

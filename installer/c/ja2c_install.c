@@ -3,7 +3,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.2"
+#define JA2N_VERSION "1.6.3"
 #endif
 
 const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one13-native)\n"
@@ -260,6 +260,9 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
         }
         if (eff.ub_original[0] && ja2c_is_dir(eff.ub_original) && ja2c_canonical_dir(eff.ub_original, cbuf, sizeof(cbuf))) {
             snprintf(eff.ub_original, sizeof(eff.ub_original), "%s", cbuf);
+        }
+        if (eff.pkg_root[0] && ja2c_is_dir(eff.pkg_root) && ja2c_canonical_dir(eff.pkg_root, cbuf, sizeof(cbuf))) {
+            snprintf(eff.pkg_root, sizeof(eff.pkg_root), "%s", cbuf);
         }
     }
 
@@ -562,6 +565,21 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     copy_support_tree(opts->pkg_root, "installer/manifests", "manifests", dst_man);
     copy_support_tree(opts->pkg_root, "manifests/lang", "installer/manifests/lang", dst_lman);
     copy_support_tree(opts->pkg_root, "installer/preset", "preset", dst_pre);
+
+    char dst_faces[JA2C_MAX_PATH], dst_plus_ai[JA2C_MAX_PATH], dst_shaders[JA2C_MAX_PATH];
+    ja2c_path_join(dst_faces, sizeof(dst_faces), dst_inst, "custom_imp_faces");
+    ja2c_path_join(dst_plus_ai, sizeof(dst_plus_ai), dst_inst, "plus_ai");
+    ja2c_path_join(dst_shaders, sizeof(dst_shaders), eff.prefix, "Shaders");
+    copy_support_tree(opts->pkg_root, "installer/custom_imp_faces", "custom_imp_faces", dst_faces);
+    copy_support_tree(opts->pkg_root, "installer/plus_ai", "plus_ai", dst_plus_ai);
+    copy_support_tree(opts->pkg_root, "Shaders", NULL, dst_shaders);
+
+    char metavira_src[JA2C_MAX_PATH], metavira_dst[JA2C_MAX_PATH];
+    ja2c_path_join(metavira_src, sizeof(metavira_src), opts->pkg_root, "tools/metavira-to-113.py");
+    if (ja2c_file_exists(metavira_src) && !ja2c_is_dir(metavira_src) && !ja2c_is_symlink(metavira_src)) {
+        ja2c_path_join(metavira_dst, sizeof(metavira_dst), eff.prefix, "tools/metavira-to-113.py");
+        ja2c_copy_file_atomic(metavira_src, metavira_dst);
+    }
 
     char gcdb_src[JA2C_MAX_PATH], gcdb_dst1[JA2C_MAX_PATH], gcdb_dst2[JA2C_MAX_PATH];
     ja2c_path_join(gcdb_src, sizeof(gcdb_src), opts->pkg_root, "installer/gamecontrollerdb.txt");

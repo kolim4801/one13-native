@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate the vehicle ID and destination seat before swapping passengers, bound boarding seat selection, and use the final seat for rotation.
 // Modified 2026-12-14 by the JA2 Native Port contributors: validate tactical vehicle seats before passenger-array access.
 // Modified 2026-12-12 by the JA2 Native Port contributors: share tactical boarding and validate the exit tile before charging AP.
 // Modified 2026-10-30 by the JA2 Native Port contributors: vehicles saved/loaded in the Windows i686 layout (E-2, D-023); B-D3 passenger profile-id<->pointer casts via uintptr_t (on-disk layout unchanged); PathSt route nodes in the Windows layout (E-4).
@@ -518,6 +519,10 @@ BOOLEAN AddSoldierToVehicle( SOLDIERTYPE *pSoldier, INT32 iId, UINT8 ubSeatIndex
 	{
 		return( FALSE );
 	}
+	if( pVehicleList[ iId ].ubVehicleType >= NUM_PROFILES )
+	{
+		return( FALSE );
+	}
 
 	// get the vehicle soldiertype
 	pVehicleSoldier = GetSoldierStructureForVehicle( iId );
@@ -563,7 +568,7 @@ BOOLEAN AddSoldierToVehicle( SOLDIERTYPE *pSoldier, INT32 iId, UINT8 ubSeatIndex
 	}
 
 	// check if the grunt is already here
-	for( iCounter = 0; iCounter < gNewVehicle[ pVehicleList[ iId ].ubVehicleType ].iNewSeatingCapacities; iCounter++ )
+	for( iCounter = 0; iCounter < MAXPASSENGERS && iCounter < gNewVehicle[ pVehicleList[ iId ].ubVehicleType ].iNewSeatingCapacities; iCounter++ )
 	{
 		if( pVehicleList[ iId ].pPassengers[ iCounter ] == pSoldier )
 		{
@@ -587,14 +592,14 @@ BOOLEAN AddSoldierToVehicle( SOLDIERTYPE *pSoldier, INT32 iId, UINT8 ubSeatIndex
 	}
 
 
-	if( pVehicleList[ iId ].pPassengers[ ubSeatIndex ] == NULL )
+	if( ubSeatIndex < MAXPASSENGERS && ubSeatIndex < gNewVehicle[ pVehicleList[ iId ].ubVehicleType ].iNewSeatingCapacities && pVehicleList[ iId ].pPassengers[ ubSeatIndex ] == NULL )
 	{
 		ubFinalSeatIndex = ubSeatIndex;
 		fFoundPlace = TRUE;
 	}
 	else
 	{
-		for( iCounter = 0; !fFoundPlace && iCounter < gNewVehicle[ pVehicleList[ iId ].ubVehicleType ].iNewSeatingCapacities; iCounter++ )
+		for( iCounter = 0; !fFoundPlace && iCounter < MAXPASSENGERS && iCounter < gNewVehicle[ pVehicleList[ iId ].ubVehicleType ].iNewSeatingCapacities; iCounter++ )
 		{
 			if( pVehicleList[ iId ].pPassengers[ iCounter ] == NULL )
 			{
@@ -697,7 +702,7 @@ BOOLEAN AddSoldierToVehicle( SOLDIERTYPE *pSoldier, INT32 iId, UINT8 ubSeatIndex
 				// bInitialActionPoints - point in time where soldier and vehicle start sharing timeline
 				pSoldier->bInitialActionPoints = pSoldier->bActionPoints;
 				// set proper initial rotation
-				UINT8 ubRotation = gNewVehicle[ pVehicleList[ pVehicleSoldier->bVehicleID ].ubVehicleType ].VehicleSeats[ ubSeatIndex ].ubRotation;
+				UINT8 ubRotation = gNewVehicle[ pVehicleList[ iId ].ubVehicleType ].VehicleSeats[ ubFinalSeatIndex ].ubRotation;
 				pSoldier->flags.fDontChargeTurningAPs = TRUE;
 				pSoldier->EVENT_SetSoldierDesiredDirection( ( pVehicleSoldier->pathing.bDesiredDirection + ubRotation ) % NUM_WORLD_DIRECTIONS );
 
@@ -2044,6 +2049,11 @@ BOOLEAN ChangeVehicleSeat( SOLDIERTYPE *pVehicle, SOLDIERTYPE *pSoldier, UINT8 u
 
 BOOLEAN SwapVehicleSeat( SOLDIERTYPE *pVehicle, SOLDIERTYPE *pSoldier, UINT8 ubSeatIndex )
 {	
+	if ( pVehicle == NULL || !VehicleIdIsValid( pVehicle->bVehicleID ) ||
+		ubSeatIndex >= MAXPASSENGERS ||
+		ubSeatIndex >= gNewVehicle[ pVehicleList[ pVehicle->bVehicleID ].ubVehicleType ].iNewSeatingCapacities )
+		return FALSE;
+
 	// TEST IF IT'S VALID...
 	if ( pVehicle->flags.uiStatusFlags & SOLDIER_VEHICLE )
 	{
@@ -3155,12 +3165,12 @@ INT8 GetSeatIndexFromSoldier( SOLDIERTYPE *pSoldier )
 	SOLDIERTYPE *pVehicleSoldier;
 	INT32 iCounter;
 
-	iVehicleId = pSoldier->iVehicleId;
-
-	if( iVehicleId == (-1) )
+	if ( !pSoldier || !VehicleIdIsValid( pSoldier->iVehicleId ) )
 	{
 		return( -1 );
 	}
+
+	iVehicleId = pSoldier->iVehicleId;
 
 	pVehicleSoldier = GetSoldierStructureForVehicle( iVehicleId );
 
@@ -3169,8 +3179,13 @@ INT8 GetSeatIndexFromSoldier( SOLDIERTYPE *pSoldier )
 		return( -1 );
 	}
 
+	if( pVehicleList[ iVehicleId ].ubVehicleType >= NUM_PROFILES )
+	{
+		return( -1 );
+	}
+
 	// Loop through passengers
-	for( iCounter = 0; iCounter < gNewVehicle[ pVehicleList[ iVehicleId ].ubVehicleType ].iNewSeatingCapacities; iCounter++ )
+	for( iCounter = 0; iCounter < MAXPASSENGERS && iCounter < gNewVehicle[ pVehicleList[ iVehicleId ].ubVehicleType ].iNewSeatingCapacities; iCounter++ )
 	{
 		if( pVehicleList[ iVehicleId ].pPassengers[ iCounter ] == pSoldier )
 		{

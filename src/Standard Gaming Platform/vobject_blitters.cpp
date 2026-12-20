@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: reverse row/pixel order on overlapping vertical/horizontal blits and guard zero dimensions in Blt16BPPTo16BPP/Trans/TransShadow and Blt8BPPTo8BPP, and clip 16-bit rectangle fills to the row pitch. Also correct RGB565 blending and coordinate handling for clipped and mirrored blits.
 // Modified 2026-11-16 by the JA2 Native Port contributors: portable C++ ports of x86 inline-asm blitters (D-016/D-017; the 8-bit transparent/z destination family incl. BlitZRect, differential gate tests/unit/blit_test.cpp).
 #if !defined(_WIN32) || defined(_WIN64)
 #include "ja2_etrle.h"
@@ -53,6 +54,8 @@ static InitAlphaTimesValueCache s_InitAlphaCache;
 
 BOOLEAN Blt32BPPTo16BPPTrans(UINT16 *pDest, UINT32 uiDestPitch, UINT32 *pSrc, UINT32 uiSrcPitch, INT32 iDestXPos, INT32 iDestYPos, INT32 iSrcXPos, INT32 iSrcYPos, UINT32 uiWidth, UINT32 uiHeight)
 {
+	if (uiWidth == 0 || uiHeight == 0) return TRUE;
+
 	UINT32 *pSrcPtr;
 	UINT16 *pDestPtr;
 	UINT32 uiLineSkipDest, uiLineSkipSrc;
@@ -79,7 +82,7 @@ BOOLEAN Blt32BPPTo16BPPTrans(UINT16 *pDest, UINT32 uiDestPitch, UINT32 *pSrc, UI
 			if(alpha > 0)
 			{
 				// r
-				dst_channel = (UINT8)((0x1F & *pDestPtr) << 3);
+				dst_channel = (UINT8)((0xF800 & *pDestPtr) >> 8);
 				src_channel = (UINT8)((0xFF & *pSrcPtr) );
 				red = (UINT8)( g_AlphaTimesValueCache[255-alpha][dst_channel] + g_AlphaTimesValueCache[alpha][src_channel] );
 				//red = (UINT8)( g_AlphaTimesValueCache[alpha][src_channel] );
@@ -91,7 +94,7 @@ BOOLEAN Blt32BPPTo16BPPTrans(UINT16 *pDest, UINT32 uiDestPitch, UINT32 *pSrc, UI
 				//green = (UINT8)( g_AlphaTimesValueCache[alpha][src_channel] );
 
 				// b
-				dst_channel = (UINT8)((0xF800 & *pDestPtr) >> 8);
+				dst_channel = (UINT8)((0x001F & *pDestPtr) << 3);
 				src_channel = (UINT8)((0xFF0000 & *pSrcPtr) >> 16);
 				blue = (UINT8)( g_AlphaTimesValueCache[255-alpha][dst_channel] + g_AlphaTimesValueCache[alpha][src_channel] );
 				//blue = (UINT8)( g_AlphaTimesValueCache[alpha][src_channel] );
@@ -114,6 +117,8 @@ BOOLEAN Blt32BPPTo16BPPTrans(UINT16 *pDest, UINT32 uiDestPitch, UINT32 *pSrc, UI
 
 BOOLEAN Blt32BPPTo16BPPTransShadow(UINT16 *pDst, UINT32 uiDstPitch, UINT32 *pSrc, UINT32 uiSrcPitch, INT32 iDstXPos, INT32 iDstYPos, INT32 iSrcXPos, INT32 iSrcYPos, UINT32 uiWidth, UINT32 uiHeight)
 {
+	if (uiWidth == 0 || uiHeight == 0) return TRUE;
+
 	UINT32 *pSrcPtr;
 	UINT16 *pDstPtr;
 	UINT32 uiLineSkipDst, uiLineSkipSrc;
@@ -146,9 +151,9 @@ BOOLEAN Blt32BPPTo16BPPTransShadow(UINT16 *pDst, UINT32 uiDstPitch, UINT32 *pSrc
 				tmpVal = ShadeTable[*pDstPtr];
 
 				// r
-				dst_channel = (UINT8)((0x1F & *pDstPtr) << 3);
+				dst_channel = (UINT8)((0xF800 & *pDstPtr) >> 8);
 				//src_channel = (UINT8)((0xFF & tmpVal) );
-				src_channel = (UINT8)((0x1F & tmpVal) << 3);
+				src_channel = (UINT8)((0xF800 & tmpVal) >> 8);
 				red = (UINT8)( g_AlphaTimesValueCache[255-alpha][dst_channel] + g_AlphaTimesValueCache[alpha][src_channel] );
 
 				// g
@@ -158,9 +163,9 @@ BOOLEAN Blt32BPPTo16BPPTransShadow(UINT16 *pDst, UINT32 uiDstPitch, UINT32 *pSrc
 				green = (UINT8)( g_AlphaTimesValueCache[255-alpha][dst_channel] + g_AlphaTimesValueCache[alpha][src_channel] );
 
 				// b
-				dst_channel = (UINT8)((0xF800   & *pDstPtr) >> 8);
+				dst_channel = (UINT8)((0x001F & *pDstPtr) << 3);
 				//src_channel = (UINT8)((0xFF0000 & tmpVal) >> 16);
-				src_channel = (UINT8)((0xF800 & tmpVal) >> 8);
+				src_channel = (UINT8)((0x001F & tmpVal) << 3);
 				blue = (UINT8)( g_AlphaTimesValueCache[255-alpha][dst_channel] + g_AlphaTimesValueCache[alpha][src_channel] );
 
 
@@ -7616,16 +7621,19 @@ extern void WriteMessageToFile( const STR16 pString );
 BOOLEAN Blt16BPPTo16BPP(UINT16 *pDest, UINT32 uiDestPitch, UINT16 *pSrc, UINT32 uiSrcPitch, INT32 iDestXPos, INT32 iDestYPos, INT32 iSrcXPos, INT32 iSrcYPos, UINT32 uiWidth, UINT32 uiHeight)
 {
 UINT16 *pSrcPtr, *pDestPtr;
-UINT32 uiLineSkipDest, uiLineSkipSrc;
 
 	Assert(pDest!=NULL);
 	Assert(pSrc!=NULL);
+
+	if (uiWidth == 0 || uiHeight == 0) return TRUE;
 
 	try
 	{
 		UINT32 surfID = SurfaceData::GetSurfaceID((BYTE*)pDest);
 		ClipRectangle::ClipType ct;
-		if( (ct=g_SurfaceRectangle[surfID].Clip(iDestXPos, iDestYPos,uiWidth, uiHeight)) != ClipRectangle::NoClip )
+		const INT32 oldDestX = iDestXPos;
+		const INT32 oldDestY = iDestYPos;
+		if (surfID && (ct = g_SurfaceRectangle[surfID].Clip(iDestXPos, iDestYPos, uiWidth, uiHeight)) != ClipRectangle::NoClip)
 		{
 #if _DEBUG
 			WriteMessageToFile(u"Trying to render to outside of destination surface");
@@ -7634,8 +7642,15 @@ UINT32 uiLineSkipDest, uiLineSkipSrc;
 			{
 				return false;
 			}
+			if (ct == ClipRectangle::PartialClip)
+			{
+				iSrcXPos += (iDestXPos - oldDestX);
+				iSrcYPos += (iDestYPos - oldDestY);
+			}
 		}
 		surfID = SurfaceData::GetSurfaceID((BYTE*)pSrc);
+		const INT32 oldSrcX = iSrcXPos;
+		const INT32 oldSrcY = iSrcYPos;
 		if( surfID && (ct=g_SurfaceRectangle[surfID].Clip(iSrcXPos, iSrcYPos,uiWidth, uiHeight)) != ClipRectangle::NoClip )
 		{
 #if _DEBUG
@@ -7645,6 +7660,11 @@ UINT32 uiLineSkipDest, uiLineSkipSrc;
 			{
 				return false;
 			}
+			if (ct == ClipRectangle::PartialClip)
+			{
+				iDestXPos += (iSrcXPos - oldSrcX);
+				iDestYPos += (iSrcYPos - oldSrcY);
+			}
 		}
 	}
 	catch(std::exception& ex)
@@ -7653,12 +7673,14 @@ UINT32 uiLineSkipDest, uiLineSkipSrc;
 		return false;
 	}
 
-	pSrcPtr=(UINT16 *)((UINT8 *)pSrc+(iSrcYPos*uiSrcPitch)+(iSrcXPos*2));
-	pDestPtr=(UINT16 *)((UINT8 *)pDest+(iDestYPos*uiDestPitch)+(iDestXPos*2));
-	uiLineSkipDest=uiDestPitch-(uiWidth*2);
-	uiLineSkipSrc=uiSrcPitch-(uiWidth*2);
+	if (uiWidth == 0 || uiHeight == 0 || iDestXPos < 0 || iDestYPos < 0 || iSrcXPos < 0 || iSrcYPos < 0) return TRUE;
+
+	pSrcPtr = (UINT16 *)((UINT8 *)pSrc + ((size_t)iSrcYPos * uiSrcPitch + (size_t)iSrcXPos * 2));
+	pDestPtr = (UINT16 *)((UINT8 *)pDest + ((size_t)iDestYPos * uiDestPitch + (size_t)iDestXPos * 2));
 
 #if defined(_WIN32) && !defined(_WIN64)
+	UINT32 uiLineSkipDest = uiDestPitch - uiWidth * 2;
+	UINT32 uiLineSkipSrc = uiSrcPitch - uiWidth * 2;
 __asm {
 	mov		esi, pSrcPtr
 	mov		edi, pDestPtr
@@ -7701,9 +7723,21 @@ BlitDone:
 
 	}
 #else
-// D-016: C++ port of the asm below (row copy)
-for ( UINT32 r = 0; r < uiHeight; ++r )
-	memmove( (UINT8 *)pDestPtr + r * uiDestPitch, (UINT8 *)pSrcPtr + r * uiSrcPitch, uiWidth * 2 );
+	// Copy bottom-up when the destination starts inside the source span.
+	const uintptr_t d_addr = (uintptr_t)pDestPtr;
+	const uintptr_t s_addr = (uintptr_t)pSrcPtr;
+	const size_t row_bytes = (size_t)uiWidth * 2;
+	const size_t src_span = (size_t)(uiHeight - 1) * uiSrcPitch + row_bytes;
+	if (d_addr > s_addr && (d_addr - s_addr) < src_span)
+	{
+		for (UINT32 r = uiHeight; r-- > 0; )
+			memmove((UINT8 *)pDestPtr + (size_t)r * uiDestPitch, (UINT8 *)pSrcPtr + (size_t)r * uiSrcPitch, row_bytes);
+	}
+	else
+	{
+		for (UINT32 r = 0; r < uiHeight; ++r)
+			memmove((UINT8 *)pDestPtr + (size_t)r * uiDestPitch, (UINT8 *)pSrcPtr + (size_t)r * uiSrcPitch, row_bytes);
+	}
 #endif
 
 	return(TRUE);
@@ -7721,32 +7755,42 @@ for ( UINT32 r = 0; r < uiHeight; ++r )
 BOOLEAN Blt16BPPTo16BPPTrans(UINT16 *pDest, UINT32 uiDestPitch, UINT16 *pSrc, UINT32 uiSrcPitch, INT32 iDestXPos, INT32 iDestYPos, INT32 iSrcXPos, INT32 iSrcYPos, UINT32 uiWidth, UINT32 uiHeight, UINT16 usTrans)
 {
 	UINT16 *pSrcPtr, *pDestPtr;
-	UINT32 uiLineSkipDest, uiLineSkipSrc;
 
 	Assert(pDest!=NULL);
 	Assert(pSrc!=NULL);
+	if (uiWidth == 0 || uiHeight == 0) return TRUE;
 
-	pSrcPtr			= (UINT16*)((UINT8 *)pSrc+(iSrcYPos*uiSrcPitch)+(iSrcXPos*2));
-	pDestPtr		= (UINT16*)((UINT8 *)pDest+(iDestYPos*uiDestPitch)+(iDestXPos*2));
-	uiLineSkipDest	= uiDestPitch - (uiWidth*2);
-	uiLineSkipSrc	= uiSrcPitch - (uiWidth*2);
+	pSrcPtr = (UINT16 *)((UINT8 *)pSrc + ((size_t)iSrcYPos * uiSrcPitch + (size_t)iSrcXPos * 2));
+	pDestPtr = (UINT16 *)((UINT8 *)pDest + ((size_t)iDestYPos * uiDestPitch + (size_t)iDestXPos * 2));
 #if 1
-	do
+	const uintptr_t d_addr = (uintptr_t)pDestPtr;
+	const uintptr_t s_addr = (uintptr_t)pSrcPtr;
+	const size_t row_bytes = (size_t)uiWidth * 2;
+	const size_t src_span = (size_t)(uiHeight - 1) * uiSrcPitch + row_bytes;
+	const bool reverse_rows = d_addr > s_addr && (d_addr - s_addr) < src_span;
+
+	for (UINT32 i = 0; i < uiHeight; ++i)
 	{
-		UINT32 w = uiWidth;
-		do
+		const UINT32 r = reverse_rows ? uiHeight - 1 - i : i;
+		const UINT16 *sp = (const UINT16 *)((const UINT8 *)pSrcPtr + (size_t)r * uiSrcPitch);
+		UINT16 *dp = (UINT16 *)((UINT8 *)pDestPtr + (size_t)r * uiDestPitch);
+		const uintptr_t dp_addr = (uintptr_t)dp;
+		const uintptr_t sp_addr = (uintptr_t)sp;
+		if (dp_addr > sp_addr && (dp_addr - sp_addr) < row_bytes)
 		{
-			if (*pSrcPtr != usTrans) *pDestPtr = *pSrcPtr;
-			pSrcPtr++;
-			pDestPtr++;
+			for (UINT32 c = uiWidth; c-- > 0; )
+				if (sp[c] != usTrans) dp[c] = sp[c];
 		}
-		while (--w != 0);
-		pSrcPtr  = (UINT16*)((UINT8*)pSrcPtr  + uiLineSkipSrc);
-		pDestPtr = (UINT16*)((UINT8*)pDestPtr + uiLineSkipDest);
+		else
+		{
+			for (UINT32 c = 0; c < uiWidth; ++c)
+				if (sp[c] != usTrans) dp[c] = sp[c];
+		}
 	}
-	while (--uiHeight != 0);
 #else
 #if defined(_WIN32) && !defined(_WIN64)
+	UINT32 uiLineSkipDest = uiDestPitch - uiWidth * 2;
+	UINT32 uiLineSkipSrc = uiSrcPitch - uiWidth * 2;
 __asm {
 	mov		esi, pSrcPtr
 	mov		edi, pDestPtr
@@ -7786,33 +7830,38 @@ Blit3:
 BOOLEAN Blt16BPPTo16BPPTransShadow(UINT16 *pDest, UINT32 uiDestPitch, UINT16 *pSrc, UINT32 uiSrcPitch, INT32 iDestXPos, INT32 iDestYPos, INT32 iSrcXPos, INT32 iSrcYPos, UINT32 uiWidth, UINT32 uiHeight, UINT16 usTrans)
 {
 	UINT16 *pSrcPtr, *pDestPtr;
-	UINT32 uiLineSkipDest, uiLineSkipSrc;
 
 	Assert(pDest != NULL);
 	Assert(pSrc  != NULL);
+	if (uiWidth == 0 || uiHeight == 0) return TRUE;
 
-	pSrcPtr			= (UINT16*)((UINT8 *)pSrc  + (iSrcYPos  * uiSrcPitch)  + (iSrcXPos  * 2));
-	pDestPtr		= (UINT16*)((UINT8 *)pDest + (iDestYPos * uiDestPitch) + (iDestXPos * 2));
-	uiLineSkipDest	= uiDestPitch - (uiWidth * 2);
-	uiLineSkipSrc	= uiSrcPitch  - (uiWidth * 2);
+	pSrcPtr = (UINT16 *)((UINT8 *)pSrc + ((size_t)iSrcYPos * uiSrcPitch + (size_t)iSrcXPos * 2));
+	pDestPtr = (UINT16 *)((UINT8 *)pDest + ((size_t)iDestYPos * uiDestPitch + (size_t)iDestXPos * 2));
 #if 1
-	do
+	const uintptr_t d_addr = (uintptr_t)pDestPtr;
+	const uintptr_t s_addr = (uintptr_t)pSrcPtr;
+	const size_t row_bytes = (size_t)uiWidth * 2;
+	const size_t src_span = (size_t)(uiHeight - 1) * uiSrcPitch + row_bytes;
+	const bool reverse_rows = d_addr > s_addr && (d_addr - s_addr) < src_span;
+
+	for (UINT32 i = 0; i < uiHeight; ++i)
 	{
-		UINT32 w = uiWidth;
-		do
+		const UINT32 r = reverse_rows ? uiHeight - 1 - i : i;
+		const UINT16 *sp = (const UINT16 *)((const UINT8 *)pSrcPtr + (size_t)r * uiSrcPitch);
+		UINT16 *dp = (UINT16 *)((UINT8 *)pDestPtr + (size_t)r * uiDestPitch);
+		const uintptr_t dp_addr = (uintptr_t)dp;
+		const uintptr_t sp_addr = (uintptr_t)sp;
+		if (dp_addr > sp_addr && (dp_addr - sp_addr) < row_bytes)
 		{
-			if (*pSrcPtr != usTrans)
-			{
-				*pDestPtr = ShadeTable[*pDestPtr];
-			}
-			pSrcPtr++;
-			pDestPtr++;
+			for (UINT32 c = uiWidth; c-- > 0; )
+				if (sp[c] != usTrans) dp[c] = ShadeTable[dp[c]];
 		}
-		while (--w != 0);
-		pSrcPtr  = (UINT16*)((UINT8*)pSrcPtr  + uiLineSkipSrc);
-		pDestPtr = (UINT16*)((UINT8*)pDestPtr + uiLineSkipDest);
+		else
+		{
+			for (UINT32 c = 0; c < uiWidth; ++c)
+				if (sp[c] != usTrans) dp[c] = ShadeTable[dp[c]];
+		}
 	}
-	while (--uiHeight != 0);
 #endif
 	return TRUE;
 }
@@ -7876,7 +7925,7 @@ SGPRect *clipregion=NULL;
 	if((TopSkip >=(INT32)uiHeight) || (BottomSkip >=(INT32)uiHeight))
 		return(TRUE);
 
-	pSrcPtr=(UINT16 *)((UINT8 *)pSrc+(TopSkip*uiSrcPitch)+(RightSkip*2));
+	pSrcPtr = (UINT16 *)((UINT8 *)pSrc + ((iSrcYPos + TopSkip) * uiSrcPitch) + ((iSrcXPos + RightSkip) * 2));
 	pDestPtr=(UINT16 *)((UINT8 *)pDest+(iTempY*uiDestPitch)+(iTempX*2)+((BlitLength-1)*2));
 	uiLineSkipDest=uiDestPitch;//+((BlitLength-1)*2);
 	uiLineSkipSrc=uiSrcPitch-(BlitLength*2);
@@ -7938,17 +7987,17 @@ BlitNTL2:
 BOOLEAN Blt8BPPTo8BPP(UINT8 *pDest, UINT32 uiDestPitch, UINT8 *pSrc, UINT32 uiSrcPitch, INT32 iDestXPos, INT32 iDestYPos, INT32 iSrcXPos, INT32 iSrcYPos, UINT32 uiWidth, UINT32 uiHeight)
 {
 UINT8 *pSrcPtr, *pDestPtr;
-UINT32 uiLineSkipDest, uiLineSkipSrc;
 
 	Assert(pDest!=NULL);
 	Assert(pSrc!=NULL);
+	if (uiWidth == 0 || uiHeight == 0) return TRUE;
 
-	pSrcPtr=pSrc+(iSrcYPos*uiSrcPitch)+(iSrcXPos);
-	pDestPtr=pDest+(iDestYPos*uiDestPitch)+(iDestXPos);
-	uiLineSkipDest=uiDestPitch-(uiWidth);
-	uiLineSkipSrc=uiSrcPitch-(uiWidth);
+	pSrcPtr = pSrc + ((size_t)iSrcYPos * uiSrcPitch + (size_t)iSrcXPos);
+	pDestPtr = pDest + ((size_t)iDestYPos * uiDestPitch + (size_t)iDestXPos);
 
 #if defined(_WIN32) && !defined(_WIN64)
+	UINT32 uiLineSkipDest = uiDestPitch - uiWidth;
+	UINT32 uiLineSkipSrc = uiSrcPitch - uiWidth;
 __asm {
 	mov		esi, pSrcPtr
 	mov		edi, pDestPtr
@@ -7985,10 +8034,21 @@ BlitLineDone:
 
 	}
 #else
-	// D-016: C++ port of the asm above (row copy)
-	(void)uiLineSkipDest; (void)uiLineSkipSrc;
-	for ( UINT32 r = 0; r < uiHeight; ++r )
-		memmove( (UINT8 *)pDestPtr + r * uiDestPitch, (UINT8 *)pSrcPtr + r * uiSrcPitch, uiWidth );
+	// Copy bottom-up when the destination starts inside the source span.
+	const uintptr_t d_addr = (uintptr_t)pDestPtr;
+	const uintptr_t s_addr = (uintptr_t)pSrcPtr;
+	const size_t row_bytes = (size_t)uiWidth;
+	const size_t src_span = (size_t)(uiHeight - 1) * uiSrcPitch + row_bytes;
+	if (d_addr > s_addr && (d_addr - s_addr) < src_span)
+	{
+		for (UINT32 r = uiHeight; r-- > 0; )
+			memmove((UINT8 *)pDestPtr + (size_t)r * uiDestPitch, (UINT8 *)pSrcPtr + (size_t)r * uiSrcPitch, row_bytes);
+	}
+	else
+	{
+		for (UINT32 r = 0; r < uiHeight; ++r)
+			memmove((UINT8 *)pDestPtr + (size_t)r * uiDestPitch, (UINT8 *)pSrcPtr + (size_t)r * uiSrcPitch, row_bytes);
+	}
 #endif
 
 	return(TRUE);
@@ -15510,18 +15570,20 @@ UINT16		*startoffset;
 	// check parameters
 	Assert(pBuffer!=NULL);
 	Assert(uiDestPitchBYTES > 0);
-	Assert(x2 > x1);
-	Assert(y2 > y1);
 
-	// clip edges of rect if hanging off screen
+	// The caller clips the bottom edge to the destination height.
 
-	x1real=__max(0, x1);
-	x2real=__min(639, x2);
-	y1real=__max(0, y1);
-	y2real=__min(479, y2);
+	INT32 maxX = (INT32)(uiDestPitchBYTES / 2) - 1;
+	x1real = __max(0, x1);
+	x2real = __min(maxX, x2);
+	y1real = __max(0, y1);
+	y2real = y2;
+
+	if (x2real < x1real || y2real < y1real)
+		return TRUE;
 
 	startoffset=pBuffer+(y1real*uiDestPitchBYTES/2)+x1real;
-	lines=y2real-y1real+1;
+	lines = (UINT32)(y2real - y1real) + 1;
 	linelength=x2real-x1real+1;
 	lineskip=uiDestPitchBYTES-(linelength*2);
 

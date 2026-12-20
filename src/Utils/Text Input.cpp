@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: lock clipboard data during paste and handle clipboard copy failures.
 // Modified 2026-11-23 by the JA2 Native Port contributors: enable JA2_NATIVE codepaths on MinGW/Windows.
 // Modified 2026-11-09 by the JA2 Native Port contributors: composed non-ASCII letters (WM_CHAR fold, KEYSTATE_UNICODE_CHAR) enter INPUTTYPE_ALPHA fields via ja2n_unichar (H-14, D-040d).
 #ifdef JA2_NATIVE
@@ -1959,90 +1960,80 @@ void DoublePercentileCharacterFromStringIntoString( STR16 pSrcString, STR16 pDst
 // OJW - 20090427 - Paste clipboard text
 UINT32 PasteClipboardText()
 {
-	// get the window handle of the window which currently holds the clipboard
-	//HWND wndH = GetOpenClipboardWindow();
+	if (!OpenClipboard(NULL))
+		return 0;
+
 	UINT32 iStrLen = 0;
-
-	// open the clipboard
-	if(OpenClipboard(NULL))
+	HGLOBAL hData = (HGLOBAL)GetClipboardData(CF_UNICODETEXT);
+	const CHAR16* cbText = hData != NULL ? (const CHAR16*)GlobalLock(hData) : NULL;
+	if (cbText != NULL)
 	{
-		if (IsClipboardFormatAvailable(CF_UNICODETEXT))
+		const size_t length = wcslen(cbText);
+		if (length > 0)
 		{
-			STR16 cbText = (STR16)GetClipboardData(CF_UNICODETEXT);
-			if (cbText != NULL)
+			STR16 text = (STR16)MemAlloc((length + 1) * sizeof(CHAR16));
+			if (text != NULL)
 			{
-				iStrLen = wcslen(cbText);
-				if (iStrLen > 0)
-				{
-					KillClipboard();
-					szClipboard = (STR16)MemAlloc((iStrLen+1)*sizeof(CHAR16));
-					wcscpy(szClipboard,cbText);
-					szClipboard[iStrLen] = u'\0';
-
-					// empty clipboard of data as we have copied it into the "local" clipboard
-					// and we will use that from now on
-					EmptyClipboard();
-				}
+				wcscpy(text, cbText);
+				KillClipboard();
+				szClipboard = text;
+				iStrLen = length;
 			}
 		}
-
-		if (iStrLen == 0)
-		{
-			// no unicode text availble, try and get regular text
-			char* cbTextA = (char*)GetClipboardData(CF_TEXT);
-			if (cbTextA != NULL)
-			{
-				iStrLen = strlen(cbTextA);
-				if (iStrLen > 0)
-				{
-					KillClipboard();
-					szClipboard = (STR16)MemAlloc((iStrLen+1)*sizeof(CHAR16));
-					MultiByteToWideChar( CP_UTF8, 0, cbTextA, -1, (LPWSTR)szClipboard, iStrLen + 1 );//swprintf(szClipboard,L"%S",cbTextA);
-					szClipboard[iStrLen] = u'\0';
-
-					// empty clipboard of data as we have copied it into the "local" clipboard
-					// and we will use that from now on
-					EmptyClipboard();
-				}
-			}
-		}
-
-		CloseClipboard();
+		GlobalUnlock(hData);
 	}
 
-	// did we copy anything from the windows clipboard?
+	if (iStrLen == 0)
+	{
+		hData = (HGLOBAL)GetClipboardData(CF_TEXT);
+		const char* cbTextA = hData != NULL ? (const char*)GlobalLock(hData) : NULL;
+		if (cbTextA != NULL)
+		{
+			const int count = MultiByteToWideChar(CP_ACP, 0, cbTextA, -1, static_cast<STR16>(NULL), 0);
+			if (count > 1)
+			{
+				STR16 text = (STR16)MemAlloc(count * sizeof(CHAR16));
+				if (text != NULL)
+				{
+					if (MultiByteToWideChar(CP_ACP, 0, cbTextA, -1, text, count) == count)
+					{
+						KillClipboard();
+						szClipboard = text;
+						iStrLen = count - 1;
+					}
+					else
+						MemFree(text);
+				}
+			}
+			GlobalUnlock(hData);
+		}
+	}
+
+	CloseClipboard();
 	return iStrLen;
 }
 
 // OJW - 20090427 - Copy text to the Win32 Clipboard
 void CopyToClipboard( void )
 {
-	if (!szClipboard || wcslen(szClipboard) <=0)
+	if (!szClipboard || !*szClipboard || !OpenClipboard(ghWindow))
 		return;
 
-	if(OpenClipboard(ghWindow))
+	HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, (wcslen(szClipboard) + 1) * sizeof(CHAR16));
+	if (hMem != NULL)
 	{
-		HGLOBAL clipbuffer;
-		STR16 writeBuffer;
-
-		if (IsClipboardFormatAvailable(CF_UNICODETEXT))
+		STR16 writeBuffer = (STR16)GlobalLock(hMem);
+		if (writeBuffer != NULL)
 		{
-			// duh
-			EmptyClipboard();
-
-			// create new DDE buffer and get exclusive lock to it
-			clipbuffer = GlobalAlloc(GMEM_DDESHARE, (wcslen(szClipboard)+1)*sizeof(CHAR16));
-			writeBuffer = (STR16)GlobalLock(clipbuffer);
-
-			// copy the clipboard string
 			wcscpy(writeBuffer, szClipboard);
-
-			// unlock and write data to clipboard
-			GlobalUnlock(clipbuffer);
-			SetClipboardData(CF_UNICODETEXT,clipbuffer);
+			GlobalUnlock(hMem);
+			if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, hMem) != NULL)
+				hMem = NULL; // The clipboard owns the buffer after a successful transfer.
 		}
 
-		// finish up
-		CloseClipboard();	
+		if (hMem != NULL)
+			GlobalFree(hMem);
 	}
+
+	CloseClipboard();
 }

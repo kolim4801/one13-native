@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Handle log flush failures and release owned files.
 /* 
  * bfVFS : vfs/Tools/vfs_log.cpp
  *  - simple file logger
@@ -23,6 +24,7 @@
 
 #include <vfs/Tools/vfs_log.h>
 #include <cstring>
+#include <memory>
 
 #ifdef WIN32
 static const char ENDL[] = "\r\n";
@@ -112,9 +114,6 @@ vfs::Log::~Log()
 		delete _file;
 		_file = NULL;
 	}
-	
-	// one extra unlock wouldn't hurt
-	_mutex.unlock();
 }
 
 int vfs::Log::Reserve()
@@ -155,7 +154,12 @@ void vfs::Log::releaseFile()
 {
 	VFS_LOCK(_mutex);
 	this->flush();
-	this->_file = NULL;
+	if(_own_file)
+	{
+		delete _file;
+	}
+	_file = NULL;
+	_own_file = false;
 }
 
 vfs::Log& vfs::Log::operator<<(vfs::UInt64 const& t)
@@ -322,6 +326,7 @@ void vfs::Log::flushMode(vfs::Log::EFlushMode fmode)
 #include <vfs/Core/vfs.h>
 
 void vfs::Log::flush()
+try
 {
 	VFS_LOCK(_mutex);
 	::size_t buflen = _buffer.str().length();
@@ -332,33 +337,26 @@ void vfs::Log::flush()
 
 	if(!_file)
 	{
-		VFS_THROW_IFF(!_filename.empty(), L"_file is NULL and _filename is empty");
-		//vfs::CVirtualProfile *prof = getVFS()->getProfileStack()->topProfile();
-		//if( prof && prof->cWritable )
+		if(_filename.empty())
+		{
+			return;
+		}
+
 		if(vfs::canWrite())
 		{
-			try
-			{
-				vfs::COpenWriteFile file_raii(_filename,true,!_append);
-				_file = &file_raii.file();
-				file_raii.release();
-				_own_file = false;
-			}
-			catch(...)
-			{
-			}
+			vfs::COpenWriteFile file_raii(_filename,true,!_append);
+			_file = &file_raii.file();
+			file_raii.release();
 		}
 		else
 		{
-			try
+			std::unique_ptr<vfs::CFile> file(new vfs::CFile(_filename));
+			if(!file->openWrite(true,!_append))
 			{
-				_file = vfs::tWritableFile::cast(new vfs::CFile(_filename));
-				_file->openWrite(true,!_append);
-				_own_file = true;
+				return;
 			}
-			catch(...)
-			{
-			}
+			_file = file.release();
+			_own_file = true;
 		}
 	}
 
@@ -400,6 +398,10 @@ void vfs::Log::flush()
 	_buffer_size = 0;
 
 	_append = true;
+}
+catch(...)
+{
+	// Keep buffered messages for a later flush if opening or writing failed.
 }
 
 void vfs::Log::lock()

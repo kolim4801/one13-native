@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: close empty audio files, evict least-used samples, and fix stream cleanup, sample-use tracking, sound IDs, memory limits, and volume caps.
 // Modified 2026-10-30, 2026-11-23 by the JA2 Native Port contributors: B-D3 sound-file callback HWFILE<->void* handles via uintptr_t; B-D3 EOSCallback default check at pointer width; guard NO_SAMPLE (-1) pSampleList bounds on 64-bit.
 /*********************************************************************************
 * SGP Digital Sound Module
@@ -533,7 +534,7 @@ UINT32 uiSound;
 //*******************************************************************************
 BOOLEAN SoundSetMemoryLimit(UINT32 uiLimit)
 {
-	if(guiSoundMemoryLimit < guiSoundMemoryUsed)
+	if(uiLimit < guiSoundMemoryUsed)
 		return(FALSE);
 
 	guiSoundMemoryLimit=uiLimit;
@@ -629,8 +630,8 @@ UINT32 uiSound, uiVolCap;
 
 		if((uiSound=SoundGetIndexByID(uiSoundID))!=NO_SAMPLE)
 		{
-			pSoundList[uiSound].uiFadeVolume = uiVolume;
-			return(SoundSetVolumeIndex(uiSound, uiVolume));
+			pSoundList[uiSound].uiFadeVolume = uiVolCap;
+			return(SoundSetVolumeIndex(uiSound, uiVolCap));
 		}
 	}
 
@@ -1172,6 +1173,7 @@ BOOLEAN fRemoved;
 		uiSize=FileGetSize(hFile);
 		if(uiSize == 0)
 		{
+			FileClose(hFile);
 			return NO_SAMPLE;
 		}
 
@@ -1250,7 +1252,7 @@ UINT32 uiCount, uiLowestHits=NO_SAMPLE, uiLowestHitsCount=0;
 		if((pSampleList[uiCount].uiFlags&SAMPLE_ALLOCATED) &&
 			!(pSampleList[uiCount].uiFlags&SAMPLE_LOCKED))
 		{
-			if((uiLowestHits==NO_SAMPLE) || (uiLowestHitsCount < pSampleList[uiCount].uiCacheHits))
+			if((uiLowestHits==NO_SAMPLE) || (uiLowestHitsCount > pSampleList[uiCount].uiCacheHits))
 			{
 				if(!SoundSampleIsPlaying(uiCount))
 				{
@@ -1286,7 +1288,7 @@ UINT32 uiCount;
 
 	for(uiCount=0; uiCount < SOUND_MAX_CHANNELS; uiCount++)
 	{
-		if(pSoundList[uiCount].uiSample==uiSample)
+		if(pSoundList[uiCount].hStream!=NULL && pSoundList[uiCount].uiSample==uiSample)
 			return(TRUE);
 	}
 
@@ -1353,7 +1355,7 @@ UINT32 uiCount;
 
 	for(uiCount=0; uiCount < SOUND_MAX_CHANNELS; uiCount++)
 	{
-		if(pSoundList[uiCount].uiSoundID==uiSoundID)
+		if(pSoundList[uiCount].hStream!=NULL && pSoundList[uiCount].uiSoundID==uiSoundID)
 			return(uiCount);
 	}
 
@@ -1478,6 +1480,8 @@ UINT32 uiSoundID;
 		return(SOUND_ERROR);
 	}
 
+	const bool fSampleWasLocked = (pSampleList[uiSample].uiFlags & SAMPLE_LOCKED) != 0;
+
 	// Setup sample params
 	// Loop
 	if((pParms!=NULL) && (pParms->uiLoop!=SOUND_PARMS_DEFAULT))
@@ -1498,6 +1502,10 @@ UINT32 uiSoundID;
 	if(pSoundList[uiChannel].uiFMODChannel==-1)
 	{
 		FSOUND_Stream_Close(pSoundList[uiChannel].hStream);
+		const bool fLooping = pSoundList[uiChannel].fLooping;
+		memset(&pSoundList[uiChannel], 0, sizeof(SOUNDTAG));
+		if(fLooping && !fSampleWasLocked && !SoundSampleIsInUse(uiSample))
+			pSampleList[uiSample].uiFlags &= ~SAMPLE_LOCKED;
 		SoundLog((CHAR8 *)String(" ERROR in SoundStartSample(): %s", FMOD_ErrorString(FSOUND_GetError()) ));
 		return(SOUND_ERROR);
 	}
@@ -1595,6 +1603,7 @@ UINT32 uiSoundID;
 	if(pSoundList[uiChannel].uiFMODChannel==-1)
 	{
 		FSOUND_Stream_Close(pSoundList[uiChannel].hStream);
+		memset(&pSoundList[uiChannel], 0, sizeof(SOUNDTAG));
 		SoundLog((CHAR8 *)String(" ERROR in SoundStartStream(): %s ('%s')", FMOD_ErrorString(FSOUND_GetError()), pFilename));
 		return(SOUND_ERROR);
 	}
@@ -1703,10 +1712,10 @@ INT F_CALLBACKAPI SoundFileTell(void *uiHandle)
 //*******************************************************************************
 UINT32 SoundGetUniqueID(void)
 {
-static UINT32 uiNextID=0;
+static UINT32 uiNextID = 1;
 
-	if(uiNextID==NO_SAMPLE)
-		uiNextID++;
+	if(uiNextID == 0 || uiNextID == NO_SAMPLE)
+		uiNextID = 1;
 
 	return(uiNextID++);
 }
@@ -1749,30 +1758,31 @@ UINT32 uiFilesize;
 //*******************************************************************************
 BOOLEAN SoundStopIndex(UINT32 uiChannel)
 {
-UINT32 uiSample;
-
 	if(fSoundSystemInit)
 	{
 		if(uiChannel!=NO_SAMPLE)
 		{
 			if(pSoundList[uiChannel].hStream!=NULL)
 			{
+				void (*eosCallback)(void *) = pSoundList[uiChannel].EOSCallback;
+				void *callbackData = pSoundList[uiChannel].pCallbackData;
+				const UINT32 uiSample = pSoundList[uiChannel].uiSample;
+				const BOOLEAN fLooping = pSoundList[uiChannel].fLooping;
+
 				FSOUND_Stream_Stop(pSoundList[uiChannel].hStream);
 				FSOUND_Stream_Close(pSoundList[uiChannel].hStream);
 
-			 uiSample=pSoundList[uiChannel].uiSample;
-
-				// if this was a random sample, decrease the iteration count
-				if ( (uiSample != -1) && (pSampleList[uiSample].uiFlags&SAMPLE_RANDOM) )
+				// If this was a random sample, decrease the instance count.
+				if(uiSample < SOUND_MAX_CACHED && (pSampleList[uiSample].uiFlags & SAMPLE_RANDOM))
 					pSampleList[uiSample].uiInstances--;
 
-				if(pSoundList[uiChannel].EOSCallback!=NULL)
-					pSoundList[uiChannel].EOSCallback(pSoundList[uiChannel].pCallbackData);
+				memset(&pSoundList[uiChannel], 0, sizeof(SOUNDTAG));
 
-				if(!pSoundList[uiChannel].fLooping && !SoundSampleIsInUse(uiChannel))
+				if(fLooping && uiSample != NO_SAMPLE && uiSample < SOUND_MAX_CACHED && !SoundSampleIsInUse(uiSample))
 					SoundRemoveSampleFlags(uiSample, SAMPLE_LOCKED);
 
-				memset(&pSoundList[uiChannel], 0, sizeof(SOUNDTAG));
+				if(eosCallback != NULL)
+					eosCallback(callbackData);
 			}
 
 			return(TRUE);
@@ -1815,7 +1825,8 @@ UINT32 uiCount;
 
 	for(uiCount=0; uiCount < SOUND_MAX_CHANNELS; uiCount++)
 	{
-		if((pSoundList[uiCount].uiSample==uiSample) && SoundIsPlaying(uiCount))
+		if(uiSample != (UINT32)-1 && pSoundList[uiCount].uiSample == uiSample &&
+			pSoundList[uiCount].hStream != NULL && SoundIsPlaying(pSoundList[uiCount].uiSoundID))
 			return(TRUE);
 	}
 

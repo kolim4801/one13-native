@@ -1,4 +1,6 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: align tooltip counts and correct Chinese percent signs and format arguments.
+// Modified 2026-12-15 by the JA2 Native Port contributors: add missing laptop titles and correct format placeholders in five messages. Restore the savegame slot-count placeholder.
+// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("CHINESE")
 
@@ -4478,6 +4480,8 @@ STR16 pWebPagesTitles[] =
 	u"百科全书 - 数据",
 	u"简报室",
 	u"简报室 - 数据",
+	u"简报室",
+	u"A.I.M. 前成员",
 };
 
 STR16 pShowBookmarkString[] =
@@ -4985,7 +4989,7 @@ STR16			BobbyRText[] =
 	u"已损坏",	//"Damaged",			// If the item is damaged
 	u"重量: ",	//"Weight:",			// the Weight of the item
 	u"小计: ",	//"SubTotal:",			// The total cost of all items on order
-	u"* %％ 可用",	//"* %% Functional",		// if the item is damaged, displays the percent function of the item
+	u"* ％ 可用",	//"* %% Functional",		// if the item is damaged, displays the percent function of the item
 
 	//Popup that tells the player that they can only order 10 items at a time
 
@@ -6506,7 +6510,7 @@ STR16 gzLateLocalizedString[] =
 
 	//26
 	//Name has gone psycho -- when the game forces the player into burstmode (certain unstable characters)
-	u"%疯狂了！",
+	u"%s疯狂了！",
 
 	//27-28
 	//Messages why a player can't time compress.
@@ -6575,7 +6579,7 @@ STR16 gzLateLocalizedString[] =
  
 	//58
 	//Displayed with the version information when cheats are enabled.
-	u"当前/最大进展:  %d%％/%d%％",		//"Current/Max Progress: %d%%/%d%%",//zww
+	u"当前/最大进展:  %d％/%d％",		//"Current/Max Progress: %d%%/%d%%",//zww
 
 	u"护送John和Mary？",
 	
@@ -7235,7 +7239,7 @@ STR16 gzFacilityErrorMessage[]=
 	// 31 - 35
 	u"%s在%s负了重伤。", //<--- This is a log message string.
 	u"现在这里有俘虏能认得出%s。", 
-	u"%s现在是人尽皆知的佣兵告发者。至少需要再等%小时。",
+	u"%s现在是人尽皆知的佣兵告发者。至少需要再等%d小时。",
 
 
 };
@@ -7311,7 +7315,7 @@ STR16 Additional113Text[]=
 {
 	u"Jagged Alliance 2 v1.13 窗口模式需要一个16bpp或更少的颜色深度。",
 	u"Jagged Alliance 2 v1.13 全屏模式选择的分辨率不能高于系统桌面分辨率 (%d x %d)。",	// 
-	u"存盘文件内部读取错误：存盘文件的“%s”数量跟 Ja2_Options.ini 设置的（$d）不一致。",	//L"Internal error in reading %s slots from Savegame: Number of slots in Savegame (%d) differs from defined slots in ja2_options.ini settings (%d)",	
+	u"存盘文件内部读取错误：存盘文件的“%s”数量（%d）跟 Ja2_Options.ini 设置的（%d）不一致。",	//L"Internal error in reading %s slots from Savegame: Number of slots in Savegame (%d) differs from defined slots in ja2_options.ini settings (%d)",	
 	// WANNE: Savegame slots validation against INI file
 	u"佣兵 (MAX_NUMBER_PLAYER_MERCS) / 交通工具 (MAX_NUMBER_PLAYER_VEHICLES)", 
 	u"敌人 (MAX_NUMBER_ENEMIES_IN_TACTICAL)", 
@@ -7513,6 +7517,7 @@ STR16 szUDBGenWeaponsStatsTooltipText[]=
 	u"",
 	u"|后|坐|力",
 	u"|连|发|子|弹|数/5|A|P",
+	u"",
 };
 
 STR16 szUDBGenWeaponsStatsExplanationsTooltipText[]=
@@ -8076,9 +8081,9 @@ STR16	szCovertTextStr[]=
 	u"%s 不应该出现在这里！", //L"%s isn't supposed to be here!",
 	u"%s 不应该在这个时候出现在这里！", //L"%s isn't supposed to be here at this time!",
 	u"%s 被发现在新鲜尸体旁边行踪诡秘！", //L"%s was seen near a fresh corpse!",
-	u"%s 被认为是针对 %s 的!",	// 	L"%s is seen targetting %s!",
-	u"%s 被发现瞄准了其他士兵！", //L"%s is seen targeting a soldier!",
-	u"%s 被识破了 %s 伪装！", //L"%s has seen through %s disguise!",
+	u"%s 的装备引起了怀疑！",
+	u"%s 被发现正在瞄准 %s！",
+	u"%s 识破了 %s 的伪装！",
 	u"无法找到对应的衣服信息在 Items.xml 中！", //L"No clothes item found in Items.xml!",
 	u"这在传统特性系统下无法工作！", //L"This does not work with the old trait system!",
 	u"行动点数（AP）不足！", //L"Not enough Aps!",
@@ -8136,7 +8141,7 @@ STR16	szPrisonerTextStr[]=
 	u"%d 名俘虏已供出同伙位置", //L"%d prisoners revealed enemy positions.",
 	u"%d军官，%d精英士兵，%d普通士兵和%d巡逻官加入了我方。",
 	u"俘虏掀起大规模暴动！在 %s 监狱！", //L"Prisoners start a massive riot in %s!",
-	u"俘虏被押送前往 %s 监狱", //L"The army now occupies the prison in %s, the prisoners were freed!",
+	u"%d名俘虏被押送前往 %s 监狱", //L"The army now occupies the prison in %s, the prisoners were freed!",
 	u"俘虏已被释放！", //L"Prisoners have been released!",
 	u"军队已占领 %s 监狱，俘虏已被释放！", //L"The army now occupies the prison in %s, the prisoners were freed!",
 	u"这敌人丫宁死不从！",//L"The enemy refuses to surrender!",
@@ -8183,75 +8188,75 @@ STR16		szBackgroundText_Flags[]=
 
 STR16	szBackgroundText_Value[]=
 {
-	u" 在极地地区%s%d%％AP\n", //L" %s%d%% APs in polar sectors\n",
-	u" 在沙漠地区%s%d%％AP\n",	 //L" %s%d%% APs in desert sectors\n",
-	u" 在沼泽地区%s%d%％AP\n", //L" %s%d%% APs in swamp sectors\n",
-	u" 在城镇地区%s%d%％AP\n", //L" %s%d%% APs in urban sectors\n",
-	u" 在河流地区%s%d%％AP\n", //	L" %s%d%% APs in river sectors\n",
-	u" 在热带地区%s%d%％AP\n", //L" %s%d%% APs in tropical sectors\n",
-	u" 在海岸地区%s%d%％AP\n", //L" %s%d%% APs in coastal sectors\n",
-	u" 在山地地区%s%d%％AP\n", //L" %s%d%% APs in mountainous sectors\n",
+	u" 在极地地区%s%d％AP\n", //L" %s%d%% APs in polar sectors\n",
+	u" 在沙漠地区%s%d％AP\n",	 //L" %s%d%% APs in desert sectors\n",
+	u" 在沼泽地区%s%d％AP\n", //L" %s%d%% APs in swamp sectors\n",
+	u" 在城镇地区%s%d％AP\n", //L" %s%d%% APs in urban sectors\n",
+	u" 在河流地区%s%d％AP\n", //	L" %s%d%% APs in river sectors\n",
+	u" 在热带地区%s%d％AP\n", //L" %s%d%% APs in tropical sectors\n",
+	u" 在海岸地区%s%d％AP\n", //L" %s%d%% APs in coastal sectors\n",
+	u" 在山地地区%s%d％AP\n", //L" %s%d%% APs in mountainous sectors\n",
 
-	u" %s%d%％敏捷值\n", //L" %s%d%% agility stat\n",
-	u" %s%d%％灵巧值\n", //L" %s%d%% dexterity stat\n",
-	u" %s%d%％力量值\n", //L" %s%d%% strength stat\n",
-	u" %s%d%％领导值\n", //L" %s%d%% leadership stat\n",
-	u" %s%d%％枪法值\n", //L" %s%d%% marksmanship stat\n",
-	u" %s%d%％机械值\n", //L" %s%d%% mechanical stat\n",
-	u" %s%d%％爆破值\n", //L" %s%d%% explosives stat\n",
-	u" %s%d%％医疗值\n", //L" %s%d%% medical stat\n",
-	u" %s%d%％智慧值\n", //L" %s%d%% wisdom stat\n",
+	u" %s%d％敏捷值\n", //L" %s%d%% agility stat\n",
+	u" %s%d％灵巧值\n", //L" %s%d%% dexterity stat\n",
+	u" %s%d％力量值\n", //L" %s%d%% strength stat\n",
+	u" %s%d％领导值\n", //L" %s%d%% leadership stat\n",
+	u" %s%d％枪法值\n", //L" %s%d%% marksmanship stat\n",
+	u" %s%d％机械值\n", //L" %s%d%% mechanical stat\n",
+	u" %s%d％爆破值\n", //L" %s%d%% explosives stat\n",
+	u" %s%d％医疗值\n", //L" %s%d%% medical stat\n",
+	u" %s%d％智慧值\n", //L" %s%d%% wisdom stat\n",
 
-	u" 在房顶%s%d%％AP\n", //L" %s%d%% APs on rooftops\n",
-	u" 游泳时%s%d%％AP\n", //L" %s%d%% APs needed to swim\n",
-	u" 筑垒时%s%d%％AP\n", //L" %s%d%% APs needed for fortification actions\n",
-	u" 发射迫击炮时%s%d%％AP\n", //L" %s%d%% APs needed for mortars\n",
-	u" 操作背包%s%d%％AP\n", //L" %s%d%% APs needed to access inventory\n",
-	u" 空降时观望其他方向\n 空降后%s%d%％AP\n", //L" looks in other direction on airdrops\n %s%d%% APs after airdrop\n",
-	u" 进入战区第一回合%s%d%％AP\n", //L" %s%d%% APs on first turn when assaulting a sector\n",
+	u" 在房顶%s%d％AP\n", //L" %s%d%% APs on rooftops\n",
+	u" 游泳时%s%d％AP\n", //L" %s%d%% APs needed to swim\n",
+	u" 筑垒时%s%d％AP\n", //L" %s%d%% APs needed for fortification actions\n",
+	u" 发射迫击炮时%s%d％AP\n", //L" %s%d%% APs needed for mortars\n",
+	u" 操作背包%s%d％AP\n", //L" %s%d%% APs needed to access inventory\n",
+	u" 空降时观望其他方向\n 空降后%s%d％AP\n", //L" looks in other direction on airdrops\n %s%d%% APs after airdrop\n",
+	u" 进入战区第一回合%s%d％AP\n", //L" %s%d%% APs on first turn when assaulting a sector\n",
 		
-	u" %s%d%％步走速度\n", //L" %s%d%% travel speed on foot\n",
-	u" %s%d%％开车速度\n", //L" %s%d%% travel speed on land vehicles\n",
-	u" %s%d%％坐飞机速度\n", //L" %s%d%% travel speed on air vehicles\n",
-	u" %s%d%％坐船速度\n", //L" %s%d%% travel speed on water vehicles\n",
+	u" %s%d％步走速度\n", //L" %s%d%% travel speed on foot\n",
+	u" %s%d％开车速度\n", //L" %s%d%% travel speed on land vehicles\n",
+	u" %s%d％坐飞机速度\n", //L" %s%d%% travel speed on air vehicles\n",
+	u" %s%d％坐船速度\n", //L" %s%d%% travel speed on water vehicles\n",
 
-	u" %s%d%％中毒耐性\n", //L" %s%d%% poison resistance\n",
-	u" %s%d%％畏惧抵制\n", //L" %s%d%% fear resistance\n",
-	u" %s%d%％压制忍耐\n", //L" %s%d%% suppression resistance\n",
-	u" %s%d%％近战抗性\n", //L" %s%d%% physical resistance\n",
-	u" %s%d%％酒精耐性\n", //L" %s%d%% alcohol resistance\n",
+	u" %s%d％中毒耐性\n", //L" %s%d%% poison resistance\n",
+	u" %s%d％畏惧抵制\n", //L" %s%d%% fear resistance\n",
+	u" %s%d％压制忍耐\n", //L" %s%d%% suppression resistance\n",
+	u" %s%d％近战抗性\n", //L" %s%d%% physical resistance\n",
+	u" %s%d％酒精耐性\n", //L" %s%d%% alcohol resistance\n",
 	u" %s%d%% disease resistance\n",	// TODO.Translate
 
-	u" %s%d%％审问效率\n", //L" %s%d%% interrogation effectiveness\n",
-	u" %s%d%％监狱守卫强度\n", //L" %s%d%% prison guard strength\n",
-	u" %s%d%％买卖弹药武器优惠\n", //L" %s%d%% better prices when trading guns and ammo\n",
-	u" %s%d%％买卖护甲，携行具，刀具，工具箱等优惠\n", //L" %s%d%% better prices when trading armour, lbe, blades, kits etc.\n",
-	u" %s%d%％队伍劝降能力\n", //L" %s%d%% team capitulation strength if we lead negotiations\n",
-	u" %s%d%％跑步速度\n", //L" %s%d%% faster running\n", 
-	u" %s%d%％包扎速度\n", //L" %s%d%% bandaging speed\n",
-	u" 饮酒可恢复%s%d%％能量\n", //L" drinking restores %s%d%% energy\n",
-	u" %s%d%％负重能力\n", //L" %s%d%% strength to carry items\n",
-	u" %s%d%％食物需求\n", //L" %s%d%% food consumption\n",
-	u" %s%d%％饮水需求\n", //L" %s%d%% water consumption\n",
+	u" %s%d％审问效率\n", //L" %s%d%% interrogation effectiveness\n",
+	u" %s%d％监狱守卫强度\n", //L" %s%d%% prison guard strength\n",
+	u" %s%d％买卖弹药武器优惠\n", //L" %s%d%% better prices when trading guns and ammo\n",
+	u" %s%d％买卖护甲，携行具，刀具，工具箱等优惠\n", //L" %s%d%% better prices when trading armour, lbe, blades, kits etc.\n",
+	u" %s%d％队伍劝降能力\n", //L" %s%d%% team capitulation strength if we lead negotiations\n",
+	u" %s%d％跑步速度\n", //L" %s%d%% faster running\n",
+	u" %s%d％包扎速度\n", //L" %s%d%% bandaging speed\n",
+	u" 饮酒可恢复%s%d％能量\n", //L" drinking restores %s%d%% energy\n",
+	u" %s%d％负重能力\n", //L" %s%d%% strength to carry items\n",
+	u" %s%d％食物需求\n", //L" %s%d%% food consumption\n",
+	u" %s%d％饮水需求\n", //L" %s%d%% water consumption\n",
 	u" %s%d睡眠需求\n", //L" %s%d need for sleep\n",
-	u" %s%d%％近战伤害\n",	 //L" %s%d%% melee damage\n",
-	u" %s%d%％刺刀准确度(CTH)\n", //L" %s%d%% cth with blades\n",
-	u" %s%d%％迷彩效果\n", //L" %s%d%% camo effectiveness\n",
-	u" %s%d%％潜行效果\n", //L" %s%d%% stealth\n",
-	u" %s%d%％最大准确度(CTH)\n", //L" %s%d%% max CTH\n",
+	u" %s%d％近战伤害\n",	 //L" %s%d%% melee damage\n",
+	u" %s%d％刺刀准确度(CTH)\n", //L" %s%d%% cth with blades\n",
+	u" %s%d％迷彩效果\n", //L" %s%d%% camo effectiveness\n",
+	u" %s%d％潜行效果\n", //L" %s%d%% stealth\n",
+	u" %s%d％最大准确度(CTH)\n", //L" %s%d%% max CTH\n",
 	u" %s%d夜晚听力范围\n", //L" %s%d hearing range during the night\n",
 	u" %s%d白天听力范围\n", //L" %s%d hearing range during the day\n",
 	u" %s%d解除陷阱效率\n",
  
-	u" %s%d%％友好对话效果\n", //L" %s%d%% effectiveness to friendly approach\n",
-	u" %s%d%％直接对话效果\n", //L" %s%d%% effectiveness to direct approach\n",
-	u" %s%d%％威胁对话效果\n", //L" %s%d%% effectiveness to threaten approach\n",
-	u" %s%d%％招募对话效果\n", //L" %s%d%% effectiveness to recruit approach\n",
+	u" %s%d％友好对话效果\n", //L" %s%d%% effectiveness to friendly approach\n",
+	u" %s%d％直接对话效果\n", //L" %s%d%% effectiveness to direct approach\n",
+	u" %s%d％威胁对话效果\n", //L" %s%d%% effectiveness to threaten approach\n",
+	u" %s%d％招募对话效果\n", //L" %s%d%% effectiveness to recruit approach\n",
 
-	u" %s%d%％暴力开门成功率\n", //L" %s%d%% chance of success with door breaching charges\n",
-	u" %s%d%％射击生物准确率(CTH)\n", //L" %s%d%% cth with firearms against creatures\n",
-	u" %s%d%％医疗保证金\n", //L" %s%d%% insurance cost\n",
-	u" %s%d%％发现狙击手的成功率\n",
+	u" %s%d％暴力开门成功率\n", //L" %s%d%% chance of success with door breaching charges\n",
+	u" %s%d％射击生物准确率(CTH)\n", //L" %s%d%% cth with firearms against creatures\n",
+	u" %s%d％医疗保证金\n", //L" %s%d%% insurance cost\n",
+	u" %s%d％发现狙击手的成功率\n",
 	u" %s%d%% effectiveness at diagnosing diseases\n",	// TODO.Translate
 	u" %s%d%% effectiveness at treating population against diseases\n",
 
@@ -8544,7 +8549,7 @@ STR16	szCampaignHistoryDetail[]=
 	u"目击者报道交战双方都使用了化学武器。",
 	u"%s使用了化学武器。",
 	u"在交战大规模升级过程中，双方都部署了坦克。",
-	u"%s部署了%d辆坦克，%d辆坦克在激烈的交火中被摧毁。",
+	u"%d辆坦克由%s部署，%d辆坦克在激烈的交火中被摧毁。",
 	u"据称双方都部署了狙击手。",
 	u"未经证实的消息称有%s名狙击手参与了交火。",
 	u"这一分区战略意义十分重大，它拥有%s军队的大量地对空导弹设备。空中侦察摄影给指挥中心带来严重的伤害。这将导致从此途径%s的航班无法受到保护。",
@@ -10035,17 +10040,17 @@ STR16 szIMPGearDropDownNoneText[] =
 };
 
 // WANNE: Some Chinese specific strings that needs to be in unicode!
-STR16 ChineseSpecString1 = u"%％";			//defined in _ChineseText.cpp as this file is already unicode
-STR16 ChineseSpecString2 = u"*%3d%％%%";	//defined in _ChineseText.cpp as this file is already unicode
-STR16 ChineseSpecString3 = u"%d%％";		//defined in _ChineseText.cpp as this file is already unicode
-STR16 ChineseSpecString4 = u"%s (%s) [%d%％]\n%s %d\n%s %d\n%s %d (%d)\n%s (%d) %s\n%s %1.1f %s";
-STR16 ChineseSpecString5 = u"%s [%d%％]\n%s %d\n%s %d\n%s %1.1f %s";
-STR16 ChineseSpecString6 = u"%s [%d%％]\n%s %d%％ (%d/%d)\n%s %d%％\n%s %1.1f %s";
-STR16 ChineseSpecString7 = u"%s [%d%％]\n%s %1.1f %s";
-STR16 ChineseSpecString8 = u"%s (%s) [%d%％(%d%％)]\n%s %d\n%s %d\n%s %d (%d)\n%s (%d) %s\n%s %1.1f %s\n%s %.2f%%";	// added by Flugente
-STR16 ChineseSpecString9 = u"%s [%d%％(%d%％)]\n%s %d\n%s %d\n%s %1.1f %s";								// added by Flugente
-STR16 ChineseSpecString10 = u"%s [%d%％(%d%％)]\n%s %d%％ (%d/%d)\n%s %d%％\n%s %1.1f %s";						// added by Flugente
-STR16 ChineseSpecString11 = u"%s (%s) [%d%％(%d%％)]\n%s %d\n%s %d\n%s %d (%d)\n%s (%d) %s\n%s %1.1f %s";	// added by Flugente
-STR16 ChineseSpecString12 = u"%s (%s) [%d%％]\n%s %d\n%s %d\n%s %d (%d)\n%s (%d) %s\n%s %1.1f %s\n%s %.2f%%";	// added by Flugente
+STR16 ChineseSpecString1 = u"％";			//defined in _ChineseText.cpp as this file is already unicode
+STR16 ChineseSpecString2 = u"*%3d％";	//defined in _ChineseText.cpp as this file is already unicode
+STR16 ChineseSpecString3 = u"%d％";		//defined in _ChineseText.cpp as this file is already unicode
+STR16 ChineseSpecString4 = u"%s (%s) [%d％]\n%s %d\n%s %d\n%s %d (%d)\n%s (%d) %s\n%s %1.1f %s";
+STR16 ChineseSpecString5 = u"%s [%d％]\n%s %d\n%s %d\n%s %1.1f %s";
+STR16 ChineseSpecString6 = u"%s [%d％]\n%s %d％ (%d/%d)\n%s %d％\n%s %1.1f %s";
+STR16 ChineseSpecString7 = u"%s [%d％]\n%s %1.1f %s";
+STR16 ChineseSpecString8 = u"%s (%s) [%d％(%d％)]\n%s %d\n%s %d\n%s %d (%d)\n%s (%d) %s\n%s %1.1f %s\n%s %.2f%%";	// added by Flugente
+STR16 ChineseSpecString9 = u"%s [%d％(%d％)]\n%s %d\n%s %d\n%s %1.1f %s";								// added by Flugente
+STR16 ChineseSpecString10 = u"%s [%d％(%d％)]\n%s %d％ (%d/%d)\n%s %d％\n%s %1.1f %s";						// added by Flugente
+STR16 ChineseSpecString11 = u"%s (%s) [%d％(%d％)]\n%s %d\n%s %d\n%s %d (%d)\n%s (%d) %s\n%s %1.1f %s";	// added by Flugente
+STR16 ChineseSpecString12 = u"%s (%s) [%d％]\n%s %d\n%s %d\n%s %d (%d)\n%s (%d) %s\n%s %1.1f %s\n%s %.2f%%";	// added by Flugente
 
 #endif //CHINESE

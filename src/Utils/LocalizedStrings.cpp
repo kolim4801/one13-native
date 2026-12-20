@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: load topic-wide and section XML files independently.
 // Modified 2026-11-23 by the JA2 Native Port contributors: enable JA2_NATIVE codepaths on MinGW/Windows.
 // Modified 2026-10-30 by the JA2 Native Port contributors: game text as char16_t, wide string literals as char16_t (u""); see git log.
 #include "LocalizedStrings.h"
@@ -103,17 +104,25 @@ vfs::String const& Loc::GetString(Topic t, vfs::String const& section, int key)
 
 void Loc::Init(Topic t, vfs::String const& section)
 {
-	_PropState& state = _topicFiles[t][u"_ALL"];
-	if(!state.filename.empty() && !state.loaded)
+	auto topic = _topicFiles.find(t);
+	if(topic == _topicFiles.end())
+		return;
+
+	auto& files = topic->second;
+	auto all = files.find(u"_ALL");
+	if(all != files.end() && !all->second.loaded && !all->second.filename.empty())
 	{
-		{ vfs::PropertyContainer::TagMap tags; _localizedStrings[t].initFromXMLFile(state.filename, tags); }
-		state.loaded = true;
+		vfs::PropertyContainer::TagMap tags;
+		_localizedStrings[t].initFromXMLFile(all->second.filename, tags);
+		all->second.loaded = true;
 	}
-	state = _topicFiles[t][section];
-	if(!state.filename.empty() && !state.loaded)
+
+	auto specific = files.find(section);
+	if(specific != files.end() && !specific->second.loaded && !specific->second.filename.empty())
 	{
-		{ vfs::PropertyContainer::TagMap tags; _localizedStrings[t].initFromXMLFile(state.filename, tags); }
-		state.loaded = true;
+		vfs::PropertyContainer::TagMap tags;
+		_localizedStrings[t].initFromXMLFile(specific->second.filename, tags);
+		specific->second.loaded = true;
 	}
 }
 

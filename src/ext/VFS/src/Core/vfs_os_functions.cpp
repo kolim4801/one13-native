@@ -1,5 +1,6 @@
 // Modified 2026-11-23 by the JA2 Native Port contributors: macOS _NSGetExecutablePath in getExecutablePath().
 // Modified 2026-10-30 by the JA2 Native Port contributors: case-insensitive POSIX path resolution (D-022).
+// Modified 2026-12-16 by the JA2 Native Port contributors: free POSIX directory entries and resolve unknown and symlink entry types.
 /* 
  * bfVFS : vfs/Core/os_functions.cpp
  *  - abstractions for OS dependant code
@@ -46,6 +47,15 @@
 std::string ja2_ci_path(const std::string &path);
 void ja2_ci_path_invalidate(const std::string &dir);
 static std::string ci(vfs::Path const& p) { return ja2_ci_path(p.to_string()); }
+
+static void freeDirectoryEntries(struct dirent **files, int count)
+{
+	for(int i = 0; i < count; ++i)
+	{
+		std::free(files[i]);
+	}
+	std::free(files);
+}
 #endif
 
 vfs::OS::CIterateDirectory::CIterateDirectory(vfs::Path const& sPath, vfs::String const& searchPattern)
@@ -67,11 +77,38 @@ vfs::OS::CIterateDirectory::CIterateDirectory(vfs::Path const& sPath, vfs::Strin
 		VFS_THROW(_BS(L"Error accessing path [") << (sPath+searchPattern) << L"],  error code : " << error << _BS::wget);
 	}
 #else
-	count = scandir(ci(sPath).c_str(),&files,NULL,NULL);
+	std::string directory = ci(sPath);
+	count = scandir(directory.c_str(),&files,NULL,NULL);
 	if(count == -1)
 	{
 		vfs::String err = strerror(errno);
 		VFS_THROW(err);
+	}
+	try
+	{
+		if(directory.back() != '/')
+		{
+			directory += '/';
+		}
+		// Resolve directory types while the scanned path is available.
+		for(int i = 0; i < count; ++i)
+		{
+			struct dirent* entry = files[i];
+			if(entry->d_type == DT_UNKNOWN || entry->d_type == DT_LNK)
+			{
+				struct stat st;
+				const std::string childPath = directory + entry->d_name;
+				if(stat(childPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+				{
+					entry->d_type = DT_DIR;
+				}
+			}
+		}
+	}
+	catch(...)
+	{
+		freeDirectoryEntries(files, count);
+		throw;
 	}
 	current_pos = 0;
 #endif
@@ -83,6 +120,10 @@ vfs::OS::CIterateDirectory::~CIterateDirectory()
 #ifdef WIN32
 	FindClose(fSearchHandle);
 #else
+	freeDirectoryEntries(files, count);
+	files = NULL;
+	count = 0;
+	current_pos = 0;
 #endif
 }
 

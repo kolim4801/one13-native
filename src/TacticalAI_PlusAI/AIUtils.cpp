@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: guard creature turns, use the Plus AI listen counter, compare room IDs only for indoor tiles, enable SEEKENEMY breach and window paths, and clamp scope magnification.
+// Modified 2026-12-15 by the JA2 Native Port contributors: fix friend selection, public noise targeting, squad leader checks, adjacent attack detection, and defense orders.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
@@ -1149,7 +1151,8 @@ INT16 RandomFriendWithin(SOLDIERTYPE *pSoldier)
 	while (ubFriendCount && !fFound)
 	{
 		// randomly select one of the remaining friends in the list
-		ubFriendID = ubFriendIDs[PreRandom(ubFriendCount)];
+		UINT8 ubIdx = (UINT8)PreRandom(ubFriendCount);
+		ubFriendID = ubFriendIDs[ubIdx];
 
 		// if our movement range is NOT restricted, or this friend's within range
 		// use distance - 1, because there must be at least 1 tile 1 space closer
@@ -1212,9 +1215,9 @@ INT16 RandomFriendWithin(SOLDIERTYPE *pSoldier)
 			ubFriendCount--;
 
 			// if we hadn't already picked the last friend currently in the list
-			if (ubFriendCount != ubFriendID)
+			if (ubFriendCount != ubIdx)
 			{
-				ubFriendIDs[ubFriendID] = ubFriendIDs[ubFriendCount];
+				ubFriendIDs[ubIdx] = ubFriendIDs[ubFriendCount];
 			}
 		}
 	}
@@ -1582,7 +1585,7 @@ INT32 ClosestReachableDisturbance(SOLDIERTYPE *pSoldier, BOOLEAN * pfChangeLevel
 		if (pSoldier->bTeam == ENEMY_TEAM &&
 			SoldierAI(pSoldier) &&
 			fHasTNT &&
-			pSoldier->aiData.bAttitude == SEEKENEMY &&
+			pSoldier->aiData.bOrders == SEEKENEMY &&
 			!AISpecialRole(pSoldier) &&
 			!AICheckUnderground() &&
 			InARoom(sGridNo, NULL) &&
@@ -1610,7 +1613,7 @@ INT32 ClosestReachableDisturbance(SOLDIERTYPE *pSoldier, BOOLEAN * pfChangeLevel
 			pSoldier->pathing.bLevel == 0 &&
 			pSoldier->aiData.bAIMorale >= MORALE_CONFIDENT &&
 			!pSoldier->aiData.bUnderFire &&
-			pSoldier->aiData.bAttitude == SEEKENEMY &&
+			pSoldier->aiData.bOrders == SEEKENEMY &&
 			!AISpecialRole(pSoldier) &&			
 			!AICheckUnderground() &&
 			InARoom(sGridNo) &&
@@ -1681,7 +1684,7 @@ INT32 ClosestReachableDisturbance(SOLDIERTYPE *pSoldier, BOOLEAN * pfChangeLevel
 			pSoldier->pathing.bLevel == 0 &&
 			!AISpecialRole(pSoldier) &&
 			pSoldier->aiData.bAIMorale >= MORALE_CONFIDENT &&
-			pSoldier->aiData.bAttitude == SEEKENEMY &&
+			pSoldier->aiData.bOrders == SEEKENEMY &&
 			(iPathCost == 0 || pSoldier->aiData.bAttitude == CUNNINGSOLO || pSoldier->aiData.bAttitude == CUNNINGAID) &&
 			!AICheckUnderground() &&
 			InARoom(sGridNo) &&
@@ -1831,9 +1834,9 @@ INT32 ClosestReachableDisturbance(SOLDIERTYPE *pSoldier, BOOLEAN * pfChangeLevel
 	// sevenfm: skip noise location if too far
 	if( !TileIsOutOfBounds(*pusNoiseGridNo) && 
 		*pusNoiseGridNo != sClosestDisturbance &&
-		!AICheckSpotTooFar(pSoldier, pSoldier->aiData.sNoiseGridno) &&
+		!AICheckSpotTooFar(pSoldier, *pusNoiseGridNo) &&
 		!GuySawEnemy(pSoldier) &&
-		(TileIsOutOfBounds(sClosestDisturbance) || PythSpacesAway(pSoldier->sGridNo, pSoldier->aiData.sNoiseGridno) < PythSpacesAway(pSoldier->sGridNo, sClosestDisturbance) || ubThreatID != NOBODY && Knowledge(pSoldier, ubThreatID) == HEARD_3_TURNS_AGO))
+		(TileIsOutOfBounds(sClosestDisturbance) || PythSpacesAway(pSoldier->sGridNo, *pusNoiseGridNo) < PythSpacesAway(pSoldier->sGridNo, sClosestDisturbance) || ubThreatID != NOBODY && Knowledge(pSoldier, ubThreatID) == HEARD_3_TURNS_AGO))
 	{
 		// test this gridno, too
 		sGridNo = *pusNoiseGridNo;
@@ -3044,7 +3047,7 @@ INT32 ClosestReachableFriendInTrouble(SOLDIERTYPE *pSoldier, BOOLEAN * pfClimbin
 			!AIRoleMedic(pSoldier) &&
 			fRadio &&
 			(pSoldier->aiData.bAlertStatus < STATUS_RED || !gfTurnBasedAI && TileIsOutOfBounds(sClosestKnownOpponent) && TileIsOutOfBounds(sClosestKnownOpponentSoldier)) &&
-			ubFriendsNearby < 1 + gGameOptions.fNewTraitSystem ? NUM_SKILL_TRAITS(pFriend, SQUADLEADER_NT) : 0)
+			ubFriendsNearby < 1 + (gGameOptions.fNewTraitSystem ? NUM_SKILL_TRAITS(pFriend, SQUADLEADER_NT) : 0))
 		{
 			fCallHelp = TRUE;
 		}
@@ -3813,6 +3816,9 @@ UINT8 SoldierDifficultyLevel( SOLDIERTYPE * pSoldier )
 
 BOOLEAN ValidCreatureTurn( SOLDIERTYPE * pCreature, INT8 bNewDirection )
 {
+	if (bNewDirection < 0 || bNewDirection >= NUM_WORLD_DIRECTIONS)
+		return FALSE;
+
 	INT8	bDirChange;
 	INT8	bTempDir;
 	INT8	bLoop;
@@ -4405,7 +4411,7 @@ UINT8 CountNearbyFriends( SOLDIERTYPE *pSoldier, INT32 sGridNo, INT16 sDistance 
 // sevenfm: find leader with highest skills and experience level
 UINT8 SectorLeader(INT8 bTeam)
 {
-	if (gGameOptions.fNewTraitSystem)
+	if (!gGameOptions.fNewTraitSystem)
 		return NOBODY;
 
 	SOLDIERTYPE * pFriend;
@@ -8158,7 +8164,7 @@ UINT8 AIEstimateCTH(SOLDIERTYPE *pSoldier, SOLDIERTYPE *pTarget, INT32 sMySpot, 
 	UINT16 usGunRange = __max(100, AIGunRange(pSoldier) * CELL_X_SIZE);
 	INT16 sDistance = PythSpacesAway(sMySpot, sHisSpot);
 	INT32 iRange = GetRangeInCellCoordsFromGridNoDiff(sMySpot, sHisSpot);
-	FLOAT fScopeMagFactor = AIGunScopeMagFactor(pSoldier);	
+	FLOAT fScopeMagFactor = __max(1.0f, AIGunScopeMagFactor(pSoldier));
 	//UINT16 usSightDistance = usDistance - usDistance * fScopeMagFactor / 20;	
 	UINT16 usSightDistance = (UINT16)(sDistance / fScopeMagFactor);
 	INT16 sDistanceVisible = AIMaxDistanceVisible(pSoldier, sHisSpot, pTarget->pathing.bLevel);
@@ -8677,7 +8683,7 @@ FLOAT AIGunScopeMagFactor(SOLDIERTYPE *pSoldier)
 
 		if (pObj->exists())
 		{
-			BestFactor = Item[pObj->usItem].scopemagfactor;
+			BestFactor = __max(BestFactor, Item[pObj->usItem].scopemagfactor);
 
 			for (attachmentList::iterator iter = (*pObj)[0]->attachments.begin(); iter != (*pObj)[0]->attachments.end(); ++iter)
 			{
@@ -10647,7 +10653,7 @@ UINT16 MaxTeamListenValue(INT8 bTeam)
 			pFriend->CanUseRadio(FALSE) &&
 			pFriend->IsListening())
 		{
-			usMaxValue = __max(usMaxValue, pFriend->usSkillCounter[SOLDIER_COUNTER_LISTEN_TURNS]);
+			usMaxValue = __max(usMaxValue, ja2n_plus_ai_state(pFriend->ubID).counters[SOLDIER_COUNTER_LISTEN_TURNS]);
 		}
 	}
 
@@ -11010,7 +11016,10 @@ BOOLEAN AICheckSpotUnderAttack(SOLDIERTYPE *pSoldier, INT32 sSpot, BOOLEAN fChec
 
 			if (sNewSpot != sSpot && gubWorldMovementCosts[sNewSpot][ubDirection][pSoldier->pathing.bLevel] < TRAVELCOST_BLOCKED)
 			{
-				return AICheckSpotUnderAttack(pSoldier, sSpot, fCheckSuccessfull, FALSE);
+				if (AICheckSpotUnderAttack(pSoldier, sNewSpot, fCheckSuccessfull, FALSE))
+				{
+					return TRUE;
+				}
 			}
 		}
 	}
@@ -11681,7 +11690,8 @@ UINT8 TerrainDensity( INT32 sSpot, INT8 bLevel, UINT8 ubDistance, BOOLEAN fGrass
 	INT32	sCheckSpot = NOWHERE;
 	INT32	sCountSpots = 0;
 	INT32	sCountObstacles = 0;
-	UINT16	usRoom1, usRoom2;
+	UINT16 usRoom1 = NO_ROOM, usRoom2 = NO_ROOM;
+	const BOOLEAN fSpotInRoom = InARoom(sSpot, &usRoom1);
 
 	STRUCTURE	*pCurrent;
 	INT16	sDesiredLevel;
@@ -11706,7 +11716,8 @@ UINT8 TerrainDensity( INT32 sSpot, INT8 bLevel, UINT8 ubDistance, BOOLEAN fGrass
 				continue;
 			}
 
-			if (InARoom(sSpot, &usRoom1) != InARoom(sCheckSpot, &usRoom2) || usRoom1 != usRoom2)
+			const BOOLEAN fInRoom2 = InARoom(sCheckSpot, &usRoom2);
+			if (fSpotInRoom != fInRoom2 || (fSpotInRoom && usRoom1 != usRoom2))
 			{
 				continue;
 			}
@@ -11762,7 +11773,8 @@ UINT8	TerrainJungleDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	INT32	sCheckSpot = NOWHERE;
 	INT32	sCountSpots = 0;
 	INT32	sCamoSpots = 0;
-	UINT16	usRoom1, usRoom2;
+	UINT16 usRoom1 = NO_ROOM, usRoom2 = NO_ROOM;
+	const BOOLEAN fSpotInRoom = InARoom(sSpot, &usRoom1);
 
 	// determine maximum horizontal limits
 	sMaxLeft = __min(ubDistance, (sSpot % MAXCOL));
@@ -11784,7 +11796,8 @@ UINT8	TerrainJungleDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 				continue;
 			}
 
-			if (InARoom(sSpot, &usRoom1) != InARoom(sCheckSpot, &usRoom2) || usRoom1 != usRoom2)
+			const BOOLEAN fInRoom2 = InARoom(sCheckSpot, &usRoom2);
+			if (fSpotInRoom != fInRoom2 || (fSpotInRoom && usRoom1 != usRoom2))
 			{
 				continue;
 			}
@@ -11824,7 +11837,8 @@ UINT8	TerrainDesertDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	INT32	sCheckSpot = NOWHERE;
 	INT32	sCountSpots = 0;
 	INT32	sCamoSpots = 0;
-	UINT16	usRoom1, usRoom2;
+	UINT16 usRoom1 = NO_ROOM, usRoom2 = NO_ROOM;
+	const BOOLEAN fSpotInRoom = InARoom(sSpot, &usRoom1);
 
 	// determine maximum horizontal limits
 	sMaxLeft = __min(ubDistance, (sSpot % MAXCOL));
@@ -11846,7 +11860,8 @@ UINT8	TerrainDesertDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 				continue;
 			}
 
-			if (InARoom(sSpot, &usRoom1) != InARoom(sCheckSpot, &usRoom2) || usRoom1 != usRoom2)
+			const BOOLEAN fInRoom2 = InARoom(sCheckSpot, &usRoom2);
+			if (fSpotInRoom != fInRoom2 || (fSpotInRoom && usRoom1 != usRoom2))
 			{
 				continue;
 			}
@@ -11886,7 +11901,8 @@ UINT8	TerrainUrbanDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	INT32	sCheckSpot = NOWHERE;
 	INT32	sCountSpots = 0;
 	INT32	sCamoSpots = 0;
-	UINT16	usRoom1, usRoom2;
+	UINT16 usRoom1 = NO_ROOM, usRoom2 = NO_ROOM;
+	const BOOLEAN fSpotInRoom = InARoom(sSpot, &usRoom1);
 
 	// determine maximum horizontal limits
 	sMaxLeft = __min(ubDistance, (sSpot % MAXCOL));
@@ -11908,7 +11924,8 @@ UINT8	TerrainUrbanDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 				continue;
 			}
 
-			if (InARoom(sSpot, &usRoom1) != InARoom(sCheckSpot, &usRoom2) || usRoom1 != usRoom2)
+			const BOOLEAN fInRoom2 = InARoom(sCheckSpot, &usRoom2);
+			if (fSpotInRoom != fInRoom2 || (fSpotInRoom && usRoom1 != usRoom2))
 			{
 				continue;
 			}
@@ -11948,7 +11965,8 @@ UINT8	TerrainSnowDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	INT32	sCheckSpot = NOWHERE;
 	INT32	sCountSpots = 0;
 	INT32	sCamoSpots = 0;
-	UINT16	usRoom1, usRoom2;
+	UINT16 usRoom1 = NO_ROOM, usRoom2 = NO_ROOM;
+	const BOOLEAN fSpotInRoom = InARoom(sSpot, &usRoom1);
 
 	// determine maximum horizontal limits
 	sMaxLeft = __min(ubDistance, (sSpot % MAXCOL));
@@ -11970,7 +11988,8 @@ UINT8	TerrainSnowDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 				continue;
 			}
 
-			if (InARoom(sSpot, &usRoom1) != InARoom(sCheckSpot, &usRoom2) || usRoom1 != usRoom2)
+			const BOOLEAN fInRoom2 = InARoom(sCheckSpot, &usRoom2);
+			if (fSpotInRoom != fInRoom2 || (fSpotInRoom && usRoom1 != usRoom2))
 			{
 				continue;
 			}
@@ -12011,7 +12030,8 @@ UINT8	TerrainDarknessDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 	INT32	sCheckSpot = NOWHERE;
 	INT32	sCountSpots = 0;
 	INT32	sDarkSpots = 0;
-	UINT16	usRoom1, usRoom2;
+	UINT16 usRoom1 = NO_ROOM, usRoom2 = NO_ROOM;
+	const BOOLEAN fSpotInRoom = InARoom(sSpot, &usRoom1);
 
 	// determine maximum horizontal limits
 	sMaxLeft = __min(ubDistance, (sSpot % MAXCOL));
@@ -12033,7 +12053,8 @@ UINT8	TerrainDarknessDensity(INT32 sSpot, INT8 bLevel, UINT8 ubDistance)
 				continue;
 			}
 
-			if (InARoom(sSpot, &usRoom1) != InARoom(sCheckSpot, &usRoom2) || usRoom1 != usRoom2)
+			const BOOLEAN fInRoom2 = InARoom(sCheckSpot, &usRoom2);
+			if (fSpotInRoom != fInRoom2 || (fSpotInRoom && usRoom1 != usRoom2))
 			{
 				continue;
 			}
@@ -12952,7 +12973,7 @@ BOOLEAN AICheckDefense( SOLDIERTYPE *pSoldier )
 	}
 
 	// SEEKENEMY should always try to attack
-	if( pSoldier->bTeam == SEEKENEMY )
+	if( pSoldier->aiData.bOrders == SEEKENEMY )
 	{
 		return FALSE;
 	}

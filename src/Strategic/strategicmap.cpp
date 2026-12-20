@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix XML loader resource cleanup, reject empty XML files, validate SAM orientation, and correct tactical sector exit checks.
+// Modified 2026-12-15 by the JA2 Native Port contributors: record surface exit-grid arrivals and retain their source for victories.
 // Modified 2026-12-07 by the JA2 Native Port contributors: sector-entry autosaves use shared AutoSaveToSlot[5], screen and state guards, and Ja2nResetSectorEntryAutosave. Modified 2026-12-12: preserve NPC insertion positions on large maps and record verified sector returns.
 // Modified 2026-11-17 by the JA2 Native Port contributors: pre-placement apply of queued Lua strategic teleports (E-5-Lang-2a); narrow printf with %S routed to ja2_*_ms (D-003).
 // Modified 2026-12-11 by the JA2 Native Port contributors: bound tactical sector exits, resolve squad paths, regroup freed prisoners, and load the standard map when an alternate is missing.
@@ -361,6 +363,9 @@ BOOLEAN ReadInStrategicMapSectorTownNames(STR fileName, BOOLEAN localizedVersion
 
 void DoneFadeOutAdjacentSector( void );
 void DoneFadeOutExitGridSector( void );
+#ifdef JA2UB
+static INT16 gsFieldWebExitSource = -1;
+#endif
 
 INT32 PickGridNoNearestEdge( SOLDIERTYPE *pSoldier, UINT8 ubTacticalDirection );
 INT32 PickGridNoToWalkIn( SOLDIERTYPE *pSoldier, UINT8 ubInsertionDirection, UINT32 *puiNumAttempts );
@@ -695,7 +700,7 @@ samsiteEndElementHandle(void *userData, const XML_Char *name)
 			pData->curElement = SAMSITE_ELEMENT_SAM;
 
 			pData->curSamInfo.samOrientation = (INT8)atol(pData->szCharData);
-			if ( pData->curSamInfo.samOrientation != 3 || pData->curSamInfo.samOrientation != 4 )
+			if ( pData->curSamInfo.samOrientation != 3 && pData->curSamInfo.samOrientation != 4 )
 			{
 				pData->curSamInfo.samOrientation = 3;
 			}
@@ -732,7 +737,6 @@ BOOLEAN ReadInSAMInfo(STR fileName)
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;
 	CHAR8 *		lpcBuffer;
-	XML_Parser	parser = XML_ParserCreate(NULL);
 
 	samsiteParseData pData;
 
@@ -744,11 +748,23 @@ BOOLEAN ReadInSAMInfo(STR fileName)
 		return( FALSE );
 
 	uiFSize = FileGetSize(hFile);
-	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize+1);
+	if ( uiFSize == 0 )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
+
+	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize + 1);
+	if ( !lpcBuffer )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
 
 	//Read in block
 	if ( !FileRead( hFile, lpcBuffer, uiFSize, &uiBytesRead ) )
 	{
+		FileClose( hFile );
 		MemFree(lpcBuffer);
 		return( FALSE );
 	}
@@ -757,6 +773,13 @@ BOOLEAN ReadInSAMInfo(STR fileName)
 
 	FileClose( hFile );
 
+
+	XML_Parser parser = XML_ParserCreate(NULL);
+	if ( !parser )
+	{
+		MemFree(lpcBuffer);
+		return( FALSE );
+	}
 
 	XML_SetElementHandler(parser, samsiteStartElementHandle, samsiteEndElementHandle);
 	XML_SetCharacterDataHandler(parser, samsiteCharacterDataHandle);
@@ -775,6 +798,7 @@ BOOLEAN ReadInSAMInfo(STR fileName)
 		LiveMessage(errorBuf);
 
 		MemFree(lpcBuffer);
+		XML_ParserFree(parser);
 		return FALSE;
 	}
 
@@ -1458,7 +1482,6 @@ BOOLEAN ReadInStrategicMapSectorTownNames(STR fileName, BOOLEAN localizedVersion
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;
 	CHAR8 *		lpcBuffer;
-	XML_Parser	parser = XML_ParserCreate(NULL);
 
 	citytableParseData pData;
 
@@ -1470,11 +1493,23 @@ BOOLEAN ReadInStrategicMapSectorTownNames(STR fileName, BOOLEAN localizedVersion
 		return( FALSE );
 
 	uiFSize = FileGetSize(hFile);
-	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize+1);
+	if ( uiFSize == 0 )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
+
+	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize + 1);
+	if ( !lpcBuffer )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
 
 	//Read in block
 	if ( !FileRead( hFile, lpcBuffer, uiFSize, &uiBytesRead ) )
 	{
+		FileClose( hFile );
 		MemFree(lpcBuffer);
 		return( FALSE );
 	}
@@ -1483,6 +1518,13 @@ BOOLEAN ReadInStrategicMapSectorTownNames(STR fileName, BOOLEAN localizedVersion
 
 	FileClose( hFile );
 
+
+	XML_Parser parser = XML_ParserCreate(NULL);
+	if ( !parser )
+	{
+		MemFree(lpcBuffer);
+		return( FALSE );
+	}
 
 	XML_SetElementHandler(parser, citytableStartElementHandle, citytableEndElementHandle);
 	XML_SetCharacterDataHandler(parser, citytableCharacterDataHandle);
@@ -1505,6 +1547,7 @@ BOOLEAN ReadInStrategicMapSectorTownNames(STR fileName, BOOLEAN localizedVersion
 		LiveMessage(errorBuf);
 
 		MemFree(lpcBuffer);
+		XML_ParserFree(parser);
 		return FALSE;
 	}
 
@@ -4550,8 +4593,24 @@ void AllMercsWalkedToExitGrid()
 
 			pPlayer = pPlayer->next;
 		}
+#ifdef JA2UB
+		gsFieldWebExitSource = -1;
+		if (gpAdjacentGroup->fPlayer && !gpAdjacentGroup->fVehicle && gpAdjacentGroup->pPlayerList &&
+			!gbWorldSectorZ && !gbAdjacentSectorZ && gWorldSectorX >= 1 && gWorldSectorX <= 16 &&
+			gWorldSectorY >= 1 && gWorldSectorY <= 16)
+			gsFieldWebExitSource = SECTOR(gWorldSectorX, gWorldSectorY);
+#endif
 		SetGroupSectorValue( gsAdjacentSectorX, gsAdjacentSectorY, (INT16) gbAdjacentSectorZ, gpAdjacentGroup->ubGroupID );
 		AttemptToMergeSeparatedGroups( gpAdjacentGroup, FALSE );
+#ifdef JA2UB
+		if (gsFieldWebExitSource >= 0 && gpTacticalTraversalChosenSoldier) {
+			GROUP* group = GetGroup(gpTacticalTraversalChosenSoldier->ubGroupID);
+			if (group && group->fPlayer && !group->fVehicle) {
+				group->ubPrevX = SECTORX(gsFieldWebExitSource);
+				group->ubPrevY = SECTORY(gsFieldWebExitSource);
+			}
+		}
+#endif
 
 		gFadeOutDoneCallback = DoneFadeOutExitGridSector;
 		FadeOutGameScreen( );
@@ -4765,6 +4824,15 @@ void AllMercsHaveWalkedOffSector( )
 void DoneFadeOutExitGridSector( )
 {
 	SetCurrentWorldSector( gsAdjacentSectorX, gsAdjacentSectorY, gbAdjacentSectorZ );
+#ifdef JA2UB
+	if (gsFieldWebExitSource >= 0 && !gTacticalStatus.fEnemyInSector &&
+		gsAdjacentSectorX >= 1 && gsAdjacentSectorX <= 16 &&
+		gsAdjacentSectorY >= 1 && gsAdjacentSectorY <= 16) {
+		SetThisSectorAsPlayerControlled(gsAdjacentSectorX, gsAdjacentSectorY, 0, FALSE);
+		RecordFieldWebGroundArrival(gsFieldWebExitSource, SECTOR(gsAdjacentSectorX, gsAdjacentSectorY));
+	}
+	gsFieldWebExitSource = -1;
+#endif
 	if( gfTacticalTraversal && gpTacticalTraversalGroup && gpTacticalTraversalChosenSoldier )
 	{
 		if( gTacticalStatus.fEnemyInSector )
@@ -5022,10 +5090,18 @@ BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *pu
   // look for all mercs on the same team,
   for ( pSoldier = MercPtrs[ cnt ]; cnt <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; cnt++,pSoldier++)
 	{
-		// If we are controllable
-		//if ( OK_CONTROLLABLE_MERC( pSoldier) && pSoldier->bAssignment == CurrentSquad( ) )
-		if ( OK_CONTROLLABLE_MERC( pSoldier) && ( pSoldier->bAssignment == CurrentSquad( ) ||
-			( pSoldier->bAssignment == VEHICLE && GetSoldierStructureForVehicle(pSoldier->iVehicleId)->bAssignment ==  CurrentSquad( ) ) ) )
+		if ( !OK_CONTROLLABLE_MERC( pSoldier ) )
+			continue;
+
+		bool fInCurrentSquad = pSoldier->bAssignment == CurrentSquad( );
+		if ( !fInCurrentSquad && pSoldier->bAssignment == VEHICLE )
+		{
+			SOLDIERTYPE *pVeh = GetSoldierStructureForVehicle(pSoldier->iVehicleId);
+			if (pVeh != NULL)
+				fInCurrentSquad = pVeh->bAssignment == CurrentSquad( );
+		}
+
+		if ( fInCurrentSquad )
 		{
 			//Need to keep a copy of a good soldier, so we can access it later, and
 			//not more than once.
@@ -5076,7 +5152,7 @@ BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *pu
 					{
 						*puiTraverseTimeInMinutes = GetSectorMvtTimeForGroup( (UINT8)SECTOR( pGroup->ubSectorX, pGroup->ubSectorY ), bExitDirection, pGroup );
 					}
-					else if( gbWorldSectorZ > 1 )
+					else if( gbWorldSectorZ > 0 )
 					{ //We are attempting to traverse in an underground environment.  We need to use a complete different
 						//method.  When underground, all sectors are instantly adjacent.
 						*puiTraverseTimeInMinutes = UndergroundTacticalTraversalTime( bExitDirection );
@@ -5105,7 +5181,7 @@ BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *pu
 			//exiting sector gui, we restrict it by explaining it with a message box.
 			if ( AM_AN_EPC( MercPtrs[ gusSelectedSoldier ] ) )
 			{
-				if( AM_A_ROBOT( pSoldier ) && !pSoldier->CanRobotBeControlled( ) )
+				if( AM_A_ROBOT( MercPtrs[ gusSelectedSoldier ] ) && !MercPtrs[ gusSelectedSoldier ]->CanRobotBeControlled() )
 				{
 					//gfRobotWithoutControllerAttemptingTraversal = TRUE;
 					return FALSE;

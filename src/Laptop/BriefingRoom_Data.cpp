@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: safely copy briefing location names.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""); see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -713,7 +714,7 @@ void RenderEncyclopediaLocation( BOOLEAN bHidden )
 
 	if ( bBriefingRoom == TRUE || bBriefingRoomSpecialMission == TRUE && ResetVal == FALSE )
 	{
-		swprintf( zString, gbriefingRoomDataTemp[LocationID].Name );
+		swprintf( zString, sizeof(zString) / sizeof(zString[0]), u"%s", gbriefingRoomDataTemp[LocationID].Name );
         wcscpy( zString2,zString );
 	}
 	

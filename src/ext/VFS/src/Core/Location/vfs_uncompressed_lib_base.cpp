@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: seek relative to archive entry ends and count successful file opens.
 /* 
  * bfVFS : vfs/Core/Location/vfs_uncompressed_lib_base.cpp
  *  - partially implements library interface for uncompressed archive files
@@ -182,14 +183,14 @@ bool vfs::CUncompressedLibraryBase::openRead(tFileType *fileHandle)
 		VFS_RETHROW(L"", ex);
 	}
 
-	m_numberOfOpenedFiles++;
-	if(m_numberOfOpenedFiles == 1)
+	if(m_numberOfOpenedFiles == 0)
 	{
 		if(!m_libraryFile->isOpenRead() && !m_libraryFile->openRead())
 		{
 			return false;
 		}
 	}
+	m_numberOfOpenedFiles++;
 	// already open
 	return true;
 }
@@ -276,7 +277,7 @@ void vfs::CUncompressedLibraryBase::setReadPosition(tFileType *fileHandle, vfs::
 		}
 		else if(seekDir == IBaseFile::SD_END)
 		{
-			vfs::offset_t pos = file._currentReadPosition + offsetInBytes;
+			vfs::offset_t pos = static_cast<vfs::offset_t>(file._fileSize) + offsetInBytes;
 			file._currentReadPosition = clampReadPosition(pos, file._fileSize);
 		}
 		else

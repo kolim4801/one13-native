@@ -48,6 +48,9 @@ int main() {
   CHECK(ja2n_touch_map_point(0.5f, 0.f, 1280, 1024, 640, 480, false, &lx, &ly) && (int)lx == 320 && (int)ly == 0);    // top bar -> edge
   CHECK(ja2n_touch_map_point(0.5f, 1.f, 1280, 1024, 640, 480, false, &lx, &ly) && (int)ly == 479);                    // bottom bar -> edge
   CHECK(ja2n_touch_map_point(0.5f, 0.5f, 1300, 1000, 640, 480, true, &lx, &ly) && (int)lx == 320 && (int)ly == 240);  // integer scale snaps to 2x
+  // A 1000x750 window at 2x DPI has a 2000x1500 drawable and a centered 3x viewport.
+  CHECK(ja2n_touch_map_point(0.125f, 0.125f, 2000, 1500, 640, 480, true, &lx, &ly) &&
+        lx == 70.f && ly == 52.5f);
   CHECK(!ja2n_touch_map_point(0.5f, 0.5f, 0, 1024, 640, 480, false, &lx, &ly));                                       // degenerate sizes
 
   // --- tap = left click ---

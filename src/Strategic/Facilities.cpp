@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: check soldier pointers before calculating hourly facility costs.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 //////////////////////////////////////////////////////////////////
 // HEADROCK HAM 3.5: Facilities
@@ -2009,8 +2010,9 @@ INT32 GetTotalFacilityHourlyCosts( BOOLEAN fPositive )
 		pSoldier = MercPtrs[ gCharactersList[ ubCounter ].usSolID ];
 
 		// Is character truly valid?
-		if( !( pSoldier->flags.uiStatusFlags & SOLDIER_VEHICLE ) &&
-				pSoldier->bSectorZ == 0  && pSoldier != NULL &&
+		if( pSoldier != NULL &&
+				!( pSoldier->flags.uiStatusFlags & SOLDIER_VEHICLE ) &&
+				pSoldier->bSectorZ == 0 &&
 				pSoldier->stats.bLife >= OKLIFE &&
 				!(pSoldier->flags.fMercAsleep) )
 		{

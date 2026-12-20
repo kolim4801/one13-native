@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: resolve journal and read history within the shared profile directory.
 /* Modified 2026-12-13 by the JA2 Native Port contributors: prioritize fresh replies and rotate available authors. */
 #include "sgp.h"
 #include "campaign_profiles.h"
@@ -25,6 +26,7 @@
 #include <utility>
 
 namespace {
+constexpr char shared_profile_dir[] = "Profiles/Shared";
 using ja2n_field_web::DailyPost;
 constexpr uint16_t roster_speaker = 16;
 constexpr uint16_t contact_speaker = 0x4000;
@@ -621,7 +623,7 @@ DailyPost next_reaction(uint32_t minute)
 
 std::string journal_path(uint64_t branch)
 {
-    return ja2_ci_path("Profiles/Shared/" + ja2n_field_web::daily_feed_name(campaign_key, run_key, branch));
+    return ja2_ci_path(std::string(shared_profile_dir) + "/" + ja2n_field_web::daily_feed_name(campaign_key, run_key, branch));
 }
 
 bool replace_pending(const DailyPost &old, DailyPost replacement)
@@ -724,9 +726,9 @@ void FieldWebDailyBegin(const char *campaign, uint64_t run, uint64_t branch, uin
             available_topics[available_topic_count++] = index;
     }
     if (!run || first_minute == 0 || !journal.load(journal_path(branch), first_minute)) return;
-    read_history.load(ja2_ci_path("Profiles/Shared/" + ja2n_field_web::daily_read_name(campaign_key, run)));
+    read_history.load(ja2_ci_path(std::string(shared_profile_dir) + "/" + ja2n_field_web::daily_read_name(campaign_key, run)));
 
-    const auto played = ja2n_field_web::other_daily_steps(ja2_ci_path("Profiles/Shared"), campaign_key, run);
+    const auto played = ja2n_field_web::other_daily_steps(ja2_ci_path(shared_profile_dir), campaign_key, run);
     for (const auto &entry : played) {
         if (auto *story = campaign_story(entry.first)) {
             story->opened_before = (entry.second & 1u) != 0;

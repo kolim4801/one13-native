@@ -8,6 +8,9 @@
 #include "input.h"
 #include "Handle UI.h"
 #include "Interface.h"
+#include "Interface Control.h"
+#include "Interface Items.h"
+#include "Interface Panels.h"
 #include "Isometric Utils.h"
 #include "Items.h"
 #include "english.h"
@@ -28,6 +31,8 @@
 #include <tuple>
 
 extern UINT32 guiCurrentScreen;
+extern BOOLEAN gfInItemPickupMenu;
+extern BOOLEAN gfInOpenDoorMenu;
 
 namespace {
 struct Choice {
@@ -68,7 +73,7 @@ Ja2AidFacts aid_facts(SOLDIERTYPE *actor, SOLDIERTYPE *patient, bool actor_ready
         gAnimControl[actor->usAnimState].ubEndHeight == ANIM_PRONE &&
         gAnimControl[patient->usAnimState].ubEndHeight == ANIM_PRONE;
     return {
-        actor_ready && actor && !busy(actor) &&
+        actor_ready && actor && !AM_AN_EPC(actor) && !busy(actor) &&
             (both_prone || IsValidStance(actor, ANIM_CROUCH)) && !gTacticalStatus.fAutoBandageMode,
         valid, valid && patient->bBleeding > 0, valid && busy(patient),
         actor && actor->stats.bMedical > 0, false
@@ -331,6 +336,7 @@ void ja2_tactical_aid_route_tick()
     auto *patient = MercPtrs[route.patient];
     if (guiCurrentScreen != GAME_SCREEN || !same_sector(route) ||
         (gTacticalStatus.uiFlags & (ENGAGED_IN_CONV | LOADING_SAVED_GAME)) ||
+        (guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE) ||
         route.in_turn != in_battle_turn() || (route.in_turn && gTacticalStatus.ubCurrentTeam != gbPlayerNum) ||
         gusSelectedSoldier != route.helper || !available_for_approach(actor) ||
         actor->uiUniqueSoldierIdValue != route.helper_instance || actor->pathing.bLevel != route.level ||
@@ -344,6 +350,10 @@ void ja2_tactical_aid_route_tick()
         return;
     }
     if (!pending.arrived)
+        return;
+    if (gpItemPointer != nullptr || InItemDescriptionBox() || InItemStackPopup() || InKeyRingPopup() ||
+        gfInItemPickupMenu || gfInOpenDoorMenu || gfDisableTacticalPanelButtons ||
+        gTacticalStatus.ubAttackBusyCount != 0)
         return;
 
     const bool movement_animation = gAnimControl[actor->usAnimState].uiFlags & (ANIM_MOVING | ANIM_SPECIALMOVE);

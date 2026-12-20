@@ -1,4 +1,6 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: restore missing tactical, finance, bookmark, and map strings, align initial game options, and complete weapon tooltips.
+// Modified 2026-12-15 by the JA2 Native Port contributors: add missing laptop titles and prisoner label, fix payment format order, and restore the helicopter ETA comma.
+// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("ITALIAN")
 
@@ -1743,6 +1745,9 @@ CHAR16 Message[][STRING_LENGTH] =
 	u"Turno dei Bloodcat",
 	u"automatic",
 	u"no full auto",
+	u"preciso",
+	u"impreciso",
+	u"niente semiautomatico",
 	u"The enemy has no more items to steal!",
 	u"The enemy has no item in its hand!",
 // TODO.Translate
@@ -3153,7 +3158,7 @@ CHAR16 TacticalStr[][ MED_STRING_LENGTH ] =
 	// In the next 2 strings, %s is a name
 
 	u"%s è stato pagato completamente.",
-	u"Bisogna ancora dare %d a %s.",
+	u"A %s bisogna ancora dare %d.",
 	u"Scegliete la frequenza di detonazione:",  	//in this case, frequency refers to a radio signal
 	u"Quante volte finché la bomba non esploderà:",	//how much time, in turns, until the bomb blows
 	u"Stabilite la frequenza remota di detonazione:", 	//in this case, frequency refers to a radio signal
@@ -3182,7 +3187,7 @@ CHAR16 TacticalStr[][ MED_STRING_LENGTH ] =
 
 	// Here %s is a name and %d is a number
 
-	u"Bisogna dare %d a $%s.",
+	u"A %s bisogna dare $%d.",
 
 	// In the next string, %s is a name
 
@@ -3262,6 +3267,7 @@ CHAR16 TacticalStr[][ MED_STRING_LENGTH ] =
 	u"ESERCITO",
 	u"CIVILE",
 	u"ZOMBIE",		// TODO.Translate
+	u"PRIGIONIERO",
 	u"Settore di uscita",
 	u"OK",
 	u"Annulla",
@@ -3484,7 +3490,7 @@ STR16 pHelicopterEtaStrings[] =
 	u"Skyrider",
 	u"Arrivi",
 	u"Helicopter is seriously damaged and must land in hostile territory!",	// warning that the sector the helicopter is going to use for refueling is under enemy control ->	// TODO.Translate
-	u"Helicopter will now return straight to base, do you want to drop down passengers before?"	// TODO.Translate
+	u"Helicopter will now return straight to base, do you want to drop down passengers before?",	// TODO.Translate
 	u"Remaining Fuel:",	// TODO.Translate
 	u"Dist. To Refuel Site:",	// TODO.Translate
 };
@@ -3896,6 +3902,7 @@ STR16 pTransactionText[] =
 	u"Equipaggiamento esercito in %s", // initial cost to equip a town's militia
 	u"Oggetti acquistati da%s.",	//is used for the Shop keeper interface.  The dealers name will be appended to the end of the string.
 	u"%s soldi depositati.",
+	u"Oggetti venduti alla popolazione locale",
 	u"Facility Use", // HEADROCK HAM 3.6		// TODO.Translate
 	u"Militia upkeep", // HEADROCK HAM 3.6		// TODO.Translate
 	u"Ransom for released prisoners",	// Flugente: prisoner system TODO.Translate
@@ -4338,6 +4345,8 @@ STR16 pBookMarkStrings[] =
 	u"Fiorista",
 	u"Assicurazione",
 	u"Annulla",
+	u"Enciclopedia",
+	u"Sala Briefing",
 	u"Campaign History",	// TODO.Translate
 	u"MeLoDY",
 	u"WHO",
@@ -4469,6 +4478,8 @@ STR16 pWebPagesTitles[] =
 	u"Encyclopedia - Data",
 	u"Briefing Room",
 	u"Briefing Room - Data",
+	u"Briefing Room",
+	u"A.I.M. Ex-Membri",
 };
 
 STR16 pShowBookmarkString[] =
@@ -5518,6 +5529,7 @@ STR16		zMarksMapScreenText[] =
 	u"%s è pieno di soldati.",
 	u"Il mercenario ha un contratto a tempo determinato.", 
 	u"Il contratto del mercenario non è assicurato",
+	u"Panoramica mappa",
 	// HEADROCK HAM 4: Prompt messages when turning on Mobile Militia Restrictions view.
 	u"You currently have no Mobile Militia. Return to this view mode once you've recruited some.",
 	u"This view shows where your Mobile Militia can and cannot go. GREY = Mobile Militia refuse to go here. RED = Mobile Militia can go here, but you've told them not to. YELLOW = Mobile Militia can enter this sector, but not leave. GREEN = Mobile Militia can go here freely. Right click a Green/Yellow sector to cycle its behavior.",
@@ -5780,13 +5792,13 @@ STR16	gzGIOScreenText[] =
 #endif	
 	u"Platinum", //Placeholder English
 	u"Opzioni delle armi",
-	u"Available Arsenal", // changed by SANDRO
 	u"Varietà di armi",
 	u"Normale",
 	u"Livello di difficoltà",
 	u"Principiante",
 	u"Esperto",
 	u"Professionista",
+	u"INSANE",
 	u"Start",		// TODO.Translate
 	u"Annulla",
 	u"Difficoltà extra",
@@ -5798,7 +5810,6 @@ STR16	gzGIOScreenText[] =
 	u"Great",
 	u"Excellent",
 	u"Awesome",
-	u"INSANE",
 	u"Inventory / Attachments",	// TODO.Translate
 	u"NOT USED",
 	u"NOT USED",
@@ -7515,6 +7526,7 @@ STR16 szUDBGenWeaponsStatsTooltipText[]=
 	u"",	// No longer used!
 	u"|T|o|t|a|l |R|e|c|o|i|l",		// TODO.Translate
 	u"|A|u|t|o|f|i|r|e |B|u|l|l|e|t|s |p|e|r |5 |A|P|s",
+	u"",
 };
 
 STR16 szUDBGenWeaponsStatsExplanationsTooltipText[]=

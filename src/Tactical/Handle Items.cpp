@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 pass the given-item object as uintptr_t to InitiateConversation.
+// Modified 2026-12-15 by the JA2 Native Port contributors: Check the cursor item owner before reading its soldier ID during item handoff.
 #include "connect.h"
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -4565,7 +4566,7 @@ void SoldierGiveItemFromAnimation( SOLDIERTYPE *pSoldier )
 
 	// ATE: OK, check if we have an item in the cursor from
 	// this soldier and from this inv slot, if so, delete!!!!!!!
-	if ( gpItemPointer != NULL )
+	if ( gpItemPointer != NULL && gpItemPointerSoldier != NULL )
 	{
 		if ( pSoldier->ubID == gpItemPointerSoldier->ubID )
 		{

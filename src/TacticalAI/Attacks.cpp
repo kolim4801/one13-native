@@ -1,4 +1,6 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: initialize shot aim time and use zero for minimum attack AP.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
+// Modified 2026-12-15 by the JA2 Native Port contributors: Reset tentacle attack results, widen attack grid numbers, and guard adjacent spread targets.
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
 #else
@@ -1750,7 +1752,7 @@ void CalcTentacleAttack(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestStab )
 	SOLDIERTYPE *pOpponent;
 
 
-	//InitAttackType(pBestStab);		// set all structure fields to defaults//dnl ch69 150913
+	pBestStab->InitAttackType(pBestStab);
 
 	pSoldier->usAttackingWeapon = pSoldier->inv[HANDPOS].usItem;
 
@@ -2635,12 +2637,12 @@ void CheckIfTossPossible(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 	pSoldier->bWeaponMode = WM_NORMAL;//dnl ch63 240813
 }
 
-INT8 CountAdjacentSpreadTargets( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT8 bTargetLevel )
+INT8 CountAdjacentSpreadTargets( SOLDIERTYPE * pSoldier, INT32 sFirstTarget, INT8 bTargetLevel )
 {
 	// return the number of people next to this guy for burst-spread purposes
 
 	INT8	bDirLoop, bDir, bCheckDir, bTargetIndex, bTargets;
-	INT16	sTarget;
+	INT32	sTarget;
 	SOLDIERTYPE * pTarget, * pTargets[5] = {NULL};
 
 	bTargetIndex = -1;
@@ -2750,7 +2752,7 @@ INT8 CountAdjacentSpreadTargets( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT
 			continue;
 		}
 		sTarget = sFirstTarget + DirIncrementer[bCheckDir];
-		pTarget = SimpleFindSoldier( sTarget, bTargetLevel );
+		pTarget = !TileIsOutOfBounds( sTarget ) ? SimpleFindSoldier( sTarget, bTargetLevel ) : NULL;
 		if (pTarget)
 		{
 			// check to see if guy is visible
@@ -2764,10 +2766,10 @@ INT8 CountAdjacentSpreadTargets( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT
 	return( bTargets - 1 );
 }
 
-INT16 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT8 bTargetLevel )
+INT32 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT32 sFirstTarget, INT8 bTargetLevel )
 {
 	INT8	bDirLoop, bDir, bCheckDir, bTargetIndex = 0, bLoop, bTargets;
-	INT16	sTarget;
+	INT32	sTarget;
 	SOLDIERTYPE * pTarget, * pTargets[5] = {NULL};
 	INT8 bAdjacents, bOtherAdjacents;
 
@@ -2879,7 +2881,7 @@ INT16 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT8 bTargetL
 			continue;
 		}
 		sTarget = sFirstTarget + DirIncrementer[bCheckDir];
-		pTarget = SimpleFindSoldier( sTarget, bTargetLevel );
+		pTarget = !TileIsOutOfBounds( sTarget ) ? SimpleFindSoldier( sTarget, bTargetLevel ) : NULL;
 		if (pTarget && pSoldier->aiData.bOppList[ pTarget->ubID ] == SEEN_CURRENTLY)
 		{
 			bOtherAdjacents = CountAdjacentSpreadTargets( pSoldier, sTarget, bTargetLevel );
@@ -2935,12 +2937,12 @@ INT16 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT8 bTargetL
 	return( sFirstTarget );
 }
 
-INT16 AdvanceToFiringRange( SOLDIERTYPE * pSoldier, INT16 sClosestOpponent )
+INT32 AdvanceToFiringRange( SOLDIERTYPE * pSoldier, INT32 sClosestOpponent )
 {
 	// see how far we can go down a path and still shoot
 
 	INT16		bAttackCost, bTrueActionPoints;
-	UINT16	usActionData;
+	INT32	usActionData;
 
 	bAttackCost = MinAPsToAttack(pSoldier, sClosestOpponent, ADDTURNCOST,pSoldier->aiData.bAimTime);
 
@@ -2967,6 +2969,7 @@ INT16 AdvanceToFiringRange( SOLDIERTYPE * pSoldier, INT16 sClosestOpponent )
 
 void CheckIfShotPossible(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot, BOOLEAN suppressionFire)
 {
+	pBestShot->ubAimTime = 0;
 	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"CheckIfShotPossible");
 	INT16 ubMinAPcost;
 	pBestShot->ubPossible = FALSE;
@@ -3010,7 +3013,7 @@ void CheckIfShotPossible(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot, BOOLEAN s
 		{
 			// get the minimum cost to attack with this item
 			DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"CheckIfShotPossible: getting min aps");
-			ubMinAPcost = MinAPsToAttack( pSoldier, pSoldier->sLastTarget, ADDTURNCOST,pBestShot->ubAimTime);
+			ubMinAPcost = MinAPsToAttack( pSoldier, pSoldier->sLastTarget, ADDTURNCOST,0);
 			DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("CheckIfShotPossible: min AP cost: %d", ubMinAPcost));
 
 			// if we can afford the minimum AP cost

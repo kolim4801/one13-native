@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: keep reachability flag writes within the world grid.
 // Modified 2026-12-14 by the JA2 Native Port contributors: validate tactical aid-path actors before dereferencing them.
 // Modified 2026-12-13 by the JA2 Native Port contributors: clear map-bound path previews when path storage is released.
 // Modified 2026-12-11 by the JA2 Native Port contributors: provide isolated tactical route estimates.
@@ -4283,7 +4284,7 @@ void LocalReachableTest( INT32 sStartGridNo, INT8 bRadius )
 		for ( iX = -bRadius; iX <= bRadius; iX++ )
 		{
 			iCurrentGridNo = sStartGridNo + iX + iY * MAXCOL;
-			if ( iCurrentGridNo >= 0 && iCurrentGridNo <= WORLD_MAX )
+			if ( iCurrentGridNo >= 0 && iCurrentGridNo < WORLD_MAX )
 			{
 				gpWorldLevelData[ iCurrentGridNo ].uiFlags &= ~( MAPELEMENT_REACHABLE );
 			}

@@ -38,17 +38,17 @@
 #include "side_fields.h"
 #include <atomic>
 #if defined(__APPLE__)
-extern bool ja2_tactical_actions_pointer(Ja2TacticalPointer, int, int, uintptr_t, bool) __attribute__((weak_import));
+extern bool ja2_tactical_actions_pointer(Ja2TacticalPointer, int, int, Ja2TacticalPointerDevice, bool) __attribute__((weak_import));
 extern void ja2_tactical_actions_cancel_pointer() __attribute__((weak_import));
-extern bool ja2_strategy_touch_pointer(Ja2TacticalPointer, int, int, uintptr_t, bool) __attribute__((weak_import));
+extern bool ja2_strategy_touch_pointer(Ja2TacticalPointer, int, int, Ja2TacticalPointerDevice, bool) __attribute__((weak_import));
 extern "C" bool ja2_side_fields_frame(const Ja2SideLayout *, Ja2SideFrame *) __attribute__((weak_import));
-extern "C" bool ja2_side_fields_pointer(Ja2SidePointerEvent, Ja2SidePoint, uintptr_t, bool) __attribute__((weak_import));
+extern "C" bool ja2_side_fields_pointer(Ja2SidePointerEvent, Ja2SidePoint, Ja2TacticalPointerDevice, bool) __attribute__((weak_import));
 #elif defined(__ELF__)
-extern bool ja2_tactical_actions_pointer(Ja2TacticalPointer, int, int, uintptr_t, bool) __attribute__((weak));
+extern bool ja2_tactical_actions_pointer(Ja2TacticalPointer, int, int, Ja2TacticalPointerDevice, bool) __attribute__((weak));
 extern void ja2_tactical_actions_cancel_pointer() __attribute__((weak));
-extern bool ja2_strategy_touch_pointer(Ja2TacticalPointer, int, int, uintptr_t, bool) __attribute__((weak));
+extern bool ja2_strategy_touch_pointer(Ja2TacticalPointer, int, int, Ja2TacticalPointerDevice, bool) __attribute__((weak));
 extern "C" bool ja2_side_fields_frame(const Ja2SideLayout *, Ja2SideFrame *) __attribute__((weak));
-extern "C" bool ja2_side_fields_pointer(Ja2SidePointerEvent, Ja2SidePoint, uintptr_t, bool) __attribute__((weak));
+extern "C" bool ja2_side_fields_pointer(Ja2SidePointerEvent, Ja2SidePoint, Ja2TacticalPointerDevice, bool) __attribute__((weak));
 #endif
 // T-1 wait:screen reads the game's current screen (weak: test binaries without gameloop.cpp)
 #ifdef __ELF__
@@ -499,6 +499,13 @@ bool explicit_pointer_view() { return uses_side_layout() || monitor_curved(); }
 bool touch_integer_scale() {
   return !g_stretch && (g_gl ? g_integer_scale : (g_ren && SDL_RenderGetIntegerScale(g_ren) != 0));
 }
+void touch_drawable_size(int *w, int *h) {
+  if (!g_win) return;
+  *w = *h = 0;
+  if (g_gl) SDL_GL_GetDrawableSize(g_win, w, h);
+  else if (g_ren) SDL_GetRendererOutputSize(g_ren, w, h);
+  if (*w <= 0 || *h <= 0) SDL_GetWindowSize(g_win, w, h);
+}
 bool cropped_strategy_view() { return g_strategy_view && !g_stretch && !ja2n_pad_mapper_active(); }
 
 Ja2SideLayout side_layout() {
@@ -519,7 +526,7 @@ void drain_tactical_cancel_locked() {
     g_tactical_cancel_pending = false;
   }
 }
-bool tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool visible) {
+bool tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool visible) {
   if (!ja2_tactical_actions_pointer) return false;
   CRITICAL_SECTION *cs = ja2n_game_loop_cs();
   if (!TryEnterCriticalSection(cs)) {
@@ -554,7 +561,7 @@ const Ja2SideFrame *side_frame(const Ja2SideLayout &layout) {
   if (TryEnterCriticalSection(cs)) {
     drain_tactical_cancel_locked();
     if (g_side_cancel_pending && ja2_side_fields_pointer) {
-      ja2_side_fields_pointer(JA2_SIDE_CANCEL, {}, 0, false);
+      ja2_side_fields_pointer(JA2_SIDE_CANCEL, {}, JA2_TACTICAL_POINTER_NONE, false);
       g_side_cancel_pending = false;
     }
     const Ja2SideLayout desired = shown ? layout : Ja2SideLayout{};
@@ -568,7 +575,7 @@ const Ja2SideFrame *side_frame(const Ja2SideLayout &layout) {
       && layout.right.w == g_side_frame_layout.right.w && layout.left.h == g_side_frame_layout.left.h
       ? &g_side_frame : nullptr;
 }
-bool side_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uintptr_t device, bool visible) {
+bool side_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, Ja2TacticalPointerDevice device, bool visible) {
   if (!ja2_side_fields_pointer) return false;
   CRITICAL_SECTION *cs = ja2n_game_loop_cs();
   if (!TryEnterCriticalSection(cs)) {
@@ -578,7 +585,7 @@ bool side_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uintptr_t devic
   bool drained_cancel = g_tactical_cancel_pending;
   drain_tactical_cancel_locked();
   if (g_side_cancel_pending) {
-    ja2_side_fields_pointer(JA2_SIDE_CANCEL, {}, 0, false);
+    ja2_side_fields_pointer(JA2_SIDE_CANCEL, {}, JA2_TACTICAL_POINTER_NONE, false);
     g_side_cancel_pending = false;
     drained_cancel = true;
   }
@@ -587,7 +594,7 @@ bool side_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uintptr_t devic
   if (consumed || drained_cancel || phase == JA2_SIDE_CANCEL) g_present_pending = true;
   return consumed;
 }
-bool strategy_touch(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed) {
+bool strategy_touch(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool allowed) {
   if (!ja2_strategy_touch_pointer) return false;
   static bool cancel_pending = false;
   CRITICAL_SECTION *cs = ja2n_game_loop_cs();
@@ -1218,8 +1225,12 @@ void present(bool force) {
 
 void pump() {
   if (!g_win || !on_main()) return;
-  ja2n_audio_pump(); // D-041: main-thread decode refill for the SDL audio backend (VFS is not
-                     // thread-safe, so the audio callback only mixes from the voice rings)
+  // D-041: serialize decoder refills with the high-speed game loop.
+  CRITICAL_SECTION *cs = ja2n_game_loop_cs();
+  if (TryEnterCriticalSection(cs)) {
+    ja2n_audio_pump();
+    LeaveCriticalSection(cs);
+  }
   if (g_script_next < g_script.size()) run_script(script_now(SDL_GetTicks()));
   SDL_Event e; bool moved = false;
   static SDL_TouchID tactical_touch_device = 0;
@@ -1228,7 +1239,7 @@ void pump() {
   static SDL_TouchID side_touch_device = 0;
   static SDL_FingerID side_touch_finger = 0;
   static bool side_touch_captured = false;
-  constexpr uintptr_t touch_pointer = JA2_TACTICAL_TOUCH_POINTER, mouse_pointer = 2, pad_pointer = 3, side_touch_pointer = 4, touch_synth_pointer = 5;
+  constexpr Ja2TacticalPointerDevice touch_pointer = JA2_TACTICAL_TOUCH_POINTER, mouse_pointer = JA2_TACTICAL_MOUSE_POINTER, pad_pointer = JA2_TACTICAL_PAD_POINTER, side_touch_pointer = JA2_TACTICAL_SIDE_TOUCH_POINTER, touch_synth_pointer = JA2_TACTICAL_TOUCH_SYNTH_POINTER;
   // [Native] input= (D-033, I-3): real device events of disabled classes are dropped; synthetic ones (pad, script:
   // windowID 0) always pass. Mouse events from touch carry SDL_TOUCH_MOUSEID and count as touch.
   static const bool in_kbd = ja2n_input_enabled("keyboard"), in_mouse = ja2n_input_enabled("mouse"), in_touch = ja2n_input_enabled("touch");
@@ -1237,7 +1248,7 @@ void pump() {
     int lw = 640, lh = 480, ww = 640, wh = 480;
     logical_size(&lw, &lh);
     const bool isc = touch_integer_scale();
-    if (g_win) SDL_GetWindowSize(g_win, &ww, &wh);
+    touch_drawable_size(&ww, &wh);
     ja2n_touch_sizes(ww, wh, lw, lh, isc, g_stretch || explicit_pointer_view());
   }
   while (SDL_PollEvent(&e)) {
@@ -1384,7 +1395,7 @@ void pump() {
         update_cursor(e.button.x, e.button.y);
       }
       if (e.button.button == SDL_BUTTON_LEFT && ja2_tactical_actions_pointer) {
-        const uintptr_t dev = dev_idx == 1 ? pad_pointer : dev_idx == 2 ? touch_synth_pointer : mouse_pointer;
+        const Ja2TacticalPointerDevice dev = dev_idx == 1 ? pad_pointer : dev_idx == 2 ? touch_synth_pointer : mouse_pointer;
         const bool was_down = !down && g_tactical_left_down[dev_idx];
         g_tactical_left_down[dev_idx] = false;
         const bool consumed = tactical_actions_pointer(
@@ -1404,13 +1415,15 @@ void pump() {
       case SDL_BUTTON_X2: m = down ? WM_XBUTTONDOWN : WM_XBUTTONUP; vk = VK_XBUTTON2; data = XBUTTON2 << 16; break;
       }
       if (!m) break;
+      bool handle_in_mapper = false;
       {
         std::lock_guard<std::recursive_mutex> g(g_m);
-        if (mapper && (down || !g_vk[vk])) {
-          if (vk == VK_LBUTTON) ja2n_pad_mapper_click(e.button.x, e.button.y, down);
-          break;
-        }
-        g_vk[vk] = down;
+        if (mapper && (down || !g_vk[vk])) handle_in_mapper = true;
+        else g_vk[vk] = down;
+      }
+      if (handle_in_mapper) {
+        if (vk == VK_LBUTTON) ja2n_pad_mapper_click(e.button.x, e.button.y, down);
+        break;
       }
       mouse_hook(m, data); break; }
     case SDL_MOUSEWHEEL: {
@@ -1431,7 +1444,7 @@ void pump() {
         tactical_actions_cancel_pointer();
         if (tactical_touch_captured) strategy_touch(JA2_TACTICAL_UP, 0, 0, touch_pointer, false);
         tactical_touch_captured = false;
-        if (uses_side_layout()) side_pointer(JA2_SIDE_CANCEL, {}, 0, false);
+        if (uses_side_layout()) side_pointer(JA2_SIDE_CANCEL, {}, JA2_TACTICAL_POINTER_NONE, false);
         show_side_cursor(false);
         side_touch_captured = false;
         g_side_mouse = {};
@@ -1506,7 +1519,8 @@ void pump() {
       const bool tac_same = tactical_touch_captured && e.tfinger.touchId == tactical_touch_device && e.tfinger.fingerId == tactical_touch_finger;
       if (tac_same || (!tactical_touch_captured && e.type == SDL_FINGERDOWN)) {
         int lw = 640, lh = 480, ww = 0, wh = 0;
-        logical_size(&lw, &lh); SDL_GetWindowSize(g_win, &ww, &wh);
+        logical_size(&lw, &lh);
+        touch_drawable_size(&ww, &wh);
         const bool integer = touch_integer_scale();
         float x = 0, y = 0;
         const bool mapped = ja2n_touch_map_point(e.tfinger.x, e.tfinger.y, ww, wh, lw, lh, integer, &x, &y, g_stretch || mapped_view);
@@ -1531,7 +1545,7 @@ void pump() {
   { int lw = 640, lh = 480, ww = 640, wh = 480;
     logical_size(&lw, &lh);
     const bool isc = touch_integer_scale();
-    if (g_win) SDL_GetWindowSize(g_win, &ww, &wh);
+    touch_drawable_size(&ww, &wh);
     const POINT cursor = cursor_pos();
     ja2n_pad_update(cursor.x, cursor.y, lw, lh);
     // I-4/G6: AFTER the poll loop - a FINGERUP queued before the deadline must beat the long-press timer;

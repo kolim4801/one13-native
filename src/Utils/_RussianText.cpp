@@ -1,4 +1,6 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: align Russian tooltip indices and use campaign country placeholders.
+// Modified 2026-12-15 by the JA2 Native Port contributors: add missing laptop titles and restore the helicopter ETA comma.
+// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("RUSSIAN")
 
@@ -3485,7 +3487,7 @@ STR16 pHelicopterEtaStrings[] =
 	u"Вертолёт",
 	u"Высадка",
 	u"Вертолет серьезно поврежден и идет на вынужденную посадку во вражеской территории!",	// warning that the sector the helicopter is going to use for refueling is under enemy control ->
-	u"Вертолет возвращается на базу, высадить сначала пассажиров?"
+	u"Вертолет возвращается на базу, высадить сначала пассажиров?",
 	u"Остаток топлива:",
 	u"Расстояние до места дозаправки:",
 };
@@ -4473,6 +4475,8 @@ STR16 pWebPagesTitles[] =
 	u"Энциклопедия - данные",
 	u"Брифинг-зал",
 	u"Брифинг-зал - данные",
+	u"Брифинг-зал",
+	u"A.I.M. Галерея",
 };
 
 STR16 pShowBookmarkString[] =
@@ -7508,6 +7512,7 @@ STR16 szUDBGenWeaponsStatsTooltipText[]=
 	u"|L|a|t|e|r|a|l |R|e|c|o|i|l",	// No longer used
 	u"|П|о|л|н|а|я |о|т|д|а|ч|а",
 	u"|К|о|л|-|в|о |п|а|т|р|о|н|о|в |н|а |к|а|ж|д|ы|е |5 |О|Д",
+	u"",
 };
 
 STR16 szUDBGenWeaponsStatsExplanationsTooltipText[]=
@@ -7857,12 +7862,12 @@ STR16 szUDBAdvStatsExplanationsTooltipText[]=
 	u"\n \nПорог повреждения оружия изменяется\nна этот процент.\n \nБольше - лучше.",
 	u"\n \nОпределяет, какой процент от нанесенного\nурона будет ядовитым.\n \nЭффективность определяется степенью защиты\nили поглощения яда у врага.",
 	u"\n \nОдиночный выстрел загрязняет оружие\nна это значение.\n \nРазличные типы боеприпасов и навесок\nвлияют на это значение.\n \nМеньше - лучше.",
+	u"\n \nПри употреблении продукта\nорганизм получает указанное количество яда.\n \nМеньше - лучше.",
 	u"\n \nКоличество энергии в килокалориях.\n \nБольше - лучше.",
 	u"\n \nОбъем воды в литрах.\n \nБольше - лучше.",
 	u"\n \nОпределяет, какой процент\nбудет съеден за раз.\n \nМеньше - лучше.",
 	u"\n \nМораль изменяется на это значение.\n \nБольше - лучше.",
 	u"\n \nПища портится со временем.\nЕсли она на 50% покрыта плесенью,\nто она становится ядовитой.\nЭтот модификатор определяет, с какой\nскоростью будет портиться еда.\n \nМеньше - лучше.",
-	u"\n \nПрисоединенный к огнестрельному оружию,\nэтот предмет проецирует точку на цели,\nчто облегчает прицеливание.\n \nЭтот эффект работает до данного расстояния,\nзатем начинает уменьшаться и, в конце концов,\nпропадает на значительном расстоянии.\n \nБольше - лучше.",
 	u"\n \nПрисоединенный к огнестрельному оружию,\nспособному вести огонь очередями, этот\nпредмет изменяет отдачу оружия на\nуказанный процент.\n \nСнижение отдачи позволяет дольше\nудерживать ствол оружия в направлении цели\nво время залпа.\n \nМеньше - лучше.",
 };
 
@@ -8496,9 +8501,9 @@ STR16	szSoldierClassName[]=
 
 STR16	szCampaignHistoryWebSite[]=
 {
-	u"Пресс-служба Арулько",
-	u"Министерство распространения информации Арулько",
-	u"Революционное движение Арулько",
+	u"Пресс-служба (%s)",
+	u"Министерство распространения информации (%s)",
+	u"Революционное движение (%s)",
 	u"The Times International",
 	u"International Times",
 	u"R.I.S. (Служба информационной разведки)",

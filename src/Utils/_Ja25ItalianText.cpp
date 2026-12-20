@@ -1,4 +1,4 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: fix UTF-8 replacement character in gzDisplayCoverText. Previously modified 2026-10-30 for char16_t literals and on-disk include path case.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("ITALIAN")
 
@@ -500,7 +500,7 @@ STR16 gzDisplayCoverText[]=
 	u"Deserto e neve",
 	u"Urbano e neve",
 	u"-", // yes empty for now
-	u"Copertura: %d/100, Luminosit�: %d/100",
+	u"Copertura: %d/100, Luminosità: %d/100",
 	u"Footstep volume",// TODO.Translate
 	u"Stealth difficulty",// TODO.Translate
 	u"Trap level",// TODO.Translate

@@ -1,5 +1,7 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate center entry points and regenerate their cache when sector or mode changes.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // Modified 2026-12-02 by the JA2 Native Port contributors: zero stale middle indices for empty map edgepoint arrays.
+// Modified 2026-12-15 by the JA2 Native Port contributors: pass illegal map edgepoint counts to the display message.
 	#include <cmath>		// added by Flugente
 #ifdef PRECOMPILEDHEADERS
 	#include "TileEngine All.h"
@@ -80,7 +82,7 @@ extern UINT8 gubTacticalDirection;
 
 BOOLEAN GridNoValidForCenterEntryPoint(INT32 sGridNo)
 {
-	if ( GridNoOnVisibleWorldTile( sGridNo ) && gpWorldLevelData[gMapInformation.sCenterGridNo].sHeight == gpWorldLevelData[sGridNo].sHeight && !FindStructure( sGridNo, (STRUCTURE_SLANTED_ROOF|STRUCTURE_TALL_ROOF) ) )
+	if ( !TileIsOutOfBounds( gMapInformation.sCenterGridNo ) && GridNoOnVisibleWorldTile( sGridNo ) && gpWorldLevelData[gMapInformation.sCenterGridNo].sHeight == gpWorldLevelData[sGridNo].sHeight && !FindStructure( sGridNo, (STRUCTURE_SLANTED_ROOF|STRUCTURE_TALL_ROOF) ) )
 		return TRUE;
 	
 	return FALSE;
@@ -95,15 +97,30 @@ void FillCentreGridnos(BOOLEAN fCenterOnly)
 {
 	static INT16 sectorX = -1;
 	static INT16 sectorY = -1;
+	static INT8 sectorZ = -1;
+	static BOOLEAN cachedCenterOnly = FALSE;
 
-	// generate points only if current points are for a different map
-	if ( gWorldSectorX == sectorX && gWorldSectorY == sectorY )
+	if ( statCentGrid != NULL && gWorldSectorX == sectorX && gWorldSectorY == sectorY &&
+		gbWorldSectorZ == sectorZ && fCenterOnly == cachedCenterOnly )
 		return;
+
+	if ( statCentGrid != NULL )
+	{
+		MemFree( statCentGrid );
+		statCentGrid = NULL;
+	}
+
+	statCentGrid = (INT32*)MemAlloc( NUM_CENTER_ENTRY_POINTS * sizeof( INT32 ) );
+	if ( statCentGrid == NULL )
+	{
+		numcentergridnos = 0;
+		return;
+	}
 
 	sectorX = gWorldSectorX;
 	sectorY = gWorldSectorY;
-		
-	statCentGrid = (INT32*)MemAlloc( NUM_CENTER_ENTRY_POINTS * sizeof( INT32 ) );
+	sectorZ = gbWorldSectorZ;
+	cachedCenterOnly = fCenterOnly;
 
 	FLOAT lenx = 0.0f;
 	if ( fCenterOnly )
@@ -147,7 +164,7 @@ void FillCentreGridnos(BOOLEAN fCenterOnly)
 				// test wether neighbour gridnos are ok
 				for(UINT8 dir = NORTH; dir < NUM_WORLD_DIRECTIONS; ++dir)
 				{
-					INT32 newgridno = NewGridNo(gridno, dir);
+					INT32 newgridno = NewGridNo(gridno, DirectionInc(dir));
 					if ( GridNoValidForCenterEntryPoint( newgridno ) )
 					{
 						statCentGrid[ cnt ] = newgridno;
@@ -1777,7 +1794,7 @@ void ShowMapEdgepoints()
 	}
 	else
 	{
-		ScreenMsg( 0, MSG_TESTVERSION, u"Showing display of map edgepoints (%d illegal primary, %d illegal secondary)" );
+		ScreenMsg( 0, MSG_TESTVERSION, u"Showing display of map edgepoints (%d illegal primary, %d illegal secondary)", usIllegal1, usIllegal2 );
 	}
 	ScreenMsg( 0, MSG_TESTVERSION, u"N:%d:%d E:%d:%d S:%d:%d W:%d:%d",
 		gus1stNorthEdgepointArraySize, gus2ndNorthEdgepointArraySize,

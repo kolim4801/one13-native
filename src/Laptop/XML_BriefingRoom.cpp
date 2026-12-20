@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: close biography files on seek or read errors and bound string decoding.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 	#include "Editor All.h"
@@ -91,29 +92,43 @@ BOOLEAN LoadEncyclopediaMercBio( UINT8 ubIndex, STR16 pInfoString, STR16 pAddInf
 
 	if ( FileSeek( hFile, uiStartSeekAmount, FILE_SEEK_FROM_START ) == FALSE )
 	{
+		FileClose(hFile);
 		return( FALSE );
 	}
 
 	if( !FileRead( hFile, pInfoString, SIZE_MERC_BIO_INFO, &uiBytesRead) )
 	{
+		FileClose(hFile);
 		return( FALSE );
 	}
 	
-	DecodeString(pInfoString, SIZE_MERC_BIO_INFO);
+	const UINT32 uiBioCapacity = SIZE_MERC_BIO_INFO / sizeof(CHAR16);
+	UINT32 uiBioCharsRead = uiBytesRead / sizeof(CHAR16);
+	if (uiBioCharsRead > uiBioCapacity)
+		uiBioCharsRead = uiBioCapacity;
+	pInfoString[uiBioCharsRead < uiBioCapacity ? uiBioCharsRead : uiBioCapacity - 1] = 0;
+	DecodeString(pInfoString, uiBioCharsRead);
 
 	// Get the additional info
 	uiStartSeekAmount = ((SIZE_MERC_BIO_INFO + SIZE_MERC_ADDITIONAL_INFO) * ubIndex )+ SIZE_MERC_BIO_INFO ;
 	if ( FileSeek( hFile, uiStartSeekAmount, FILE_SEEK_FROM_START ) == FALSE )
 	{
+		FileClose(hFile);
 		return( FALSE );
 	}
 
 	if( !FileRead( hFile, pAddInfo, SIZE_MERC_ADDITIONAL_INFO, &uiBytesRead) )
 	{
+		FileClose(hFile);
 		return( FALSE );
 	}
 
-	DecodeString(pAddInfo, SIZE_MERC_BIO_INFO);
+	const UINT32 uiAddInfoCapacity = SIZE_MERC_ADDITIONAL_INFO / sizeof(CHAR16);
+	UINT32 uiAddInfoCharsRead = uiBytesRead / sizeof(CHAR16);
+	if (uiAddInfoCharsRead > uiAddInfoCapacity)
+		uiAddInfoCharsRead = uiAddInfoCapacity;
+	pAddInfo[uiAddInfoCharsRead < uiAddInfoCapacity ? uiAddInfoCharsRead : uiAddInfoCapacity - 1] = 0;
+	DecodeString(pAddInfo, uiAddInfoCharsRead);
 
 	FileClose(hFile);
 	return(TRUE);

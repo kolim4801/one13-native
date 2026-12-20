@@ -8,6 +8,7 @@
 #include "ja2c_mod.h"
 #include "ja2c_core.h"
 #include "ja2c_json.h"
+#include <stdarg.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -175,6 +176,9 @@ static bool is_safe_stage_rel_path(const char* rel) {
             size_t n = (size_t)(p - seg);
             if (!n || (n == 1 && seg[0] == '.') ||
                 (n == 2 && seg[0] == '.' && seg[1] == '.')) return false;
+#ifdef _WIN32
+            if (p[-1] == ' ' || p[-1] == '.') return false;
+#endif
             if (!*p) return true;
             seg = p + 1;
         }
@@ -251,10 +255,21 @@ static bool copy_stage_file(const char* src, const char* dst, const Ja2HashSet* 
 #endif
 }
 
+static bool is_regular_stage_file(const char* path) {
+#ifdef _WIN32
+    DWORD attr = GetFileAttributesA(path);
+    return attr != INVALID_FILE_ATTRIBUTES &&
+        !(attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE));
+#else
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+
 static bool copy_7z_stage_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* ud) {
     (void)size;
     Stage7zCtx* ctx = (Stage7zCtx*)ud;
-    if (is_symlink || (!is_dir && !is_safe_stage_rel_path(rel_path))) {
+    if (is_symlink || !is_safe_stage_rel_path(rel_path)) {
         if (ctx->err && ctx->errsz) snprintf(ctx->err, ctx->errsz, "Security violation: unsafe archive path (%s)", rel_path ? rel_path : "");
         ctx->failed = true;
         return false;
@@ -277,6 +292,12 @@ static bool copy_7z_stage_cb(const char* rel_path, const char* full_path, bool i
         ctx->failed = true;
         return false;
     }
+    if (!ctx->stage_dir) {
+        if (is_regular_stage_file(full_path)) return true;
+        if (ctx->err && ctx->errsz) snprintf(ctx->err, ctx->errsz, "Security violation: non-regular file (%s)", rel_path);
+        ctx->failed = true;
+        return false;
+    }
     bool check_hash = clen >= 4 && (ja2c_strcasecmp(chk + clen - 4, ".slf") == 0 || ja2c_strcasecmp(chk + clen - 4, ".dat") == 0);
     char dst_path[JA2C_MAX_PATH];
     ja2c_ci_dst(ctx->stage_dir, rel_path, dst_path, sizeof(dst_path));
@@ -287,6 +308,74 @@ static bool copy_7z_stage_cb(const char* rel_path, const char* full_path, bool i
         return false;
     }
     return true;
+}
+
+static bool find_converter_at(const char* root, const char* subdir, const char* rel, char* out, size_t outsz) {
+    char dir[JA2C_MAX_PATH], path[JA2C_MAX_PATH];
+    if (!root[0] || strlen(root) + strlen(subdir) + strlen(rel) + 3 > sizeof(path)) return false;
+    ja2c_path_join(dir, sizeof(dir), root, subdir);
+    ja2c_path_join(path, sizeof(path), dir, rel);
+#ifdef _WIN32
+    ja2c_normalize_slashes(path);
+#endif
+    // Check prefixes before resolving any following path components, including "..".
+    for (char* p = path + 1; (p = strchr(p, '/')) != NULL; ++p) {
+#ifdef _WIN32
+        if (p == path + 2 && path[1] == ':') continue;
+#endif
+        *p = '\0';
+        bool symlink = ja2c_is_symlink(path);
+        *p = '/';
+        if (symlink) return false;
+    }
+    if (!ja2c_file_exists(path) || ja2c_is_dir(path) || ja2c_is_symlink(path) || !is_regular_stage_file(path)) return false;
+    int n = snprintf(out, outsz, "%s%s", path[0] == '-' ? "./" : "", path);
+    return n >= 0 && (size_t)n < outsz;
+}
+
+static bool find_converter(const char* rel, const char* game_dir, const Ja2SearchDirs* dirs, char* out, size_t outsz) {
+    if (find_converter_at(game_dir, "..", rel, out, outsz)) return true;
+    char exe_dir[JA2C_MAX_PATH];
+    if (ja2c_exe_dir(exe_dir, sizeof(exe_dir)) &&
+        (find_converter_at(exe_dir, "..", rel, out, outsz) ||
+         find_converter_at(exe_dir, "../..", rel, out, outsz) ||
+         find_converter_at(exe_dir, "../Resources", rel, out, outsz))) return true;
+    for (size_t i = 0; dirs && i < dirs->count; ++i) {
+        if (find_converter_at(dirs->dirs[i], "", rel, out, outsz) ||
+            find_converter_at(dirs->dirs[i], "..", rel, out, outsz)) return true;
+    }
+    return false;
+}
+
+static bool convert_7z_stage(const char* converter, const char* game_dir, const Ja2SearchDirs* dirs,
+                            const char* src_root, const char* cand_dir, char* err, size_t errsz) {
+    if (!is_safe_stage_rel_path(converter)) {
+        if (err && errsz) snprintf(err, errsz, "Unsafe converter path: %s (use the converted .zip archive)", converter);
+        return false;
+    }
+    char path[JA2C_MAX_PATH];
+    if (find_converter(converter, game_dir, dirs, path, sizeof(path))) {
+        const char* argv[] = {"python3", path, "--src", src_root, "--out", cand_dir, "--force", NULL};
+        int ec = -1;
+        int rc = ja2c_run_process(argv, NULL, NULL, NULL, 0, &ec);
+#ifdef _WIN32
+        // The Windows Store alias can start successfully and exit with 9009.
+        if (rc != 0 || ec != 0) {
+            argv[0] = "python";
+            rc = ja2c_run_process(argv, NULL, NULL, NULL, 0, &ec);
+        }
+#endif
+        if (rc == 0 && ec == 0) {
+            // A NULL stage destination validates the output in place.
+            Stage7zCtx check = {NULL, NULL, err, errsz, false};
+            if (ja2c_is_dir(cand_dir) && !ja2c_is_symlink(cand_dir) &&
+                ja2c_walk_dir(cand_dir, copy_7z_stage_cb, &check) && !check.failed) return true;
+            if (err && errsz && !err[0]) snprintf(err, errsz, "Invalid converter output (use the converted .zip archive)");
+            return false;
+        }
+    }
+    if (err && errsz) snprintf(err, errsz, "Converting 1.12 mod requires working Python 3 and %s (or install the converted .zip archive)", converter);
+    return false;
 }
 
 bool ja2c_install_mod_component(const Ja2Component* comp, const char* game_dir, const Ja2SearchDirs* dirs, const char* cache_dir, bool offline_only, const Ja2HashSet* base_hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb, Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
@@ -453,9 +542,13 @@ typedef struct {
     size_t errsz;
 } Activate7zCtx;
 
-static void set_act_err(Activate7zCtx* ctx, const char* fmt, const char* arg) {
+JA2C_PRINTF_ATTR(2, 3)
+static void set_act_err(Activate7zCtx* ctx, const char* fmt, ...) {
     if (ctx && ctx->err && ctx->errsz && !ctx->err[0]) {
-        snprintf(ctx->err, ctx->errsz, fmt, arg ? arg : "");
+        va_list args;
+        va_start(args, fmt);
+        vsnprintf(ctx->err, ctx->errsz, fmt, args);
+        va_end(args);
     }
 }
 
@@ -1185,6 +1278,8 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
             }
             Stage7zCtx sctx = {cand_dir, base_hashes, err, errsz, false};
             if (ok) ok = ja2c_walk_dir(src_root, copy_7z_stage_cb, &sctx) && !sctx.failed;
+            if (ok && comp->converter[0])
+                ok = convert_7z_stage(comp->converter, game_dir, dirs, src_root, cand_dir, err, errsz);
             for (size_t fi = 0; ok && fi < comp->extra_file_count && fi < 8; ++fi) {
                 char ef_full[JA2C_MAX_PATH];
                 const char* bn = ja2c_basename(comp->extra_files[fi]);
@@ -1202,6 +1297,13 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
                 if (ok) {
                     Stage7zCtx ectx = {extra_cand, base_hashes, err, errsz, false};
                     ok = ja2c_walk_dir(extra_src, copy_7z_stage_cb, &ectx) && !ectx.failed;
+                }
+                if (ok && ja2c_strcasecmp(comp->extra_dst[ei], "Data-Legion2-Language") == 0 &&
+                    !has_complete_legion2_languages(extra_cand)) {
+                    char marker[JA2C_MAX_PATH];
+                    int mn = snprintf(marker, sizeof(marker), "%s/.ja2n-legion2-lang-incomplete", extra_cand);
+                    ok = mn >= 0 && (size_t)mn < sizeof(marker) &&
+                        ja2c_write_file_atomic(marker, "incomplete\n", sizeof("incomplete\n") - 1);
                 }
                 if (!ok && err && errsz && !err[0]) snprintf(err, errsz, "Cannot stage mod layer: %s", comp->extra_dst[ei]);
             }

@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: create shared profile directories before persisting Field Web data.
 /* JA2 Native Port daily Field Web publication journal. */
 #include "FieldWebDailyStore.h"
 
@@ -8,6 +9,7 @@
 #include <tuple>
 #include <sys/stat.h>
 #ifdef _WIN32
+#include <direct.h>
 #include <io.h>
 #else
 #include <dirent.h>
@@ -19,6 +21,32 @@ bool write_file_atomic(const std::string& path, const std::string& data);
 }
 
 namespace ja2n_field_web {
+
+bool write_shared_profile(const std::string& path, const std::string& data)
+{
+    const auto file = path.find_last_of("/\\");
+    if (file != std::string::npos) {
+        const auto shared = path.substr(0, file);
+        const auto profiles = shared.substr(0, shared.find_last_of("/\\"));
+        const auto is_component = [](const std::string& path, const char* name) {
+            auto component = path.substr(path.find_last_of("/\\") + 1);
+            for (auto& ch : component)
+                if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+            return component == name;
+        };
+        if (is_component(shared, "shared") && is_component(profiles, "profiles")) {
+            for (const auto* dir : {&profiles, &shared}) {
+#ifdef _WIN32
+                if (_mkdir(dir->c_str()) != 0 && errno != EEXIST) return false;
+#else
+                if (mkdir(dir->c_str(), 0755) != 0 && errno != EEXIST) return false;
+#endif
+            }
+        }
+    }
+    return ja2n_pad::write_file_atomic(path, data);
+}
+
 namespace {
 
 // Header: magic/version, start minute (u32), count (u32).
@@ -169,7 +197,7 @@ bool write_journal(const std::string& path, std::uint32_t start,
     append_little_endian(data, static_cast<std::uint32_t>(posts.size()), 4);
     for (const auto& post : posts)
         append_post(data, post);
-    return ja2n_pad::write_file_atomic(path, data);
+    return write_shared_profile(path, data);
 }
 
 bool read_journal(const std::string& path, std::uint32_t& start, std::vector<DailyPost>& posts)
@@ -422,7 +450,7 @@ bool DailyReadHistory::mark(DailyPost post, bool historical)
     data.append(read_magic, sizeof(read_magic) - 1);
     append_little_endian(data, static_cast<std::uint32_t>(posts_.size()), 4);
     for (const auto& entry : posts_) append_post(data, entry);
-    if (ja2n_pad::write_file_atomic(path_, data)) return true;
+    if (write_shared_profile(path_, data)) return true;
     posts_.erase(added);
     return false;
 }

@@ -1,4 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: portability fixes for GCC/Linux, include paths in on-disk case; Modified 2026-11-23 for JA2_NATIVE Win64; see git log.
+// Modified 2026-12-15 by the JA2 Native Port contributors: Use 32-bit grid numbers in spread burst and firing range declarations.
+// Modified 2026-12-16 by the JA2 Native Port contributors: declare darker spot results as 32-bit grid numbers.
 #include "Types.h"
 #include "Isometric Utils.h"
 #include "Animation Control.h"
@@ -195,7 +197,7 @@ typedef enum
 
 #define STOPSHORTDIST 5
 
-INT16 AdvanceToFiringRange( SOLDIERTYPE * pSoldier, INT16 sClosestOpponent );
+INT32 AdvanceToFiringRange( SOLDIERTYPE * pSoldier, INT32 sClosestOpponent );
 
 BOOLEAN AimingGun(SOLDIERTYPE *pSoldier);
 void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot, BOOLEAN shootUnseen);
@@ -203,7 +205,7 @@ void CalcBestStab(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestStab, BOOLEAN fBladeAt
 void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow);
 void CalcTentacleAttack(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestStab );
 
-INT16 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT8 bTargetLevel );
+INT32 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT32 sFirstTarget, INT8 bTargetLevel );
 INT32 CalcManThreatValue(SOLDIERTYPE *pSoldier, INT32 sMyGrid, UINT8 ubReduceForCover, SOLDIERTYPE * pMe );
 INT8 CanNPCAttack(SOLDIERTYPE *pSoldier);
 void CheckIfTossPossible(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow);
@@ -273,7 +275,7 @@ UINT8 StanceChange( SOLDIERTYPE * pSoldier, INT16 ubAttackAPCost );
 INT32 TrackScent( SOLDIERTYPE * pSoldier );
 void RefreshAI(SOLDIERTYPE *pSoldier);
 BOOLEAN InLightAtNight( INT32 sGridNo, INT8 bLevel );
-INT16 FindNearbyDarkerSpot( SOLDIERTYPE *pSoldier );
+INT32 FindNearbyDarkerSpot( SOLDIERTYPE *pSoldier );
 
 BOOLEAN ArmySeesOpponents( void );
 

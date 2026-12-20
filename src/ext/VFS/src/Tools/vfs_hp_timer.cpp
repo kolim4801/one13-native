@@ -1,4 +1,4 @@
-// Modified 2026-11-23 by the JA2 Native Port contributors: support Apple/macOS (__APPLE__) alongside Linux.
+// Modified 2026-12-16 by the JA2 Native Port contributors: include whole seconds in Linux and macOS timer readings.
 /* 
  * bfVFS : vfs/Tools/vfs_hp_timer.cpp
  *  - high performance/precision timer, used by profiler
@@ -23,6 +23,14 @@
  */
 
 #include <vfs/Tools/vfs_hp_timer.h>
+
+#if !defined(WIN32) && (defined(__linux__) || defined(__APPLE__))
+static long long elapsedMicroseconds(const timeval& t1, const timeval& t2)
+{
+	return (long long)(t2.tv_sec - t1.tv_sec) * 1000000LL
+		+ (long long)(t2.tv_usec - t1.tv_usec);
+}
+#endif
 
 vfs::HPTimer::HPTimer() : is_running(false)
 {
@@ -54,7 +62,7 @@ long long vfs::HPTimer::ticks()
 		return tick2.QuadPart - tick.QuadPart;
 #elif defined(__linux__) || defined(__APPLE__)
 		gettimeofday(&t2,0);
-		return t2.tv_usec - t1.tv_usec;
+		return elapsedMicroseconds(t1,t2);
 #endif
 	}
 	return 0;
@@ -68,7 +76,7 @@ double vfs::HPTimer::running()
 		return (double)(tick2.QuadPart - tick.QuadPart)/(double)ticksPerSecond.QuadPart;
 #elif defined(__linux__) || defined(__APPLE__)
 		gettimeofday(&t2,0);
-		return (double)(t2.tv_usec - t1.tv_usec)/1000000.0;
+		return (double)elapsedMicroseconds(t1,t2)/1000000.0;
 #endif
 	}
 	return 0;
@@ -89,6 +97,6 @@ double vfs::HPTimer::getElapsedTimeInSeconds()
 #ifdef WIN32
 	return (double)(tick2.QuadPart - tick.QuadPart)/(double)ticksPerSecond.QuadPart;
 #elif defined(__linux__) || defined(__APPLE__)
-	return (double)(t2.tv_usec - t1.tv_usec)/1000000.0;
+	return (double)elapsedMicroseconds(t1,t2)/1000000.0;
 #endif
 }

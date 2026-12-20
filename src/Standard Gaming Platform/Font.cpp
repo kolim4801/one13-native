@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: correct font bounds, rendering calls, and palette replacement.
 // Modified 2026-12-13 by the JA2 Native Port contributors: normalize the Renegade Republic legacy bitmap font order.
 // Modified 2026-12-13 by the JA2 Native Port contributors: repair French and Polish glyphs in the Shady Job bitmap fonts.
 // Modified 2026-12-11 by the JA2 Native Port contributors: complete French bitmap fonts with missing glyphs.
@@ -132,7 +133,7 @@ void SetFontForeground(UINT8 ubForeground)
 {
 UINT32 uiRed, uiGreen, uiBlue;
 
-	if((FontDefault < 0) || (FontDefault > MAX_FONTS))
+	if((FontDefault < 0) || (FontDefault >= MAX_FONTS))
 	{
 		//return;
 		std::wstringstream wss;
@@ -160,7 +161,7 @@ void SetFontShadow(UINT8 ubShadow )
 {
 UINT32 uiRed, uiGreen, uiBlue;
 
-	if((FontDefault < 0) || (FontDefault > MAX_FONTS))
+	if((FontDefault < 0) || (FontDefault >= MAX_FONTS))
 		return;
 
 	//FontForeground8=ubForeground;
@@ -197,7 +198,7 @@ void SetFontBackground(UINT8 ubBackground)
 {
 UINT32 uiRed, uiGreen, uiBlue;
 
-	if((FontDefault < 0) || (FontDefault > MAX_FONTS))
+	if((FontDefault < 0) || (FontDefault >= MAX_FONTS))
 	{
 		//return;
 		std::wstringstream wss;
@@ -226,21 +227,21 @@ UINT32 uiRed, uiGreen, uiBlue;
 //			effect an 8BPP font, only 16.
 void SetRGBFontForeground( UINT32 uiRed, UINT32 uiGreen, UINT32 uiBlue )
 {
-	if((FontDefault < 0) || (FontDefault > MAX_FONTS))
+	if((FontDefault < 0) || (FontDefault >= MAX_FONTS))
 		return;
 	FontForeground16 = Get16BPPColor( FROMRGB( uiRed, uiGreen, uiBlue ) );
 }
 
 void SetRGBFontBackground( UINT32 uiRed, UINT32 uiGreen, UINT32 uiBlue )
 {
-	if((FontDefault < 0) || (FontDefault > MAX_FONTS))
+	if((FontDefault < 0) || (FontDefault >= MAX_FONTS))
 		return;
 	FontBackground16 = Get16BPPColor( FROMRGB( uiRed, uiGreen, uiBlue ) );
 }
 
 void SetRGBFontShadow( UINT32 uiRed, UINT32 uiGreen, UINT32 uiBlue )
 {
-	if((FontDefault < 0) || (FontDefault > MAX_FONTS))
+	if((FontDefault < 0) || (FontDefault >= MAX_FONTS))
 		return;
 	FontShadow16 = Get16BPPColor( FROMRGB( uiRed, uiGreen, uiBlue ) );
 }
@@ -282,6 +283,9 @@ UINT16 *pPal16;
 
 	if((pPal16=Create16BPPPalette(pPal8))==NULL)
 		return(NULL);
+
+	if (FontObjs[iFont]->p16BPPPalette != NULL)
+		MemFree(FontObjs[iFont]->p16BPPPalette);
 
 	FontObjs[iFont]->p16BPPPalette=pPal16;
 	FontObjs[iFont]->pShadeCurrent=pPal16;
@@ -1127,12 +1131,12 @@ UINT32 GetHeight(HVOBJECT hSrcVObject, INT16 ssIndex)
 UINT16 GetFontHeight(INT32 FontNum)
 {
 	Assert(FontNum >= 0);
-	Assert(FontNum <= MAX_FONTS);
+	Assert(FontNum < MAX_FONTS);
 	Assert(FontObjs[FontNum]!=NULL);
     if ( iUseWinFonts ) {
 	    INT32 MapFont;
 	    MapFont = WinFontMap[FontNum];
-	    if (FontNum != -1)
+	    if (MapFont != -1)
   	    {
   		    return (GetWinFontHeight(u"A", MapFont));
   	    } 
@@ -1395,10 +1399,10 @@ CHAR16 GetUnicodeChar(CHAR16 siChar)
 BOOLEAN SetFont(INT32 iFontIndex)
 {
 	//Assert(iFontIndex >= 0);
-	//Assert(iFontIndex <= MAX_FONTS);
+	//Assert(iFontIndex < MAX_FONTS);
 	//Assert(FontObjs[iFontIndex]!=NULL);
 	SGP_THROW_IFFALSE( iFontIndex >= 0 ,"negative font index");
-	SGP_THROW_IFFALSE( iFontIndex <= MAX_FONTS, "font index > MAX_FONTS" );
+	SGP_THROW_IFFALSE( iFontIndex < MAX_FONTS, "font index >= MAX_FONTS" );
 	SGP_THROW_IFFALSE( FontObjs[iFontIndex]!=NULL, "font is not initialized" );
     if ( iUseWinFonts ) {
 	    SET_WINFONT(WinFontMap[iFontIndex]);
@@ -1457,7 +1461,7 @@ UINT8				*pDestBuf;
     if ( iUseWinFonts ) {
 	    if (GET_WINFONT() != -1)
 		    {
-		     PrintWinFont(FontDestBuffer, GET_WINFONT(), x, y, string);
+		     PrintWinFont(FontDestBuffer, GET_WINFONT(), x, y, const_cast<STR16>(u"%s"), string);
 		     return(0);
 		    }
     }
@@ -1572,7 +1576,7 @@ UINT8				*pDestBuf;
     if ( iUseWinFonts ) {
 	    if (GET_WINFONT() != -1)
 		    {
-		     PrintWinFont(FontDestBuffer, GET_WINFONT(), x, y, string);
+		     PrintWinFont(FontDestBuffer, GET_WINFONT(), x, y, const_cast<STR16>(u"%s"), string);
 		     return(0);
 		    }
     }
@@ -1629,7 +1633,7 @@ UINT8				*pDestBuf;
     if ( iUseWinFonts ) {
 	    if (GET_WINFONT() != -1)
 		    {
-		     PrintWinFont(FontDestBuffer, GET_WINFONT(), x, y, string);
+		     PrintWinFont(FontDestBuffer, GET_WINFONT(), x, y, const_cast<STR16>(u"%s"), string);
   	 	     InvalidateRegion(x, y, x + StringPixLength(string, FontDefault), y + GetFontHeight(FontDefault));
 		     return(0);
 		    }
@@ -1719,11 +1723,11 @@ CHAR16	string[512];
 		// Blit directly
 		if ( gbPixelDepth == 8 )
 		{
-			Blt8BPPDataTo8BPPBufferTransparentClip( (UINT16*)pDestBuf, uiDestPitchBYTES, FontObjs[FontDefault], destx, desty, transletter, &FontDestRegion );
+			Blt8BPPDataTo8BPPBufferTransparentClip( (UINT16*)pDestBuf, uiDestPitchBYTES, FontObjs[FontType], destx, desty, transletter, &FontDestRegion );
 		}
 		else
 		{
-			Blt8BPPDataTo16BPPBufferTransparentClip( (UINT16*)pDestBuf, uiDestPitchBYTES, FontObjs[FontDefault], destx, desty, transletter, &FontDestRegion );
+			Blt8BPPDataTo16BPPBufferTransparentClip( (UINT16*)pDestBuf, uiDestPitchBYTES, FontObjs[FontType], destx, desty, transletter, &FontDestRegion );
 		}
 
 		destx+=GetWidth(FontObjs[FontType], transletter);
@@ -1748,7 +1752,7 @@ CHAR16	string[512];
 	    if (GET_WINFONT() != -1)
 		    {
 		     UnLockVideoSurface( CurrentSurface );
-		     PrintWinFont(CurrentSurface, GET_WINFONT(), x, y, string);
+		     PrintWinFont(CurrentSurface, GET_WINFONT(), x, y, const_cast<STR16>(u"%s"), string);
 		     pDestBuf = LockVideoSurface( CurrentSurface, &uiDestPitchBYTES );
 		     return(0);
 		    }
@@ -1762,7 +1766,7 @@ CHAR16	string[512];
 	{
 		transletter=ja2nFontGlyph(FontDefault, GetIndex(*curletter++));
 
-		if(FontDestWrap && BltIsClipped(FontObjs[FontDefault], destx, desty, transletter, &FontDestRegion))
+		if(FontDestWrap && BltIsClipped(FontObjs[FontType], destx, desty, transletter, &FontDestRegion))
 		{
 			destx=x;
 			desty+=GetHeight(FontObjs[FontDefault], transletter);
@@ -1800,7 +1804,7 @@ UINT16	usOldForeColor;
 	    if (GET_WINFONT() != -1)
 		    {
 		     UnLockVideoSurface( CurrentSurface );
-		     PrintWinFont(CurrentSurface, GET_WINFONT(), x, y, pFontString);
+		     PrintWinFont(CurrentSurface, GET_WINFONT(), x, y, const_cast<STR16>(u"%s"), pFontString);
 		     pDestBuf = LockVideoSurface( CurrentSurface, &uiDestPitchBYTES );
 		     return(0);
 		    }
@@ -1829,7 +1833,7 @@ UINT16	usOldForeColor;
 		transletter=ja2nFontGlyph(FontDefault, GetIndex(*curletter++));
 
 
-		if(FontDestWrap && BltIsClipped(FontObjs[FontDefault], destx, desty, transletter, &FontDestRegion))
+		if(FontDestWrap && BltIsClipped(FontObjs[FontType], destx, desty, transletter, &FontDestRegion))
 		{
 			destx=x;
 			desty+=GetHeight(FontObjs[FontDefault], transletter);
@@ -1869,7 +1873,7 @@ UINT8				*pDestBuf;
     if ( iUseWinFonts ) {
     	if (GET_WINFONT() != -1)
 		{
-		 PrintWinFont(FontDestBuffer, GET_WINFONT(), x, y, pFontString);
+		 PrintWinFont(FontDestBuffer, GET_WINFONT(), x, y, const_cast<STR16>(u"%s"), pFontString);
 		 return(0);
 		}
     }

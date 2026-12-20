@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: safely copy campaign event text and guard incident pagination.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""); see git log.
 /** 
  * @file
@@ -439,8 +440,10 @@ void RenderCampaignHistory_MostImportant()
 	usPosY = LAPTOP_SCREEN_WEB_UL_Y + 70;
 
 	// return if there are no incidents yet
-	if ( !gCampaignStats.usNumIncidents )
+	if ( gCampaignStats.mIncidentVector.empty() )
 		return;
+	if ( gusMostImportantPage >= gCampaignStats.mIncidentVector.size() )
+		gusMostImportantPage = 0;
 
 	Incident_Stats incident = gCampaignStats.mIncidentVector[ gusMostImportantPage ];
 
@@ -630,7 +633,7 @@ void RenderCampaignHistory_MostImportant()
 
 			for (int i = 0; i < MAX_CAMPAIGNSTATSEVENTS_TEXTS; ++i)
 			{
-				swprintf(sText, zCampaignStatsEvent[eventnr].szText[i] );
+				swprintf(sText, sizeof(sText) / sizeof(sText[0]), u"%s", zCampaignStatsEvent[eventnr].szText[i] );
 				usPosY += DisplayWrappedString( usPosX, usPosY, LAPTOP_SCREEN_LR_X - usPosX, 2, CAMPHIS_FONT_SMALL, CAMPAIGN_HISTORY_FONT_COLOR_REGULAR, sText, FONT_MCOLOR_BLACK, FALSE, 0);
 				if ( picend < usPosY )	usPosX = LAPTOP_SCREEN_UL_X;
 			}
@@ -899,7 +902,7 @@ void SelectCampaignHistoryMostImportantRegionCallBack(MOUSE_REGION * pRegion, IN
 		UINT32 uiLink = MSYS_GetRegionUserData( pRegion, 0 );
 
 		// only display existing incidents
-		UINT32 numpages = gCampaignStats.usNumIncidents;
+		const UINT32 numpages = static_cast<UINT32>(gCampaignStats.mIncidentVector.size());
 		/*for(int i = 0; i < CAMPAIGNSTATS_NUM_MOST_IMPORTANT; ++i)
 		{
 			if ( gCampaignStats.importantIncidents[i].usID )
@@ -915,17 +918,19 @@ void SelectCampaignHistoryMostImportantRegionCallBack(MOUSE_REGION * pRegion, IN
 		}
 		else if( uiLink == 1 )
 		{
-			if ( gusMostImportantPage == 0 )
-				gusMostImportantPage = numpages;
-
-			--gusMostImportantPage;
+			if ( numpages == 0 )
+				gusMostImportantPage = 0;
+			else if ( gusMostImportantPage == 0 )
+				gusMostImportantPage = numpages - 1;
+			else
+				--gusMostImportantPage;
 		}
 		else if( uiLink == 2 )
 		{
-			++gusMostImportantPage;
-
-			if ( gusMostImportantPage >= numpages )
+			if ( numpages == 0 || gusMostImportantPage >= numpages - 1 )
 				gusMostImportantPage = 0;
+			else
+				++gusMostImportantPage;
 		}
 
 		RenderCampaignHistory_MostImportant();
@@ -1053,7 +1058,7 @@ void SelectCampaignHistoryNewsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReas
 		UINT32 uiLink = MSYS_GetRegionUserData( pRegion, 0 );
 
 		// only display existing incidents
-		UINT32 numpages = gCampaignStats.usNumIncidents;
+		const UINT32 numpages = static_cast<UINT32>(gCampaignStats.mIncidentVector.size());
 		/*for(int i = 0; i < CAMPAIGNSTATS_NUM_LAST_INCIDENTS; ++i)
 		{
 			if ( gCampaignStats.lastIncidents[i].usID )
@@ -1070,17 +1075,19 @@ void SelectCampaignHistoryNewsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReas
 		}
 		else if( uiLink == 2 )
 		{
-			if ( gusNewsPage == 0 )
-				gusNewsPage = numpages;
-
-			--gusNewsPage;
+			if ( numpages == 0 )
+				gusNewsPage = 0;
+			else if ( gusNewsPage == 0 )
+				gusNewsPage = numpages - 1;
+			else
+				--gusNewsPage;
 		}
 		else if( uiLink == 3 )
 		{
-			++gusNewsPage;
-
-			if ( gusNewsPage >= numpages )
+			if ( numpages == 0 || gusNewsPage >= numpages - 1 )
 				gusNewsPage = 0;
+			else
+				++gusNewsPage;
 		}
 
 		RenderCampaignHistory_News();

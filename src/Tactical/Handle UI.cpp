@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: guard vehicle seat lookups.
 // Modified 2026-12-12 by the JA2 Native Port contributors: share the native look action with touch.
 // Modified 2026-12-12 by the JA2 Native Port contributors: share the tactical talk action with touch input.
 // Modified 2026-12-10 by the JA2 Native Port contributors: allow explicit target attacks and quiet stance AP checks for the action strip.
@@ -3480,9 +3481,12 @@ BOOLEAN UIHandleOnMerc( BOOLEAN fMovementMode )
 							SOLDIERTYPE *pSelectedSoldier = MercPtrs[gusSelectedSoldier];
 							if( pSelectedSoldier->flags.uiStatusFlags & ( SOLDIER_DRIVER | SOLDIER_PASSENGER ) )
 							{
-								SOLDIERTYPE *pVehicle = GetSoldierStructureForVehicle( pSelectedSoldier->iVehicleId );
-								INT8 bSeatIndex = GetSeatIndexFromSoldier( pSelectedSoldier );
-								if( gNewVehicle[ pVehicleList[ pSelectedSoldier->iVehicleId ].ubVehicleType ].VehicleSeats[bSeatIndex].fBlockedShots == TRUE )
+								const BOOLEAN fValidVehicle = VehicleIdIsValid( pSelectedSoldier->iVehicleId );
+								const INT32 iVehicleType = fValidVehicle ? pVehicleList[ pSelectedSoldier->iVehicleId ].ubVehicleType : -1;
+								const INT8 bSeatIndex = fValidVehicle ? GetSeatIndexFromSoldier( pSelectedSoldier ) : -1;
+								if( !fValidVehicle || iVehicleType < 0 || iVehicleType >= NUM_PROFILES ||
+									bSeatIndex < 0 || bSeatIndex >= MAXPASSENGERS ||
+									gNewVehicle[ iVehicleType ].VehicleSeats[bSeatIndex].fBlockedShots == TRUE )
 								{
 									return( FALSE );
 								}

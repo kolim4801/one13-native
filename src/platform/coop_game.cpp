@@ -9,7 +9,12 @@
 #include "Soldier macros.h"
 #include "Interface Control.h"
 #include "Interface.h"
+#include "Interface Items.h"
 #include "Interface Panels.h"
+#include "Tactical Placement GUI.h"
+#include "overhead map.h"
+#include "Map Information.h"
+#include "worlddef.h"
 #include "GameSettings.h"
 #include "Squads.h"
 #include "screenids.h"
@@ -78,7 +83,7 @@ void ja2n_coop_after_load(const char *save) {
   else if (!ja2n::coop::parse_meta(t, &m, &err, &warn)) fprintf(stderr, "[ja2n] coop: %s unreadable (%s), owners reset\n", c.c_str(), err.c_str());
   else {
     if (!warn.empty()) fprintf(stderr, "[ja2n] coop: %s: %s\n", c.c_str(), warn.c_str());
-    int r = a->load_meta(m, in_game_seats);
+    int r = a->load_meta(m, in_game_seats, true);
     in_game_seats = true;
     ja2n_coop_rebind();
     fprintf(stderr, "[ja2n] coop: %s restored (%zu players, %d reserved, holder P%d, %zu owners)\n", c.c_str(), m.players.size(), r, a->holder(), a->owner_count());
@@ -161,14 +166,17 @@ extern INT16 sTEAMFacesXY[NUMBER_OF_SOLDIERS_PER_SQUAD * 2];
 extern int TM_FACE_WIDTH, TM_FACE_HEIGHT;
 int ja2n_coop_marks(ja2n::coop::Mark *out, int max) {
   ja2n::coop::Arbiter *a = ja2n_coop_arbiter();
-  if (!out || max < 2 || !a || guiCurrentScreen != GAME_SCREEN) return 0;
+  if (!out || max < 2 || !a || guiCurrentScreen != GAME_SCREEN || !gfWorldLoaded ||
+      (guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE) || gfTacticalPlacementGUIActive)
+    return 0;
   int x0 = std::max<int>(0, gsVIEWPORT_START_X);
   int y0 = std::max<int>(0, gsVIEWPORT_START_Y);
   int x1 = std::min<int>(SCREEN_WIDTH, gsVIEWPORT_END_X);
   int panel_top = gsCurInterfacePanel == SM_PANEL ? INV_INTERFACE_START_Y : INTERFACE_START_Y;
   int y1 = std::min<int>(gsVIEWPORT_END_Y, panel_top);
   int n = 0;
-  for (int i = 0; x0 < x1 && y0 < y1 && i < TOTAL_SOLDIERS && n <= max - 2; ++i) {
+  const bool draw_boot_pips = !InOverheadMap();
+  for (int i = 0; draw_boot_pips && x0 < x1 && y0 < y1 && i < TOTAL_SOLDIERS && n <= max - 2; ++i) {
     SOLDIERTYPE *s = &Menptr[i];
     if (!s->bActive || !s->bInSector || s->bTeam != gbPlayerNum || s->stats.bLife <= 0 ||
         (s->flags.uiStatusFlags & (SOLDIER_DEAD | SOLDIER_OFF_MAP))) continue;
@@ -181,7 +189,7 @@ int ja2n_coop_marks(ja2n::coop::Mark *out, int max) {
     int c = ja2n::coop::merc_marks(pl, fx - ox, fy - oy, 0, 0, out + n, max - n);
     n += ja2n::coop::clip_marks(out + n, c, x0, y0, x1, y1);
   }
-  if (gsCurInterfacePanel == TEAM_PANEL && !(guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE)) {
+  if (gsCurInterfacePanel == TEAM_PANEL) {
     int limit = (int)gGameOptions.ubSquadSize;
     if (limit > NUM_TEAM_SLOTS) limit = NUM_TEAM_SLOTS;
     if (limit > NUMBER_OF_SOLDIERS_PER_SQUAD) limit = NUMBER_OF_SOLDIERS_PER_SQUAD;
@@ -215,6 +223,9 @@ void ja2n_coop_tick() {
     return;
   }
   if ((f & ENGAGED_IN_CONV) || (guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE) || ja2n_coop_ai_turn())
+    return;
+  if (!gfWorldLoaded || InOverheadMap() || gfTacticalPlacementGUIActive || gpItemPointer != NULL ||
+      InItemDescriptionBox() || InItemStackPopup() || InKeyRingPopup())
     return;
   pending_select = 0;
   auto eligible = [&](SOLDIERTYPE *s) {

@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: initialize popup boxes and release surfaces on replacement or failure.
+// Modified 2026-12-15 by the JA2 Native Port contributors: reset popup flags on failure, clean up rejected boxes, and widen pixel fill counters.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 // Modified 2026-11-08 by the JA2 Native Port contributors: measure popup text height with the same LineWrap() the renderer uses (B-D10 confirm-popup truncation).
 #ifdef PRECOMPILEDHEADERS
@@ -181,7 +183,11 @@ BOOLEAN LoadTextMercPopupImages( UINT8 ubBackgroundIndex, UINT8 ubBorderIndex)
 	// border
 	VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
 	FilenameForBPP( zMercBorderPopupFilenames[ ubBorderIndex ], VObjectDesc.ImageFile );
-	CHECKF( AddVideoObject( &VObjectDesc, &gPopUpTextBox->uiMercTextPopUpBorder ) );
+	if( !AddVideoObject( &VObjectDesc, &gPopUpTextBox->uiMercTextPopUpBorder ) )
+	{
+		DeleteVideoSurfaceFromIndex( gPopUpTextBox->uiMercTextPopUpBackground );
+		return FALSE;
+	}
 
 	gPopUpTextBox->fMercTextPopupInitialized = TRUE;
 
@@ -309,7 +315,7 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 {
 	UINT16 usNumberVerticalPixels, usNumberOfLines;
 	UINT16 usTextWidth, usHeight;
-	UINT16 i;
+	UINT32 i;
 	HVOBJECT	hImageHandle;
 	UINT16 usPosY, usPosX;
 	VSURFACE_DESC		vs_desc;
@@ -322,12 +328,15 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 	UINT8	*pSrcBuf;
 	UINT8		ubFontColor, ubFontShadowColor;
 	UINT16	usColorVal;
-	UINT16	usLoopEnd;
+	UINT32	uiLoopEnd;
 	INT16		sDispTextXPos;
 	MercPopUpBox *pPopUpTextBox = NULL;
 
 	if( usWidth >= SCREEN_WIDTH )
+	{
+		guiFlags = 0;
 		return( -1 );
+	}
 
 	if( usWidth <= MERC_TEXT_MIN_WIDTH )
 		usWidth = MERC_TEXT_MIN_WIDTH;
@@ -339,6 +348,13 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 
 		// create box
 		pPopUpTextBox = (MercPopUpBox *) MemAlloc( sizeof( MercPopUpBox ) );
+		if( pPopUpTextBox == NULL )
+		{
+			gPopUpTextBox = NULL;
+			guiFlags = 0;
+			return( -1 );
+		}
+		memset( pPopUpTextBox, 0, sizeof( MercPopUpBox ) );
 
 		// copy over ptr
 		gPopUpTextBox = pPopUpTextBox;
@@ -346,7 +362,9 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 			// Load appropriate images
 		if( LoadTextMercPopupImages( ubBackgroundIndex, ubBorderIndex ) == FALSE )
 		{
+			guiFlags = 0;
 			MemFree( pPopUpTextBox );
+			gPopUpTextBox = NULL;
 			return( -1 );
 		}
 	}
@@ -370,6 +388,7 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 			RemoveTextMercPopupImages( );
 			if( LoadTextMercPopupImages( ubBackgroundIndex, ubBorderIndex ) == FALSE )
 			{
+				guiFlags = 0;
 				return( -1 );
 			}
 		}
@@ -447,9 +466,12 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 	//make sure the area isnt bigger then the background texture
 	if( ( usWidth >= MERC_BACKGROUND_WIDTH ) || usHeight >= MERC_BACKGROUND_HEIGHT)
 	{
+		guiFlags = 0;
 		if( iBoxId == -1 )
 		{
+			RemoveTextMercPopupImages( );
 			MemFree( pPopUpTextBox );
+			gPopUpTextBox = NULL;
 		}
 
 		return( -1 );
@@ -461,7 +483,17 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 	vs_desc.usWidth = usWidth;
 	vs_desc.usHeight = usHeight;
 	vs_desc.ubBitDepth = 16;
-	CHECKF( AddVideoSurface( &vs_desc, &pPopUpTextBox->uiSourceBufferIndex) );
+	if( pPopUpTextBox->fMercTextPopupSurfaceInitialized )
+	{
+		DeleteVideoSurfaceFromIndex( pPopUpTextBox->uiSourceBufferIndex );
+		pPopUpTextBox->fMercTextPopupSurfaceInitialized = FALSE;
+	}
+
+	if( !AddVideoSurface( &vs_desc, &pPopUpTextBox->uiSourceBufferIndex ) )
+	{
+		RemoveMercPopupBox();
+		return -1;
+	}
 	pPopUpTextBox->fMercTextPopupSurfaceInitialized = TRUE;
 
 	pPopUpTextBox->sWidth = usWidth;
@@ -484,9 +516,9 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 		pDestBuf = (UINT16*)LockVideoSurface( pPopUpTextBox->uiSourceBufferIndex, &uiDestPitchBYTES);
 
 		usColorVal = Get16BPPColor( FROMRGB( 255, 255, 0 ) );
-		usLoopEnd	= ( usWidth * usHeight );
+		uiLoopEnd = static_cast<UINT32>( usWidth ) * usHeight;
 
-		for ( i = 0; i <usLoopEnd; ++i )
+		for ( i = 0; i < uiLoopEnd; ++i )
 		{
 			pDestBuf[ i ] = usColorVal;
 		}
@@ -591,8 +623,10 @@ INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorder
 
 	if( iBoxId == -1 )
 	{
-		// now return attemp to add to pop up box list, if successful will return index
-		return( AddPopUpBoxToList( pPopUpTextBox ) );
+		INT32 iNewBoxId = AddPopUpBoxToList( pPopUpTextBox );
+		if( iNewBoxId == -1 )
+			RemoveMercPopupBox();
+		return iNewBoxId;
 	}
 
 
@@ -614,31 +648,21 @@ BOOLEAN RemoveMercPopupBox()
 		return( FALSE );
 	}
 
-	// now check to see if inited...
-	if( gPopUpTextBox->fMercTextPopupSurfaceInitialized )
+	for( iCounter = 0; iCounter < MAX_NUMBER_OF_POPUP_BOXES; ++iCounter )
 	{
-		// now find this box in the list
-		for( iCounter = 0; iCounter < MAX_NUMBER_OF_POPUP_BOXES; ++iCounter )
+		if( gpPopUpBoxList[ iCounter ] == gPopUpTextBox )
 		{
-			if( gpPopUpBoxList[ iCounter ] == gPopUpTextBox )
-			{
-				gpPopUpBoxList[ iCounter ] = NULL;
-				break;
-			}
+			gpPopUpBoxList[ iCounter ] = NULL;
+			break;
 		}
-
-		// yep, get rid of the bloody...
-		DeleteVideoSurfaceFromIndex(gPopUpTextBox->uiSourceBufferIndex);
-
-		//DEF Added 5/26
-		//Delete the background and the border
-		RemoveTextMercPopupImages( );
-
-		MemFree( gPopUpTextBox );
-
-		// reset current ptr
-		gPopUpTextBox = NULL;
 	}
+
+	if( gPopUpTextBox->fMercTextPopupSurfaceInitialized )
+		DeleteVideoSurfaceFromIndex( gPopUpTextBox->uiSourceBufferIndex );
+
+	RemoveTextMercPopupImages( );
+	MemFree( gPopUpTextBox );
+	gPopUpTextBox = NULL;
 
 	return(TRUE);
 }

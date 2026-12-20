@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: pass chat text as a formatted screen message.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "JA2 All.h"
@@ -1380,7 +1381,7 @@ void ChatLogMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 	va_end(argptr);
 
 	// send message to tactical screen and map screen
-	ScreenMsg( usColor, ubPriority, DestString );
+	ScreenMsg( usColor, ubPriority, const_cast<STR16>(u"%s"), DestString );
 	
 	pStringWrapperHead=LineWrap(uiFont, CHAT_LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, DestString);
 	pStringWrapper=pStringWrapperHead;

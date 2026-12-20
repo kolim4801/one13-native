@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix XML loader resource cleanup and reject empty files.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 	#include "Editor All.h"
@@ -177,7 +178,6 @@ BOOLEAN ReadInActionItems(STR fileName, BOOLEAN localizedVersion)
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;
 	CHAR8 *		lpcBuffer;
-	XML_Parser	parser = XML_ParserCreate(NULL);
 
 	actionItemsParseData pData;
 
@@ -191,11 +191,23 @@ BOOLEAN ReadInActionItems(STR fileName, BOOLEAN localizedVersion)
 		return( localizedVersion );
 
 	uiFSize = FileGetSize(hFile);
-	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize+1);
+	if ( uiFSize == 0 )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
+
+	lpcBuffer = (CHAR8 *) MemAlloc(uiFSize + 1);
+	if ( !lpcBuffer )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
 
 	//Read in block
 	if ( !FileRead( hFile, lpcBuffer, uiFSize, &uiBytesRead ) )
 	{
+		FileClose( hFile );
 		MemFree(lpcBuffer);
 		return( FALSE );
 	}
@@ -204,6 +216,13 @@ BOOLEAN ReadInActionItems(STR fileName, BOOLEAN localizedVersion)
 
 	FileClose( hFile );
 
+
+	XML_Parser parser = XML_ParserCreate(NULL);
+	if ( !parser )
+	{
+		MemFree(lpcBuffer);
+		return( FALSE );
+	}
 
 	XML_SetElementHandler(parser, actionItemsStartElementHandle, actionItemsEndElementHandle);
 	XML_SetCharacterDataHandler(parser, actionItemsCharacterDataHandle);
@@ -221,6 +240,7 @@ BOOLEAN ReadInActionItems(STR fileName, BOOLEAN localizedVersion)
 		LiveMessage(errorBuf);
 
 		MemFree(lpcBuffer);
+		XML_ParserFree(parser);
 		return FALSE;
 	}
 

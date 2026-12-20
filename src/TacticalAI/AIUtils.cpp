@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: reject invalid creature turn directions and check defensive attitudes.
+// Modified 2026-12-15 by the JA2 Native Port contributors: remove failed random friend candidates by list index.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "AI All.h"
@@ -384,7 +386,7 @@ void NewDest(SOLDIERTYPE *pSoldier, INT32 usGridNo)
 	//pSoldier->pathing.sDestination = usGridNo;
 	BOOLEAN fSet = FALSE;
 
-	if ( IS_MERC_BODY_TYPE( pSoldier ) && pSoldier->aiData.bAction == AI_ACTION_TAKE_COVER && (pSoldier->aiData.bOrders == DEFENSIVE || pSoldier->aiData.bOrders == CUNNINGSOLO || pSoldier->aiData.bOrders == CUNNINGAID ) && (SoldierDifficultyLevel( pSoldier ) >= 2) )
+	if ( IS_MERC_BODY_TYPE( pSoldier ) && pSoldier->aiData.bAction == AI_ACTION_TAKE_COVER && (pSoldier->aiData.bAttitude == DEFENSIVE || pSoldier->aiData.bAttitude == CUNNINGSOLO || pSoldier->aiData.bAttitude == CUNNINGAID ) && (SoldierDifficultyLevel( pSoldier ) >= 2) )
 	{
 		UINT16 usMovementMode;
 
@@ -703,7 +705,8 @@ INT16 RandomFriendWithin(SOLDIERTYPE *pSoldier)
 	while (ubFriendCount && !fFound)
 	{
 		// randomly select one of the remaining friends in the list
-		ubFriendID = ubFriendIDs[PreRandom(ubFriendCount)];
+		UINT8 ubIdx = (UINT8)PreRandom(ubFriendCount);
+		ubFriendID = ubFriendIDs[ubIdx];
 
 		// if our movement range is NOT restricted, or this friend's within range
 		// use distance - 1, because there must be at least 1 tile 1 space closer
@@ -761,9 +764,9 @@ INT16 RandomFriendWithin(SOLDIERTYPE *pSoldier)
 			ubFriendCount--;
 
 			// if we hadn't already picked the last friend currently in the list
-			if (ubFriendCount != ubFriendID)
+			if (ubFriendCount != ubIdx)
 			{
-				ubFriendIDs[ubFriendID] = ubFriendIDs[ubFriendCount];
+				ubFriendIDs[ubIdx] = ubFriendIDs[ubFriendCount];
 			}
 		}
 	}
@@ -2723,6 +2726,11 @@ UINT8 SoldierDifficultyLevel( SOLDIERTYPE * pSoldier )
 
 BOOLEAN ValidCreatureTurn( SOLDIERTYPE * pCreature, INT8 bNewDirection )
 {
+	if (bNewDirection < 0 || bNewDirection >= NUM_WORLD_DIRECTIONS)
+	{
+		return FALSE;
+	}
+
 	INT8	bDirChange;
 	INT8	bTempDir;
 	INT8	bLoop;

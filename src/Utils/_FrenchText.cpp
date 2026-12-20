@@ -1,4 +1,6 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: add missing armor repair and poison damage tooltips. Add the final weapon tooltip entry and restore multiplayer and IMP format placeholders.
+// Modified 2026-12-15 by the JA2 Native Port contributors: add missing web titles and restore the editor item stats text as UTF-16.
+// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("FRENCH")
 
@@ -1233,39 +1235,37 @@ CHAR16 gszActionItemDesc[ 34 ][ 30 ] =	// NUM_ACTIONITEMS = 34
 };
 
 //Item Statistics.cpp
-/*
 STR16 pUpdateItemStatsPanelText[] =
 {
-	L"Drapeaux M./A.", //0
-	L"Aucun obj selec",
-	L"Emp. dispo pour",
-	L"Création aléatoire",
-	L"Touche non modif",
-	L"ID du proprio",
-	L"Classe d'obj non incluse",
-	L"Emp. vide verr",
-	L"Statut",
-	L"Balles",
-	L"Niv piège", //10
-	L"Quantité",
-	L"Niv piège",
-	L"Statut",
-	L"Niv piège",
-	L"Statut",
-	L"Quantité",
-	L"Niv piège",
-	L"Dollars",
-	L"Statut",
-	L"Niv piège", //20
-	L"Niv piège",
-	L"Tolérance",
-	L"Déclic alarme",
-	L"Chance exist",// !!! Context
-	L"B",// !!! Context
-	L"R",
-	L"S",
+	u"Drapeaux M./A.", //0
+	u"Aucun obj selec",
+	u"Emp. dispo pour",
+	u"Création aléatoire",
+	u"Touche non modif",
+	u"ID du proprio",
+	u"Classe d'obj non incluse",
+	u"Emp. vide verr",
+	u"Statut",
+	u"Balles",
+	u"Niv piège", //10
+	u"Quantité",
+	u"Niv piège",
+	u"Statut",
+	u"Niv piège",
+	u"Statut",
+	u"Quantité",
+	u"Niv piège",
+	u"Dollars",
+	u"Statut",
+	u"Niv piège", //20
+	u"Niv piège",
+	u"Tolérance",
+	u"Déclic alarme",
+	u"Chance exist",// !!! Context
+	u"B",// !!! Context
+	u"R",
+	u"S",
 };
-*/
 
 STR16 pSetupGameTypeFlagsText[] =
 {
@@ -4487,6 +4487,8 @@ STR16 pWebPagesTitles[] =
 	u"Encyclopédie : Données",
 	u"Salle de briefing",
 	u"Salle de briefing : Données",
+	u"Salle de briefing",
+	u"A.I.M. Anciens",
 };
 
 STR16 pShowBookmarkString[] =
@@ -7003,7 +7005,7 @@ STR16 MPClientMessage[] =
 	u"La bombe de %s a été désamorcé par %s",
 	u"Vous avez perdu, quel honte !",	// All over red rover
 	u"Mode spectateur désactivé",
-	u"Choisir le numéro du client a kické :",
+	u"Choisir le numéro du client à exclure : #1: <Annuler>, #2: %S, #3: %S, #4: %S",
 	// 75
 	u"La team %s a été anéantie.",
 	u"Le client n'a pas réussi à démarrer. Terminé.",
@@ -7092,8 +7094,8 @@ STR16 pSkillTraitBeginIMPStrings[] =
 	u"À la page suivante, vous allez choisir vos traits de compétence selon votre spécialisation professionnel comme un mercenaire. Pas plus de deux traits différents ou un trait expert peuvent être choisis.",
 	u"Vous pouvez aussi choisir seulement un ou même aucun trait, ce qui vous donnera un bonus à vos points d'attributs, une sorte de compensation. Notez que les compétences : mécanique, ambidextre et camouflage ne peuvent pas être prises aux niveaux experts.",
 	// For new major/minor traits
-	u"L'étape suivante est le choix de vos traits de compétences. À la première page vous pouvez choisir jusqu'à deux traits principaux qui représentent surtout votre rôle dans une escouade. Tandis qu'à la deuxième page, c'est la liste de vos traits mineurs qui représentent des exploits personnels.",
-	u"Pas plus de trois choix au total sont possibles. Ce qui signifie que si vous ne choisissez aucun trait principal, vous pourrez alors choisir trois traits secondaires. Si vous choisissez deux traits principaux (ou un en expert), vous pourrez alors choisir qu'un seul trait secondaire...",
+	u"L'étape suivante est le choix de vos traits de compétences. À la première page vous pouvez choisir jusqu'à %d traits principaux qui représentent surtout votre rôle dans une escouade. Tandis qu'à la deuxième page, c'est la liste de vos traits mineurs qui représentent des exploits personnels.",
+	u"Pas plus de %d choix au total sont possibles. Ce qui signifie que si vous ne choisissez aucun trait principal, vous pourrez alors choisir %d traits secondaires. Si vous choisissez deux traits principaux (ou un en expert), vous pourrez alors choisir jusqu'à %d trait(s) secondaire(s)...",
 };
 
 STR16 sgAttributeSelectionText[] = 
@@ -7514,6 +7516,7 @@ STR16 szUDBGenWeaponsStatsTooltipText[]=
 	u"",	// No longer used!
 	u"|R|e|c|u|l| |t|o|t|a|l",
 	u"|T|i|r |a|u|t|o|m|a|t|i|q|u|e |p|o|u|r |5 |P|A",
+	u"",
 };
 
 STR16 szUDBGenWeaponsStatsExplanationsTooltipText[]=
@@ -7556,6 +7559,8 @@ STR16 szUDBGenArmorStatsExplanationsTooltipText[]=
 	u"\n \nCette propriété d'armure définit de combien elle\nabsorbe les dégâts de chaque attaque.\n \nN'oubliez pas que les attaques perforantes et\ndivers facteurs aléatoires peuvent altérer\nla réduction final des dégâts.\n \nValeur élevée recommandée.",
 	u"\n \nDétermine la protection de l'armure\nsur votre corps.\n \nSi la protection est inférieure à 100%, les attaques\nont une certaine chance de passer à travers l'armure\nen causant un maximum de dégâts.\n \nValeur élevée recommandée.",
 	u"\n \nIndique à quelle vitesse les conditions de l'armure\nvont chuter et qui est proportionnelle aux\ndégâts subis.\n \nValeur faible recommandée.",
+	u"\n \nIndique la difficulté de réparation de cette\narmure et qui peut la réparer entièrement.\n \nVert = Tout le monde peut la réparer.\n \nJaune = Seuls les techniciens et certains PNJ\npeuvent la réparer au-delà du seuil de réparation.\n \nRouge = Cet objet ne peut pas être réparé.\n \nValeur élevée recommandée.",
+	u"\n \nIndique la difficulté de réparation de cette\narmure et qui peut la réparer entièrement.\n \nVert = Tout le monde peut la réparer.\n \nJaune = Seuls certains PNJ peuvent la réparer\nau-delà du seuil de réparation.\n \nRouge = Cet objet ne peut pas être réparé.\n \nValeur élevée recommandée.",
 };
 
 STR16 szUDBGenAmmoStatsTooltipText[]=
@@ -7863,6 +7868,7 @@ STR16 szUDBAdvStatsExplanationsTooltipText[]=
 	u"\n \nLe facteur de refroidissement d'une arme,\nest augmenté par ce pourcentage.\n \nValeur élevée recommandée.",
 	u"\n \nLe seuil d'enrayement d'une arme,\nest augmenté par ce pourcentage.\n \nValeur élevée recommandée.",
 	u"\n \nLe seuil de détérioration d'une arme,\nest augmenté par ce pourcentage.\n \nValeur élevée recommandée.",
+	u"\n \nIl s'agit du pourcentage des dégâts infligés\npar cet objet qui sera empoisonné.\n\nL'efficacité dépend de la résistance ou\nde l'absorption du poison par l'ennemi.",
 	u"\n \nUn tir salit l'arme de cette valeur. Le type\ndes munitions et les accessoires peuvent\ninfluer sur cette valeur.\n \nValeur faible recommandée.",
 	u"\n \nLorsque cet aliment est mangé, il provoque un empoisonnement.\n \nValeur faible recommandée.",
 	u"\n \nValeur énergétique en kcal.\n \nValeur élevée recommandée.",

@@ -1,5 +1,6 @@
 // Modified 2026-12-13 by the JA2 Native Port contributors: dispatch explicit AIMNAS H13 generation after editor initialization.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-16 by the JA2 Native Port contributors: widen the current room number formatting buffer.
 #ifdef PRECOMPILEDHEADERS
 	#include "Editor All.h"
 #else
@@ -4436,7 +4437,7 @@ void ProcessAreaSelection( BOOLEAN fWithLeftButton )
 				}
 				if( iCurrentTaskbar == TASK_BUILDINGS && TextInputMode() )
 				{
-					CHAR16 str[4];
+					CHAR16 str[16];
 					swprintf( str, u"%d", gusCurrRoomNumber );
 					SetInputFieldStringWith16BitString( 1, str );
 					SetActiveField( 0 );

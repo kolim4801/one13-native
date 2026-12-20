@@ -1,4 +1,6 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: guard soldier bindings and validate full-width movement grids and action points.
 // Modified 2026-10-30 by the JA2 Native Port contributors: bound the MercPtrs read in LuaTacticalSetup to TOTAL_SOLDIERS (ASan global-buffer-overflow).
+// Modified 2026-12-15 by the JA2 Native Port contributors: guard soldier teleport and validate movement grids before narrowing.
 #include "Lua Interpreter.h"
 #include "lwstring.h"
 
@@ -14,7 +16,7 @@
 static int LuaGetSoldierName( lua_State *L )
 {
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) lua_touserdata( L, 1 );
-	SOLDIERTYPE *pSoldier = *ppSoldier;
+	SOLDIERTYPE *pSoldier = ppSoldier ? *ppSoldier : NULL;
 	if (!pSoldier)
 	{
 		lua_pushnil( L );
@@ -29,7 +31,7 @@ static int LuaGetSoldierName( lua_State *L )
 static int LuaGetSoldierFullName( lua_State *L )
 {
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) lua_touserdata( L, 1 );
-	SOLDIERTYPE *pSoldier = *ppSoldier;
+	SOLDIERTYPE *pSoldier = ppSoldier ? *ppSoldier : NULL;
 	if (!pSoldier)
 	{
 		lua_pushnil( L );
@@ -51,7 +53,7 @@ static int LuaGetSoldierFullName( lua_State *L )
 static int LuaGetSoldierGrid( lua_State *L )
 {
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) lua_touserdata( L, 1 );
-	SOLDIERTYPE *pSoldier = *ppSoldier;
+	SOLDIERTYPE *pSoldier = ppSoldier ? *ppSoldier : NULL;
 	if (!pSoldier)
 	{
 		lua_pushnil( L );
@@ -66,17 +68,20 @@ static int LuaGetSoldierGrid( lua_State *L )
 static int LuaSetSoldierGrid( lua_State *L )
 {
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) lua_touserdata( L, 1 );
+	if (!ppSoldier || !*ppSoldier)
+		return 0;
 	SOLDIERTYPE *pSoldier = *ppSoldier;
-	int newgrid = luaL_checkinteger( L, 3);
-	luaL_argcheck( L, newgrid > 0 && newgrid < MAX_MAP_POS, 2, "The grid number must be on map" );
-	TeleportSoldier( pSoldier, (INT16) newgrid, TRUE);
+	lua_Integer grid = luaL_checkinteger( L, 3 );
+	luaL_argcheck( L, grid > 0 && grid < MAX_MAP_POS, 2, "The grid number must be on map" );
+	INT32 newgrid = static_cast<INT32>(grid);
+	TeleportSoldier( pSoldier, newgrid, TRUE );
 	return 0;
 }
 
 static int LuaGetSoldierLevel( lua_State *L )
 {
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) lua_touserdata( L, 1 );
-	SOLDIERTYPE *pSoldier = *ppSoldier;
+	SOLDIERTYPE *pSoldier = ppSoldier ? *ppSoldier : NULL;
 	if (!pSoldier)
 	{
 		lua_pushnil( L );
@@ -91,6 +96,8 @@ static int LuaGetSoldierLevel( lua_State *L )
 static int LuaSetSoldierLevel( lua_State *L )
 {
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) lua_touserdata( L, 1 );
+	if (!ppSoldier || !*ppSoldier)
+		return 0;
 	SOLDIERTYPE *pSoldier = *ppSoldier;
 	int newlevel = luaL_checkinteger( L, 3);
 	luaL_argcheck( L, newlevel >= 0 && newlevel <= 1, 2, "The level must be 1 or 0" );
@@ -103,7 +110,7 @@ static int LuaSetSoldierLevel( lua_State *L )
 static int LuaGetSoldierAPs( lua_State *L )
 {
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) lua_touserdata( L, 1 );
-	SOLDIERTYPE *pSoldier = *ppSoldier;
+	SOLDIERTYPE *pSoldier = ppSoldier ? *ppSoldier : NULL;
 	if (!pSoldier)
 	{
 		lua_pushnil( L );
@@ -118,21 +125,27 @@ static int LuaGetSoldierAPs( lua_State *L )
 static int LuaSetSoldierAPs( lua_State *L )
 {
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) lua_touserdata( L, 1 );
+	if (!ppSoldier || !*ppSoldier)
+		return 0;
 	SOLDIERTYPE *pSoldier = *ppSoldier;
-	int newaps = luaL_checkinteger( L, 3);
-	luaL_argcheck( L, newaps > 0 && newaps < 256, 2, "The grid number must be on screen!" );
+	lua_Integer newaps = luaL_checkinteger( L, 3);
+	luaL_argcheck( L, newaps >= 0 && newaps <= 127, 2, "The action points must be between 0 and 127!" );
 	pSoldier->bActionPoints = (INT8) newaps;
 	return 0;
 }
 
 static int LuaSoldierWalkTo( lua_State *L )
 {
+	if (lua_isnoneornil( L, 1 ))
+		return 0;
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) luaL_checkudata( L, 1, SOLDIER_CLASS );
+	if (!ppSoldier || !*ppSoldier)
+		return 0;
 	SOLDIERTYPE *pSoldier = *ppSoldier;
-	int newgrid = luaL_checkinteger( L, 2);
+	lua_Integer newgrid = luaL_checkinteger( L, 2 );
 	luaL_argcheck( L, newgrid > 0 && newgrid < MAX_MAP_POS, 2, "The grid number must be on screen!" );
 	pSoldier->aiData.bAction = AI_ACTION_WALK;
-	pSoldier->aiData.usActionData = (INT16) newgrid;
+	pSoldier->aiData.usActionData = static_cast<INT32>(newgrid);
 	pSoldier->pathing.bPathStored = FALSE;
 	pSoldier->aiData.bActionInProgress = ExecuteAction( pSoldier);
 	return 0;
@@ -140,12 +153,16 @@ static int LuaSoldierWalkTo( lua_State *L )
 
 static int LuaSoldierRunTo( lua_State *L )
 {
+	if (lua_isnoneornil( L, 1 ))
+		return 0;
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) luaL_checkudata( L, 1, SOLDIER_CLASS );
+	if (!ppSoldier || !*ppSoldier)
+		return 0;
 	SOLDIERTYPE *pSoldier = *ppSoldier;
-	int newgrid = luaL_checkinteger( L, 2);
+	lua_Integer newgrid = luaL_checkinteger( L, 2 );
 	luaL_argcheck( L, newgrid > 0 && newgrid < MAX_MAP_POS, 2, "The grid number must be on screen!" );
 	pSoldier->aiData.bAction = AI_ACTION_RUN;
-	pSoldier->aiData.usActionData = (INT16) newgrid;
+	pSoldier->aiData.usActionData = static_cast<INT32>(newgrid);
 	pSoldier->pathing.bPathStored = FALSE;
 	pSoldier->aiData.bActionInProgress = ExecuteAction( pSoldier);
 	return 0;
@@ -153,7 +170,11 @@ static int LuaSoldierRunTo( lua_State *L )
 
 static int LuaSoldierChangeStance( lua_State *L )
 {
+	if (lua_isnoneornil( L, 1 ))
+		return 0;
 	SOLDIERTYPE **ppSoldier = (SOLDIERTYPE**) luaL_checkudata( L, 1, SOLDIER_CLASS );
+	if (!ppSoldier || !*ppSoldier)
+		return 0;
 	SOLDIERTYPE *pSoldier = *ppSoldier;
 	int newstance = luaL_checkinteger( L, 2);
 	pSoldier->ChangeSoldierStance( (UINT8) newstance);

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound variadic formatting to the temporary debug buffer.
 // Modified 2026-11-23 by the JA2 Native Port contributors: enable JA2_NATIVE codepaths on MinGW/Windows.
 // Modified 2026-10-30 by the JA2 Native Port contributors: on non-Windows fatal asserts/exceptions print to stderr and exit(1) (A-D7).
 
@@ -516,7 +517,7 @@ STR8 String(const STR8 String, ...)
   }
 
   va_start(ArgPtr, String);
-  vsprintf( gbTmpDebugString[usIndex], String, ArgPtr);
+  vsnprintf( gbTmpDebugString[usIndex], sizeof(gbTmpDebugString[usIndex]), String, ArgPtr );
   va_end(ArgPtr);
 
   return gbTmpDebugString[usIndex];

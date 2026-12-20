@@ -1,4 +1,6 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: restore the item sale and personnel contract labels and distinguish the no-skills message. Add the final weapon tooltip entry.
+// Modified 2026-12-15 by the JA2 Native Port contributors: align web titles with laptop modes and separate helicopter ETA messages.
+// Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("DUTCH")
 
@@ -2400,13 +2402,14 @@ STR16 pPersonnelScreenStrings[] =
 	u"Hulp: ", // number of assists on kills by merc
 	u"Dag. Kosten:", // daily cost of merc
 	u"Huidige Tot. Kosten:", // total cost of merc
+	u"Contract:", // cost of current contract
 	u"Huidige Tot. Service:", // total service rendered by merc
 	u"Salaris Tegoed:", // amount left on MERC merc to be paid
 	u"Trefzekerheid:", // percentage of shots that hit target
 	u"Gevechten:", // number of battles fought
 	u"Keren Gewond:", // number of times merc has been wounded
 	u"Vaardigheden:",
-	u"Vaardigheden:",
+	u"Geen vaardigheden",
 	u"Achievements:", // added by SANDRO
 };
 
@@ -3488,7 +3491,7 @@ STR16 pHelicopterEtaStrings[] =
 	u"Skyrider",
 	u"Aanvoer",						// L"Arrivals",
 	u"Helicopter is seriously damaged and must land in hostile territory!",	// warning that the sector the helicopter is going to use for refueling is under enemy control ->	// TODO.Translate
-	u"Helicopter will now return straight to base, do you want to drop down passengers before?"	// TODO.Translate
+	u"Helicopter will now return straight to base, do you want to drop down passengers before?",	// TODO.Translate
 	u"Remaining Fuel:",	// TODO.Translate
 	u"Dist. To Refuel Site:",	// TODO.Translate
 };
@@ -3900,6 +3903,7 @@ STR16 pTransactionText[] =
 	u"Rust militie uit in %s",			// initial cost to equip a town's militia
 	u"Items gekocht van %s.",		//is used for the Shop keeper interface.  The dealers name will be appended to the end of the string.
 	u"%s heeft geld gestort.",
+	u"Items verkocht aan de lokale bevolking",
 	u"Facility Use", // HEADROCK HAM 3.6		// TODO.Translate
 	u"Militia upkeep", // HEADROCK HAM 3.6		// TODO.Translate
 	u"Ransom for released prisoners",	// Flugente: prisoner system TODO.Translate
@@ -4472,11 +4476,16 @@ STR16 pWebPagesTitles[] =
 	u"WHO - About WHO",
 	u"WHO - Disease in Arulco",
 	u"WHO - Helpful Tips",
+	u"Kerberus - About Us",
+	u"Kerberus - Hire a Team",
+	u"Kerberus - Individual Contracts",
 	u"Bobby Ray's - Recentelijke Zendingen",
 	u"Encyclopedia",
 	u"Encyclopedia - Data",
 	u"Briefing Room",
 	u"Briefing Room - Data",
+	u"Briefing Room",
+	u"A.I.M. Alumni",
 };
 
 STR16 pShowBookmarkString[] =
@@ -7520,6 +7529,7 @@ STR16 szUDBGenWeaponsStatsTooltipText[]=
 	u"",	// No longer used!
 	u"|T|o|t|a|l |R|e|c|o|i|l",		// TODO.Translate
 	u"|A|u|t|o|f|i|r|e |B|u|l|l|e|t|s |p|e|r |5 |A|P|s",
+	u"",
 };
 
 STR16 szUDBGenWeaponsStatsExplanationsTooltipText[]=

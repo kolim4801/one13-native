@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: exclude special save IDs from last-slot selection.
 // Modified 2026-12-13 by the JA2 Native Port contributors: normalize native map recipe object padding.
 // Modified 2026-12-12 by the JA2 Native Port contributors: restore unused Rubicon map profiles in older saves.
 // Modified 2026-12-13 by the JA2 Native Port contributors: restore unused campaign story profiles when loading saves.
@@ -4814,7 +4815,7 @@ BOOLEAN SaveGame( int ubSaveGameID, STR16 pGameDesc )
 		else
 			gGameSettings.bLastSavedGameSlot = SAVE__END_TURN_NUM_2;
 	}
-	else if ( ubSaveGameID >= 0 && (ubSaveGameID != SAVE__ASSERTION_FAILURE || ubSaveGameID != EARLIST_SPECIAL_SAVE))
+	else if ( ubSaveGameID >= 0 && ubSaveGameID < EARLIST_SPECIAL_SAVE )
 	{
 		gGameSettings.bLastSavedGameSlot = ubSaveGameID;
 	}

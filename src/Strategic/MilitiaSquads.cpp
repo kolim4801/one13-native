@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: guard adjacent militia reinforcement direction indices and include P16 in the mobile militia quota.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -1835,7 +1836,7 @@ extern BOOLEAN gfMSResetMilitia;
 
 void DoMilitiaHelpFromAdjacentSectors( INT16 sMapX, INT16 sMapY )
 {
-	UINT16 pMoveDir[4][3];
+	UINT16 pMoveDir[4][3] = {};
 	UINT8 uiDirNumber = 0;
 	UINT8 x;
 	UINT8 uiNumGreen = 0, uiNumReg = 0, uiNumElite = 0;
@@ -1858,7 +1859,7 @@ void DoMilitiaHelpFromAdjacentSectors( INT16 sMapX, INT16 sMapY )
 	guiDirNumber = uiDirNumber	+ 1;
 
 	x = 0;
-	while( CountMilitia(pSectorInfo ) < gGameExternalOptions.iMaxMilitiaPerSector &&
+	while( x < uiDirNumber && x < 4 && CountMilitia(pSectorInfo ) < gGameExternalOptions.iMaxMilitiaPerSector &&
 		( fMoreTroopsLeft[0] || fMoreTroopsLeft[1] || fMoreTroopsLeft[2] || fMoreTroopsLeft[3] || fFirstLoop ) )
 	{
 		fMoreTroopsLeft[ x ] = MoveOneBestMilitiaMan( SECTORX( pMoveDir[ x ][0] ), SECTORY( pMoveDir[ x ][0] ), sMapX, sMapY );
@@ -2473,7 +2474,7 @@ UINT8 GetMobileMilitiaQuota( BOOLEAN printMessage )
 					iTownsUnderPlayerControl++;										// remember player has that town under control
 			}
 
-		for ( iSectorInfoID = 0; iSectorInfoID < 255; iSectorInfoID++)				// for each sector ...
+		for ( iSectorInfoID = 0; iSectorInfoID < 256; iSectorInfoID++)				// for each sector ...
 		{
 			iStrategicMapID = SECTOR_INFO_TO_STRATEGIC_INDEX(iSectorInfoID);
 			pSectorInfo = &( SectorInfo[ iSectorInfoID ] );

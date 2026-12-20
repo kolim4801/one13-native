@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: guard suppression ammo, panic triggers, and movement destinations, preserve zombie melee fallback, and preserve full-width patrol grid IDs.
+// Modified 2026-12-15 by the JA2 Native Port contributors: fix dominant facing bounds, throwing knife sequencing, and UB staircase profile handling.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
@@ -1465,7 +1467,7 @@ INT8 DecideActionGreen(SOLDIERTYPE *pSoldier)
 				{
 					// if man has a LEGAL dominant facing, and isn't facing it, he will turn
 					// back towards that facing 50% of the time here (normally just enemies)
-					if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir <= 8) &&
+					if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir < 8) &&
 						(pSoldier->ubDirection != pSoldier->aiData.bDominantDir) && PreRandom(2) && pSoldier->aiData.bOrders != SNIPER )
 					{
 						pSoldier->aiData.usActionData = pSoldier->aiData.bDominantDir;
@@ -1966,7 +1968,8 @@ INT8 DecideActionYellow(SOLDIERTYPE *pSoldier)
 	{
 		pSoldier->numFlanks += 1;
 		pSoldier->aiData.usActionData = GoAsFarAsPossibleTowards(pSoldier,tempGridNo,AI_ACTION_SEEK_NOISE);
-		return AI_ACTION_SEEK_NOISE ;
+		if (!TileIsOutOfBounds(pSoldier->aiData.usActionData))
+			return AI_ACTION_SEEK_NOISE ;
 	}
 
 	// Hmmm, I don't think this check is doing what is intended.  But then I see no comment about what is intended.
@@ -2458,7 +2461,11 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 
 	if ( pSoldier->ubProfile != NO_PROFILE )
 	{
+#ifndef JA2UB
 		if ( (pSoldier->ubProfile == QUEEN || pSoldier->ubProfile == JOE) && ubCanMove )
+#else
+		if ( (pSoldier->ubProfile == QUEEN) && ubCanMove )
+#endif
 		{
 			if ( gWorldSectorX == 3 && gWorldSectorY == MAP_ROW_P && gbWorldSectorZ == 0 && !gfUseAlternateQueenPosition )
 			{
@@ -2895,8 +2902,10 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 					dTotalRecoil += AICalcRecoilForShot( pSoldier, &(pSoldier->inv[HANDPOS]), pSoldier->bDoAutofire );
 					ubBurstAPs = CalcAPsToAutofire( pSoldier->CalcActionPoints(), &(pSoldier->inv[HANDPOS]), pSoldier->bDoAutofire, pSoldier );
 				}
-				while(	pSoldier->bActionPoints >= BestShot.ubAPCost + ubBurstAPs && pSoldier->inv[ pSoldier->ubAttackingHand ][0]->data.gun.ubGunShotsLeft >= pSoldier->bDoAutofire 
-					&& dTotalRecoil <= 10.0f );
+				while(	pSoldier->bActionPoints >= BestShot.ubAPCost + ubBurstAPs &&
+					pSoldier->inv[HANDPOS].exists() == true &&
+					pSoldier->inv[HANDPOS][0]->data.gun.ubGunShotsLeft >= pSoldier->bDoAutofire &&
+					dTotalRecoil <= 10.0f );
 			} else {
 				do
 				{
@@ -2904,8 +2913,9 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 					ubBurstAPs = CalcAPsToAutofire( pSoldier->CalcActionPoints(), &(pSoldier->inv[HANDPOS]), pSoldier->bDoAutofire, pSoldier );
 				}
 				while(	pSoldier->bActionPoints >= BestShot.ubAPCost + ubBurstAPs &&
-					pSoldier->inv[ pSoldier->ubAttackingHand ][0]->data.gun.ubGunShotsLeft >= pSoldier->bDoAutofire &&
-					GetAutoPenalty(&pSoldier->inv[ pSoldier->ubAttackingHand ], gAnimControl[ pSoldier->usAnimState ].ubEndHeight == ANIM_PRONE)*pSoldier->bDoAutofire <= 80 );
+					pSoldier->inv[HANDPOS].exists() == true &&
+					pSoldier->inv[HANDPOS][0]->data.gun.ubGunShotsLeft >= pSoldier->bDoAutofire &&
+					GetAutoPenalty(&pSoldier->inv[HANDPOS], gAnimControl[ pSoldier->usAnimState ].ubEndHeight == ANIM_PRONE)*pSoldier->bDoAutofire <= 80 );
 			}
 
 			pSoldier->bDoAutofire--;
@@ -2924,6 +2934,7 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 				// HEADROCK HAM 4: This is the stupidest thing ever.
 				// Menptr[BestShot.ubOpponent].ubSuppressionPoints += pSoldier->bDoAutofire;
 				Menptr[BestShot.ubOpponent].ubSuppressorID = pSoldier->ubID;
+				pSoldier->ubAttackingHand = HANDPOS;
 				if (!WeaponReady( pSoldier ) && gGameExternalOptions.ubAllowAlternativeWeaponHolding){	pSoldier->bScopeMode = USE_ALT_WEAPON_HOLD;	}
 				return( AI_ACTION_FIRE_GUN );
 			}
@@ -3399,7 +3410,8 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 			{
 				pSoldier->aiData.usActionData = InternalGoAsFarAsPossibleTowards(pSoldier,tempGridNo,GetAPsProne( pSoldier, TRUE),AI_ACTION_SEEK_OPPONENT,0);
 
-				if ( LocationToLocationLineOfSightTest( pSoldier->aiData.usActionData, pSoldier->pathing.bLevel, tempGridNo, pSoldier->pathing.bLevel, TRUE) )
+				if (!TileIsOutOfBounds(pSoldier->aiData.usActionData) &&
+					LocationToLocationLineOfSightTest( pSoldier->aiData.usActionData, pSoldier->pathing.bLevel, tempGridNo, pSoldier->pathing.bLevel, TRUE))
 				{
 					// reserve APs for a possible crouch plus a shot
 					pSoldier->aiData.usActionData = InternalGoAsFarAsPossibleTowards(pSoldier, tempGridNo, (INT8) (MinAPsToAttack( pSoldier, tempGridNo, ADDTURNCOST,0) + GetAPsCrouch( pSoldier, TRUE)), AI_ACTION_SEEK_OPPONENT, FLAG_CAUTIOUS );
@@ -3411,7 +3423,7 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 						return(AI_ACTION_SEEK_OPPONENT);
 					}
 				}
-				else
+				else if (!TileIsOutOfBounds(pSoldier->aiData.usActionData))
 				{
 					return(AI_ACTION_SEEK_OPPONENT);
 				}
@@ -3419,7 +3431,8 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 			else
 			{
 				pSoldier->aiData.usActionData = FindBestNearbyCover(pSoldier,pSoldier->aiData.bAIMorale,&iDummy);
-				return AI_ACTION_TAKE_COVER ;
+				if (!TileIsOutOfBounds(pSoldier->aiData.usActionData))
+					return AI_ACTION_TAKE_COVER ;
 			}
 		}
 
@@ -3629,7 +3642,9 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 								{
 									pSoldier->aiData.usActionData = InternalGoAsFarAsPossibleTowards(pSoldier,sClosestDisturbance,GetAPsCrouch( pSoldier, TRUE), AI_ACTION_SEEK_OPPONENT,0);
 									//pSoldier->numFlanks = 0;
-									if ( PythSpacesAway( pSoldier->aiData.usActionData, sClosestDisturbance ) < 5 || LocationToLocationLineOfSightTest( pSoldier->aiData.usActionData, pSoldier->pathing.bLevel, sClosestDisturbance, pSoldier->pathing.bLevel, TRUE ) )
+									if (!TileIsOutOfBounds(pSoldier->aiData.usActionData) &&
+										(PythSpacesAway( pSoldier->aiData.usActionData, sClosestDisturbance ) < 5 ||
+										 LocationToLocationLineOfSightTest( pSoldier->aiData.usActionData, pSoldier->pathing.bLevel, sClosestDisturbance, pSoldier->pathing.bLevel, TRUE )))
 									{
 										// reserve APs for a possible crouch plus a shot
 										pSoldier->aiData.usActionData = InternalGoAsFarAsPossibleTowards(pSoldier, sClosestDisturbance, (INT8) (MinAPsToAttack( pSoldier, sClosestDisturbance, ADDTURNCOST,0) + GetAPsCrouch( pSoldier, TRUE)), AI_ACTION_SEEK_OPPONENT, FLAG_CAUTIOUS );
@@ -3642,7 +3657,7 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 										}
 									}
 
-									else
+									else if (!TileIsOutOfBounds(pSoldier->aiData.usActionData))
 									{
 										return(AI_ACTION_SEEK_OPPONENT);
 									}
@@ -4390,7 +4405,9 @@ INT16 ubMinAPCost;
 
 		bPanicTrigger = ClosestPanicTrigger( pSoldier );
 		// if it's an alarm trigger and team is alerted, ignore it
-		if ( !(gTacticalStatus.bPanicTriggerIsAlarm[ bPanicTrigger ] && gTacticalStatus.Team[pSoldier->bTeam].bAwareOfOpposition) && PythSpacesAway( pSoldier->sGridNo, gTacticalStatus.sPanicTriggerGridNo[ bPanicTrigger ] ) < 10)
+		if ( bPanicTrigger != -1 &&
+			!(gTacticalStatus.bPanicTriggerIsAlarm[ bPanicTrigger ] && gTacticalStatus.Team[pSoldier->bTeam].bAwareOfOpposition) &&
+			PythSpacesAway( pSoldier->sGridNo, gTacticalStatus.sPanicTriggerGridNo[ bPanicTrigger ] ) < 10)
 		{
 			PossiblyMakeThisEnemyChosenOne( pSoldier );
 		}
@@ -5760,7 +5777,7 @@ L_NEWAIM:
 				if (!TileIsOutOfBounds(sClosestOpponent))
 				{
 					// temporarily make merc get closer reserving enough for expected cost of shot
-					USHORT tgrd = pSoldier->aiData.sPatrolGrid[0];
+					INT32 tgrd = pSoldier->aiData.sPatrolGrid[0];
 					INT8 oldOrders = pSoldier->aiData.bOrders;
 					pSoldier->aiData.sPatrolGrid[0] = pSoldier->sGridNo;
 					pSoldier->aiData.bOrders = CLOSEPATROL;
@@ -5821,14 +5838,13 @@ L_NEWAIM:
 			if (BestAttack.bWeaponIn != HANDPOS && gAnimControl[ pSoldier->usAnimState ].ubEndHeight == ANIM_STAND )
 			{
 				// we had better make sure we lower our gun first!
-
-				pSoldier->aiData.bAction = AI_ACTION_LOWER_GUN;
-				pSoldier->aiData.usActionData = 0;
-
-				// queue up attack for after we lower weapon if any
-				pSoldier->aiData.bNextAction = AI_ACTION_THROW_KNIFE;
-				pSoldier->aiData.usNextActionData = BestAttack.sTarget;
-				pSoldier->aiData.bNextTargetLevel = BestAttack.bTargetLevel;
+				if (WeaponReady(pSoldier) && PickSoldierReadyAnimation(pSoldier, TRUE, FALSE) != INVALID_ANIMATION)
+				{
+					pSoldier->aiData.bAction = AI_ACTION_LOWER_GUN;
+					pSoldier->aiData.usActionData = 0;
+					pSoldier->aiData.bNextAction = AI_ACTION_NONE;
+					return( AI_ACTION_LOWER_GUN );
+				}
 			}
 
 		}
@@ -6076,7 +6092,7 @@ L_NEWAIM:
 				// temporarily make boxer have orders of CLOSEPATROL rather than STATIONARY
 				// And make him patrol the ring, not his usual place
 				// so he has a good roaming range
-				USHORT tgrd = pSoldier->aiData.sPatrolGrid[0];
+				INT32 tgrd = pSoldier->aiData.sPatrolGrid[0];
 				pSoldier->aiData.sPatrolGrid[0] = pSoldier->sGridNo;
 				pSoldier->aiData.bOrders = CLOSEPATROL;
 				pSoldier->aiData.usActionData = GoAsFarAsPossibleTowards( pSoldier, sClosestOpponent, AI_ACTION_GET_CLOSER );
@@ -6927,7 +6943,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 					{
 						// if man has a LEGAL dominant facing, and isn't facing it, he will turn
 						// back towards that facing 50% of the time here (normally just enemies)
-						if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir <= 8) &&
+						if ((pSoldier->aiData.bDominantDir >= 0) && (pSoldier->aiData.bDominantDir < 8) &&
 							(pSoldier->ubDirection != pSoldier->aiData.bDominantDir) && PreRandom(2) && pSoldier->aiData.bOrders != SNIPER )
 						{
 							pSoldier->aiData.usActionData = pSoldier->aiData.bDominantDir;
@@ -7186,7 +7202,8 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 		{
 			pSoldier->numFlanks += 1;
 			pSoldier->aiData.usActionData = GoAsFarAsPossibleTowards(pSoldier,tempGridNo,AI_ACTION_SEEK_NOISE);
-			return AI_ACTION_SEEK_NOISE ;
+			if (!TileIsOutOfBounds(pSoldier->aiData.usActionData))
+				return AI_ACTION_SEEK_NOISE ;
 		}
 		
 		////////////////////////////////////////////////////////////////////////////
@@ -7346,7 +7363,8 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 				{
 					pSoldier->aiData.usActionData = InternalGoAsFarAsPossibleTowards(pSoldier,tempGridNo,GetAPsProne( pSoldier, TRUE),AI_ACTION_SEEK_OPPONENT,0);
 
-					if ( LocationToLocationLineOfSightTest( pSoldier->aiData.usActionData, pSoldier->pathing.bLevel, tempGridNo, pSoldier->pathing.bLevel, TRUE) )
+					if (!TileIsOutOfBounds(pSoldier->aiData.usActionData) &&
+						LocationToLocationLineOfSightTest( pSoldier->aiData.usActionData, pSoldier->pathing.bLevel, tempGridNo, pSoldier->pathing.bLevel, TRUE))
 					{
 						// reserve APs for a possible crouch plus a shot
 						pSoldier->aiData.usActionData = InternalGoAsFarAsPossibleTowards(pSoldier, tempGridNo, (INT8) (MinAPsToAttack( pSoldier, tempGridNo, ADDTURNCOST, 0) + GetAPsCrouch( pSoldier, TRUE)), AI_ACTION_SEEK_OPPONENT, FLAG_CAUTIOUS);
@@ -7358,7 +7376,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 							return(AI_ACTION_SEEK_OPPONENT);
 						}
 					}
-					else
+					else if (!TileIsOutOfBounds(pSoldier->aiData.usActionData))
 					{
 						return(AI_ACTION_SEEK_OPPONENT);
 					}
@@ -7366,7 +7384,8 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 				else
 				{
 					pSoldier->aiData.usActionData = FindBestNearbyCover(pSoldier,pSoldier->aiData.bAIMorale,&iDummy);
-					return AI_ACTION_TAKE_COVER ;
+					if (!TileIsOutOfBounds(pSoldier->aiData.usActionData))
+						return AI_ACTION_TAKE_COVER ;
 				}
 			}
 
@@ -7545,7 +7564,9 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 									{
 										pSoldier->aiData.usActionData = InternalGoAsFarAsPossibleTowards(pSoldier,sClosestDisturbance,GetAPsCrouch( pSoldier, TRUE), AI_ACTION_SEEK_OPPONENT,0);
 										//pSoldier->numFlanks = 0;
-										if ( PythSpacesAway( pSoldier->aiData.usActionData, sClosestDisturbance ) < 5 || LocationToLocationLineOfSightTest( pSoldier->aiData.usActionData, pSoldier->pathing.bLevel, sClosestDisturbance, pSoldier->pathing.bLevel, TRUE ) )
+										if (!TileIsOutOfBounds(pSoldier->aiData.usActionData) &&
+											(PythSpacesAway( pSoldier->aiData.usActionData, sClosestDisturbance ) < 5 ||
+											 LocationToLocationLineOfSightTest( pSoldier->aiData.usActionData, pSoldier->pathing.bLevel, sClosestDisturbance, pSoldier->pathing.bLevel, TRUE )))
 										{
 											// reserve APs for a possible crouch plus a shot
 											pSoldier->aiData.usActionData = InternalGoAsFarAsPossibleTowards(pSoldier, sClosestDisturbance, (INT8) (MinAPsToAttack( pSoldier, sClosestDisturbance, ADDTURNCOST, 0) + GetAPsCrouch( pSoldier, TRUE)), AI_ACTION_SEEK_OPPONENT, FLAG_CAUTIOUS );
@@ -7558,7 +7579,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 											}
 										}
 
-										else
+										else if (!TileIsOutOfBounds(pSoldier->aiData.usActionData))
 										{
 											return(AI_ACTION_SEEK_OPPONENT);
 										}
@@ -8015,7 +8036,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 					if (bCanAttack == NOSHOOT_NOAMMO && ubCanMove && !pSoldier->aiData.bNeutral)
 					{
 						//CHRISL: We need to know which weapon has no ammo in case the soldier is holding a weapoin in SECONDHANDPOS
-						if(pSoldier->inv[SECONDHANDPOS].exists() == true )
+						if (pSoldier->inv[HANDPOS].exists() == true && pSoldier->inv[SECONDHANDPOS].exists() == true)
 						{
 							// the current weapon appears is useless right now!
 							pSoldier->inv[HANDPOS].fFlags |= OBJECT_AI_UNUSABLE;
@@ -8025,7 +8046,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 						}
 						else
 						{
-							return( pSoldier->aiData.bAction );
+							bCanAttack = FALSE;
 						}
 					}
 					else
@@ -8481,7 +8502,7 @@ void DecideAlertStatus( SOLDIERTYPE *pSoldier )
 				pSoldier->aiData.usActionData = GoAsFarAsPossibleTowards(pSoldier,sClosestOpponent,AI_ACTION_GET_CLOSER);
 
 				// if it's possible			
-				if (!TileIsOutOfBounds(sClosestOpponent))
+				if (!TileIsOutOfBounds(pSoldier->aiData.usActionData))
 				{
 					if (targetbLevel != pSoldier->pathing.bLevel && gGameExternalOptions.fZombieCanClimb )
 						return(AI_ACTION_MOVE_TO_CLIMB);

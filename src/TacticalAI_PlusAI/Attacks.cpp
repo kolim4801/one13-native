@@ -1,4 +1,6 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Initialize throw room IDs and compare them only for indoor tiles.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
+// Modified 2026-12-15 by the JA2 Native Port contributors: Reset tentacle attack results, widen attack grid numbers, and guard adjacent spread targets. Fix opponent sniper priority.
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
 #else
@@ -840,7 +842,7 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 		{
 			if (AICheckHasFlamethrowerInHands(pOpponent))
 				iAttackValue *= 8;
-			else if (AIRoleSniper(pSoldier) || AIRoleMachinegunner(pOpponent))
+			else if (AIRoleSniper(pOpponent) || AIRoleMachinegunner(pOpponent))
 				iAttackValue *= 4;
 			else
 				iAttackValue *= 2;
@@ -1121,7 +1123,7 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 	BOOLEAN fSectorAttack = FALSE;
 	BOOLEAN fSectorCurFew = FALSE;
 	BOOLEAN fArtilleryStrikeOrdered = FALSE;
-	UINT16	usRoom1, usRoom2;
+	UINT16 usRoom1 = NO_ROOM, usRoom2 = NO_ROOM;
 
 	// sevenfm
 	UINT16	usTrueState = pSoldier->usAnimState;
@@ -2225,7 +2227,7 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 							uiPenalty = 100 * PythSpacesAway( sGridNo, sEndGridNo ) / (ubSafetyMargin - 1);
 							// sevenfm: check that spots are in the same room or there is LOS between
 							if (uiPenalty < 100 && 
-								(InARoom(sGridNo, &usRoom1) == InARoom(sEndGridNo, &usRoom2) && usRoom1 == usRoom2 && usRoom1 != NO_ROOM || 
+								((InARoom(sGridNo, &usRoom1) && InARoom(sEndGridNo, &usRoom2) && usRoom1 == usRoom2 && usRoom1 != NO_ROOM) ||
 								LOS_Location(sGridNo, bOpponentLevel[ubLoop], sEndGridNo, bEndLevel, NO_DISTANCE_LIMIT)))
 							{								
 								ubChanceToGetThrough = 100 - (UINT8) uiPenalty;
@@ -2279,7 +2281,7 @@ void CalcBestThrow(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 									uiPenalty = 100 * PythSpacesAway(sGridNo, sEndGridNo) / (ubSafetyMargin - 1);
 									// sevenfm: check that spots are in the same room or there is LOS between
 									if (uiPenalty < 100 &&
-										(InARoom(sGridNo, &usRoom1) == InARoom(sEndGridNo, &usRoom2) && usRoom1 == usRoom2 && usRoom1 != NO_ROOM ||
+										((InARoom(sGridNo, &usRoom1) && InARoom(sEndGridNo, &usRoom2) && usRoom1 == usRoom2 && usRoom1 != NO_ROOM) ||
 										LOS_Location(sGridNo, bOpponentLevel[ubLoop], sEndGridNo, bEndLevel, NO_DISTANCE_LIMIT)))
 									{
 										ubChanceToGetThrough = 100 - (UINT8)uiPenalty;
@@ -2844,11 +2846,7 @@ void CalcTentacleAttack(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestStab )
 	INT16 ubChanceToReallyHit = 0;
 	SOLDIERTYPE *pOpponent;
 
-	// sevenfm: initialize
-	pBestStab->ubPossible = FALSE;
-	pBestStab->iAttackValue = 0;	
-	pBestStab->ubChanceToReallyHit = 0;
-	pBestStab->ubOpponent = NOBODY;
+	pBestStab->Init();
 
 	pSoldier->usAttackingWeapon = pSoldier->inv[HANDPOS].usItem;
 
@@ -3825,12 +3823,12 @@ void CheckIfTossPossible(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestThrow)
 	pSoldier->bWeaponMode = WM_NORMAL;//dnl ch63 240813
 }
 
-INT8 CountAdjacentSpreadTargets( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT8 bTargetLevel )
+INT8 CountAdjacentSpreadTargets( SOLDIERTYPE * pSoldier, INT32 sFirstTarget, INT8 bTargetLevel )
 {
 	// return the number of people next to this guy for burst-spread purposes
 
 	INT8	bDirLoop, bDir, bCheckDir, bTargetIndex, bTargets;
-	INT16	sTarget;
+	INT32	sTarget;
 	SOLDIERTYPE * pTarget, * pTargets[5] = {NULL};
 
 	bTargetIndex = -1;
@@ -3940,7 +3938,7 @@ INT8 CountAdjacentSpreadTargets( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT
 			continue;
 		}
 		sTarget = sFirstTarget + DirIncrementer[bCheckDir];
-		pTarget = SimpleFindSoldier( sTarget, bTargetLevel );
+		pTarget = !TileIsOutOfBounds( sTarget ) ? SimpleFindSoldier( sTarget, bTargetLevel ) : NULL;
 		if (pTarget)
 		{
 			// check to see if guy is visible
@@ -3954,10 +3952,10 @@ INT8 CountAdjacentSpreadTargets( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT
 	return( bTargets - 1 );
 }
 
-INT16 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT8 bTargetLevel )
+INT32 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT32 sFirstTarget, INT8 bTargetLevel )
 {
 	INT8	bDirLoop, bDir, bCheckDir, bTargetIndex = 0, bLoop, bTargets;
-	INT16	sTarget;
+	INT32	sTarget;
 	SOLDIERTYPE * pTarget, * pTargets[5] = {NULL};
 	INT8 bAdjacents, bOtherAdjacents;
 
@@ -4069,7 +4067,7 @@ INT16 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT8 bTargetL
 			continue;
 		}
 		sTarget = sFirstTarget + DirIncrementer[bCheckDir];
-		pTarget = SimpleFindSoldier( sTarget, bTargetLevel );
+		pTarget = !TileIsOutOfBounds( sTarget ) ? SimpleFindSoldier( sTarget, bTargetLevel ) : NULL;
 		if (pTarget && PersonalKnowledge(pSoldier, pTarget->ubID) == SEEN_CURRENTLY)
 		{
 			bOtherAdjacents = CountAdjacentSpreadTargets( pSoldier, sTarget, bTargetLevel );
@@ -4125,12 +4123,12 @@ INT16 CalcSpreadBurst( SOLDIERTYPE * pSoldier, INT16 sFirstTarget, INT8 bTargetL
 	return( sFirstTarget );
 }
 
-INT16 AdvanceToFiringRange( SOLDIERTYPE * pSoldier, INT16 sClosestOpponent )
+INT32 AdvanceToFiringRange( SOLDIERTYPE * pSoldier, INT32 sClosestOpponent )
 {
 	// see how far we can go down a path and still shoot
 
 	INT16		bAttackCost, bTrueActionPoints;
-	UINT16	usActionData;
+	INT32	usActionData;
 
 	bAttackCost = MinAPsToAttack(pSoldier, sClosestOpponent, ADDTURNCOST,pSoldier->aiData.bAimTime);
 

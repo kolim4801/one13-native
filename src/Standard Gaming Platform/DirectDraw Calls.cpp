@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: default software blits to the full source, skip empty blits, and clip color fills to the destination surface.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef JA2_PRECOMPILED_HEADERS
 	#include "JA2 SGP ALL.H"
@@ -11,6 +12,8 @@
 	#include "DEBUG.H"
 	#include "vobject_blitters.h"
 #endif
+
+#include <algorithm>
 
 // DirectDrawSurface2 Calls
 void
@@ -408,30 +411,32 @@ HRESULT BltFastDDSurfaceUsingSoftware( LPDIRECTDRAWSURFACE2 pDestSurface, INT32 
 	uiSrcPitchBYTES = SurfaceDescription.lPitch;
 	pSrcBuf				= (UINT8 *) SurfaceDescription.lpSurface;
 
-	if ( uiTrans == DDBLTFAST_NOCOLORKEY )
+	const UINT32 srcWidth = SurfaceDescription.dwWidth;
+	const UINT32 srcHeight = SurfaceDescription.dwHeight;
+	const RECT srcRect = pSrcRect != NULL ? *pSrcRect : RECT{ 0, 0, (LONG)srcWidth, (LONG)srcHeight };
+	const INT32 width = srcRect.right - srcRect.left;
+	const INT32 height = srcRect.bottom - srcRect.top;
+
+	if ( width > 0 && height > 0 && uiTrans == DDBLTFAST_NOCOLORKEY )
 	{
 		Blt16BPPTo16BPP( (UINT16 *)pDestBuf, uiDestPitchBYTES,
 					(UINT16 *)pSrcBuf, uiSrcPitchBYTES,
 					uiX , uiY,
-					pSrcRect->left , pSrcRect->top,
-					( pSrcRect->right - pSrcRect->left ),
-					( pSrcRect->bottom - pSrcRect->top ) );
+					srcRect.left , srcRect.top, width, height );
 	}
-	else if ( uiTrans == DDBLTFAST_SRCCOLORKEY )
+	else if ( width > 0 && height > 0 && uiTrans == DDBLTFAST_SRCCOLORKEY )
 	{
 		// Get 16 bpp color key.....
 		ReturnCode = IDirectDrawSurface2_GetColorKey( pSrcSurface, DDCKEY_SRCBLT, &ColorKey);
 
-	if (ReturnCode == DD_OK)
+		if (ReturnCode == DD_OK)
 		{
 			us16BPPColorKey = (UINT16)ColorKey.dwColorSpaceLowValue;
 
 			Blt16BPPTo16BPPTrans( (UINT16 *)pDestBuf, uiDestPitchBYTES,
 						(UINT16 *)pSrcBuf, uiSrcPitchBYTES,
 						uiX , uiY,
-						pSrcRect->left , pSrcRect->top,
-						( pSrcRect->right - pSrcRect->left ),
-						( pSrcRect->bottom - pSrcRect->top ), us16BPPColorKey );
+						srcRect.left , srcRect.top, width, height, us16BPPColorKey );
 
 		}
 	}
@@ -464,66 +469,91 @@ HRESULT BltDDSurfaceUsingSoftware( LPDIRECTDRAWSURFACE2 pDestSurface, LPRECT pDe
 	pDestBuf				= (UINT8 *) SurfaceDescription.lpSurface;
 
 
+	UINT32 destWidth = SurfaceDescription.dwWidth;
+	UINT32 destHeight = SurfaceDescription.dwHeight;
+
+	UINT32 srcWidth = 0, srcHeight = 0;
 	if ( pSrcSurface != NULL )
 	{
 		// Lock surfaces
 		DDLockSurface( (LPDIRECTDRAWSURFACE2)pSrcSurface, NULL, &SurfaceDescription, 0, NULL);
 		uiSrcPitchBYTES = SurfaceDescription.lPitch;
 		pSrcBuf				= (UINT8 *) SurfaceDescription.lpSurface;
+		srcWidth = SurfaceDescription.dwWidth;
+		srcHeight = SurfaceDescription.dwHeight;
 	}
 
-	if ( pSrcRect != NULL &&
-			( ( pSrcRect->right - pSrcRect->left ) != ( pDestRect->right - pDestRect->left ) ||
-			( pSrcRect->bottom - pSrcRect->top ) != ( pDestRect->bottom - pDestRect->top ) ) )
+	RECT srcRect = pSrcRect != NULL ? *pSrcRect : RECT{ 0, 0, (LONG)srcWidth, (LONG)srcHeight };
+	const INT32 width = srcRect.right - srcRect.left;
+	const INT32 height = srcRect.bottom - srcRect.top;
+	const bool canBlit = pDestRect != NULL && pSrcSurface != NULL && width > 0 && height > 0;
+
+	if ( canBlit && ( width != pDestRect->right - pDestRect->left ||
+	                  height != pDestRect->bottom - pDestRect->top ) )
 	{
 		DDUnlockSurface( (LPDIRECTDRAWSURFACE2)pDestSurface, NULL );
 
-		if ( pSrcSurface != NULL )
-		{
-			DDUnlockSurface( (LPDIRECTDRAWSURFACE2)pSrcSurface, NULL );
-		}
+		DDUnlockSurface( (LPDIRECTDRAWSURFACE2)pSrcSurface, NULL );
 
 		// Fall back to DD
-		IDirectDrawSurface2_Blt( pDestSurface, pDestRect, pSrcSurface, pSrcRect, uiFlags, pDDBltFx );
+		IDirectDrawSurface2_Blt( pDestSurface, pDestRect, pSrcSurface, &srcRect, uiFlags, pDDBltFx );
 
 		return( DD_OK );
 	}
-	else if ( uiFlags == DDBLT_WAIT )
+	else if ( uiFlags == DDBLT_WAIT && canBlit )
 	{
-		// Lock surfaces
-		DDLockSurface( (LPDIRECTDRAWSURFACE2)pSrcSurface, NULL, &SurfaceDescription, 0, NULL);
-		uiSrcPitchBYTES = SurfaceDescription.lPitch;
-		pSrcBuf				= (UINT8 *) SurfaceDescription.lpSurface;
-
 		Blt16BPPTo16BPP( (UINT16 *)pDestBuf, uiDestPitchBYTES,
 					(UINT16 *)pSrcBuf, uiSrcPitchBYTES,
 					pDestRect->left , pDestRect->top,
-					pSrcRect->left , pSrcRect->top,
-					( pSrcRect->right - pSrcRect->left ),
-					( pSrcRect->bottom - pSrcRect->top ) );
+					srcRect.left , srcRect.top, width, height );
 	}
-	else if ( uiFlags & DDBLT_KEYSRC )
+	else if ( ( uiFlags & DDBLT_KEYSRC ) && canBlit )
 	{
 		// Get 16 bpp color key.....
-		ReturnCode = IDirectDrawSurface2_GetColorKey( pSrcSurface, DDCKEY_SRCBLT, &ColorKey); // FIXME: pSrcSurface might be NULL
+		ReturnCode = IDirectDrawSurface2_GetColorKey( pSrcSurface, DDCKEY_SRCBLT, &ColorKey);
 
-	if (ReturnCode == DD_OK)
+		if (ReturnCode == DD_OK)
 		{
 			us16BPPColorKey = (UINT16)ColorKey.dwColorSpaceLowValue;
 
 			Blt16BPPTo16BPPTrans( (UINT16 *)pDestBuf, uiDestPitchBYTES,
 						(UINT16 *)pSrcBuf, uiSrcPitchBYTES,
 						pDestRect->left , pDestRect->top,
-						pSrcRect->left , pSrcRect->top,
-						( pSrcRect->right - pSrcRect->left ),
-						( pSrcRect->bottom - pSrcRect->top ), us16BPPColorKey );
+						srcRect.left , srcRect.top, width, height, us16BPPColorKey );
 
 		}
 	}
-	else if ( uiFlags & DDBLT_COLORFILL )
+	else if ( ( uiFlags & DDBLT_COLORFILL ) && pDDBltFx != NULL )
 	{
-		// do color fill here...
-		FillRect16BPP( (UINT16 *)pDestBuf, uiDestPitchBYTES, pDestRect->left, pDestRect->top, pDestRect->right, pDestRect->bottom, (UINT16)pDDBltFx->dwFillColor );
+		INT32 x1 = 0, y1 = 0;
+		INT32 right = (INT32)destWidth, bottom = (INT32)destHeight;
+		if ( pDestRect != NULL )
+		{
+			x1 = __max( 0, pDestRect->left );
+			y1 = __max( 0, pDestRect->top );
+			right = __min( right, pDestRect->right );
+			bottom = __min( bottom, pDestRect->bottom );
+		}
+
+		if ( right > x1 && bottom > y1 )
+		{
+			// Convert the clipped exclusive edges to inclusive coordinates.
+			INT32 x2 = right - 1, y2 = bottom - 1;
+			UINT16 color = (UINT16)pDDBltFx->dwFillColor;
+			if ( x2 > x1 && y2 > y1 && x2 < 640 && y2 < 480 )
+			{
+				FillRect16BPP( (UINT16 *)pDestBuf, uiDestPitchBYTES, x1, y1, x2, y2, color );
+			}
+			else
+			{
+				// FillRect16BPP requires unequal edges and clips to 640x480.
+				for ( INT32 y = y1; y < bottom; ++y )
+				{
+					UINT16 *pRow = (UINT16 *)( pDestBuf + y * uiDestPitchBYTES );
+					std::fill_n( pRow + x1, right - x1, color );
+				}
+			}
+		}
 	}
 	else
 	{

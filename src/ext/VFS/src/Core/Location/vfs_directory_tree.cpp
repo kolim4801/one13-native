@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: preserve mount points in subdirectory paths and return files through their shared base.
 /* 
  * bfVFS : vfs/Core/Location/vfs_directory_tree.cpp
  *  - class for directories in a File System, implements Directory interface
@@ -315,7 +316,7 @@ public:
 	IterImpl(tDirTree& tree);
 	virtual ~IterImpl();
 
-	virtual typename tDirTree::tFileType*		value();
+	virtual vfs::IBaseFile*					value();
 	virtual void								next();
 protected:
 	virtual tBaseClass*							clone()
@@ -355,11 +356,11 @@ vfs::TDirectoryTree<WriteType>::IterImpl::~IterImpl()
 }
 
 template<typename WriteType>
-typename vfs::TDirectoryTree<WriteType>::tFileType* vfs::TDirectoryTree<WriteType>::IterImpl::value()
+vfs::IBaseFile* vfs::TDirectoryTree<WriteType>::IterImpl::value()
 {
 	if(!_file_iter.end())
 	{
-		return static_cast<typename vfs::TDirectoryTree<WriteType>::tFileType*>(_file_iter.value());		
+		return _file_iter.value();
 	}
 	return NULL;
 }
@@ -449,7 +450,7 @@ bool vfs::TDirectoryTree<WriteType>::init()
 					vfs::Path sLocal = qSubDirs.front().first + sFilename;
 
 					vfs::Path temp = this->m_mountPoint+sLocal;
-					tSubDir *pNewDir = new tSubDir(sLocal, this->m_realPath+sLocal);
+					tSubDir *pNewDir = new tSubDir(temp, this->m_realPath+sLocal);
 					qSubDirs.push(tDirs(sLocal,pNewDir));
 					m_catDirs[temp] = pNewDir;
 				}

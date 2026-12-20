@@ -1,4 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-15 by the JA2 Native Port contributors: clear the full client name array on reconnect.
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix multiplayer RPC sizing, grenade memory ownership, string handling, and array bounds.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 	#include "strategic.h"
@@ -107,6 +109,7 @@
 #include "mapscreen.h"
 
 #include "MessageBoxScreen.h"
+#include "MemMan.h"
 
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
@@ -170,10 +173,13 @@ char *ReplaceCharactersInString_Client(char *str, char *orig, char *rep)
 	if(!(p = strstr(str, orig)))  // Is 'orig' even in 'str'?
 		return str;
 
-	strncpy(buffer, str, p-str); // Copy characters from 'str' start to 'orig' st$
-	buffer[p-str] = '\0';
+	const size_t prefixLength = p - str;
+	const char *suffix = p + strlen(orig);
+	if (prefixLength >= sizeof(buffer) || strlen(rep) + strlen(suffix) >= sizeof(buffer) - prefixLength)
+		return str;
 
-	sprintf(buffer+(p-str), "%s%s", rep, p+strlen(orig));
+	memcpy(buffer, str, prefixLength);
+	sprintf(buffer + prefixLength, "%s%s", rep, suffix);
 
 	return buffer;
 }
@@ -748,7 +754,7 @@ bool are_clients_downloading()
 void HireRandomMercs()
 {
 	MERC_HIRE_STRUCT HireMercStruct;
-	for (int i=0; i < cMaxMercs; i++)
+	for (size_t i = 0; i < cMaxMercs && i < sizeof(random_mercs) / sizeof(random_mercs[0]); ++i)
 	{
 		memset(&HireMercStruct, 0, sizeof(MERC_HIRE_STRUCT));
 
@@ -2236,10 +2242,10 @@ void allowDownloadCallback( UINT8 ubResult )
 		// begin downloading of files
 		setID = fltClient.SetupReceive(&transferCBClient, false, serverAddr);
 
-		char buffer[3];
-		sprintf(buffer, "%i", setID);
+		char buffer[16];
+		snprintf(buffer, sizeof(buffer), "%i", (int)setID);
 
-		client->RPC("receiveSETID", (const char*) buffer, (int)sizeof(char*), HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true, 0, UNASSIGNED_NETWORK_ID,0);
+		client->RPC("receiveSETID", buffer, (int)(strlen(buffer) + 1) * 8, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true, 0, UNASSIGNED_NETWORK_ID,0);
 	}
 	else
 	{
@@ -2373,7 +2379,8 @@ void recieveSETTINGS (RPCParameters *rpcParameters) //recive settings from serve
 		if(gRandomMercs)
 		{
 			// copy the random merc list locally
-			memcpy(random_mercs,cl_lan->random_mercs,sizeof(int) * 7);
+			static_assert(sizeof(random_mercs) == sizeof(cl_lan->random_mercs), "Random merc lists must have the same size");
+			memcpy(random_mercs, cl_lan->random_mercs, sizeof(random_mercs));
 		}
 
 		ScreenMsg( FONT_LTGREEN, MSG_MPSYSTEM, MPClientMessage[2] );
@@ -2385,12 +2392,12 @@ void recieveSETTINGS (RPCParameters *rpcParameters) //recive settings from serve
 		int cnt;
 		int numnum = 0;
 		int kitnum = 0;
-		char tempstring[4];
+		char tempstring[4] = {};
 		memset( &kit, 0, sizeof( int )*20 );
 	
 		if (strcmp(cKitBag, "") != 0)
 		{
-			for(cnt=0;  cnt < 100; cnt++)
+			for(cnt=0; cnt < 100 && kitnum < (int)(sizeof(kit) / sizeof(kit[0])); cnt++)
 			{
 				char tempc = cKitBag[cnt];
 				
@@ -2417,10 +2424,9 @@ void recieveSETTINGS (RPCParameters *rpcParameters) //recive settings from serve
 					kit[kitnum]=atoi(tempstring);
 					break;
 				}
-				else
+				else if (numnum < (int)sizeof(tempstring) - 1)
 				{
-				strncpy(&tempstring[numnum],&tempc,1);
-				numnum++;
+					tempstring[numnum++] = tempc;
 				}
 			}
 		}
@@ -2965,8 +2971,14 @@ void recieveGRENADE (RPCParameters *rpcParameters)
 			OBJECTTYPE* newObj = new OBJECTTYPE();
 			CreateItem( gren->usItem, 99, newObj );
 			OBJECTTYPE::CopyToOrCreateAt(&pThrower->pTempObject, newObj);
+			delete newObj;
+			newObj = NULL;
 			// this will create a grenade and launch it
 			INT32 i = CreatePhysicalObject( pThrower->pTempObject , gren->dLifeSpan , gren->dX , gren->dY , gren->dZ , gren->dForceX , gren->dForceY , gren->dForceZ , pThrower->ubID , gren->ubActionCode , gren->uiActionData, false);
+			if ( i < 0 || i >= NUM_OBJECT_SLOTS )
+			{
+				return;
+			}
 			// save extra state info so we can check and feed it result later
 			ObjectSlots[ i ].mpRealObjectID = gren->RealObjectID;
 			ObjectSlots[ i ].mpTeam = pThrower->bTeam;
@@ -2982,7 +2994,7 @@ void recieveGRENADE (RPCParameters *rpcParameters)
 
 					// not a mem leak
 					// will be freed in AdjustToNextAnimationFrame(SOLDIERTYPE*), case 461
-					pThrower->pThrowParams = (THROW_PARAMS*) malloc(sizeof(THROW_PARAMS));
+					pThrower->pThrowParams = (THROW_PARAMS*) MemAlloc(sizeof(THROW_PARAMS));
 					pThrower->pThrowParams->dForceX = gren->dForceX;
 					pThrower->pThrowParams->dForceY = gren->dForceY;
 					pThrower->pThrowParams->dForceZ = gren->dForceZ;
@@ -4471,10 +4483,13 @@ void recieveDISCONNECT(RPCParameters* rpcParameters)
 {
 	// for starters - we shouldnt get a message for ourselves :)
 	int cl_num = (int) *rpcParameters->input; // cl_num starts at 1
+	if (cl_num < 1 || cl_num > 4)
+		return;
 
-	wchar_t szPlayerName[30];
-	memset(szPlayerName,0,30*sizeof(wchar_t));
-	mbstowcs( szPlayerName,client_names[cl_num-1],30);
+	CHAR16 szPlayerName[30];
+	memset(szPlayerName, 0, sizeof(CHAR16) * 30);
+	mbstowcs(szPlayerName, client_names[cl_num-1], 29);
+	szPlayerName[29] = u'\0';
 	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, MPClientMessage[47], szPlayerName );
 
 	// clear our records from this client
@@ -4878,7 +4893,7 @@ void connect_client ( void )
 
 		memset( &readyteamreg , 0 , sizeof (int) * 10);
 		//OJW - 20081204
-		memset ( &client_names,NULL,sizeof(int)*4);
+		memset( client_names, 0, sizeof(client_names) );
 		memset ( &client_ready,0,sizeof(int)*4);
 		memset ( &client_teams,0,sizeof(int)*4);
 
@@ -4886,7 +4901,7 @@ void connect_client ( void )
 			memset ( &client_edges,0,sizeof(int)*5);
 
 		if (gRandomMercs)
-			memset (random_mercs,0,sizeof(int)*7);
+			memset(random_mercs, 0, sizeof(random_mercs));
 
 		memset( gMPPlayerStats,0,sizeof(player_stats)*5);
 		memset ( &client_downloading,0,sizeof(int)*4);
@@ -4899,9 +4914,12 @@ void connect_client ( void )
 		char serverIP[30];
 
 		CIniReader iniReader(JA2MP_INI_FILENAME);
-		strncpy(serverIP, iniReader.ReadString(JA2MP_INI_INITIAL_SECTION,JA2MP_SERVER_IP, ""), 30);
-		strncpy(cClientName, iniReader.ReadString(JA2MP_INI_INITIAL_SECTION,JA2MP_CLIENT_NAME, ""), 30);
-		strncpy(cGameDataSyncDirectory, iniReader.ReadString(JA2MP_INI_INITIAL_SECTION,JA2MP_FILE_TRANSFER_DIRECTORY, "MULTIPLAYER/Servers/My Server"), 100);
+		strncpy(serverIP, iniReader.ReadString(JA2MP_INI_INITIAL_SECTION,JA2MP_SERVER_IP, ""), sizeof(serverIP) - 1);
+		serverIP[sizeof(serverIP) - 1] = '\0';
+		strncpy(cClientName, iniReader.ReadString(JA2MP_INI_INITIAL_SECTION,JA2MP_CLIENT_NAME, ""), sizeof(cClientName) - 1);
+		cClientName[sizeof(cClientName) - 1] = '\0';
+		strncpy(cGameDataSyncDirectory, iniReader.ReadString(JA2MP_INI_INITIAL_SECTION,JA2MP_FILE_TRANSFER_DIRECTORY, "MULTIPLAYER/Servers/My Server"), sizeof(cGameDataSyncDirectory) - 1);
+		cGameDataSyncDirectory[sizeof(cGameDataSyncDirectory) - 1] = '\0';
 
 		vfs::PropertyContainer props;
 		props.initFromIniFile(JA2MP_INI_FILENAME);
@@ -5144,7 +5162,7 @@ void client_disconnect (void)
 		memset(client_ready,0,sizeof(int)*4);
 		memset(client_teams,0,sizeof(int)*4);
 		memset(gMPPlayerStats,0,sizeof(player_stats)*5);
-		memset(random_mercs,0,sizeof(int)*7);
+		memset(random_mercs, 0, sizeof(random_mercs));
 		memset ( &client_downloading,0,sizeof(int)*4);
 		memset ( &client_progress,0,sizeof(int)*4);	
 
@@ -5189,7 +5207,7 @@ void send_edgechange(int newedge)
 
 bool can_edgechange()
 {
-	return (is_game_started != 1 && client_ready[CLIENT_NUM-1] == 0 && !allowlaptop && !gRandomStartingEdge);
+	return (CLIENT_NUM >= 1 && CLIENT_NUM <= 4 && is_game_started != 1 && client_ready[CLIENT_NUM-1] == 0 && !allowlaptop && !gRandomStartingEdge);
 }
 
 //OJW - 20081204 - send a starting team change to all the clients
@@ -5208,7 +5226,8 @@ void send_teamchange(int newteam)
 		// redraw the character list on the map screen
 		fDrawCharacterList = true;
 		fTeamPanelDirty = true;
-		client_teams[lan.client_num-1] = lan.newteam;
+		if (lan.client_num >= 1 && lan.client_num <= 4)
+			client_teams[lan.client_num-1] = lan.newteam;
 		TEAM = newteam;
 	}
 	else
@@ -5219,7 +5238,7 @@ void send_teamchange(int newteam)
 
 bool can_teamchange()
 {
-	bool isGeneralTeamchangeValid = (is_game_started != 1 && client_ready[CLIENT_NUM-1] == 0 && !allowlaptop);
+	bool isGeneralTeamchangeValid = (CLIENT_NUM >= 1 && CLIENT_NUM <= 4 && is_game_started != 1 && client_ready[CLIENT_NUM-1] == 0 && !allowlaptop);
 	
 	if (isGeneralTeamchangeValid && cGameType == MP_TYPE_TEAMDEATMATCH)
 		return TRUE;
@@ -5241,9 +5260,10 @@ void ChatCallback( UINT8 ubResult )
 	if (ubResult == MSG_BOX_RETURN_OK && wcscmp(gszChatBoxInputString,u"") > 0)
 	{
 		chat_msg cmsg;
-		wchar_t szPlayerName[30];
-		memset(szPlayerName,0,30*sizeof(wchar_t));
-		mbstowcs( szPlayerName,cClientName,30);
+		CHAR16 szPlayerName[30];
+		memset(szPlayerName, 0, sizeof(CHAR16) * 30);
+		mbstowcs(szPlayerName, cClientName, 29);
+		szPlayerName[29] = u'\0';
 
 		cmsg.bToAll = gbChatSendToAll;
 		if (cGameType==MP_TYPE_TEAMDEATMATCH && !cmsg.bToAll)

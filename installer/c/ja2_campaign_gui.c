@@ -20,7 +20,7 @@
 #include <string.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.2"
+#define JA2N_VERSION "1.6.3"
 #endif
 
 #define CAMP_W 960
@@ -243,13 +243,14 @@ static int mod_worker_fn(void* data) {
     } else if (g->worker_kind == WORK_IMPORT_CLASSIC) {
         char lang_path[JA2C_MAX_PATH];
         ja2c_path_join(lang_path, sizeof(lang_path), g->opt.manifests_dir, "lang");
-        if (!ja2c_is_dir(lang_path)) {
+        if (!ja2c_is_dir(lang_path))
             ja2c_path_join(lang_path, sizeof(lang_path), g->opt.manifests_dir, "../lang");
-            if (!ja2c_is_dir(lang_path)) {
-                ja2c_path_join(lang_path, sizeof(lang_path), g->opt.game_dir, "../manifests/lang");
-                if (!ja2c_is_dir(lang_path)) snprintf(lang_path, sizeof(lang_path), "%s", g->opt.manifests_dir);
-            }
-        }
+        if (!ja2c_is_dir(lang_path))
+            ja2c_path_join(lang_path, sizeof(lang_path), g->opt.manifests_dir, "../../manifests/lang");
+        if (!ja2c_is_dir(lang_path))
+            ja2c_path_join(lang_path, sizeof(lang_path), g->opt.game_dir, "../manifests/lang");
+        if (!ja2c_is_dir(lang_path))
+            snprintf(lang_path, sizeof(lang_path), "%s", g->opt.manifests_dir);
         ok = ja2c_import_classic_base(g->opt.game_dir, g->opt.manifests_dir, lang_path, g->worker_classic_src, g->worker_classic_is_gog, "auto", mod_log_cb, g, err, sizeof(err));
     } else if (g->worker_kind == WORK_IMPORT_UB) {
         ok = ja2c_import_ub_base(g->opt.game_dir, g->opt.manifests_dir, g->worker_ub_src, g->worker_ub_is_gog, mod_log_cb, g, err, sizeof(err));
@@ -470,7 +471,12 @@ static void load_grunty_portrait(const char* game_dir, const char* manifests_dir
     if (manifests_dir && manifests_dir[0]) {
         char par[JA2C_MAX_PATH], imp_pkg[JA2C_MAX_PATH];
         ja2c_parent_dir(par, sizeof(par), manifests_dir);
-        if (par[0]) { ja2c_path_join(imp_pkg, sizeof(imp_pkg), par, "imp_portraits/IMPFaces/220.sti"); if (try_decode_sti_file(imp_pkg, out)) return; }
+        if (par[0]) {
+            ja2c_path_join(imp_pkg, sizeof(imp_pkg), par, "imp_portraits/IMPFaces/220.sti");
+            if (try_decode_sti_file(imp_pkg, out)) return;
+            ja2c_path_join(imp_pkg, sizeof(imp_pkg), par, "custom_imp_faces/IMPFaces/220.sti");
+            if (try_decode_sti_file(imp_pkg, out)) return;
+        }
     }
     draw_proc_merc_48x43(out);
 }

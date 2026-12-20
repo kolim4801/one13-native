@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound action names, correct AI flags and cover counters, stop movement loops, guard the JOE lookup in JA2UB, cancel blocked moves, finish fake alerts and steal moves, and recover interrupted roof climbs, steal moves, and item actions.
+// Modified 2026-12-15 by the JA2 Native Port contributors: guard the JOE profile and deadlock action lookup, preserve blacklist grid IDs, and finish steal, reload, and window-jump actions.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
@@ -93,6 +95,16 @@ UINT8 gubAICounter;
 extern STR16 gStrAction[];
 extern STR szAction[];
 extern STR szSkillName[];
+
+static const CHAR8 *SafeActionStr( INT8 action )
+{
+	return ( action >= 0 && action <= AI_ACTION_LAST ) ? gzActionStr[action] : "UNKNOWN";
+}
+
+static const CHAR8 *SafeVerboseActionStr( INT8 action )
+{
+	return ( action >= 0 && action <= AI_ACTION_LAST ) ? szAction[action] : "UNKNOWN";
+}
 
 //
 // Commented out/ to fix:
@@ -457,7 +469,11 @@ void HandleSoldierAI( SOLDIERTYPE *pSoldier ) // FIXME - this function is named 
 
 	// in the unlikely situation (Sgt Krott et al) that we have a quote trigger going on
 	// during turnbased, don't do any AI
-	if ( pSoldier->ubProfile != NO_PROFILE && (pSoldier->ubProfile == SERGEANT || pSoldier->ubProfile == MIKE || pSoldier->ubProfile == JOE) && (gTacticalStatus.uiFlags & INCOMBAT) && (gfInTalkPanel || gfWaitingForTriggerTimer || !DialogueQueueIsEmpty() ) )
+	if ( pSoldier->ubProfile != NO_PROFILE && (pSoldier->ubProfile == SERGEANT || pSoldier->ubProfile == MIKE
+#ifndef JA2UB
+		|| pSoldier->ubProfile == JOE
+#endif
+		) && (gTacticalStatus.uiFlags & INCOMBAT) && (gfInTalkPanel || gfWaitingForTriggerTimer || !DialogueQueueIsEmpty() ) )
 	{
 		return;
 	}
@@ -560,14 +576,15 @@ void HandleSoldierAI( SOLDIERTYPE *pSoldier ) // FIXME - this function is named 
 				// ATE: Display message that deadlock occurred...
 				LiveMessage("Breaking Deadlock");
 
-				ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE, u"Aborting AI deadlock for [%d] %s data %d", pSoldier->ubID, gStrAction[pSoldier->aiData.bAction], pSoldier->aiData.usActionData);
 				if (pSoldier->aiData.bAction >= AI_ACTION_NONE && pSoldier->aiData.bAction <= AI_ACTION_LAST)
 				{
+					ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE, u"Aborting AI deadlock for [%d] %s data %d", pSoldier->ubID, gStrAction[pSoldier->aiData.bAction], pSoldier->aiData.usActionData);
 					DebugAI(String("Aborting AI deadlock for [%d] %s data %d", pSoldier->ubID, szAction[pSoldier->aiData.bAction], pSoldier->aiData.usActionData));
 					DebugAI(AI_MSG_INFO, pSoldier, String("Aborting AI deadlock for [%d] %s data %d", pSoldier->ubID, szAction[pSoldier->aiData.bAction], pSoldier->aiData.usActionData));
 				}
 				else
 				{
+					ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE, u"Aborting AI deadlock for [%d] action %d data %d", pSoldier->ubID, (int)pSoldier->aiData.bAction, pSoldier->aiData.usActionData);
 					DebugAI(String("Aborting AI deadlock for [%d] data %d", pSoldier->ubID, pSoldier->aiData.usActionData));
 					DebugAI(AI_MSG_INFO, pSoldier, String("Aborting AI deadlock for [%d] data %d", pSoldier->ubID, pSoldier->aiData.usActionData));
 				}
@@ -576,7 +593,7 @@ void HandleSoldierAI( SOLDIERTYPE *pSoldier ) // FIXME - this function is named 
 				// display deadlock message
 				gfUIInDeadlock = TRUE;
 				gUIDeadlockedSoldier = pSoldier->ubID;
-				DebugAI(String("DEADLOCK soldier %d action %s ABC %d", pSoldier->ubID, gzActionStr[pSoldier->aiData.bAction], gTacticalStatus.ubAttackBusyCount));
+				DebugAI(String("DEADLOCK soldier %d action %s ABC %d", pSoldier->ubID, SafeActionStr(pSoldier->aiData.bAction), gTacticalStatus.ubAttackBusyCount));
 #else
 				// just abort
 				EndAIDeadlock();
@@ -667,7 +684,7 @@ void HandleSoldierAI( SOLDIERTYPE *pSoldier ) // FIXME - this function is named 
 					else
 					{
 						// make sure this guy is handled next frame!
-						pSoldier->flags.uiStatusFlags |= AI_HANDLE_EVERY_FRAME;
+						pSoldier->aiData.fAIFlags |= AI_HANDLE_EVERY_FRAME;
 					}
 				}
 				// for regular guys still have to check for leaving the map
@@ -701,11 +718,9 @@ void HandleSoldierAI( SOLDIERTYPE *pSoldier ) // FIXME - this function is named 
 			}
 
 			//*** TRICK- TAKE INTO ACCOUNT PAUSED FOR NO TIME ( FOR NOW )
-			// sevenfm: check if we still have where to go and what to do
+			// SoldierTriesToContinueAlongPath validates the destination and cancels blocked moves.
 			if (pSoldier->aiData.bAction != AI_ACTION_NONE && 
-				pSoldier->aiData.bNewSituation != IS_NEW_SITUATION && 
-				!TileIsOutOfBounds(pSoldier->aiData.usActionData) && 
-				NewOKDestination(pSoldier, pSoldier->aiData.usActionData, TRUE, pSoldier->pathing.bLevel))
+				pSoldier->aiData.bNewSituation != IS_NEW_SITUATION)
 			{
 				if (pSoldier->flags.fNoAPToFinishMove)
 				{
@@ -738,7 +753,20 @@ void HandleSoldierAI( SOLDIERTYPE *pSoldier ) // FIXME - this function is named 
 				}
 			}			
 		}
-		else if (pSoldier->aiData.bAction == AI_ACTION_CLIMB_ROOF && !pSoldier->aiData.bActionInProgress)
+		else if (pSoldier->aiData.bAction == AI_ACTION_CLIMB_ROOF &&
+		         pSoldier->usAnimState != CLIMBUPROOF && pSoldier->usAnimState != JUMPDOWNWALL && pSoldier->usAnimState != CLIMBDOWNROOF &&
+		         pSoldier->usPendingAnimation != CLIMBUPROOF && pSoldier->usPendingAnimation != JUMPDOWNWALL && pSoldier->usPendingAnimation != CLIMBDOWNROOF)
+		{
+			ActionDone(pSoldier);
+		}
+		else if (pSoldier->aiData.bAction == AI_ACTION_JUMP_WINDOW && pSoldier->usAnimState != JUMPWINDOWS && pSoldier->usPendingAnimation != JUMPWINDOWS)
+		{
+			ActionDone(pSoldier);
+		}
+		else if (pSoldier->aiData.bAction == AI_ACTION_STEAL_MOVE &&
+		         pSoldier->aiData.ubPendingAction == NO_PENDING_ACTION &&
+		         pSoldier->usAnimState != STEAL_ITEM && pSoldier->usAnimState != STEAL_ITEM_CROUCHED &&
+		         pSoldier->usPendingAnimation != STEAL_ITEM && pSoldier->usPendingAnimation != STEAL_ITEM_CROUCHED)
 		{
 			ActionDone(pSoldier);
 		}
@@ -1124,6 +1152,8 @@ void FreeUpNPCFromPendingAction( 	SOLDIERTYPE *pSoldier )
 			|| pSoldier->aiData.bAction == AI_ACTION_CREATURE_CALL
 			|| pSoldier->aiData.bAction == AI_ACTION_YELLOW_ALERT
 			|| pSoldier->aiData.bAction == AI_ACTION_RED_ALERT
+			|| pSoldier->aiData.bAction == AI_ACTION_FAKE_ALERT
+			|| pSoldier->aiData.bAction == AI_ACTION_STEAL_MOVE
 			|| pSoldier->aiData.bAction == AI_ACTION_UNLOCK_DOOR
 			|| pSoldier->aiData.bAction == AI_ACTION_PULL_TRIGGER
 			|| pSoldier->aiData.bAction == AI_ACTION_LOCK_DOOR	)
@@ -1798,11 +1828,11 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
 #ifdef TESTAICONTROL
 	if (gfTurnBasedAI || gTacticalStatus.fAutoBandageMode)
 	{
-		DebugAI( String( "%d does %s (a.d. %d) in %d with %d APs left", pSoldier->ubID, gzActionStr[pSoldier->aiData.bAction], pSoldier->aiData.usActionData, pSoldier->sGridNo, pSoldier->bActionPoints ) );
+		DebugAI( String( "%d does %s (a.d. %d) in %d with %d APs left", pSoldier->ubID, SafeActionStr(pSoldier->aiData.bAction), pSoldier->aiData.usActionData, pSoldier->sGridNo, pSoldier->bActionPoints ) );
 	}
 #endif
 
-	DebugAI( String( "%d does %s (action data %d) at time %lu", pSoldier->ubID, szAction[pSoldier->aiData.bAction], pSoldier->aiData.usActionData, GetJA2Clock() ) );
+	DebugAI( String( "%d does %s (action data %d) at time %lu", pSoldier->ubID, SafeVerboseActionStr(pSoldier->aiData.bAction), pSoldier->aiData.usActionData, GetJA2Clock() ) );
 
 	// 0verhaul:  The decideaction stage does so many path plots and overrides that
 	// relying on a stored path from there is a bad idea.
@@ -1891,7 +1921,7 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
 			if( pSoldier->aiData.bAction == AI_ACTION_TAKE_COVER )
 			{
 				pSoldier->usSoldierFlagMask2 |= SOLDIER_SKIP_COVER_CHECK;
-				pSoldier->usSkillCounter[SOLDIER_COUNTER_COVER]++;
+				ja2n_plus_ai_state(pSoldier->ubID).counters[SOLDIER_COUNTER_COVER]++;
 				DebugAI(AI_MSG_INFO, pSoldier, String("ExecuteAction (AI_ACTION_TAKE_COVER): <set SkipCoverCheck>"));
 			}
 
@@ -1960,6 +1990,7 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
                     // loop found!
                     ActionDone( pSoldier );
                     EndAIGuysTurn( pSoldier );
+                    return(FALSE);
                 }
                 else
                 {
@@ -2113,7 +2144,7 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
                 SaveGame(ERROR_SAVE);
 #endif
                 // temporarily black list this gridno to stop enemy from going there
-                pSoldier->pathing.sBlackList = (INT16) pSoldier->aiData.usActionData;
+                pSoldier->pathing.sBlackList = pSoldier->aiData.usActionData;
 
                 DebugAI( String( "Setting blacklist for %d to %d", pSoldier->ubID, pSoldier->pathing.sBlackList ) );
 
@@ -2447,6 +2478,16 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
             {
                 pSoldier->BeginSoldierClimbDownRoof( );
             }
+            if (pSoldier->aiData.bAction == AI_ACTION_NONE)
+            {
+                return(FALSE);
+            }
+            if (pSoldier->usAnimState != CLIMBUPROOF && pSoldier->usAnimState != JUMPDOWNWALL && pSoldier->usAnimState != CLIMBDOWNROOF &&
+                pSoldier->usPendingAnimation != CLIMBUPROOF && pSoldier->usPendingAnimation != JUMPDOWNWALL && pSoldier->usPendingAnimation != CLIMBDOWNROOF)
+            {
+                ActionDone(pSoldier);
+                return(FALSE);
+            }
             break;
 
         case AI_ACTION_END_TURN:
@@ -2490,6 +2531,17 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
                 MercStealFromMerc( pSoldier, MercPtrs[usSoldierIndex] );
 				PossiblyStartEnemyTaunt( pSoldier, TAUNT_STEAL, usSoldierIndex );
 			}
+            if ( pSoldier->aiData.bAction == AI_ACTION_NONE )
+            {
+                return(FALSE);
+            }
+            if ( pSoldier->aiData.ubPendingAction == NO_PENDING_ACTION &&
+                 pSoldier->usAnimState != STEAL_ITEM && pSoldier->usAnimState != STEAL_ITEM_CROUCHED &&
+                 pSoldier->usPendingAnimation != STEAL_ITEM && pSoldier->usPendingAnimation != STEAL_ITEM_CROUCHED )
+            {
+                ActionDone(pSoldier);
+                return(FALSE);
+            }
 
             break;
         /////////////////////////////////////////////////////////////
@@ -2501,37 +2553,41 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
                 ReloadGun( pSoldier, &(pSoldier->inv[pSoldier->aiData.usActionData]), &(pSoldier->inv[bSlot]) );
 				if (Chance(gGameExternalOptions.iChanceSayAnnoyingPhrase) || GetMagSize(&(pSoldier->inv[pSoldier->aiData.usActionData])) > 4)
 					PossiblyStartEnemyTaunt( pSoldier, TAUNT_RELOAD );
-                ActionDone( pSoldier );
             }
+            ActionDone(pSoldier);
             break;
 
         case AI_ACTION_JUMP_WINDOW:
             {
 				pSoldier->BeginSoldierJumpWindowAI();
-				if(gfTurnBasedAI)
+				if (pSoldier->aiData.bAction == AI_ACTION_JUMP_WINDOW)
 				{
-					//if (pSoldier->bActionPoints >= GetAPsToJumpThroughWindows(pSoldier, FALSE) + GetAPsToLook(pSoldier))
-					if (pSoldier->bActionPoints >= GetAPsToLook(pSoldier))
+					if (gfTurnBasedAI)
 					{
-						pSoldier->aiData.bNextAction = AI_ACTION_CHANGE_FACING;
-						INT32 sClosestOpponent = ClosestKnownOpponent(pSoldier, NULL, NULL);
-						if(!TileIsOutOfBounds(sClosestOpponent))
-							pSoldier->aiData.usNextActionData = AIDirection(pSoldier->sGridNo, sClosestOpponent);
+						if (pSoldier->bActionPoints >= GetAPsToLook(pSoldier))
+						{
+							pSoldier->aiData.bNextAction = AI_ACTION_CHANGE_FACING;
+							INT32 sClosestOpponent = ClosestKnownOpponent(pSoldier, NULL, NULL);
+							if (!TileIsOutOfBounds(sClosestOpponent))
+								pSoldier->aiData.usNextActionData = AIDirection(pSoldier->sGridNo, sClosestOpponent);
+							else
+								pSoldier->aiData.usNextActionData = PreRandom(8);
+						}
 						else
-							pSoldier->aiData.usNextActionData = PreRandom(8);
+						{
+							pSoldier->aiData.bNextAction = AI_ACTION_END_TURN;
+							pSoldier->aiData.usNextActionData = 0;
+						}
 					}
 					else
 					{
-						pSoldier->aiData.bNextAction = AI_ACTION_END_TURN;
-						pSoldier->aiData.usNextActionData = 0;
-					}					
+						pSoldier->aiData.bNextAction = AI_ACTION_WAIT;
+						pSoldier->aiData.usNextActionData = REALTIME_AI_DELAY / 10;
+					}
+
+					if (pSoldier->usAnimState != JUMPWINDOWS && pSoldier->usPendingAnimation != JUMPWINDOWS)
+						ActionDone(pSoldier);
 				}
-				else
-				{
-					pSoldier->aiData.bNextAction = AI_ACTION_WAIT;
-					pSoldier->aiData.usNextActionData = REALTIME_AI_DELAY / 10;
-				}								
-				ActionDone( pSoldier );
             }
             break;
 
@@ -2669,6 +2725,11 @@ INT8 ExecuteAction(SOLDIERTYPE *pSoldier)
 				DebugAI(AI_MSG_INFO, pSoldier, String("CancelAIAction (AI_ACTION_HANDLE_ITEM): HandleItem error code %d", iRetCode));
 				CancelAIAction( pSoldier, FORCE);
 				EndAIGuysTurn(pSoldier);
+				return(FALSE);
+			}
+			else if (pSoldier->aiData.bAction == AI_ACTION_NONE)
+			{
+				return(FALSE);
 			}
 			break;
 
@@ -2972,6 +3033,7 @@ void HandleInitialRedAlert(INT8 bTeam)
 			pSoldier->aiData.bAlertStatus = __max(pSoldier->aiData.bAlertStatus, STATUS_RED);
 		}
 
+#ifndef JA2UB
 		pSoldier = FindSoldierByProfileID( JOE, FALSE );
 		if( pSoldier && 
 			pSoldier->bActive &&
@@ -2982,6 +3044,7 @@ void HandleInitialRedAlert(INT8 bTeam)
 		{
 			pSoldier->aiData.bAlertStatus = __max(pSoldier->aiData.bAlertStatus, STATUS_RED);
 		}
+#endif
 	}
 
 	// remember enemies are alerted, prevent another red alert from happening
@@ -3436,7 +3499,7 @@ void DebugAI( INT8 bMsgType, SOLDIERTYPE *pSoldier, STR szOutput, INT8 bAction )
 		if( pSoldier && pSoldier->aiData.bNextAction != AI_ACTION_NONE )
 		{
 			strcat(msg, " ");
-			strcat(msg, szAction[pSoldier->aiData.bNextAction]);
+			strcat(msg, SafeVerboseActionStr(pSoldier->aiData.bNextAction));
 
 			sprintf(buf, " %d", pSoldier->aiData.usNextActionData );
 			strcat(msg, buf);

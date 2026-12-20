@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Clean up scroll column mouse regions.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -598,6 +599,22 @@ BOOLEAN EnterBobbyRMailOrder()
 	return(TRUE);
 }
 
+static void RemoveGridScrollColumnRegions()
+{
+	if (gSelectedGridScrollColumnRegion != NULL)
+	{
+		for (INT32 i = 0; i < gSelectedGridScrollColumnRegionSize; i++)
+		{
+			MSYS_DisableRegion( &gSelectedGridScrollColumnRegion[i] );
+			MSYS_RemoveRegion( &gSelectedGridScrollColumnRegion[i] );
+		}
+		delete [] gSelectedGridScrollColumnRegion;
+		gSelectedGridScrollColumnRegion = NULL;
+		gSelectedGridScrollColumnRegionSize = 0;
+	}
+	gfDrawGridColumnMouseRegion = FALSE;
+}
+
 void ExitBobbyRMailOrder()
 {
 	UINT16 i;
@@ -654,19 +671,7 @@ void ExitBobbyRMailOrder()
 		MSYS_RemoveRegion( &gSelectedUpDownArrowOnGridScrollAreaRegion[0]);
 		MSYS_RemoveRegion( &gSelectedUpDownArrowOnGridScrollAreaRegion[1]);
 	}
-	if (gfDrawGridColumnMouseRegion == TRUE)
-	{
-		for(i=0; i<gSelectedGridScrollColumnRegionSize; i++)
-		{
-			MSYS_DisableRegion( &gSelectedGridScrollColumnRegion[i] );
-			MSYS_RemoveRegion( &gSelectedGridScrollColumnRegion[i] );
-		}
-		gfDrawGridColumnMouseRegion = FALSE;
-	}
-	if (gSelectedGridScrollColumnRegion != NULL)
-		delete [] gSelectedGridScrollColumnRegion;
-	gSelectedGridScrollColumnRegion = NULL;
-	gSelectedGridScrollColumnRegionSize = 0;
+	RemoveGridScrollColumnRegions();
 
 	//if the drop down box is active, destroy it
 	gubDropDownAction = BR_DROP_DOWN_DESTROY;
@@ -1236,20 +1241,9 @@ void DisplayPurchasedItems( BOOLEAN fCalledFromOrderPage, UINT16 usGridX, UINT16
 		usHeight = BOBBYR_GRID_SCROLL_COLUMN_HEIGHT_MINUS_ARROWS / guidivisor;
 		if (gfDrawGridColumnMouseRegion == FALSE || gSelectedGridScrollColumnRegionSize != guidivisor)
 		{
-			if (gSelectedGridScrollColumnRegion != NULL)
-			{
-				for(i=0; i<gSelectedGridScrollColumnRegionSize; i++)
-				{
-					MSYS_DisableRegion( &gSelectedGridScrollColumnRegion[i] );
-					MSYS_RemoveRegion( &gSelectedGridScrollColumnRegion[i] );
-				}
-				delete [] gSelectedGridScrollColumnRegion;
-			}
-			if (gSelectedGridScrollColumnRegionSize != guidivisor)
-			{
-				gSelectedGridScrollColumnRegion = new MOUSE_REGION[guidivisor];
-				gSelectedGridScrollColumnRegionSize = guidivisor;
-			}
+			RemoveGridScrollColumnRegions();
+			gSelectedGridScrollColumnRegion = new MOUSE_REGION[guidivisor];
+			gSelectedGridScrollColumnRegionSize = guidivisor;
 			for(i=0; i<guidivisor; i++)
 			{
 				MSYS_DefineRegion( &gSelectedGridScrollColumnRegion[i], usPosX, usPosY, (UINT16)(usPosX+BOBBYR_SCROLL_ARROW_WIDTH), (UINT16)(usPosY+usHeight), MSYS_PRIORITY_HIGH,
@@ -1263,6 +1257,10 @@ void DisplayPurchasedItems( BOOLEAN fCalledFromOrderPage, UINT16 usGridX, UINT16
 		}
 		//Draw the rectangle
 		DrawOrderGoldRectangle( usGridX, usGridY);
+	}
+	else
+	{
+		RemoveGridScrollColumnRegions();
 	}
 	DisplayShippingCosts( fCalledFromOrderPage, iSubTotal, usGridX, usGridY, iOrderNum );
 }

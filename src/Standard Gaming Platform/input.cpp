@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound input queue writes for double clicks and pack signed mouse coordinates safely.
+// Modified 2026-12-15 by the JA2 Native Port contributors: lock composed character folding and queue a Unicode key event when needed.
 // Modified 2026-11-09 by the JA2 Native Port contributors: FoldCharIntoLastKeyDown folds a composed WM_CHAR character into the KEY_DOWN/KEY_REPEAT atom of the same press (H-14, D-040d).
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 // WANNE: Only include _WIN32_WINNT WINVER in VS versions <= 2005
@@ -156,9 +158,7 @@ LRESULT CALLBACK MouseHandler(int Code, WPARAM wParam, LPARAM lParam)
 	ScreenToClient( ghWindow, &mpos);
 	gusMouseXPos = (INT16)mpos.x;
 	gusMouseYPos = (INT16)mpos.y;
-	uiParam = gusMouseYPos;
-	uiParam = uiParam << 16;
-	uiParam = uiParam | gusMouseXPos;
+	uiParam = ((UINT32)(UINT16)gusMouseYPos << 16) | (UINT16)gusMouseXPos;
 
 	switch (wParam)
 	{
@@ -340,16 +340,16 @@ void QueuePureEvent(UINT16 ubInputEvent, UINT32 usParam, UINT32 uiParam)
 	}
 }
 
-void InternalQueueEvent(UINT16 ubInputEvent, UINT32 usParam, UINT32 uiParam)
+void InternalQueueEvent(UINT16 ubInputEvent, UINT32 usParam, UINT32 uiParam, UINT16 keyStateFlags = 0)
 {
 	UINT32 uiTimer;
 	UINT16 usKeyState;
 
 	uiTimer = GetTickCount();
-	usKeyState = gfShiftState | gfCtrlState | gfAltState;
+	usKeyState = gfShiftState | gfCtrlState | gfAltState | keyStateFlags;
 
 	// Can we queue up one more event, if not, the event is lost forever
-	if (gusQueueCount == 256)
+	if (gusQueueCount >= 256)
 	{
 		// No more queue space
 		return;
@@ -410,26 +410,29 @@ void InternalQueueEvent(UINT16 ubInputEvent, UINT32 usParam, UINT32 uiParam)
 				gusTailIndex++;
 			}
 
-			// Now do double click
-			gEventQueue[gusTailIndex].uiTimeStamp = uiTimer;
-			gEventQueue[gusTailIndex].usKeyState = gusRecordedKeyState ;
-			gEventQueue[gusTailIndex].usEvent = LEFT_BUTTON_DBL_CLK;
-			gEventQueue[gusTailIndex].usParam = usParam;
-			gEventQueue[gusTailIndex].uiParam = uiParam;
-
-			// Increment the number of items on the input queue
-			gusQueueCount++;
-
-			// Increment the gusTailIndex pointer
-			if (gusTailIndex == 255)
+			if (gusQueueCount < 256)
 			{
-				// The gusTailIndex is about to wrap around the queue ring
-				gusTailIndex = 0;
-			}
-			else
-			{
-				// We simply increment the gusTailIndex
-				gusTailIndex++;
+				// Now do double click
+				gEventQueue[gusTailIndex].uiTimeStamp = uiTimer;
+				gEventQueue[gusTailIndex].usKeyState = gusRecordedKeyState ;
+				gEventQueue[gusTailIndex].usEvent = LEFT_BUTTON_DBL_CLK;
+				gEventQueue[gusTailIndex].usParam = usParam;
+				gEventQueue[gusTailIndex].uiParam = uiParam;
+
+				// Increment the number of items on the input queue
+				gusQueueCount++;
+
+				// Increment the gusTailIndex pointer
+				if (gusTailIndex == 255)
+				{
+					// The gusTailIndex is about to wrap around the queue ring
+					gusTailIndex = 0;
+				}
+				else
+				{
+					// We simply increment the gusTailIndex
+					gusTailIndex++;
+				}
 			}
 			return;
 		}
@@ -475,26 +478,38 @@ void InternalQueueEvent(UINT16 ubInputEvent, UINT32 usParam, UINT32 uiParam)
 
 	void ResetCharFold( void )
 	{
+		EnterCriticalSection(&gcsInputQueueLock);
 		gfCharFolded = FALSE;
+		LeaveCriticalSection(&gcsInputQueueLock);
 	}
 
 	BOOLEAN FoldCharIntoLastKeyDown( UINT32 usChar )
 	{
-		UINT16 idx;
-		InputAtom *pAtom;
-
+		EnterCriticalSection(&gcsInputQueueLock);
 		if( gfCharFolded )
+		{
+			LeaveCriticalSection(&gcsInputQueueLock);
 			return FALSE;
+		}
 		gfCharFolded = TRUE;
-		if( gusQueueCount == 0 )
-			return FALSE;
-		idx = ( gusTailIndex == 0 ) ? 255 : (UINT16)( gusTailIndex - 1 );
-		pAtom = &gEventQueue[ idx ];
-		if( pAtom->usEvent != KEY_DOWN && pAtom->usEvent != KEY_REPEAT )
-			return FALSE;
-		pAtom->usParam = usChar;
-		pAtom->usKeyState |= KEYSTATE_UNICODE_CHAR;
-		return TRUE;
+
+		const UINT16 idx = ( gusTailIndex == 0 ) ? 255 : (UINT16)( gusTailIndex - 1 );
+		InputAtom &atom = gEventQueue[idx];
+		BOOLEAN queued = TRUE;
+		if( gusQueueCount > 0 && ( atom.usEvent == KEY_DOWN || atom.usEvent == KEY_REPEAT ) )
+		{
+			atom.usParam = usChar;
+			atom.usKeyState |= KEYSTATE_UNICODE_CHAR;
+		}
+		else
+		{
+			const UINT16 previousCount = gusQueueCount;
+			InternalQueueEvent(KEY_DOWN, usChar, 0, KEYSTATE_UNICODE_CHAR);
+			queued = gusQueueCount > previousCount;
+		}
+
+		LeaveCriticalSection(&gcsInputQueueLock);
+		return queued;
 	}
 
 #endif

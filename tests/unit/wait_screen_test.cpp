@@ -14,6 +14,8 @@ CRITICAL_SECTION *ja2n_game_loop_cs() {
   static CRITICAL_SECTION lock{};
   return &lock;
 }
+bool ja2n_sgp_is_shut_down() { return true; }
+bool ja2n_sgp_has_active_clock_workers() { return false; }
 
 namespace {
 constexpr Uint32 kWindowStart = 1000;

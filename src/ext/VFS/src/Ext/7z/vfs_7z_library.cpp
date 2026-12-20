@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: free the 7z archive database, decode UTF-16 names, and preserve mount paths.
 /* 
  * bfVFS : vfs/Ext/7z/vfs_7z_library.cpp
  *  - implements Library interface, creates library object from uncompressed 7-zip archive files
@@ -184,6 +185,12 @@ bool vfs::CUncompressed7zLibrary::init()
 		sz::CrcGenerateTable();
 
 		sz::SzArEx_Init(&db);
+		struct ArchiveDatabaseGuard
+		{
+			sz::CSzArEx& db;
+			sz::ISzAlloc& alloc;
+			~ArchiveDatabaseGuard() { sz::SzArEx_Free(&db, &alloc); }
+		} dbGuard = { db, allocImp };
 		if( SZ_OK != (res = sz::SzArEx_Open(&db, &lookStream.s, &allocImp, &allocTempImp)) )
 		{
 			VFS_THROW(_BS(L"Could not open 7z archive [") << m_libraryFile->getPath() << L"]" << _BS::wget);
@@ -204,13 +211,53 @@ bool vfs::CUncompressed7zLibrary::init()
 				continue;
 			}
 			size_t fsize = SzArEx_GetFileNameUtf16(&db, i, NULL);
-			if(fsize >= fname_buffer.size())
+			if(fsize == 0)
 			{
-				fname_buffer.resize(fsize + 32);
+				continue;
 			}
-			fsize = SzArEx_GetFileNameUtf16(&db, i, &fname_buffer[0]);
-			fname_buffer[fsize] = 0;
-			vfs::Path sPath((wchar_t*)&fname_buffer[0]);
+			if(fsize > fname_buffer.size())
+			{
+				fname_buffer.resize(fsize);
+			}
+			SzArEx_GetFileNameUtf16(&db, i, fname_buffer.data());
+			if(fname_buffer[fsize - 1] == 0)
+			{
+				--fsize;
+			}
+			if(fsize == 0)
+			{
+				continue;
+			}
+
+			std::wstring wname;
+			wname.reserve(fsize);
+			for(size_t j = 0; j < fsize; ++j)
+			{
+				vfs::UInt32 codePoint = fname_buffer[j];
+				if(codePoint >= 0xD800 && codePoint <= 0xDFFF)
+				{
+					if(codePoint < 0xDC00 && j + 1 < fsize &&
+					   fname_buffer[j + 1] >= 0xDC00 && fname_buffer[j + 1] <= 0xDFFF)
+					{
+						vfs::UInt16 trail = fname_buffer[++j];
+						if(sizeof(wchar_t) == 2)
+						{
+							wname.push_back(static_cast<wchar_t>(codePoint));
+							codePoint = trail;
+						}
+						else
+						{
+							codePoint = 0x10000 + ((codePoint - 0xD800) << 10) + (trail - 0xDC00);
+						}
+					}
+					else
+					{
+						codePoint = 0xFFFD;
+					}
+				}
+				wname.push_back(static_cast<wchar_t>(codePoint));
+			}
+			vfs::Path sPath{vfs::String(wname)};
 			sPath.splitLast(oDir,oFile);
 			oDirPath = m_mountPoint;
 			if(!oDir.empty())
@@ -246,7 +293,7 @@ bool vfs::CUncompressed7zLibrary::init()
 			}
 			else
 			{
-				pLD = new vfs::CLibDirectory(oDir,oDirPath);
+				pLD = new vfs::CLibDirectory(oDirPath,oDirPath);
 				m_dirs.insert(std::make_pair(oDirPath,pLD));
 			}
 			// create file

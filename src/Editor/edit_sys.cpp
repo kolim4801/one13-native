@@ -1,3 +1,5 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: correct cliff scan column strides and bounds, and limit row retries.
+// Modified 2026-12-16 by the JA2 Native Port contributors: use column stride and inclusive lower bounds for vertical terrain smoothing.
 #ifdef PRECOMPILEDHEADERS
 	#include "Editor All.h"
 #else
@@ -1489,7 +1491,7 @@ L01:
 		{
 			if((gpWorldLevelData[x+y*WORLD_COLS].uiFlags & MAPELEMENT_RAISE_LAND_START))
 			{
-				if(x<WORLD_ROWS-1 && !(gpWorldLevelData[(x+1)+y*WORLD_COLS].uiFlags & MAPELEMENT_RAISE_LAND_START))
+				if(x<WORLD_COLS-1 && !(gpWorldLevelData[(x+1)+y*WORLD_COLS].uiFlags & MAPELEMENT_RAISE_LAND_START))
 				{
 					if(iNumberOfRaises < 3)
 						iNumberOfRaises++;
@@ -1499,7 +1501,7 @@ L01:
 			{
 //RaiseLevelDebug(1, (x+y*WORLD_COLS), iNumberOfRaises);
 				gpWorldLevelData[x+y*WORLD_COLS].sHeight = iNumberOfRaises * WORLD_CLIFF_HEIGHT;
-				if(x<WORLD_ROWS-1 && !(gpWorldLevelData[(x-1)+y*WORLD_COLS].uiFlags & MAPELEMENT_RAISE_LAND_END))
+				if(x>0 && x<WORLD_COLS-1 && !(gpWorldLevelData[(x-1)+y*WORLD_COLS].uiFlags & MAPELEMENT_RAISE_LAND_END))
 				{
 					if(iNumberOfRaises)
 					{
@@ -1653,7 +1655,7 @@ void RaiseWorldLandOld(void)//dnl ch3 230909
 	// run through again, this pass is for placing raiselandstart in rows that have raiseland end but no raiselandstart
 	for (cnt=WORLD_MAX-1; cnt >=0 ; cnt--)
 	{
-		if(cnt%WORLD_ROWS==WORLD_ROWS-1)
+		if (cnt % WORLD_COLS == WORLD_COLS - 1)
 		{
 		// start of new row
 		fRaiseSet=FALSE;
@@ -1666,12 +1668,16 @@ void RaiseWorldLandOld(void)//dnl ch3 230909
 		{
 			// there is a dropoff without a rise.
 			// back up and set beginning to raiseland start
-			gpWorldLevelData[cnt+((WORLD_ROWS-1)-(cnt%WORLD_ROWS))].uiFlags &= (~MAPELEMENT_RAISE_LAND_END );
-			gpWorldLevelData[cnt+((WORLD_ROWS-1)-(cnt%WORLD_ROWS))].uiFlags|=MAPELEMENT_RAISE_LAND_START;
-			if(cnt+((WORLD_ROWS-1)-(cnt%WORLD_ROWS))-WORLD_ROWS >0)
+			INT32 rowEnd = cnt + ((WORLD_COLS - 1) - (cnt % WORLD_COLS));
+			if (rowEnd >= 0 && rowEnd < WORLD_MAX)
 			{
-				gpWorldLevelData[cnt+((WORLD_ROWS-1)-(cnt%WORLD_ROWS))-WORLD_ROWS].uiFlags &= (~MAPELEMENT_RAISE_LAND_END );
-				gpWorldLevelData[cnt+((WORLD_ROWS-1)-(cnt%WORLD_ROWS))-WORLD_ROWS].uiFlags|=MAPELEMENT_RAISE_LAND_START;
+				gpWorldLevelData[rowEnd].uiFlags &= ~MAPELEMENT_RAISE_LAND_END;
+				gpWorldLevelData[rowEnd].uiFlags |= MAPELEMENT_RAISE_LAND_START;
+			}
+			if (rowEnd - WORLD_COLS >= 0 && rowEnd - WORLD_COLS < WORLD_MAX)
+			{
+				gpWorldLevelData[rowEnd - WORLD_COLS].uiFlags &= ~MAPELEMENT_RAISE_LAND_END;
+				gpWorldLevelData[rowEnd - WORLD_COLS].uiFlags |= MAPELEMENT_RAISE_LAND_START;
 			}
 			fRaiseSet=TRUE;
 		}
@@ -1681,7 +1687,13 @@ void RaiseWorldLandOld(void)//dnl ch3 230909
 	// start at y=159, x= 80 and go to x=159, y=80
 
 	// now check along x=159, y=80 to x=80, y=0
-	for (cnt=( ( WORLD_COLS * WORLD_ROWS ) - ( WORLD_ROWS / 2 ) * ( WORLD_ROWS - 2 ) - 1 ); cnt >WORLD_ROWS-1 ; cnt-=(WORLD_ROWS+1))
+	INT32 diagonalStart = WORLD_MAX - (WORLD_COLS / 2) * (WORLD_COLS - 2) - 1;
+	if (diagonalStart < 0)
+		diagonalStart = 0;
+	if (diagonalStart >= WORLD_MAX)
+		diagonalStart = WORLD_MAX - 1;
+
+	for (cnt = diagonalStart; cnt > WORLD_COLS - 1 && cnt < WORLD_MAX; cnt -= WORLD_COLS + 1)
 	{
 		if( fAboutToRaise == TRUE )
 		{
@@ -1689,18 +1701,26 @@ void RaiseWorldLandOld(void)//dnl ch3 230909
 			fAboutToRaise = FALSE;
 		}
 
-		if ((gpWorldLevelData[cnt].uiFlags&MAPELEMENT_RAISE_LAND_START)||(gpWorldLevelData[cnt-1].uiFlags&MAPELEMENT_RAISE_LAND_START)||(gpWorldLevelData[ cnt + 1 ].uiFlags&MAPELEMENT_RAISE_LAND_START))
+		UINT32 cliffFlags = gpWorldLevelData[cnt].uiFlags;
+		if (cnt >= 1)
+			cliffFlags |= gpWorldLevelData[cnt - 1].uiFlags;
+		if (cnt + 1 < WORLD_MAX)
+			cliffFlags |= gpWorldLevelData[cnt + 1].uiFlags;
+
+		if (cliffFlags & MAPELEMENT_RAISE_LAND_START)
 		{
 			fAboutToRaise = TRUE;
 			fRaiseSet = FALSE;
 		}
-		else if((gpWorldLevelData[cnt].uiFlags&MAPELEMENT_RAISE_LAND_END)||(gpWorldLevelData[cnt-1].uiFlags&MAPELEMENT_RAISE_LAND_END) || ( gpWorldLevelData[cnt+1].uiFlags&MAPELEMENT_RAISE_LAND_END) )
+		else if (cliffFlags & MAPELEMENT_RAISE_LAND_END)
 		{
 			fRaiseSet=FALSE;
 		}
 		if (fRaiseSet)
 		{
-			gpWorldLevelData[cnt+((WORLD_ROWS-1)-(cnt%WORLD_ROWS))].uiFlags|=MAPELEMENT_RAISE_LAND_START;
+			INT32 rowEnd = cnt + ((WORLD_COLS - 1) - (cnt % WORLD_COLS));
+			if (rowEnd >= 0 && rowEnd < WORLD_MAX)
+				gpWorldLevelData[rowEnd].uiFlags |= MAPELEMENT_RAISE_LAND_START;
 			//gpWorldLevelData[cnt].uiFlags|=MAPELEMENT_RAISE_LAND_START;
 			//gpWorldLevelData[cnt-1].uiFlags|=MAPELEMENT_RAISE_LAND_START;
 			//DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("Land Raise start at count: %d is raised",cnt ));
@@ -1717,14 +1737,6 @@ void RaiseWorldLandOld(void)//dnl ch3 230909
 
 	for (cnt=WORLD_MAX-1; cnt >= 0;	cnt--)
 	{
-		//	reset the RAISE to FALSE
-		// End of the row
-		if ( !(cnt % WORLD_ROWS) )
-		{
-			iNumberOfRaises = 0;
-			iStartNumberOfRaises = 0;
-		}
-
 		if( ( gpWorldLevelData[cnt].uiFlags & MAPELEMENT_RAISE_LAND_END ) )
 		{
 			if( cnt > 1 )
@@ -1748,41 +1760,45 @@ void RaiseWorldLandOld(void)//dnl ch3 230909
 			}
 		}
 
-		// look at number of raises.. if negative, then we have more downs than ups, restart row with raises + 1;
-		// now raise land of any tile while the flag is on
-		if( iNumberOfRaises < 0 )
+		if (iNumberOfRaises < 0)
 		{
-			// something wrong, reset cnt
-			iStartNumberOfRaises++;
-			cnt += WORLD_ROWS - cnt % WORLD_ROWS;
-			iNumberOfRaises = iStartNumberOfRaises;
-			continue;
+			if (iStartNumberOfRaises < 64)
+			{
+				// The loop decrement lands on the last tile of this row.
+				cnt += WORLD_COLS - (cnt % WORLD_COLS);
+				iNumberOfRaises = ++iStartNumberOfRaises;
+				continue;
+			}
+			iNumberOfRaises = 0;
 		}
 
-		if( iNumberOfRaises >= 0 )
+		gpWorldLevelData[cnt].sHeight = iNumberOfRaises * WORLD_CLIFF_HEIGHT;
+
+		// Reset after finishing the leftmost tile so retries keep their count.
+		if ( !(cnt % WORLD_COLS) )
 		{
-			//DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("Land Raise start at count: %d is raised",cnt ));
-			gpWorldLevelData[cnt].sHeight=iNumberOfRaises * WORLD_CLIFF_HEIGHT;
+			iNumberOfRaises = 0;
+			iStartNumberOfRaises = 0;
 		}
 	}
 
 	for (cnt=WORLD_MAX-1; cnt >= 0;	cnt--)
 	{
-		if( ( cnt < WORLD_MAX - WORLD_ROWS ) && ( cnt > WORLD_ROWS ) )
+		if( ( cnt < WORLD_MAX - WORLD_COLS ) && ( cnt >= WORLD_COLS ) )
 		{
-			if( ( gpWorldLevelData[cnt + WORLD_ROWS ].sHeight == gpWorldLevelData[cnt - WORLD_ROWS ].sHeight ) && ( gpWorldLevelData[ cnt	].sHeight!= gpWorldLevelData[cnt - WORLD_ROWS ].sHeight ) )
+			if( ( gpWorldLevelData[cnt + WORLD_COLS ].sHeight == gpWorldLevelData[cnt - WORLD_COLS ].sHeight ) && ( gpWorldLevelData[ cnt	].sHeight!= gpWorldLevelData[cnt - WORLD_COLS ].sHeight ) )
 			{
-				gpWorldLevelData[cnt].sHeight = gpWorldLevelData[cnt + WORLD_ROWS ].sHeight;
+				gpWorldLevelData[cnt].sHeight = gpWorldLevelData[cnt + WORLD_COLS ].sHeight;
 			}
-			else if( ( gpWorldLevelData[ cnt ].sHeight > gpWorldLevelData[cnt - WORLD_ROWS ].sHeight )&& ( gpWorldLevelData[cnt + WORLD_ROWS ].sHeight != gpWorldLevelData[cnt - WORLD_ROWS ].sHeight ) && ( gpWorldLevelData[cnt ].sHeight > gpWorldLevelData[cnt + WORLD_ROWS ].sHeight ) )
+			else if( ( gpWorldLevelData[ cnt ].sHeight > gpWorldLevelData[cnt - WORLD_COLS ].sHeight )&& ( gpWorldLevelData[cnt + WORLD_COLS ].sHeight != gpWorldLevelData[cnt - WORLD_COLS ].sHeight ) && ( gpWorldLevelData[cnt ].sHeight > gpWorldLevelData[cnt + WORLD_COLS ].sHeight ) )
 			{
-				if( gpWorldLevelData[cnt - WORLD_ROWS ].sHeight > gpWorldLevelData[cnt + WORLD_ROWS ].sHeight )
+				if( gpWorldLevelData[cnt - WORLD_COLS ].sHeight > gpWorldLevelData[cnt + WORLD_COLS ].sHeight )
 				{
-					gpWorldLevelData[ cnt ].sHeight = gpWorldLevelData[cnt - WORLD_ROWS ].sHeight;
+					gpWorldLevelData[ cnt ].sHeight = gpWorldLevelData[cnt - WORLD_COLS ].sHeight;
 				}
 				else
 				{
-					gpWorldLevelData[ cnt ].sHeight = gpWorldLevelData[cnt + WORLD_ROWS ].sHeight;
+					gpWorldLevelData[ cnt ].sHeight = gpWorldLevelData[cnt + WORLD_COLS ].sHeight;
 				}
 			}
 		}

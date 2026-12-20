@@ -10,6 +10,14 @@
 #include <semaphore.h>
 #include <unistd.h>
 
+#if defined(__SANITIZE_ADDRESS__)
+#define JA2N_PROFILE_TEST_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define JA2N_PROFILE_TEST_ASAN 1
+#endif
+#endif
+
 namespace {
 constexpr uint64_t kReportUs = 5000000;
 uint64_t now_us = 1000000;
@@ -108,7 +116,7 @@ int main() {
 
   FILE *log = fdopen(capture[0], "r");
   check(log != nullptr, "open captured profile log");
-#if defined(__GLIBC__) && !defined(JA2N_NO_MALLOC_COUNT)
+#if defined(__GLIBC__) && !defined(JA2N_NO_MALLOC_COUNT) && !defined(JA2N_PROFILE_TEST_ASAN)
   expect_report(log, " allocs 30.0/loop (6/s) in-loop 3.0/loop\n");
   expect_report(log, " allocs 0.0/loop (0/s) in-loop 0.0/loop\n");
 #else

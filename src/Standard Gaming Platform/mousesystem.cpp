@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: advance through mouse regions when scanning for an unused ID.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 
 //=================================================================================================
@@ -464,6 +465,7 @@ INT32 MSYS_GetNewID(void)
 			{
 				if(node->IDNumber == Current)
 					found=TRUE;
+				node = node->next;
 			}
 
 			if(found && Current < MSYS_ID_MAX)	// Current ID is in use, and their are more to scan

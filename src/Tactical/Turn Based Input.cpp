@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate tactical portrait swap positions and face slots, and vehicle and seat indices before checking blocked shots.
 // Modified 2026-12-12 by the JA2 Native Port contributors: use the shared tactical vehicle entry action.
 // Modified 2026-12-10 by the JA2 Native Port contributors: share native goggle switching with the tactical action strip.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
@@ -1044,9 +1045,12 @@ void	QueryTBRightButton( UINT32 *puiNewEvent )
 									pSoldier = MercPtrs[ gusSelectedSoldier ];
 									if( pSoldier->flags.uiStatusFlags & ( SOLDIER_DRIVER | SOLDIER_PASSENGER ) )
 									{
-										SOLDIERTYPE *pVehicle = GetSoldierStructureForVehicle( pSoldier->iVehicleId );
-										INT8 bSeatIndex = GetSeatIndexFromSoldier( pSoldier );
-										if( gNewVehicle[ pVehicleList[ pSoldier->iVehicleId ].ubVehicleType ].VehicleSeats[bSeatIndex].fBlockedShots == TRUE )
+										const BOOLEAN fValidVehicle = VehicleIdIsValid( pSoldier->iVehicleId );
+										const INT32 iVehicleType = fValidVehicle ? pVehicleList[ pSoldier->iVehicleId ].ubVehicleType : -1;
+										const INT8 bSeatIndex = fValidVehicle ? GetSeatIndexFromSoldier( pSoldier ) : -1;
+										if( !fValidVehicle || iVehicleType < 0 || iVehicleType >= NUM_PROFILES ||
+											bSeatIndex < 0 || bSeatIndex >= MAXPASSENGERS ||
+											gNewVehicle[ iVehicleType ].VehicleSeats[bSeatIndex].fBlockedShots == TRUE )
 										{
 											ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pVehicleSeatsStrings[0] );
 											break;
@@ -7023,15 +7027,20 @@ void SwapMercPortraits ( SOLDIERTYPE *pSoldier, INT8 bDirection )
 	INT32 iSourceFace;
 	INT32 iTargetFace;
 	UINT8 ubGroupID = pSoldier->ubGroupID;
-	INT8 bOldPosition = GetTeamSlotFromPlayerID ( MercPtrs[ ubSourceMerc ]->ubID );
+	INT8 bOldPosition = GetTeamSlotFromPlayerID ( pSoldier->ubID );
 	INT8 bNewPosition = bOldPosition + bDirection;
+	if ( bOldPosition < 0 || bNewPosition < 0 )
+		return;
+
 	SOLDIERTYPE TempMenptr = Menptr[ ubSourceMerc ];
 
 	// anv: vehicle passengers are swapped differently
 	if( pSoldier->flags.uiStatusFlags & ( SOLDIER_DRIVER | SOLDIER_PASSENGER ) )
 	{
 		SOLDIERTYPE *pVehicle = GetSoldierStructureForVehicle( pSoldier->iVehicleId );
-		if( pVehicle != NULL && bNewPosition < gNewVehicle[ pVehicleList[ pVehicle->bVehicleID ].ubVehicleType ].iNewSeatingCapacities )
+		if ( pVehicle != NULL && VehicleIdIsValid( pVehicle->bVehicleID ) &&
+			bNewPosition < MAXPASSENGERS &&
+			bNewPosition < gNewVehicle[ pVehicleList[ pVehicle->bVehicleID ].ubVehicleType ].iNewSeatingCapacities )
 		{
 			if( SwapVehicleSeat( pVehicle, pSoldier, bNewPosition ) )
 			{
@@ -7045,6 +7054,9 @@ void SwapMercPortraits ( SOLDIERTYPE *pSoldier, INT8 bDirection )
 		return;
 	}
 
+	if ( bNewPosition >= NUM_TEAM_SLOTS )
+		return;
+
 	// check if new position is occupied by another merc? we won't replace an empty slot
 	if ( gTeamPanel[ bNewPosition ].fOccupied && gTeamPanel[ bNewPosition ].ubID != NOBODY )
 	{
@@ -7053,6 +7065,10 @@ void SwapMercPortraits ( SOLDIERTYPE *pSoldier, INT8 bDirection )
 		// store face indexes
 		iSourceFace = MercPtrs[ ubSourceMerc ]->iFaceIndex;
 		iTargetFace = MercPtrs[ ubTargetMerc ]->iFaceIndex;
+		if ( iSourceFace < 0 || iSourceFace >= NUM_FACE_SLOTS ||
+			iTargetFace < 0 || iTargetFace >= NUM_FACE_SLOTS )
+			return;
+
 		FACETYPE TempFace = gFacesData[ iSourceFace ];
 
 		// swap the data

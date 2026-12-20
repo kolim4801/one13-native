@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: clear buffered read state after reaching EOF.
 /* 
  * bfVFS : vfs/Core/File/vfs_buffer_file.cpp
  *  - Buffer in RAM, implements File interface to unify usage of file and memory
@@ -115,18 +116,18 @@ bool vfs::CBufferFile::openRead()
 }
 vfs::size_t vfs::CBufferFile::read(vfs::Byte* data, vfs::size_t bytesToRead)
 {
-	if(!m_buffer.eof())
+	IS_FILE_VALID();
+	VFS_THROW_IFF(m_isOpen_read || this->openRead(), ERROR_FILE(L"open error"));
+
+	m_buffer.read(static_cast<Byte*>(data), bytesToRead);
+	std::streamsize bytesRead = m_buffer.gcount();
+
+	VFS_THROW_IFF( m_buffer.good() || (m_buffer.eof() && !m_buffer.bad()), ERROR_FILE(L"read error") );
+	if(m_buffer.eof())
 	{
-		IS_FILE_VALID();
-		VFS_THROW_IFF(m_isOpen_read || this->openRead(), ERROR_FILE(L"open error"));
-
-		m_buffer.read(static_cast<Byte*>(data), bytesToRead);
-		std::streamsize bytesRead = m_buffer.gcount();
-
-		VFS_THROW_IFF( m_buffer.good() || m_buffer.eof(), ERROR_FILE(L"read error") );
-		return (vfs::size_t)bytesRead;
+		m_buffer.clear();
 	}
-	return 0;
+	return (vfs::size_t)bytesRead;
 }
 
 vfs::size_t vfs::CBufferFile::getReadPosition()

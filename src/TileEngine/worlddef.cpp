@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: use column stride for world direction offsets.
+// Modified 2026-12-15 by the JA2 Native Port contributors: reset player soldier Plus AI state when trashing the world.
 // Modified 2026-12-13 by the JA2 Native Port contributors: preserve raw struct and onroof layers during AIMNAS batch loading.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // Modified 2026-12-02 by the JA2 Native Port contributors: reject malformed exit-grid sections. Support UB 5.27 map metadata. Accept stale split indices for empty edgepoint arrays and allow missing optional extended item sheets.
@@ -5,6 +7,9 @@
 #include "builddefines.h"
 #ifdef JA2_NATIVE
 #include "../platform/schedule_disk.h"
+#endif
+#ifdef JA2_PLUS_AI
+#include "ja2_plus_ai.h"
 #endif
 
 #ifdef PRECOMPILEDHEADERS
@@ -3646,8 +3651,10 @@ void TrashWorld( void )
 		{
 			if ( pSoldier->bTeam == gbPlayerNum )
 			{
-				// Just delete levelnode
 				pSoldier->pLevelNode = NULL;
+#ifdef JA2_PLUS_AI
+				ja2n_plus_ai_reset_soldier((UINT16)cnt);
+#endif
 			}
 			else
 			{
@@ -4616,17 +4623,17 @@ void SetWorldSize(INT32 nWorldRows, INT32 nWorldCols)
 	dirDelta[0]= -WORLD_COLS;
 	dirDelta[1]= 1-WORLD_COLS;
 	dirDelta[3]= 1+WORLD_COLS;
-	dirDelta[4]= WORLD_ROWS;
-	dirDelta[5]= WORLD_ROWS-1;
-	dirDelta[7]= -WORLD_ROWS-1;
+	dirDelta[4]= WORLD_COLS;
+	dirDelta[5]= WORLD_COLS-1;
+	dirDelta[7]= -WORLD_COLS-1;
 
-	DirIncrementer[0] = -WORLD_ROWS;
-	DirIncrementer[1] = 1-WORLD_ROWS;
-	DirIncrementer[3] = 1+WORLD_ROWS;
-	DirIncrementer[4] = WORLD_ROWS;
-	DirIncrementer[5] = WORLD_ROWS-1;
+	DirIncrementer[0] = -WORLD_COLS;
+	DirIncrementer[1] = 1-WORLD_COLS;
+	DirIncrementer[3] = 1+WORLD_COLS;
+	DirIncrementer[4] = WORLD_COLS;
+	DirIncrementer[5] = WORLD_COLS-1;
 	DirIncrementer[6] = -1;
-	DirIncrementer[7] = -WORLD_ROWS-1;
+	DirIncrementer[7] = -WORLD_COLS-1;
 
 	gsTempActionGridNo = NOWHERE;
 	gsOverItemsGridNo = NOWHERE;

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate boarded helicopter seats before exporting profiles.
 // Modified 2026-12-09 by the JA2 Native Port contributors: scale tactical chopper extraction capacity to active ubSquadSize (6/8/10).
 // Modified 2026-12-02 by the JA2 Native Port contributors: animate tactical chopper extraction.
 // Modified 2026-12-02 by the JA2 Native Port contributors: search the full map for open-air helicopter drops.
@@ -543,9 +544,19 @@ static void FinishChopperExtract( BOOLEAN complete = FALSE, BOOLEAN worldReplace
 {
 #ifdef JA2_SDL
 	UINT8 boardedProfiles[MAX_MERC_IN_HELI];
-	const size_t boardedCount = complete && !worldReplaced ? gbCurDrop : 0;
-	for ( size_t i = 0; i < boardedCount; ++i )
-		boardedProfiles[i] = MercPtrs[gusHeliSeats[i]]->ubProfile;
+	const size_t occupiedSeats = (size_t)(gbNumHeliSeatsOccupied > 0 ? gbNumHeliSeatsOccupied : 0);
+	size_t count = (complete && !worldReplaced && gbCurDrop > 0) ? (size_t)gbCurDrop : 0;
+	if ( count > MAX_MERC_IN_HELI )
+		count = MAX_MERC_IN_HELI;
+	if ( count > occupiedSeats )
+		count = occupiedSeats;
+
+	size_t boardedCount = 0;
+	for ( size_t i = 0; i < count; ++i )
+	{
+		if ( gusHeliSeats[i] < TOTAL_SOLDIERS && MercPtrs[gusHeliSeats[i]] != NULL )
+			boardedProfiles[boardedCount++] = MercPtrs[gusHeliSeats[i]]->ubProfile;
+	}
 #endif
 	if ( gpHeli && !worldReplaced )
 		DeleteAniTile( gpHeli );

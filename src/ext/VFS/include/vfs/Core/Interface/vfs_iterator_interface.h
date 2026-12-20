@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: clone iterator implementations when copying and release replaced implementations.
 /* 
  * bfVFS : vfs/Core/Interface/vfs_iterator_interface.h
  *  - generic interface to iterate over files in locations
@@ -49,18 +50,26 @@ namespace vfs
 				_obj = _iter_impl->value();
 			}
 		}
+		TIterator(TIterator const& t)
+			: _obj(t._obj), _iter_impl(t._iter_impl ? t._iter_impl->clone() : NULL)
+		{
+		}
 		~TIterator()
 		{
 			if(_iter_impl) delete _iter_impl;
 		};
 		TIterator& operator=(TIterator const& t)
 		{
-			_obj = t._obj;
-			_iter_impl = NULL;
-			if(t._iter_impl)
+			if(this == &t) return *this;
+
+			IImplementation* replacement = t._iter_impl ? t._iter_impl->clone() : NULL;
+			if(_iter_impl)
 			{
-				_iter_impl = t._iter_impl->clone();
+				delete _iter_impl;
+				_iter_impl = NULL;
 			}
+			_obj = t._obj;
+			_iter_impl = replacement;
 			return *this;
 		}
 		//////////////////////////////

@@ -1,4 +1,6 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: remove stray format specifiers from the autofire trait help.
+// Modified 2026-12-15 by the JA2 Native Port contributors: fix the cover display separator and Polish UTF-8 labels.
+// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: This pragma should not be needed anymore for Polish version, after we set the encoding to UTF8 
 // WANNE: Yes we need this here exclusivly in Polish version, because we do not have a codepage in the code like for other versions.
 //#pragma setlocale("POLISH")
@@ -104,7 +106,7 @@ STR16 gzIMPMajorTraitsHelpTextsAutoWeapons[]=
 	u"-%d%s do liczby PA potrzebnych do strzału erkaemem w trybie automatycznym lub serią\n",
 	u"-%d%s do liczby PA potrzebnych do przygotowania erkaemu\n",
 	u"Kara do szansy trafienia ogniem automatycznym/serią jest zmniejszona o %d%s\n",
-	u"Zmniejszona szansa na wystrzelenie przez przypadek większej liczby pocisków w ogniu automatycznym o -%d%s\n",
+	u"Zmniejszona szansa na wystrzelenie przez przypadek większej liczby pocisków w ogniu automatycznym\n",
 
 };
 STR16 gzIMPMajorTraitsHelpTextsHeavyWeapons[]=
@@ -502,11 +504,11 @@ STR16 gzDisplayCoverText[]=
 	u"Pustynia i miasto",
 	u"Pustynia i śnieg",
 	u"Miasto i śnieg",
-	u"-" // yes empty for now
-	u"Os&#322;ona: %d/100, O&#347;wietlenie: %d/100",
-	u"Odg&#322;os krok�w",
-	u"Trudno&#347;&#263; skradania",
-	u"Poziom pu&#322;apek",
+	u"-", // yes empty for now
+	u"Osłona: %d/100, Oświetlenie: %d/100",
+	u"Odgłos kroków",
+	u"Trudność skradania",
+	u"Poziom pułapek",
 };
 
 

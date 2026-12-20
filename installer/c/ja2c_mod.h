@@ -39,6 +39,7 @@ typedef struct {
     size_t opt_layer_count;
     char archive_subpath[256];
     char target_dir[64];
+    char converter[128];
     char extra_src[16][256];
     char extra_dst[16][64];
     size_t extra_subpath_count;

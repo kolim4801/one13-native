@@ -359,6 +359,41 @@ void test_multiple_authored_reactions_keep_their_own_slots(const std::string& pa
     assert(!wrong_version.load(path, 540));
 }
 
+void test_missing_shared_profile_directories(const TempDir& scratch)
+{
+    const auto profiles = scratch.path + "/Profiles";
+    const auto shared = profiles + "/Shared";
+    const auto feed = shared + "/feed.bin";
+    const auto read = shared + "/read.bin";
+    const DailyPost post{200, 200, 3000, 3, 0};
+
+    DailyJournal journal;
+    assert(journal.load(feed, 100));
+    assert(std::ifstream(feed).good());
+    assert(std::remove(feed.c_str()) == 0);
+#ifdef _WIN32
+    assert(_rmdir(shared.c_str()) == 0);
+    assert(_rmdir(profiles.c_str()) == 0);
+#else
+    assert(rmdir(shared.c_str()) == 0);
+    assert(rmdir(profiles.c_str()) == 0);
+#endif
+
+    ja2n_field_web::DailyReadHistory history;
+    assert(history.load(read));
+    assert(history.mark(post));
+    ja2n_field_web::DailyReadHistory reopened;
+    assert(reopened.load(read) && reopened.contains(post));
+    assert(std::remove(read.c_str()) == 0);
+#ifdef _WIN32
+    assert(_rmdir(shared.c_str()) == 0);
+    assert(_rmdir(profiles.c_str()) == 0);
+#else
+    assert(rmdir(shared.c_str()) == 0);
+    assert(rmdir(profiles.c_str()) == 0);
+#endif
+}
+
 void test_read_history_survives_reload_and_distinguishes_timelines(TempDir& scratch)
 {
     using ja2n_field_web::DailyReadHistory;
@@ -431,6 +466,7 @@ int main()
     test_other_campaign_runs(scratch);
     test_reaction_does_not_replace_the_scheduled_conversation(scratch.file("reactions.bin"));
     test_multiple_authored_reactions_keep_their_own_slots(scratch.file("authored-reactions.bin"));
+    test_missing_shared_profile_directories(scratch);
     test_read_history_survives_reload_and_distinguishes_timelines(scratch);
     std::cout << "Field Web daily journal tests passed\n";
 }

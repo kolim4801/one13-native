@@ -11,9 +11,18 @@ constexpr int JA2_HUD_PANEL_RIM = 4;
 
 void ja2_tactical_actions_render();
 int ja2_tactical_actions_popup_bottom(int x, int width, int bottom);
-bool ja2_tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed);
+bool ja2_tactical_actions_pointer(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool allowed);
+bool ja2_tactical_modal_popup_open();
+bool ja2_tactical_modal_abandon_pointer(Ja2TacticalPointer phase, Ja2TacticalPointerDevice device);
+bool ja2_tactical_consume_abandoned_pointer(Ja2TacticalPointer phase, Ja2TacticalPointerDevice device);
+void ja2_tactical_modal_popup_opened();
+void ja2_tactical_modal_popup_closed();
+bool ja2_tactical_lock_pointer(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool allowed);
+void ja2_tactical_cancel_lock_pointer();
+bool ja2_tactical_lock_pointer_captured_device(uintptr_t *device);
 void ja2_tactical_actions_cancel_pointer();
 void ja2_tactical_actions_leave();
+void ja2_tactical_actions_clear_for_scroll();
 void ja2_tactical_cancel_reload_for(unsigned soldier_instance);
 void ja2_tactical_focus_soldier(unsigned id, unsigned instance);
 struct Ja2TacticalLogAid {
@@ -44,9 +53,9 @@ bool ja2_tactical_hud_button(uint32_t surface, Ja2TacticalRect box, bool pressed
 int ja2_tactical_sidebar_height(int width);
 unsigned ja2_tactical_sidebar_update(int width, int height);
 bool ja2_tactical_sidebar_render(uint32_t surface);
-bool ja2_tactical_sidebar_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed, bool over_game);
+bool ja2_tactical_sidebar_pointer(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool allowed, bool over_game);
 void ja2_tactical_sidebar_hide();
 void ja2_tactical_sidebar_cancel_pointer();
-bool ja2_tactical_command_sidebar_pointer(Ja2TacticalPointer phase, uintptr_t device);
+bool ja2_tactical_command_sidebar_pointer(Ja2TacticalPointer phase, Ja2TacticalPointerDevice device);
 
 #endif

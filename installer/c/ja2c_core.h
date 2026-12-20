@@ -2,6 +2,7 @@
 #define JA2C_CORE_H
 
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -26,6 +27,18 @@ void ja2c_sb_append_n(Ja2StrBuf* sb, const char* str, size_t n);
 /** Append a null-terminated string to the buffer. */
 void ja2c_sb_append(Ja2StrBuf* sb, const char* str);
 /** Append formatted output to the buffer. */
+#if defined(__GNUC__) || defined(__clang__)
+#ifdef __MINGW_PRINTF_FORMAT
+#define JA2C_PRINTF_ATTR(f, a) __attribute__((format(__MINGW_PRINTF_FORMAT, f, a)))
+#elif defined(_WIN32) && defined(__GNUC__) && !defined(__clang__)
+#define JA2C_PRINTF_ATTR(f, a) __attribute__((format(gnu_printf, f, a)))
+#else
+#define JA2C_PRINTF_ATTR(f, a) __attribute__((format(printf, f, a)))
+#endif
+#else
+#define JA2C_PRINTF_ATTR(f, a)
+#endif
+JA2C_PRINTF_ATTR(2, 3)
 void ja2c_sb_appendf(Ja2StrBuf* sb, const char* fmt, ...);
 
 /* --- ASCII & Globbing --- */

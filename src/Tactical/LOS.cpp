@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: preserve full-width target grid numbers in door lock hit checks and use the actual spread pattern from existing attachments. Preserve full-width grid numbers in wall hit checks.
 // Modified 2026-12-14 by the JA2 Native Port contributors: preserve tracer state during tactical shot previews.
 // Modified 2026-12-03 by the JA2 Native Port contributors: wire sevenfm Plus AI tactical state.
 // Modified 2026-10-30 by the JA2 Native Port contributors: portability fixes for GCC/Linux, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
@@ -196,7 +197,7 @@ INT32 GetSpreadPattern( OBJECTTYPE * pObj )
 	//If there are attachments, check them.  Stop on the first one with something defined.
 	//Dear God, I hate C++ iterators.  What a fugly mess. //WarmSteel - I made it even messier ;3
 	for (attachmentList::iterator iter = pObj[0][0]->attachments.begin(); iter != pObj[0][0]->attachments.end(); ++iter){
-		if( n=Item[ iter->usItem ].spreadPattern && iter->exists()){
+		if ( iter->exists() && ( n = Item[ iter->usItem ].spreadPattern ) != 0 ){
 				//An attachment has it, and it trumps everything, so return it's value.
 			return n;}
 	}
@@ -1162,8 +1163,8 @@ BOOLEAN ResolveHitOnWall( STRUCTURE * pStructure, INT32 iGridNo, INT8 bLOSIndexX
 	// if no wall of same orientation there, let bullet through
 	if ( pStructure->ubWallOrientation == INSIDE_TOP_LEFT || pStructure->ubWallOrientation == OUTSIDE_TOP_LEFT )
 	{
-	if (!WallOrClosedDoorExistsOfTopLeftOrientation( (INT16) (iGridNo + DirectionInc( WEST )) ) &&
-	!WallOrClosedDoorExistsOfTopRightOrientation( (INT16) (iGridNo + DirectionInc( WEST )) ) )
+	if (!WallOrClosedDoorExistsOfTopLeftOrientation( iGridNo + DirectionInc( WEST ) ) &&
+	!WallOrClosedDoorExistsOfTopRightOrientation( iGridNo + DirectionInc( WEST ) ) )
 	{
 	fResolveHit = FALSE;
 	}
@@ -1177,9 +1178,9 @@ BOOLEAN ResolveHitOnWall( STRUCTURE * pStructure, INT32 iGridNo, INT8 bLOSIndexX
 	// if no wall of same orientation there, let bullet through
 	if ( pStructure->ubWallOrientation == INSIDE_TOP_LEFT || pStructure->ubWallOrientation == OUTSIDE_TOP_LEFT )
 	{
-	if ( !WallOrClosedDoorExistsOfTopLeftOrientation( (INT16) (iGridNo + DirectionInc( WEST )) ) &&
-	!WallOrClosedDoorExistsOfTopRightOrientation( (INT16) (iGridNo + DirectionInc( SOUTHWEST ) ) ) &&
-	!OpenLeftOrientedDoorWithDoorOnLeftOfEdgeExists( (INT16) (iGridNo + DirectionInc( WEST )) ) )
+	if ( !WallOrClosedDoorExistsOfTopLeftOrientation( iGridNo + DirectionInc( WEST ) ) &&
+	!WallOrClosedDoorExistsOfTopRightOrientation( iGridNo + DirectionInc( SOUTHWEST ) ) &&
+	!OpenLeftOrientedDoorWithDoorOnLeftOfEdgeExists( iGridNo + DirectionInc( WEST ) ) )
 	{
 	fResolveHit = FALSE;
 	}
@@ -1200,8 +1201,8 @@ BOOLEAN ResolveHitOnWall( STRUCTURE * pStructure, INT32 iGridNo, INT8 bLOSIndexX
 	// if no wall of same orientation there, let bullet through
 	if ( pStructure->ubWallOrientation == INSIDE_TOP_RIGHT || pStructure->ubWallOrientation == OUTSIDE_TOP_RIGHT )
 	{
-	if (!WallOrClosedDoorExistsOfTopRightOrientation( (INT16) (iGridNo + DirectionInc( NORTH )) ) &&
-	!WallOrClosedDoorExistsOfTopLeftOrientation( (INT16) (iGridNo + DirectionInc( NORTH )) ) )
+	if (!WallOrClosedDoorExistsOfTopRightOrientation( iGridNo + DirectionInc( NORTH ) ) &&
+	!WallOrClosedDoorExistsOfTopLeftOrientation( iGridNo + DirectionInc( NORTH ) ) )
 	{
 	fResolveHit = FALSE;
 	}
@@ -1229,18 +1230,18 @@ BOOLEAN ResolveHitOnWall( STRUCTURE * pStructure, INT32 iGridNo, INT8 bLOSIndexX
 	// if no wall of same orientation there, let bullet through
 	if ( pStructure->ubWallOrientation == INSIDE_TOP_LEFT || pStructure->ubWallOrientation == OUTSIDE_TOP_LEFT )
 	{
-	if ( !WallOrClosedDoorExistsOfTopLeftOrientation( (INT16) (iGridNo + DirectionInc( EAST )) ) &&
-	!WallOrClosedDoorExistsOfTopRightOrientation( (INT16) (iGridNo) ) &&
-	!OpenLeftOrientedDoorWithDoorOnLeftOfEdgeExists( (INT16) (iGridNo + DirectionInc( EAST )) ) )
+	if ( !WallOrClosedDoorExistsOfTopLeftOrientation( iGridNo + DirectionInc( EAST ) ) &&
+	!WallOrClosedDoorExistsOfTopRightOrientation( iGridNo ) &&
+	!OpenLeftOrientedDoorWithDoorOnLeftOfEdgeExists( iGridNo + DirectionInc( EAST ) ) )
 	{
 	fResolveHit = FALSE;
 	}
 	}
 	else if ( pStructure->ubWallOrientation == INSIDE_TOP_RIGHT || pStructure->ubWallOrientation == OUTSIDE_TOP_RIGHT )
 	{
-	if (!WallOrClosedDoorExistsOfTopRightOrientation( (INT16) (iGridNo + DirectionInc( SOUTH )) ) &&
-	!WallOrClosedDoorExistsOfTopLeftOrientation( (INT16) (iGridNo) ) &&
-	!OpenRightOrientedDoorWithDoorOnRightOfEdgeExists( (INT16) (iGridNo + DirectionInc( SOUTH )) ) )
+	if (!WallOrClosedDoorExistsOfTopRightOrientation( iGridNo + DirectionInc( SOUTH ) ) &&
+	!WallOrClosedDoorExistsOfTopLeftOrientation( iGridNo ) &&
+	!OpenRightOrientedDoorWithDoorOnRightOfEdgeExists( iGridNo + DirectionInc( SOUTH ) ) )
 	{
 	fResolveHit = FALSE;
 	}
@@ -3762,7 +3763,7 @@ INT32 HandleBulletStructureInteraction( BULLET * pBullet, STRUCTURE * pStructure
 	// ATE: Alrighty, check for shooting door locks...
 	// First check this is a type of struct that can handle locks...
 	// HEADROCK HAM 5.1: Fragments have radical target gridnos, which would prevent them from opening a lock otherwise.
-	if ( pStructure->fFlags & ( STRUCTURE_DOOR | STRUCTURE_OPENABLE ) && (PythSpacesAway( (INT16) pBullet->sTargetGridNo, pStructure->sGridNo ) <= 2 || pBullet->fFragment) )
+	if ( pStructure->fFlags & ( STRUCTURE_DOOR | STRUCTURE_OPENABLE ) && (PythSpacesAway( pBullet->sTargetGridNo, pStructure->sGridNo ) <= 2 || pBullet->fFragment) )
 	{
 		// lookup lock table to see if we have a lock,
 		// and then remove lock if enough damage done....

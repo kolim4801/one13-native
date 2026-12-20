@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: release the IMP portrait when replacing it or leaving the page.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -48,6 +49,7 @@ INT32 giIMPMainPageButtonImage[6];
 MOUSE_REGION pIMPMainPageMouseRegions[ 4 ];
 
 UINT32 guiCHARACTERPORTRAITFORMAINPAGE;
+static BOOLEAN gfCharacterPortraitForMainPageLoaded = FALSE;
 
 // function definitions
 void CreateIMPMainPageButtons( void );
@@ -300,6 +302,11 @@ void ExitIMPMainPage( void )
 
 	// delete Buttons
 	DeleteIMPMainPageButtons( );
+	if( gfCharacterPortraitForMainPageLoaded )
+	{
+		DeleteVideoObjectFromIndex(guiCHARACTERPORTRAITFORMAINPAGE);
+		gfCharacterPortraitForMainPageLoaded = FALSE;
+	}
 	DestoryMouseRegionsForIMPMainPageBasedOnCharGenStatus( );
 
 	return;
@@ -1114,6 +1121,13 @@ BOOLEAN LoadCharacterPortraitForMainPage( void )
 	// this function will load the character's portrait, to be used on portrait button
 	VOBJECT_DESC	VObjectDesc;
 
+	if( gfCharacterPortraitForMainPageLoaded )
+	{
+		RemoveIconFromButton( giIMPMainPageButton[4] );
+		DeleteVideoObjectFromIndex(guiCHARACTERPORTRAITFORMAINPAGE);
+		gfCharacterPortraitForMainPageLoaded = FALSE;
+	}
+
 	if( IMP_CanWeDisplayPortrait( ) )
 	{
 		// load it
@@ -1138,6 +1152,7 @@ BOOLEAN LoadCharacterPortraitForMainPage( void )
 		//FilenameForBPP( pPlayerSelectedFaceFileNames[ iPortraitNumber ] , VObjectDesc.ImageFile);
 		
 		CHECKF(AddVideoObject(&VObjectDesc, &guiCHARACTERPORTRAITFORMAINPAGE));
+		gfCharacterPortraitForMainPageLoaded = TRUE;
 
 
 		// now specify

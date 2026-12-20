@@ -10,6 +10,7 @@
 #include "Items.h"
 #include "Points.h"
 #include "Smell.h"
+#include "Soldier macros.h"
 #include "faces.h"
 #include "mapscreen.h"
 
@@ -89,7 +90,7 @@ bool prefer(Ja2TacticalGearStatus candidate, Ja2TacticalGearStatus previous)
 TacticalConsumables ja2_tactical_consumables(SOLDIERTYPE *actor)
 {
     TacticalConsumables list;
-    if (!actor)
+    if (!actor || AM_AN_EPC(actor))
         return list;
     for (int8_t slot = HANDPOS; slot < NUM_INV_SLOTS; ++slot) {
         const auto choice = inspect(actor, slot);

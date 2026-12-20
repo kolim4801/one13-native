@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Bound the WrapString backward scan and terminate hyphenated lines.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003). Per-font Buka RU glyph remap consumer (H-14-Vis-F7).
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
@@ -214,7 +215,6 @@ BOOLEAN	WrapString( STR16 pStr, STR16 pStr2, UINT16 usWidth, INT32 uiFont )
 	UINT32 Cur, uiLet, uiNewLet, uiHyphenLet;
 	STR16 curletter;
 	INT16 transletter;
-	BOOLEAN	fLineSplit = FALSE;
 	HVOBJECT	hFont;
 
 	// CHECK FOR WRAP
@@ -237,47 +237,29 @@ BOOLEAN	WrapString( STR16 pStr, STR16 pStr2, UINT16 usWidth, INT32 uiFont )
 			// Generate second string, and exit upon completion.
 			uiHyphenLet = uiLet;	//Save the hyphen location as it won't change.
 			uiNewLet = uiLet;
-			while((*curletter)!=0)
+			while (uiNewLet > 0 && (*curletter) != 0 && (*curletter) != u' ')
 			{
-				if ( (*curletter) == 32 )
-				{
-					// Split Line!
-					fLineSplit = TRUE;
-
-					pStr[ uiNewLet ] = (INT16)'\0';
-
-					wcscpy( pStr2, &(pStr[ uiNewLet + 1 ]) );
-				}
-
-				if ( fLineSplit )
-					// HEADROCK HAM 3.6: This is erroneous. At this point, the function should RETURN, otherwise it
-					// cuts another bit off pStr for no reason.
-					return (fLineSplit);
-
 				uiNewLet--;
 				curletter--;
-
 			}
-			if( !fLineSplit)
+			if (uiNewLet > 0 && (*curletter) == u' ')
 			{
-				//We completed the check for a space, but failed, so use the hyphen method.
-				swprintf( pStr2, u"-%s", &(pStr[uiHyphenLet]) );
-	pStr[uiHyphenLet] = (INT16)0x2F30;	// A-D1: upstream multichar '/0' (0x2F30, a '\0' typo); value kept for behavior parity
-				fLineSplit = TRUE;	//hyphen method
-				// HEADROCK HAM 3.6: This is erroneous. At this point, the function should RETURN, otherwise it
-				// cuts another bit off pStr for no reason.
-				return (fLineSplit);
+				pStr[uiNewLet] = u'\0';
+				wcscpy( pStr2, &(pStr[uiNewLet + 1]) );
 			}
+			else
+			{
+				swprintf( pStr2, u"-%s", &(pStr[uiHyphenLet]) );
+				pStr[uiHyphenLet] = u'\0';
+			}
+			return TRUE;
 		}
-
-//		if ( fLineSplit )
-//			break;
 
 		uiLet++;
 		curletter++;
 	}
 
-	return( fLineSplit );
+	return FALSE;
 
 }
 

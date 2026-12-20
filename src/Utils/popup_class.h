@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: size mouse regions for all popup rows and track popup resource ownership.
 // Modified 2026-10-30 by the JA2 Native Port contributors: portability fixes for GCC/Linux, game text as char16_t, include paths in on-disk case; see git log.
 #ifndef POPUP_CLASS
 	#define POPUP_CLASS
@@ -5,6 +6,8 @@
 	#include "popup_callback.h"
 	#include "Types.h"
 	#include "sgp.h"
+	#include <cstddef>
+	#include <memory>
 
 	#define MAX_POPUPS 32
 	#define POPUP_MAX_SUB_POPUPS  24
@@ -64,17 +67,36 @@
 	void reinitPopupIndex(void);
 	void initPopupIndex(void);
 
+	// Preserve the concrete deleter because popupCallback has a nonvirtual destructor.
+	class PopupCallbackOwner
+	{
+	public:
+		PopupCallbackOwner(std::nullptr_t = nullptr) : callback(nullptr, nullptr) {}
+
+		template<typename Callback>
+		PopupCallbackOwner(Callback* ptr)
+			: callback(ptr, [](popupCallback* base) {
+				std::default_delete<Callback>()(static_cast<Callback*>(base));
+			}) {}
+
+		explicit operator bool() const { return bool(callback); }
+		popupCallback* operator->() const { return callback.get(); }
+
+	private:
+		std::unique_ptr<popupCallback, void (*)(popupCallback*)> callback;
+	};
+
 	class POPUP_OPTION
 	{
 	public:
 		POPUP_OPTION(void); // default constructor
-		POPUP_OPTION(const std::u16string& name, popupCallback* newFunction); // constructor
-		~POPUP_OPTION();			// destructor
+		POPUP_OPTION(const std::u16string& name, PopupCallbackOwner newFunction); // constructor
+		virtual ~POPUP_OPTION() = default;
 		// setup
 		BOOLEAN setName(const std::u16string& name);
-		BOOLEAN setAction(popupCallback*fun);
-		BOOLEAN setAvail(popupCallback *fun);
-		BOOLEAN setHover(popupCallback *fun);
+		BOOLEAN setAction(PopupCallbackOwner fun);
+		BOOLEAN setAvail(PopupCallbackOwner fun);
+		BOOLEAN setHover(PopupCallbackOwner fun);
 
 		BOOLEAN run();
 		BOOLEAN forceRun();
@@ -82,15 +104,15 @@
 		BOOLEAN runHoverCallback(MOUSE_REGION * pRegion);
 		BOOLEAN checkAvailability();
 
-		BOOLEAN HoverFunctionSet(){ return (this->hover != 0); };
-		BOOLEAN AvailabilityFunctionSet(){ return (this->avail != 0); };
+		BOOLEAN HoverFunctionSet(){ return bool(this->hover); };
+		BOOLEAN AvailabilityFunctionSet(){ return bool(this->avail); };
 		
 		std::u16string name;
 		std::u16string hint;
 //	protected:
-		popupCallback * action;
-		popupCallback * avail;
-		popupCallback * hover;
+		PopupCallbackOwner action;
+		PopupCallbackOwner avail;
+		PopupCallbackOwner hover;
 
 		UINT8 color_foreground;
 		UINT8 color_background;
@@ -108,7 +130,7 @@
 	POPUP_SUB_POPUP_OPTION(void);
 	POPUP_SUB_POPUP_OPTION(const std::u16string& name);
 	POPUP_SUB_POPUP_OPTION(const std::u16string& newName, const POPUP* parent);
-	~POPUP_SUB_POPUP_OPTION();
+	~POPUP_SUB_POPUP_OPTION() override;
 
 	void showPopup();
 	void hidePopup();
@@ -140,8 +162,9 @@
 		POPUP(CHAR* name); // constructor
 		~POPUP(void);			// destructor
 		// setup
-		POPUP_OPTION* addOption(const std::u16string& name, popupCallback* action);
+		POPUP_OPTION* addOption(const std::u16string& name, PopupCallbackOwner action);
 		/*INT16 findFreeOptionIndex();*/
+		// Takes ownership of the heap-allocated option on success.
 		BOOLEAN addOption(POPUP_OPTION &option);
 		POPUP_OPTION * getOption(UINT16 n);
 
@@ -172,7 +195,7 @@
 		SGPRect getBoxDimensions();
 		SGPPoint getBoxPosition();
 
-		BOOLEAN setCallback(UINT8 type, popupCallback * callback);
+		BOOLEAN setCallback(UINT8 type, PopupCallbackOwner callback);
 		BOOLEAN isCallbackSet(UINT8 type);
 		void recalculateWidth(void);
 		INT16 getCurrentWidth(void);	// calculated the width based on the longest option name
@@ -199,9 +222,9 @@
 		BOOLEAN hideAfterRun;
 
 		// Box init functions
-		BOOLEAN CreateDestroyPopUpBoxes(void);
 		BOOLEAN CreatePopUpBoxes(void);
 		BOOLEAN DestroyPopUpBoxes(void);
+		static void ReleasePopUpBoxTextures(void);
 
 		BOOLEAN CreateBox( void );
 		void AddOptionStrings();
@@ -256,10 +279,10 @@
 	private:
 		BOOLEAN PopupVisible;
 
-		popupCallback * initCallback;
-		popupCallback * EndCallback;
-		popupCallback * ShowCallback;
-		popupCallback * HideCallback;
+		PopupCallbackOwner initCallback;
+		PopupCallbackOwner EndCallback;
+		PopupCallbackOwner ShowCallback;
+		PopupCallbackOwner HideCallback;
 
 		///////////////////////
 		// Popup box vars
@@ -287,9 +310,11 @@
 
 			// assignment menu mouse regions
 
-		MOUSE_REGION    MenuRegion[ POPUP_MAX_OPTIONS ]; 
+		MOUSE_REGION    MenuRegion[ POPUP_MAX_OPTIONS + POPUP_MAX_SUB_POPUPS ];
 		MOUSE_REGION    ScreenMaskRegion;
 	private:
+		UINT32 menuRegionCount;
+
 			// Box position and size
 		SGPPoint	OrigPosition;
 

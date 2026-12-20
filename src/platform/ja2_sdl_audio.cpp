@@ -30,6 +30,7 @@
 #include <atomic>
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <vector>
 #include <SDL.h>
@@ -229,6 +230,8 @@ struct Voice {
 Stream g_streams[MAX_STREAMS];
 Voice g_voices[MAX_VOICES];
 SDL_mutex *g_lock = nullptr;
+// Device lifecycle code takes this before the mixer lock. The callback only takes g_lock.
+std::mutex g_device_mtx;
 SDL_AudioDeviceID g_dev = 0;
 bool g_audio_subsys_owned = false;
 bool g_audio_subsys_refcounted = false;
@@ -308,7 +311,7 @@ unsigned voice_decode(Voice &v, short *stage, unsigned frames) {
   const WavInfo &w = v.wav;
   if (w.data_len == 0) return 0;
   if (w.format == 0x0011) {
-    static unsigned char blk[MAX_IMA_BLOCK];           // main thread only
+    unsigned char blk[MAX_IMA_BLOCK];
     unsigned got = 0;
     while (got < frames) {
       if (v.ima_pos < v.ima_frames) {
@@ -365,7 +368,7 @@ unsigned voice_decode(Voice &v, short *stage, unsigned frames) {
   if (v.wav_pos >= w.data_len) return 0;
   unsigned left = (w.data_len - v.wav_pos) / w.block_align;
   if (frames > left) frames = left;
-  static unsigned char bytes[CHUNK_FRAMES * 8];        // main thread only; block_align <= 8
+  unsigned char bytes[CHUNK_FRAMES * 8];               // block_align <= 8
   unsigned got = 0;
   while (got < frames) {
     unsigned want = frames - got;
@@ -456,8 +459,8 @@ void voice_pump(Voice &v) {
 // Mix `frames` stereo s16 frames; used by the device callback and the test hook.
 int mix_frames(short *out, int frames) {
   if (frames <= 0 || frames > MIX_MAX_FRAMES) return 0;
-  static int32_t acc[MIX_MAX_FRAMES * 2];              // callback thread or test (never both:
-  int contributors = 0;                                // tests run with JA2N_AUDIO_NODEVICE)
+  int32_t acc[MIX_MAX_FRAMES * 2];
+  int contributors = 0;
   memset(out, 0, (size_t)frames * 2 * sizeof(short));
   memset(acc, 0, (size_t)frames * 2 * sizeof(int32_t));
   lock();
@@ -628,20 +631,28 @@ void start_playback_device(SDL_AudioDeviceID dev, int new_rate) {
 // ---- FSOUND_* implementation (plain C++ linkage: include/fmod.h has no extern "C") ----
 
 signed char FSOUND_SetOutput(int) { return 1; }
-signed char FSOUND_SetBufferSize(int len_ms) { if (len_ms > 0) g_buf_ms = len_ms; return 1; }
+signed char FSOUND_SetBufferSize(int len_ms) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
+  if (len_ms > 0) g_buf_ms = len_ms;
+  return 1;
+}
 int FSOUND_GetDriver(void) { return 0; }
 const char *FSOUND_GetDriverName(int) { return "SDL2 audio"; }
 signed char FSOUND_GetDriverCaps(int, unsigned int *caps) { if (caps) *caps = 0; return 1; }
 
 signed char FSOUND_Init(int mixrate, int maxchannels, unsigned int) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   g_reopen_fail_logged = false;
   (void)maxchannels;
   g_silent_clock_active = false;
   close_playback_device();
-  if (g_lock) { lock(); reset_all(); unlock(); }
-  else g_lock = SDL_CreateMutex();
+  const bool reset = g_lock != nullptr;
+  if (!g_lock) g_lock = SDL_CreateMutex();
   g_requested_rate = mixrate > 0 ? mixrate : 44100;
+  lock();
+  if (reset) reset_all();
   g_out_rate = g_requested_rate;
+  unlock();
   bool mute_cfg = false;
   if (parse_bool_flag(getenv("JA2N_MUTE_UNFOCUSED"), &mute_cfg))
     g_mute_unfocused_cfg.store(mute_cfg, std::memory_order_relaxed);
@@ -670,6 +681,7 @@ signed char FSOUND_Init(int mixrate, int maxchannels, unsigned int) {
 }
 
 void FSOUND_Close(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   g_reopen_fail_logged = false;
   g_silent_clock_active = false;
   close_playback_device();
@@ -682,8 +694,14 @@ void FSOUND_Close(void) {
 }
 
 int FSOUND_GetError(void) { return g_last_err; }
-int FSOUND_GetOutputRate(void) { return g_out_rate; }
-void *FSOUND_GetOutputHandle(void) { return g_dev ? (void *)(uintptr_t)1 : nullptr; }
+int FSOUND_GetOutputRate(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
+  return g_out_rate;
+}
+void *FSOUND_GetOutputHandle(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
+  return g_dev ? (void *)(uintptr_t)1 : nullptr;
+}
 
 void FSOUND_File_SetCallbacks(FSOUND_OPENCALLBACK o, FSOUND_CLOSECALLBACK c, FSOUND_READCALLBACK r,
                               FSOUND_SEEKCALLBACK s, FSOUND_TELLCALLBACK t) {
@@ -697,6 +715,7 @@ signed char FSOUND_IsPlaying(int channel) {
 }
 
 Ja2nPcmStream *ja2n_audio_pcm_open(unsigned long rate, int channels, int bits) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   if (!g_inited || !g_lock || rate < 4000 || rate > 192000 ||
       channels < 1 || channels > 2 || (bits != 8 && bits != 16)) return nullptr;
   auto *stream = new Ja2nPcmStream;
@@ -865,16 +884,16 @@ signed char FSOUND_Stream_SetLoopCount(FSOUND_STREAM *strm, int count) {
 
 int FSOUND_Stream_PlayEx(int channel, FSOUND_STREAM *strm, void *, signed char paused) {
   if (!strm) return -1;
+  lock();
   Stream &s = g_streams[(int)(uintptr_t)strm - 1];
-  if (!s.in_use) return -1;
+  if (!s.in_use) { unlock(); return -1; }
   if (channel == FSOUND_FREE) {
     channel = -1;
     for (int i = 0; i < MAX_VOICES; i++)
       if (!g_voices[i].active) { channel = i; break; }
-    if (channel < 0) { set_err(14); return -1; }
+    if (channel < 0) { set_err(14); unlock(); return -1; }
   }
-  if (channel < 0 || channel >= MAX_VOICES) return -1;
-  lock();
+  if (channel < 0 || channel >= MAX_VOICES) { unlock(); return -1; }
   Voice &v = g_voices[channel];
   if (v.pcm) { unlock(); return -1; }
   if (v.active) { voice_close_source(v); v = Voice(); } // replace whatever was on the channel
@@ -919,6 +938,7 @@ const char *FMOD_ErrorString(int err) {
 }
 
 bool ja2n_audio_reopen_device(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   if (!g_inited || env_flag("JA2N_AUDIO_NODEVICE")) return false;
   const char *driver = SDL_GetCurrentAudioDriver();
   const bool explicit_dummy = is_dummy_driver(SDL_getenv("SDL_AUDIODRIVER"));
@@ -964,16 +984,19 @@ bool ja2n_audio_reopen_device(void) {
 }
 
 bool ja2n_audio_needs_device_probe(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   if (!g_inited || env_flag("JA2N_AUDIO_NODEVICE")) return false;
   if (g_auto_dummy) return true;
   return !g_dev && !is_dummy_driver(SDL_getenv("SDL_AUDIODRIVER"));
 }
 
 bool ja2n_audio_ready_for_hotplug(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   return g_inited && !env_flag("JA2N_AUDIO_NODEVICE");
 }
 
 bool ja2n_audio_in_init_grace(unsigned int now_ms) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   return g_audio_subsys_init_recorded && (Uint32)(now_ms - g_audio_subsys_init_tick) <= 1000u;
 }
 
@@ -994,6 +1017,7 @@ bool ja2n_audio_is_focus_muted(void) {
 }
 
 void ja2n_audio_pump(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   if (!g_tried_init) return;
   lock();
   for (int i = 0; i < MAX_VOICES; i++) voice_pump(g_voices[i]);
@@ -1009,7 +1033,7 @@ void ja2n_audio_pump(void) {
           MIX_MAX_FRAMES, (uint64_t)g_out_rate * dt_ms / 1000u);
       if (frames > 0) {
         g_silent_pump_tick = now;
-        static short silent_buf[MIX_MAX_FRAMES * 2];
+        short silent_buf[MIX_MAX_FRAMES * 2];
         mix_frames(silent_buf, frames);
         lock();
         for (int i = 0; i < MAX_VOICES; i++) voice_pump(g_voices[i]);
@@ -1019,9 +1043,13 @@ void ja2n_audio_pump(void) {
   }
 }
 
-void ja2n_audio_test_drop_device(void) { close_playback_device(); }
+void ja2n_audio_test_drop_device(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
+  close_playback_device();
+}
 
 void ja2n_audio_test_drop_driver(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   close_playback_device();
   release_audio_subsystem();
   if (SDL_GetCurrentAudioDriver()) SDL_AudioQuit();
@@ -1031,6 +1059,7 @@ void ja2n_audio_test_drop_driver(void) {
 int ja2n_audio_test_mix(short *out, int frames) { return mix_frames(out, frames); }
 
 bool ja2n_audio_play_blip(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   if (!g_dev || !g_lock || g_out_rate <= 0) return false;
   lock();
   if (g_blip_pos >= g_blip_len) {
@@ -1042,6 +1071,7 @@ bool ja2n_audio_play_blip(void) {
 }
 
 void ja2n_audio_test_trigger_blip(void) {
+  std::lock_guard<std::mutex> device_lock(g_device_mtx);
   if (!g_lock || g_out_rate <= 0) return;
   lock();
   g_blip_pos = 0;

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: finish realtime stealing and +AI fake alerts when their animations end.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 #include "Tactical All.h"
@@ -2319,6 +2320,19 @@ BOOLEAN AdjustToNextAnimationFrame( SOLDIERTYPE *pSoldier )
 							FreeUpNPCFromPendingAction( pSoldier );
 						}
 					}
+					else if ( pSoldier->aiData.bAction == AI_ACTION_STEAL_MOVE
+						&& ( pSoldier->usAnimState == STEAL_ITEM || pSoldier->usAnimState == STEAL_ITEM_CROUCHED )
+						&& !( (gTacticalStatus.uiFlags & TURNBASED) && (gTacticalStatus.uiFlags & INCOMBAT) ) )
+					{
+						ActionDone( pSoldier );
+					}
+#ifdef JA2_PLUS_AI
+					else if ( pSoldier->aiData.bAction == AI_ACTION_FAKE_ALERT
+						&& ( pSoldier->usAnimState == AI_RADIO || pSoldier->usAnimState == AI_CR_RADIO ) )
+					{
+						ActionDone( pSoldier );
+					}
+#endif
 					else if ( pSoldier->aiData.bAction == AI_ACTION_PENDING_ACTION
 						|| pSoldier->aiData.bAction == AI_ACTION_OPEN_OR_CLOSE_DOOR
 						|| pSoldier->aiData.bAction == AI_ACTION_YELLOW_ALERT

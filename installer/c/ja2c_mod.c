@@ -6,7 +6,7 @@
 #include <string.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.2"
+#define JA2N_VERSION "1.6.3"
 #endif
 
 static void join_str_or_arr(const Ja2Json* obj, const char* key, char* dst, size_t dst_sz) {
@@ -98,6 +98,7 @@ bool ja2c_catalog_load(Ja2Catalog* cat, const char* manifests_dir, char* err, si
         }
         snprintf(comp->archive_subpath, sizeof(comp->archive_subpath), "%s", ja2_json_str(c, "archive_subpath", ""));
         snprintf(comp->target_dir, sizeof(comp->target_dir), "%s", ja2_json_str(c, "target_dir", ""));
+        snprintf(comp->converter, sizeof(comp->converter), "%s", ja2_json_str(c, "converter", ""));
         const Ja2Json* esubs = ja2_json_get(c, "extra_subpaths");
         if (esubs && esubs->type == JA2J_ARR) {
             size_t lim = esubs->len > 16 ? 16 : esubs->len;

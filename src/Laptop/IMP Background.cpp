@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: format background names and descriptions as bounded strings.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -471,11 +472,11 @@ void AssignBackgroundHelpText( UINT16 ubNumber, MOUSE_REGION* pMouseregion )
 	
 	if ( ubNumber )
 	{
-		swprintf(atStr, zBackground[ ubNumber ].szName );
+		swprintf(atStr, sizeof(atStr) / sizeof(atStr[0]), u"%s", zBackground[ ubNumber ].szName );
 		wcscat( apStr, atStr );
 		wcscat( apStr, u"\n" );
 
-		swprintf(atStr, zBackground[ ubNumber ].szDescription );
+		swprintf(atStr, sizeof(atStr) / sizeof(atStr[0]), u"%s", zBackground[ ubNumber ].szDescription );
 		wcscat( apStr, atStr );
 		wcscat( apStr, u"\n" );
 

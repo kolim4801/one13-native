@@ -25,7 +25,7 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.2 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.3 --out "$t/cbin" || exit 1
 
 # A preload interposer must not depend on ASan, even when CC includes sanitizer flags.
 cc -std=c11 -O2 -Wall -Wextra -fPIC -shared "$here/rename_failure.c" -ldl \
@@ -208,6 +208,12 @@ if os.path.isdir(os.path.join(repo, 'installer', 'custom_imp_faces')):
     shutil.copytree(os.path.join(repo, 'installer', 'custom_imp_faces'), os.path.join(pkg, 'installer', 'custom_imp_faces'), dirs_exist_ok=True)
 PY
 
+for asset in Shaders/xbr/xbr-lv2-noblend.glsl tools/metavira-to-113.py; do
+  if [ -f "$repo/$asset" ]; then
+    mkdir -p "$t/pkg/${asset%/*}" && cp "$repo/$asset" "$t/pkg/$asset" || exit 1
+  fi
+done
+
 cat >"$t/fakebin" <<'SH'
 #!/bin/sh
 case "$#:${1-}" in
@@ -228,7 +234,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.6.2" 'echo "$v" | grep -Fq "1.6.2"'
+check "ja2n-install --version prints 1.6.3" 'echo "$v" | grep -Fq "1.6.3"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -251,6 +257,10 @@ check "fresh installation selects Linear and CRT without curve or xBR" \
   'grep -q "^filter = linear" "$G/Ja2.ini" && grep -q "^crt_scanlines = 1" "$G/Ja2.ini" && grep -q "^arcade_curve = 0" "$G/Ja2.ini" && ! grep -qi "^xbr_lv2_noblend[[:space:]]*=[[:space:]]*1" "$G/Ja2.ini"'
 check "CREDITS.md copied and launcher executable created" '[ -f "$P/CREDITS.md" ] && [ -x "$t/bin/ja2-native-port" ]'
 check "safe lib symlink preserved and unsafe symlink rejected" '[ -L "$P/lib/libSDL3.dylib" ] && [ "$(readlink "$P/lib/libSDL3.dylib")" = "libSDL3.0.dylib" ] && [ ! -e "$P/lib/bad.dylib" ] && [ ! -L "$P/lib/bad.dylib" ]'
+check "prefix includes custom IMP face assets" '[ -f "$P/installer/custom_imp_faces/IMPFaces/220.sti" ]'
+check "prefix includes Plus AI INI files" '[ -d "$P/installer/plus_ai" ] && ls "$P/installer/plus_ai"/*.INI >/dev/null 2>&1'
+check "prefix includes the xBR shader" '[ -f "$P/Shaders/xbr/xbr-lv2-noblend.glsl" ]'
+check "prefix includes the Metavira converter" '[ -f "$P/tools/metavira-to-113.py" ]'
 run_c_inst --manifests "$t/manifests_unsafe" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
   --pkg-root "$t/pkg" --mods-dir "$t/mods_unsafe" --original "$t/orig" --prefix "$t/punsafe" --no-launcher --yes >"$t/l-unsafe" 2>&1; rc_u=$?
 check "unsafe .exe inside mod zip fails closed" '[ "$rc_u" != 0 ] && grep -qi "Forbidden extension" "$t/l-unsafe" && [ ! -e "$t/punsafe/game/ja2.exe" ]'
@@ -606,12 +616,51 @@ check "Critical Edge preserves an A9 profile when the campaign actually supplies
 touch "$ub_custom_maps/A9.nomap"
 check "Critical Edge repairs an A9 start when the campaign disables that map" 'prepare_critical_edge && ub_start_is_h7'
 
+ub_slf_game="$t/ub-slf-start/game"
+ub_slf_base="$ub_slf_game/Data-UB/AddOns/Data-UB-1.13"
+ub_slf_maps="$ub_slf_game/Data-UB-GOG/Campaigns/Unfinished Business/MAPS.SLF"
+ub_slf_profile="$ub_slf_game/Profiles/UserProfile_UB/Ja2_Options.INI"
+mkdir -p "$ub_slf_game/Data-1.13" "$ub_slf_base" "${ub_slf_maps%/*}" "${ub_slf_profile%/*}"
+cp "$ub_game/Data-1.13/Ja2_Options.INI" "$ub_slf_game/Data-1.13/Ja2_Options.INI"
+cp "$ub_base/Ja2_Options.INI" "$ub_slf_base/Ja2_Options.INI"
+cp "$ub_slf_game/Data-1.13/Ja2_Options.INI" "$ub_slf_profile"
+make_ub_start_slf() {
+  dd if=/dev/zero of="$ub_slf_maps" bs=814 count=1 2>/dev/null || return 1
+  printf 'MAPS.SLF' | dd of="$ub_slf_maps" bs=1 seek=0 conv=notrunc 2>/dev/null || return 1
+  printf '\001\000\000\000\001\000\000\000\000\002\000\002' |
+    dd of="$ub_slf_maps" bs=1 seek=512 conv=notrunc 2>/dev/null || return 1
+  printf 'ub' | dd of="$ub_slf_maps" bs=1 seek=532 conv=notrunc 2>/dev/null || return 1
+  printf '%s' "$1" | dd of="$ub_slf_maps" bs=1 seek=534 conv=notrunc 2>/dev/null || return 1
+  printf '\024\002\000\000\002\000\000\000' |
+    dd of="$ub_slf_maps" bs=1 seek=790 conv=notrunc 2>/dev/null
+}
+prepare_tracona_slf() {
+  "$t/cbin/ja2n-campaign" --prepare tracona-ub --manifests "$repo/installer/manifests" \
+    --game-dir "$ub_slf_game" --bin-dir "$t/pf2/bin" --engine classic >/dev/null
+}
+check "Tracona repairs a Classic start when H7 is in MAPS.SLF" \
+  'make_ub_start_slf H7.DAT && prepare_tracona_slf &&
+   grep -Eq "^DEFAULT_ARRIVAL_SECTOR_X = 7[[:space:]]*$" "$ub_slf_profile" &&
+   grep -Eq "^DEFAULT_ARRIVAL_SECTOR_Y = 8[[:space:]]*$" "$ub_slf_profile" &&
+   grep -Eq "^INITIAL_MERC_ARRIVAL_LOCATION = 15427[[:space:]]*$" "$ub_slf_profile"'
+cp "$ub_slf_game/Data-1.13/Ja2_Options.INI" "$ub_slf_profile"
+mkdir -p "$ub_slf_game/Data-UB/Maps"
+printf 'map fixture' > "$ub_slf_game/Data-UB/Maps/H7.dat"
+check "Tracona preserves A9 when it is in MAPS.SLF" \
+  'make_ub_start_slf A9.DAT && prepare_tracona_slf &&
+   grep -Eq "^DEFAULT_ARRIVAL_SECTOR_X = 9[[:space:]]*$" "$ub_slf_profile" &&
+   grep -Eq "^DEFAULT_ARRIVAL_SECTOR_Y = 1[[:space:]]*$" "$ub_slf_profile"'
+
 EN_SAVES=$("$t/cbin/ja2n-campaign" --lang en --status-tsv --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" | awk -F'\t' '$1=="arulco-revisited"{print $5}')
 DE_SAVES=$("$t/cbin/ja2n-campaign" --lang de --status-tsv --manifests "$t/manifests2" --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" | awk -F'\t' '$1=="arulco-revisited"{print $5}')
 check "per-language save counts isolate SavedGames (2) vs SavedGames-de (1)" '[ "$EN_SAVES" = "2" ] && [ "$DE_SAVES" = "1" ]'
 
 cat > "$t/pf2/bin/ja2-ai" <<'SH'
 #!/bin/sh
+if [ "${1-}" = --pad-mapper ]; then
+  printf 'JA2N_NGPLUS_DISABLE=%s JA2N_NGPLUS_present=%s\n' "${JA2N_NGPLUS_DISABLE-}" "${JA2N_NGPLUS+yes}"
+  exit 0
+fi
 gd=$(pwd)
 mkdir -p "$gd/Profiles/Shared"
 printf 'campaign=arulco-revisited\n' > "$gd/Profiles/Shared/ngplus_extract.txt"
@@ -628,6 +677,15 @@ exit 0
 SH
 chmod 0755 "$t/pf2/bin/ja2-ai"
 printf '[Launcher]\nfirst_run_done = 1\nlast_campaign = arulco-revisited\nlast_engine = plus-ai\n' > "$t/pf2/game/.ja2n-launcher.ini"
+# Remap passes a literal empty NG+ path to the common campaign launcher.
+NG_EMPTY_ENV=$(
+  unset JA2N_NGPLUS_DISABLE JA2N_NGPLUS
+  SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --engine plus-ai \
+    --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" --script 'key:c;quit'
+)
+NG_EMPTY_RC=$?
+check "Empty NG+ path sets JA2N_NGPLUS_DISABLE=1 and keeps JA2N_NGPLUS unset" \
+  '[ "$NG_EMPTY_RC" = 0 ] && printf "%s\n" "$NG_EMPTY_ENV" | grep -Fxq "JA2N_NGPLUS_DISABLE=1 JA2N_NGPLUS_present="'
 HANDOFF_DUMP=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --auto-launch --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" --script "dump;quit" 2>&1)
 check "Chopper Extract handoff reopens selector with next campaign pre-selected" \
   'echo "$HANDOFF_DUMP" | grep -q "DUMP .*id=ub-b2b"'
@@ -721,8 +779,8 @@ CRED_OUT=$("$t/cbin/ja2n-install" --credits --manifests "$t/manifests" 2>&1)
 check "--credits disclaimer mentions one13-native and Strategy First but not ja2-stracciatella" \
   'echo "$CRED_OUT" | grep -q "one13-native" && echo "$CRED_OUT" | grep -q "Strategy First" && ! echo "$CRED_OUT" | grep -q "ja2-stracciatella"'
 
-check "ja2n-campaign --version reports 1.6.2" \
-  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.2$"'
+check "ja2n-campaign --version reports 1.6.3" \
+  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.3$"'
 
 MISS_BANNER_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
   --script "click:300,645;dump;click:766,516;click:826,584" 2>&1)
@@ -764,6 +822,43 @@ RC_CC=$?
 "$t/cbin/ja2n-install" --yes --no-shortcuts --no-selftest --base-only --original "$t/orig/Jagged Alliance 2 Gold" --ub-original "$t/orig/Jagged Alliance 2 Gold" --prefix "$t/cross_u" --pkg-root "$t/pkg" --manifests "$t/manifests" --lang-manifests "$repo/manifests/lang" --bin-dir "$t/pf2/bin" >/dev/null 2>&1
 RC_CU=$?
 check "cross-rejection between Classic and UB installation sources" '[ "$RC_CC" != 0 ] && [ "$RC_CU" != 0 ]'
+
+ub_swap_prefix="$t/ub-swap"
+ub_swap_src="$t/ub-swap-source"
+ub_swap_manifests="$t/ub-swap-manifests"
+ub_swap_maps="$ub_swap_src/Data/Campaigns/Unfinished Business/MAPS.SLF"
+mkdir -p "${ub_swap_maps%/*}" "$ub_swap_prefix/game/Data-UB-GOG" "$ub_swap_prefix/game/Data-UB-GOG.bak" || exit 1
+ub_swap_dst="$(cd "$ub_swap_prefix/game" && pwd -P)/Data-UB-GOG"
+python3 - "$ub_swap_maps" <<'PY' || exit 1
+import struct
+import sys
+
+shdr = bytearray(532)
+shdr[0:8] = b'MAPS.SLF'
+struct.pack_into('<iiHHii', shdr, 512, 1, 1, 0x0200, 0x0200, 0, 0)
+blob = b'H7'
+d = bytearray(280)
+d[0:6] = b'H7.DAT'
+struct.pack_into('<IIBBBB', d, 256, 532, len(blob), 0, 0, 0, 0)
+with open(sys.argv[1], 'wb') as f:
+    f.write(shdr); f.write(blob); f.write(d)
+PY
+cp -R "$t/manifests" "$ub_swap_manifests" || exit 1
+printf '{"files":[{"path":"Data/Campaigns/Unfinished Business/MAPS.SLF","size":%s}]}\n' \
+  "$(wc -c < "$ub_swap_maps")" > "$ub_swap_manifests/base-ub-gog-17724.json"
+printf 'original UB data\n' > "$ub_swap_dst/keep.txt"
+printf 'stale UB backup\n' > "$ub_swap_dst.bak/stale.txt"
+JA2N_TEST_FAIL_RENAME="$ub_swap_dst" \
+  LD_PRELOAD="$t/rename_failure.so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
+  "$t/cbin/ja2n-install" --yes --no-shortcuts --no-selftest --base-only \
+  --original "$t/orig/Jagged Alliance 2 Gold" --ub-original "$ub_swap_src" --prefix "$ub_swap_prefix" \
+  --pkg-root "$t/pkg" --manifests "$ub_swap_manifests" --lang-manifests "$repo/manifests/lang" \
+  --bin-dir "$t/pf2/bin" > "$t/l-ub-swap-rollback" 2>&1
+rc_ub_swap=$?
+check "Failed UB activation restores the existing Data-UB-GOG directory" \
+  '[ "$rc_ub_swap" != 0 ] && grep -q "Failed activating Data-UB-GOG" "$t/l-ub-swap-rollback" &&
+   [ -d "$ub_swap_dst" ] && [ "$(cat "$ub_swap_dst/keep.txt")" = "original UB data" ] &&
+   [ ! -e "$ub_swap_dst.bak" ] && [ ! -e "$ub_swap_prefix/game/.ja2n-Data-UB-GOG.tmp" ]'
 
 printf '[Launcher]\nfirst_run_done = 1\nlast_campaign = arulco-revisited\nlast_engine = plus-ai\n' > "$t/pf2/game/.ja2n-launcher.ini"
 NONREP_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
@@ -1210,13 +1305,20 @@ TR_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir 
 check "Round 2 Scope C: .ja2n-launch-lang auto-read, relative --bin-dir/--ngplus canonicalized, tracona->tracona-expanded" \
   'echo "$DE_AUTO_OUT" | grep -q "ready=2" && echo "$DE_DRY" | grep -q "^JA2N_NGPLUS_DISABLE=1 $t/de_auto/bin/ja2-de --campaign-id arulco-revisited" && echo "$REL_CLI_OUT" | grep -q -- "--ngplus-import $t/pf2/carry.ngp" && echo "$REL_CLI_OUT" | grep -q "^$t/pf2/bin/ja2-ai " && echo "$TR_OUT" | grep -q "id=tracona-expanded"'
 
-if command -v 7z >/dev/null 2>&1 || command -v 7zz >/dev/null 2>&1 || command -v 7za >/dev/null 2>&1; then
+seven_zip=
+for tool in 7zz 7z 7za; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    seven_zip=$tool
+    break
+  fi
+done
+if [ -n "$seven_zip" ]; then
   mkdir -p "$t/s7z/JA2 Test7z/Data/Maps" "$t/s7z/JA2 Test7z/Data-Gfx" "$t/mods_7z" "$t/man7z"
   cp "$t/manifests"/base-*.json "$t/man7z/"
   printf 'mapdata' > "$t/s7z/JA2 Test7z/Data/Maps/s1.dat"
   printf 'gfx' > "$t/s7z/JA2 Test7z/Data-Gfx/icon.sti"
   printf '[Campaign]\nName = Test7z\n' > "$t/s7z/JA2 Test7z/Campaign.ini"
-  (cd "$t/s7z" && 7z a -t7z "$t/mods_7z/mod7z.7z" . >/dev/null)
+  (cd "$t/s7z" && "$seven_zip" a -t7z "$t/mods_7z/mod7z.7z" . >/dev/null)
   python3 - "$t/mods_7z/mod7z.7z" "$t/man7z" <<'PY'
 import hashlib, json, os, sys
 p = sys.argv[1]; man = sys.argv[2]; b = open(p,'rb').read()
@@ -1247,7 +1349,7 @@ PY
   printf 'patch' > "$t/s7z_root/Data/mod_patch.txt"
   printf 'rootmod' > "$t/s7z_root/Data-RootMod/info.txt"
   printf 'new_ini' > "$t/s7z_root/Ja2.ini"
-  (cd "$t/s7z_root" && 7z a -t7z "$t/mods_7z/mod7z_root.7z" . >/dev/null)
+  (cd "$t/s7z_root" && "$seven_zip" a -t7z "$t/mods_7z/mod7z_root.7z" . >/dev/null)
   cp "$t/manifests"/base-*.json "$t/man7z_root/"
   python3 - "$t/mods_7z/mod7z_root.7z" "$t/man7z_root" <<'PY'
 import hashlib, json, os, sys
@@ -1294,7 +1396,7 @@ PY
   mkdir -p "$t/s7z_sym/JA2 Test7z/Data/Maps" "$t/man7z_sha"
   printf 'mapdata' > "$t/s7z_sym/JA2 Test7z/Data/Maps/s1.dat"
   ln -s /etc/hosts "$t/s7z_sym/JA2 Test7z/Campaign.ini"
-  (cd "$t/s7z_sym" && 7z a -t7z -snl "$t/mods_7z/mod7z_sym.7z" . >/dev/null)
+  (cd "$t/s7z_sym" && "$seven_zip" a -t7z -snl "$t/mods_7z/mod7z_sym.7z" . >/dev/null)
   cp "$t/manifests"/base-*.json "$t/man7z_sha/"
   python3 - "$t/mods_7z/mod7z.7z" "$t/mods_7z/mod7z_sym.7z" "$t/man7z_sha" <<'PY'
 import hashlib, json, os, sys
@@ -1678,6 +1780,83 @@ check "Legion Round 2 retries despite all sentinels when incomplete marker exist
         [ "$(cat "$legion_retry_layer/$locale/NPCData/$dialogue.EDT")" = "original dialogue" ] || exit 1
       done
     done)'
+
+if [ -n "$seven_zip" ]; then
+  # Install the partial .7z before making the language ZIP visible to the installer.
+  legion_7z="$t/legion-7z"
+  mkdir -p "$legion_7z/src/Mod/Data/scripts" "$legion_7z/src/Mod/Lang/English/NPCData" \
+    "$legion_7z/mods" "$legion_7z/man" "$legion_7z/game" || exit 1
+  printf '%s\n' '-- fixture' > "$legion_7z/src/Mod/Data/scripts/GameInit.lua"
+  printf 'partial dialogue\n' > "$legion_7z/src/Mod/Lang/English/NPCData/060.EDT"
+  legion_archive="$legion_7z/mods/legion2-test.7z"
+  (cd "$legion_7z/src" && "$seven_zip" a -t7z "$legion_archive" Mod >/dev/null) || exit 1
+  legion_size=$(wc -c < "$legion_archive") || exit 1
+  legion_sha=$(sha256sum < "$legion_archive") || exit 1
+  cp "$t/legion-repair/man/campaigns.json" "$legion_7z/man/campaigns.json" || exit 1
+  cat > "$legion_7z/man/components.json" <<EOF
+{"components":[
+  {"id":"mod-legion2","name":"Legion 2 fixture","archive":"legion2-test.7z","size":$legion_size,"sha256":"${legion_sha%% *}","archive_subpath":"Mod/Data","target_dir":"Data-Legion2","extra_subpaths":[{"src":"Mod/Lang","dst":"Data-Legion2-Language"}]},
+  {"id":"legion2-languages","name":"Dialogue fixture","archive":"legion2-test-languages.zip","size":$1,"sha256":"$2","root_marker":"Data-Legion2-Language","layers":["Data-Legion2-Language"]}
+]}
+EOF
+  install_legion_7z_mod() {
+    "$t/cbin/ja2n-campaign" --install-mod "$1" "$legion_7z/mods" --offline \
+      --manifests "$legion_7z/man" --game-dir "$legion_7z/game" --bin-dir "$t/pf2/bin"
+  }
+  legion_7z_layer="$legion_7z/game/Data-Legion2-Language"
+  install_legion_7z_mod mod-legion2 > "$legion_7z/install.log" 2>&1; rc=$?
+  check "Legion .7z marks the partial language layer incomplete" \
+    '[ "$rc" = 0 ] && [ -f "$legion_7z/game/Data-Legion2/scripts/GameInit.lua" ] &&
+     [ -f "$legion_7z_layer/.ja2n-legion2-lang-incomplete" ] &&
+     [ "$(cat "$legion_7z_layer/English/NPCData/060.EDT")" = "partial dialogue" ] &&
+     [ ! -e "$legion_7z_layer/German" ] && [ ! -e "$legion_7z_layer/Polish" ] && [ ! -e "$legion_7z_layer/Russian" ]'
+  # A stale file distinguishes directory replacement from an in-place merge.
+  printf 'stale fixture\n' > "$legion_7z_layer/English/NPCData/stale.txt"
+  cp "$t/legion-repair/mods/languages.zip" "$legion_7z/mods/legion2-test-languages.zip" || exit 1
+  install_legion_7z_mod legion2-languages > "$legion_7z/upgrade.log" 2>&1; rc=$?
+  check "Legion language ZIP replaces the partial .7z dialogue and removes the marker" \
+    '[ "$rc" = 0 ] && [ ! -e "$legion_7z_layer/.ja2n-legion2-lang-incomplete" ] &&
+     [ ! -e "$legion_7z_layer/English/NPCData/stale.txt" ] &&
+     (for locale in English German Polish Russian; do
+        for dialogue in 060 101; do
+          [ "$(cat "$legion_7z_layer/$locale/NPCData/$dialogue.EDT")" = "original dialogue" ] || exit 1
+        done
+      done)'
+
+  metavira_7z="$t/metavira-7z"
+  mkdir -p "$metavira_7z/src/Metavira/Maps" "$metavira_7z/src/Metavira/MapSettings" \
+    "$metavira_7z/mods" "$metavira_7z/man" "$metavira_7z/game" "$metavira_7z/tools" || exit 1
+  printf 'fixture map\n' > "$metavira_7z/src/Metavira/Maps/A1.dat"
+  printf 'Sector\tA1\t1\t7\t7\t7\t7\t2\n' > "$metavira_7z/src/Metavira/MapSettings/StrategicMap.txt"
+  metavira_archive="$metavira_7z/mods/metavira-test.7z"
+  (cd "$metavira_7z/src" && "$seven_zip" a -t7z "$metavira_archive" Metavira >/dev/null) || exit 1
+  metavira_size=$(wc -c < "$metavira_archive") || exit 1
+  metavira_sha=$(sha256sum < "$metavira_archive") || exit 1
+  printf '{"campaigns":[]}\n' > "$metavira_7z/man/campaigns.json"
+  install_metavira_7z_mod() {
+    cat > "$metavira_7z/man/components.json" <<EOF
+{"components":[
+  {"id":"mod-metavira","name":"Metavira fixture","archive":"metavira-test.7z","size":$metavira_size,"sha256":"${metavira_sha%% *}","archive_subpath":"Metavira","target_dir":"Data-Metavira","converter":"$1"}
+]}
+EOF
+    "$t/cbin/ja2n-campaign" --install-mod mod-metavira "$metavira_7z/mods" --offline \
+      --manifests "$metavira_7z/man" --game-dir "$metavira_7z/game" --bin-dir "$t/pf2/bin"
+  }
+  printf 'existing data\n' > "$metavira_7z/game/keep.txt"
+  install_metavira_7z_mod tools/nonexistent.py > "$metavira_7z/failure.log" 2>&1; rc=$?
+  check "Metavira .7z reports the missing converter and leaves the game directory intact" \
+    '[ "$rc" != 0 ] && [ "$(ls -A "$metavira_7z/game")" = "keep.txt" ] &&
+     [ "$(cat "$metavira_7z/game/keep.txt")" = "existing data" ] &&
+     grep -Fq "requires working Python 3 and tools/nonexistent.py (or install the converted .zip archive)" "$metavira_7z/failure.log"'
+  cp "$repo/tools/metavira-to-113.py" "$metavira_7z/tools/metavira-to-113.py" || exit 1
+  install_metavira_7z_mod tools/metavira-to-113.py > "$metavira_7z/install.log" 2>&1; rc=$?
+  metavira_layer="$metavira_7z/game/Data-Metavira"
+  check "Metavira .7z installs converted map tables from the prefix converter" \
+    '[ "$rc" = 0 ] && [ -d "$metavira_layer/TableData/Map" ] &&
+     [ -s "$metavira_layer/TableData/Map/MovementCosts.xml" ] &&
+     [ -s "$metavira_layer/TableData/Map/SectorNames.xml" ] &&
+     [ ! -e "$metavira_layer/MapSettings/StrategicMap.txt" ]'
+fi
 
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

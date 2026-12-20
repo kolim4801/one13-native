@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound file enumeration name copies and handle null inputs in VFS writes and file loads.
+// Modified 2026-12-15 by the JA2 Native Port contributors: serialize native VFS file operation map access.
 // Modified 2026-12-02 by the JA2 Native Port contributors: check readable legacy CP1252 paths in FileExists.
 // Modified 2026-10-30 by the JA2 Native Port contributors: 32-bit HWFILE handle table for 64-bit hosts; B-D3 HWFILE<->HANDLE cast via uintptr_t.
 //**************************************************************************
@@ -79,6 +81,7 @@ static tFILEMAP s_mapFiles;
 // file pointer cannot be the handle. Handles are 1-based slots in this table instead (B-1, D-018).
 #include <vector>
 #include <mutex>
+static std::mutex s_mapMutex;
 static std::vector<vfs::IBaseFile*> s_handleTable;
 static std::mutex s_handleMutex;
 static HWFILE FileToHandle(vfs::IBaseFile *pFile)
@@ -104,6 +107,35 @@ static void ReleaseHandle(HWFILE hFile)
 #define HandleToFile(h) ((vfs::IBaseFile*)(h))
 #define ReleaseHandle(h) ((void)0)
 #endif
+
+static void SetFileOperation(vfs::IBaseFile *pFile, SOperation::EOperation op)
+{
+#ifdef JA2_NATIVE
+	std::lock_guard<std::mutex> lock(s_mapMutex);
+#endif
+	s_mapFiles[pFile].op = op;
+}
+
+static SOperation::EOperation GetFileOperation(vfs::IBaseFile *pFile)
+{
+	if(!pFile)
+		return SOperation::UNKNOWN;
+#ifdef JA2_NATIVE
+	std::lock_guard<std::mutex> lock(s_mapMutex);
+	const auto entry = s_mapFiles.find(pFile);
+	return entry != s_mapFiles.end() ? entry->second.op : SOperation::UNKNOWN;
+#else
+	return s_mapFiles[pFile].op;
+#endif
+}
+
+static void EraseFileOperation(vfs::IBaseFile *pFile)
+{
+#ifdef JA2_NATIVE
+	std::lock_guard<std::mutex> lock(s_mapMutex);
+#endif
+	s_mapFiles.erase(pFile);
+}
 
 #endif
 //**************************************************************************
@@ -429,7 +461,7 @@ HWFILE FileOpen( STR strFilename, UINT32 uiOptions, BOOLEAN fDeleteOnClose, STR 
 			vfs::COpenWriteFile open_w( path, true, false, vfs::CVirtualFile::SF_STOP_ON_WRITABLE_PROFILE);
 			pFile = &open_w.file();
 			open_w.release();
-			s_mapFiles[pFile].op = SOperation::WRITE;
+			SetFileOperation(pFile, SOperation::WRITE);
 			return FileToHandle(pFile);
 		}
 		else if(uiOptions & FILE_ACCESS_READ)
@@ -446,7 +478,7 @@ HWFILE FileOpen( STR strFilename, UINT32 uiOptions, BOOLEAN fDeleteOnClose, STR 
 				pFile = &open_r.file();
 				open_r.release();
 			}
-			s_mapFiles[pFile].op = SOperation::READ;
+			SetFileOperation(pFile, SOperation::READ);
 			return FileToHandle(pFile);
 		}
 	}
@@ -627,7 +659,7 @@ void FileClose( HWFILE hFile )
 	if(pFile)
 	{
 		pFile->close();
-		s_mapFiles.erase(pFile);
+		EraseFileOperation(pFile);
 		ReleaseHandle(hFile);
 	}
 #else
@@ -716,7 +748,7 @@ BOOLEAN FileRead( HWFILE hFile, PTR pDest, UINT32 uiBytesToRead, UINT32 *puiByte
 	TimeCounter timer;
 #endif
 	vfs::IBaseFile *pFile = HandleToFile(hFile);
-	if(pFile && (s_mapFiles[pFile].op == SOperation::READ))
+	if(GetFileOperation(pFile) == SOperation::READ)
 	{
 		vfs::tReadableFile *pRF = vfs::tReadableFile::cast(pFile);
 		if(pRF)
@@ -847,11 +879,12 @@ BOOLEAN FileWrite( HWFILE hFile, PTR pDest, UINT32 uiBytesToWrite, UINT32 *puiBy
 #ifdef USE_VFS
 	if(uiBytesToWrite == 0)//dnl ch38 110909
 	{
-		*puiBytesWritten = 0;
+		if(puiBytesWritten)
+			*puiBytesWritten = 0;
 		return(TRUE);
 	}
 	vfs::IBaseFile *pFile = HandleToFile(hFile);
-	if(pFile && (s_mapFiles[pFile].op == SOperation::WRITE))
+	if(GetFileOperation(pFile) == SOperation::WRITE)
 	{
 		vfs::tWritableFile *pWF = vfs::tWritableFile::cast(pFile);
 		if(pWF)
@@ -942,24 +975,23 @@ BOOLEAN FileLoad( STR strFilename, PTR pDest, UINT32 uiBytesToRead, UINT32 *puiB
 {
 #ifdef USE_VFS
 	vfs::tReadableFile *pFile = getVFS()->getReadFile(vfs::Path(strFilename));
-	vfs::COpenReadFile rfile(pFile);
-	if(pFile)
-	{
-		UINT32 uiNumBytesRead;
-		SGP_TRYCATCH_RETHROW(uiNumBytesRead = pFile->read((vfs::Byte*)pDest,uiBytesToRead), u"");
+	if (!pFile)
+		return FALSE;
 
-		if (uiBytesToRead != uiNumBytesRead)
-		{
-			return FALSE;
-		}
-		if ( puiBytesRead )
-		{
-			*puiBytesRead = uiNumBytesRead;
-		}
-		CHECKF( uiNumBytesRead == uiBytesToRead );
-		return TRUE;
+	vfs::COpenReadFile rfile(pFile);
+	UINT32 uiNumBytesRead;
+	SGP_TRYCATCH_RETHROW(uiNumBytesRead = pFile->read((vfs::Byte*)pDest,uiBytesToRead), u"");
+
+	if (uiBytesToRead != uiNumBytesRead)
+	{
+		return FALSE;
 	}
-	return FALSE;
+	if ( puiBytesRead )
+	{
+		*puiBytesRead = uiNumBytesRead;
+	}
+	CHECKF( uiNumBytesRead == uiBytesToRead );
+	return TRUE;
 #else
 	HWFILE	hFile;
 	UINT32	uiNumBytesRead;
@@ -1109,7 +1141,8 @@ BOOLEAN FileSeek( HWFILE hFile, UINT32 uiDistance, UINT8 uiHow )
 			eSD = vfs::IBaseFile::SD_CURRENT;
 		}
 
-		if(s_mapFiles[pFile].op == SOperation::WRITE)
+		const SOperation::EOperation op = GetFileOperation(pFile);
+		if(op == SOperation::WRITE)
 		{
 			vfs::tWritableFile *pWF = vfs::tWritableFile::cast(pFile);
 			if(pWF)
@@ -1118,7 +1151,7 @@ BOOLEAN FileSeek( HWFILE hFile, UINT32 uiDistance, UINT8 uiHow )
 				return TRUE;
 			}
 		}
-		else if(s_mapFiles[pFile].op == SOperation::READ)
+		else if(op == SOperation::READ)
 		{
 			vfs::tReadableFile *pRF = vfs::tReadableFile::cast(pFile);
 			if(pRF)
@@ -1206,7 +1239,8 @@ INT32 FileGetPos( HWFILE hFile )
 {
 #ifdef USE_VFS
 	vfs::IBaseFile *pFile = HandleToFile(hFile);
-	if(pFile && (s_mapFiles[pFile].op == SOperation::WRITE))
+	const SOperation::EOperation op = GetFileOperation(pFile);
+	if(op == SOperation::WRITE)
 	{
 		vfs::tWritableFile *pWF = vfs::tWritableFile::cast(pFile);
 		if(pWF)
@@ -1214,7 +1248,7 @@ INT32 FileGetPos( HWFILE hFile )
 			return pWF->getWritePosition();
 		}
 	}
-	else if(pFile && (s_mapFiles[pFile].op == SOperation::READ))
+	else if(op == SOperation::READ)
 	{
 		vfs::tReadableFile *pRF = vfs::tReadableFile::cast(pFile);
 		if(pRF)
@@ -1923,9 +1957,8 @@ BOOLEAN GetFileFirst( CHAR8 * pSpec, GETFILESTRUCT *pGFStruct )
 	{
 		vfs::Path const& path = file_iter.value()->getName();
 		std::string s = path.to_string();
-		::size_t size = s.length();
-		size = std::min< ::size_t>(size,260-1);
-		sprintf( pGFStruct->zFileName, "%s", s.c_str());
+		::size_t size = std::min<::size_t>(s.length(), sizeof(pGFStruct->zFileName) - 1);
+		memcpy(pGFStruct->zFileName, s.c_str(), size);
 		pGFStruct->zFileName[size] = 0;
 		
 		pGFStruct->iFindHandle = 0;
@@ -1980,9 +2013,8 @@ BOOLEAN GetFileNext( GETFILESTRUCT *pGFStruct )
 	{
 		vfs::Path const& path = file_iter.value()->getName();
 		std::string s = path.to_string();
-		::size_t size = s.length();
-		size = std::min< ::size_t>(size,260-1);
-		sprintf( pGFStruct->zFileName, "%s", s.c_str());
+		::size_t size = std::min<::size_t>(s.length(), sizeof(pGFStruct->zFileName) - 1);
+		memcpy(pGFStruct->zFileName, s.c_str(), size);
 		pGFStruct->zFileName[size] = 0;
 
 		pGFStruct->iFindHandle = 0;
@@ -2249,7 +2281,8 @@ BOOLEAN	FileCheckEndOfFile( HWFILE hFile )
 	vfs::size_t current_position, max_position;
 	vfs::IBaseFile *pFile = HandleToFile(hFile);
 
-	if(pFile && (s_mapFiles[pFile].op == SOperation::WRITE))
+	const SOperation::EOperation op = GetFileOperation(pFile);
+	if(op == SOperation::WRITE)
 	{
 		vfs::tWritableFile *pWF = vfs::tWritableFile::cast(pFile);
 		if(pWF)
@@ -2259,7 +2292,7 @@ BOOLEAN	FileCheckEndOfFile( HWFILE hFile )
 			return current_position >= max_position;
 		}
 	}
-	else if(pFile && (s_mapFiles[pFile].op == SOperation::READ))
+	else if(op == SOperation::READ)
 	{
 		vfs::tReadableFile *pRF = vfs::tReadableFile::cast(pFile);
 		if(pRF)

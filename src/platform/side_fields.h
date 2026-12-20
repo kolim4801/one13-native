@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "tactical_actions.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -52,7 +54,7 @@ unsigned ja2_side_presented_strategy_actions(void);
 bool ja2_side_fits_strategy_canvas(int game_w, int game_h);
 typedef enum { JA2_SIDE_DOWN, JA2_SIDE_MOVE, JA2_SIDE_UP, JA2_SIDE_CANCEL } Ja2SidePointerEvent;
 /* Receives drawable-local coordinates from the last presented side field. */
-bool ja2_side_fields_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, uintptr_t device, bool visible);
+bool ja2_side_fields_pointer(Ja2SidePointerEvent phase, Ja2SidePoint point, Ja2TacticalPointerDevice device, bool visible);
 
 #ifdef __cplusplus
 }

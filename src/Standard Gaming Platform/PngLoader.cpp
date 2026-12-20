@@ -1,4 +1,8 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound XML offsets and release PNG, XML, and indexed image allocations safely.
 // Modified 2026-10-30 by the JA2 Native Port contributors: game text as char16_t, wide string literals as char16_t (u""); see git log.
+#include <algorithm>
+#include <memory>
+
 #include "PngLoader.h"
 #include "FileMan.h"
 #include "DEBUG.H"
@@ -422,13 +426,14 @@ void CAppDataParser::onEndElement(const XML_Char* name)
 		SGP_THROW_IFFALSE(sum_frames <= m_vAppData.size(), u"Sum of animation frames doesn't match the total number of frames");
 		int iAppDataSize = m_vAppData.size()*sizeof(AuxObjectData);
 		m_hImage->pAppData = (UINT8*) MemAlloc( iAppDataSize );
+		SGP_THROW_IFFALSE(m_hImage->pAppData || iAppDataSize == 0, u"bad alloc");
 		for(unsigned int i = 0; i < m_vAppData.size(); ++i)
 		{
 			memcpy(&((AuxObjectData*)m_hImage->pAppData)[i],&m_vAppData[i],sizeof(AuxObjectData));
 		}
 		m_hImage->uiAppDataSize = iAppDataSize;
-		unsigned int aaa = std::max<int>(m_hImage->usNumberOfObjects,m_vAppData.size());
-		for(unsigned int i = 0; i < aaa; ++i)
+		const size_t objectCount = std::min<size_t>(m_hImage->usNumberOfObjects, m_vAppData.size());
+		for(size_t i = 0; i < objectCount; ++i)
 		{
 			if(m_vAppData[i].offset._override)
 			{
@@ -474,7 +479,9 @@ bool IndexedSTIImage::readAppDataFromXMLFile(HIMAGE hImage, vfs::tReadableFile* 
 		SGP_RETHROW(u"", ex);
 	}
 
-	XML_Parser	parser = XML_ParserCreate(NULL);
+	XML_Parser parser = XML_ParserCreate(NULL);
+	SGP_THROW_IFFALSE(parser, u"Could not create XML parser");
+	std::unique_ptr<XML_ParserStruct, decltype(&XML_ParserFree)> parserOwner(parser, XML_ParserFree);
 
 	CAppDataParser adp(parser);
 	adp.grabParser();
@@ -502,55 +509,58 @@ bool IndexedSTIImage::readAppDataFromXMLFile(HIMAGE hImage, vfs::tReadableFile* 
 
 bool IndexedSTIImage::writeToHIMAGE(HIMAGE pImage)
 {
-	if(!pImage)
+	if(!pImage || !_palette || _pal_size < 256)
 	{
 		return false;
 	}
-	pImage->usNumberOfObjects = _compressed_images.size();
-	pImage->usWidth = 640;
-	pImage->usHeight = 480;
-	pImage->ubBitDepth = 8;
-//	pImage->fFlags = STCI_ETRLE_COMPRESSED | STCI_INDEXED | STCI_TRANSPARENT;
-	pImage->fFlags |= IMAGE_TRLECOMPRESSED;
-	pImage->fFlags |= IMAGE_BITMAPDATA;
-
-	//strncat(pImage->ImageFile,"test",4);
-	pImage->iFileLoader = -1;
-	pImage->pui16BPPPalette = NULL;
-
-
-	pImage->pPalette = new SGPPaletteEntry[256];
-	for(int j=0; j<256; ++j)
+	sgp::AutoMMArray<SGPPaletteEntry> palette(256, sizeof(SGPPaletteEntry));
+	sgp::AutoMMArray<ETRLEObject> objects(_images.size(), sizeof(ETRLEObject));
+	if(!palette || !objects)
 	{
-		pImage->pPalette[j].peRed   = _palette[j].ubRed;
-		pImage->pPalette[j].peGreen = _palette[j].ubGreen;
-		pImage->pPalette[j].peBlue  = _palette[j].ubBlue;
-		pImage->pPalette[j].peFlags = 0;
+		return false;
 	}
 
-	pImage->pETRLEObject = new ETRLEObject[pImage->usNumberOfObjects];
-	UINT32 offset=0; // == size
-	for(unsigned int i=0; i<_images.size(); ++i)
+	for(int j=0; j<256; ++j)
 	{
-		pImage->pETRLEObject[i].sOffsetX = _images[i].sOffsetX;
-		pImage->pETRLEObject[i].sOffsetY = _images[i].sOffsetY;
-		pImage->pETRLEObject[i].usHeight = _images[i].usHeight;
-		pImage->pETRLEObject[i].usWidth  = _images[i].usWidth;
-		pImage->pETRLEObject[i].uiDataOffset = offset;
-		pImage->pETRLEObject[i].uiDataLength = _images[i].uiDataLength;
+		palette[j].peRed   = _palette[j].ubRed;
+		palette[j].peGreen = _palette[j].ubGreen;
+		palette[j].peBlue  = _palette[j].ubBlue;
+		palette[j].peFlags = 0;
+	}
+
+	UINT32 offset = 0;
+	for(size_t i=0; i<_images.size(); ++i)
+	{
+		objects[i].sOffsetX = _images[i].sOffsetX;
+		objects[i].sOffsetY = _images[i].sOffsetY;
+		objects[i].usHeight = _images[i].usHeight;
+		objects[i].usWidth  = _images[i].usWidth;
+		objects[i].uiDataOffset = offset;
+		objects[i].uiDataLength = _images[i].uiDataLength;
 		offset += _images[i].uiDataLength;
 	}
 
-	pImage->uiSizePixData = offset;
-	pImage->pPixData8 = new UINT8[offset];
-	// write sub-images
-	for(unsigned int i=0; i<_compressed_images.size(); ++i)
+	sgp::AutoMMArray<UINT8> pixels(offset);
+	if(!pixels)
 	{
-		memcpy(
-			&pImage->pPixData8[pImage->pETRLEObject[i].uiDataOffset],
-			&_compressed_images[i][0],
-			pImage->pETRLEObject[i].uiDataLength);
+		return false;
 	}
+	for(size_t i=0; i<_compressed_images.size(); ++i)
+	{
+		memcpy(pixels() + objects[i].uiDataOffset, _compressed_images[i].data(), objects[i].uiDataLength);
+	}
+
+	pImage->usNumberOfObjects = _images.size();
+	pImage->usWidth = 640;
+	pImage->usHeight = 480;
+	pImage->ubBitDepth = 8;
+	pImage->iFileLoader = -1;
+	pImage->pui16BPPPalette = NULL;
+	pImage->pPalette = palette.release();
+	pImage->pETRLEObject = objects.release();
+	pImage->pPixData8 = pixels.release();
+	pImage->uiSizePixData = offset;
+	pImage->fFlags |= IMAGE_TRLECOMPRESSED | IMAGE_BITMAPDATA | IMAGE_PALETTE;
 
 	//pImage->uiAppDataSize = pImage->usNumberOfObjects * sizeof(AuxObjectData);
 	//pImage->pAppData = (UINT8*)(new AuxObjectData[pImage->usNumberOfObjects]);
@@ -577,7 +587,7 @@ class LoadPngFile
 {
 public:
 	LoadPngFile(vfs::Path const& sFile)
-		: _file(NULL), _struct(NULL), _info(NULL), _row_ptr(NULL)
+		: _file(NULL), _png_ptr(NULL), _info_ptr(NULL), _end_info(NULL), _row_ptr(NULL)
 	{
 		// Open and read in the file
 		vfs::COpenReadFile oFile(sFile);
@@ -585,7 +595,7 @@ public:
 		oFile.release();
 	}
 	LoadPngFile(vfs::tReadableFile* pFile)
-		: _file(pFile), _struct(NULL), _info(NULL), _row_ptr(NULL)
+		: _file(pFile), _png_ptr(NULL), _info_ptr(NULL), _end_info(NULL), _row_ptr(NULL)
 	{
 		SGP_THROW_IFFALSE(_file, u"file pointer is NULL");
 	}
@@ -595,57 +605,41 @@ public:
 		png::png_error_ptr	user_error_fn = NULL;
 		png::png_error_ptr	user_warning_fn = NULL;
 
-		_struct = png_create_read_struct(PNG_LIBPNG_VER_STRING, (png::png_voidp)user_error_ptr, user_error_fn, user_warning_fn);
-		if (!_struct)
+		_png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, (png::png_voidp)user_error_ptr, user_error_fn, user_warning_fn);
+		if (!_png_ptr)
 		{
 			return false;
 		}
 
-		_info = png_create_info_struct(_struct);
-		if (!_info)
+		_info_ptr = png_create_info_struct(_png_ptr);
+		if (!_info_ptr)
 		{
-			png_destroy_read_struct(&_struct, (png::png_infopp)NULL, (png::png_infopp)NULL);
 			return false;
 		}
 
-		png::png_infop end_info = png_create_info_struct(_struct);
-		if (!end_info)
+		_end_info = png_create_info_struct(_png_ptr);
+		if (!_end_info)
 		{
-			png_destroy_read_struct(&_struct, &_info, (png::png_infopp)NULL);
 			return false;
 		}
 		
 		// push file handle
-		png_set_read_fn(_struct, _file, user_read_data);
+		png_set_read_fn(_png_ptr, _file, user_read_data);
 
 		int png_transforms = PNG_TRANSFORM_IDENTITY;
-		png_read_png(_struct, _info, png_transforms, NULL);
+		png_read_png(_png_ptr, _info_ptr, png_transforms, NULL);
 
-//		png_read_end(_struct,_info);
-
-		_row_ptr = png_get_rows(_struct, _info);
+		_row_ptr = png_get_rows(_png_ptr, _info_ptr);
 
 		return _row_ptr != NULL;
 	}
 	~LoadPngFile()
 	{
+		png_destroy_read_struct(&_png_ptr, &_info_ptr, &_end_info);
 		if(_file)
 		{
 			_file->close();
 		}
-		if(_struct && _info)
-		{
-			png_destroy_info_struct(_struct, &_info);
-			_info = NULL;
-		}
-		if(_struct)
-		{
-			png_destroy_read_struct(&_struct, (png::png_infopp)_info, (png::png_infopp)NULL);
-		}
-		//if(_row_ptr)
-		//{
-		//	int i=0;
-		//}
 	}
 
 	png::png_bytepp Rows()
@@ -654,14 +648,14 @@ public:
 	}
 	png::png_infop Info()
 	{
-		return _info;
+		return _info_ptr;
 	}
 private:
 	vfs::tReadableFile* _file;
-	png::png_structp	_struct;
-	png::png_infop		_info;
+	png::png_structp	_png_ptr;
+	png::png_infop		_info_ptr;
+	png::png_infop		_end_info;
 	png::png_bytepp		_row_ptr;
-	png::png_bytep		_data;
 };
 
 bool LoadPNGFileToImage(HIMAGE hImage, UINT16 fContents)
@@ -743,7 +737,10 @@ bool LoadJPCFileToImage(HIMAGE hImage, UINT16 fContents)
 				std::wstringstream bss;
 				bss.str( fname.substr(0,dot) );
 				int index;
-				bss >> index;
+				if (!(bss >> index))
+				{
+					SGP_THROW(u"invalid index");
+				}
 				if(index >= 0 && index < count_files)
 				{
 					vFiles[index] = it.value();
@@ -856,12 +853,23 @@ bool LoadJPCFileToImage(HIMAGE hImage, UINT16 fContents)
 			}
 		}
 	}
-	bool success = image.writeToHIMAGE(hImage);
+	if(!image.writeToHIMAGE(hImage))
+	{
+		return false;
+	}
 	if(appdata_file)
 	{
-		success &= image.readAppDataFromXMLFile(hImage, appdata_file);
+		try
+		{
+			image.readAppDataFromXMLFile(hImage, appdata_file);
+		}
+		catch(...)
+		{
+			ReleaseImageData(hImage, IMAGE_ALLDATA);
+			throw;
+		}
 	}
-	return success;
+	return true;
 }
 
 
@@ -985,7 +993,8 @@ void Load24bppPNGImage(HIMAGE hImage, png::png_bytepp rows, png::png_infop info)
 void LoadPalettedPNGImage(HIMAGE hImage, png::png_bytepp rows, png::png_infop info)
 {
 	UINT32 SIZE = info->height * info->width * sizeof(UINT8);
-	UINT8 *data = (UINT8*)MemAlloc(SIZE);
+	sgp::AutoMMArray<UINT8> source(SIZE);
+	UINT8 *data = source();
 	if(!data)
 	{
 		SGP_THROW(u"bad alloc");
@@ -996,16 +1005,10 @@ void LoadPalettedPNGImage(HIMAGE hImage, png::png_bytepp rows, png::png_infop in
 		memcpy(&data[i*info->width],rows[i],info->width);
 	}
 
-	hImage->usNumberOfObjects = 1;
-	hImage->pETRLEObject = (ETRLEObject*)MemAlloc(hImage->usNumberOfObjects * sizeof(ETRLEObject));
-	if(!hImage->pETRLEObject)
-	{
-		MemFree(data);
-		SGP_THROW(u"bad alloc");
-	}
-	memset(hImage->pETRLEObject,0, hImage->usNumberOfObjects * sizeof(ETRLEObject));
-
-	ETRLEObject &subimage = hImage->pETRLEObject[0];
+	sgp::AutoMMArray<ETRLEObject> objects(1, sizeof(ETRLEObject));
+	SGP_THROW_IFFALSE(objects(), u"bad alloc");
+	ETRLEObject &subimage = objects[0];
+	memset(&subimage, 0, sizeof(subimage));
 	subimage.sOffsetX = (INT16)  info->x_offset;;
 	subimage.sOffsetY = (INT16)  info->y_offset;
 	subimage.usWidth  = (UINT16) info->width;
@@ -1013,16 +1016,9 @@ void LoadPalettedPNGImage(HIMAGE hImage, png::png_bytepp rows, png::png_infop in
 
 	// why allocate so much? because in in the worst case we need one TAG and one DATAVALUE per pixel
 	UINT32 RESIZE = 3*SIZE;
-	hImage->p8BPPData = (UINT8*)MemAlloc( RESIZE );
-	if(!hImage->p8BPPData)
-	{
-		MemFree(hImage->pETRLEObject);
-		MemFree(data);
-		SGP_THROW(u"bad alloc");
-	}
-	UINT8 *compressed = hImage->p8BPPData;
-	memset(hImage->p8BPPData,0,RESIZE);
-	UINT32 compressed_size = 0;
+	sgp::AutoMMArray<UINT8> pixels(RESIZE);
+	SGP_THROW_IFFALSE(pixels(), u"bad alloc");
+	memset(pixels(), 0, RESIZE);
 
 	STCISubImage subim;
 	memset(&subim,0,sizeof(STCISubImage));
@@ -1032,11 +1028,13 @@ void LoadPalettedPNGImage(HIMAGE hImage, png::png_bytepp rows, png::png_infop in
 	subim.usHeight = subimage.usHeight;
 	subim.usWidth = subimage.usWidth;
 
-	UINT32 etrle_size = ETRLECompressSubImage( hImage->p8BPPData, RESIZE, data, (UINT16)info->width, (UINT16)info->height, &subim);
+	UINT32 etrle_size = ETRLECompressSubImage( pixels(), RESIZE, data, (UINT16)info->width, (UINT16)info->height, &subim);
 	SGP_THROW_IFFALSE( etrle_size > 0, u"ETRLE compression of PNG image failed" );
 	subim.sOffsetX = subimage.sOffsetX;
 	subim.sOffsetY = subimage.sOffsetY;
 #if 0
+	UINT8 *compressed = pixels();
+	UINT32 compressed_size = 0;
 	unsigned int uiBufferPos = 0;
 	
 	bool bZeroRun = false;
@@ -1093,33 +1091,29 @@ void LoadPalettedPNGImage(HIMAGE hImage, png::png_bytepp rows, png::png_infop in
 			done = true;
 		}
 	}
-	UINT32 etrle_size = compressed_size;
+	etrle_size = compressed_size;
 #endif
-	//subimage.uiDataLength = compressed_size;
 	subimage.uiDataLength = etrle_size;
 	subimage.uiDataOffset = 0;
 
-	hImage->ubBitDepth = 8;
-	//hImage->uiSizePixData = compressed_size;
-	hImage->uiSizePixData = etrle_size;
-
-	hImage->usHeight = (UINT16)info->height;
-	hImage->usWidth = (UINT16)info->width;
-
-	hImage->fFlags |= IMAGE_TRLECOMPRESSED;
-	hImage->fFlags |= IMAGE_BITMAPDATA;
-	
-	// palette
 	SGP_THROW_IFFALSE(info->num_palette == 256, u"palette has size != 256");
-
-	hImage->pPalette = (SGPPaletteEntry*)MemAlloc(sizeof(SGPPaletteEntry) *256);
+	sgp::AutoMMArray<SGPPaletteEntry> palette(256, sizeof(SGPPaletteEntry));
+	SGP_THROW_IFFALSE(palette(), u"bad alloc");
 	for(int i=0; i<256; ++i)
 	{
-		hImage->pPalette[i].peRed   = info->palette[i].red;
-		hImage->pPalette[i].peGreen = info->palette[i].green;
-		hImage->pPalette[i].peBlue  = info->palette[i].blue;
-		hImage->pPalette[i].peFlags = 0;
+		palette[i].peRed   = info->palette[i].red;
+		palette[i].peGreen = info->palette[i].green;
+		palette[i].peBlue  = info->palette[i].blue;
+		palette[i].peFlags = 0;
 	}
-	hImage->fFlags |= IMAGE_PALETTE;
+	hImage->usNumberOfObjects = 1;
+	hImage->ubBitDepth = 8;
+	hImage->uiSizePixData = etrle_size;
+	hImage->usHeight = (UINT16)info->height;
+	hImage->usWidth = (UINT16)info->width;
+	hImage->pETRLEObject = objects.release();
+	hImage->p8BPPData = pixels.release();
+	hImage->pPalette = palette.release();
+	hImage->fFlags |= IMAGE_TRLECOMPRESSED | IMAGE_BITMAPDATA | IMAGE_PALETTE;
 }
 

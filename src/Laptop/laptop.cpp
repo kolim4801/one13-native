@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: bound web page title lookup and format browser titles safely.
 // Modified 2026-12-10 by the JA2 Native Port contributors: add the in-game field web directory.
 // Modified 2026-10-30 by the JA2 Native Port contributors: LaptopSaveInfoStruct saved/loaded in the Windows i686 layout (E-2, D-023).
 // Modified 2026-12-11 by the JA2 Native Port contributors: clear residual tactical buttons on laptop entry.
@@ -6471,8 +6472,6 @@ BOOLEAN RenderWWWProgramTitleBar( void )
 	UINT32 uiTITLEFORWWW;
 	HVOBJECT hHandle;
 	VOBJECT_DESC VObjectDesc;
-	INT32 iIndex = 0;
-	CHAR16 sString[256], sTemp[256];
 
 	// title bar - load
 	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
@@ -6493,28 +6492,28 @@ BOOLEAN RenderWWWProgramTitleBar( void )
 
 	// display title
 
-	// no page loaded yet, do not handle yet
+	static constexpr INT32 kNumWebPageTitles = LAPTOP_MODE_AIM_MEMBERS_ARCHIVES_NEW - LAPTOP_MODE_WWW;
+	const INT32 iIndex = guiCurrentLaptopMode - LAPTOP_MODE_WWW - 1;
 
-	if( guiCurrentLaptopMode == LAPTOP_MODE_WWW )
-	{
-		mprintf(iScreenWidthOffset + 140 , iScreenHeightOffset + 33 ,pWebTitle[0]);
-	}
-	else if (guiCurrentLaptopMode == LAPTOP_MODE_FIELD_WEB)
+	if (guiCurrentLaptopMode == LAPTOP_MODE_FIELD_WEB)
 	{
 		mprintf(iScreenWidthOffset + 140, iScreenHeightOffset + 33, u"%s - %s", pWebTitle[0], FieldWebTitle());
 	}
+	else if (iIndex >= 0 && iIndex < kNumWebPageTitles)
+	{
+		CHAR16 sString[256], sTemp[256];
+		STR16 pPageTitle = pWebPagesTitles[iIndex];
+		if (iIndex >= 33 && iIndex <= 36)
+		{
+			swprintf(sTemp, sizeof(sTemp) / sizeof(sTemp[0]), pPageTitle, pCountryNames[COUNTRY_NAME]);
+			pPageTitle = sTemp;
+		}
+		swprintf(sString, sizeof(sString) / sizeof(sString[0]), u"%s - %s", pWebTitle[0], pPageTitle);
+		mprintf(iScreenWidthOffset + 140, iScreenHeightOffset + 33, u"%s", sString);
+	}
 	else
 	{
-		iIndex = guiCurrentLaptopMode - LAPTOP_MODE_WWW-1;
-
-		if( iIndex >= 33 && iIndex <= 36 )
-		{
-			swprintf( sTemp, pWebPagesTitles[ iIndex ], pCountryNames[COUNTRY_NAME] );
-			swprintf( sString, u"%s - %s", pWebTitle[0], sTemp );
-		}
-		else 
-			swprintf( sString, u"%s - %s", pWebTitle[0], pWebPagesTitles[ iIndex ] );
-		mprintf(iScreenWidthOffset + 140 ,iScreenHeightOffset + 33 ,sString);
+		mprintf(iScreenWidthOffset + 140, iScreenHeightOffset + 33, u"%s", pWebTitle[0]);
 	}
 	
 	BlitTitleBarIcons( );

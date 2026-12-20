@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 conversation approach data and the GIVE_ITEM object pointer are uintptr_t. Modified 2026-12-12: preserve NPC insertion positions on large maps.
+// Modified 2026-12-15 by the JA2 Native Port contributors: Drop undeliverable NPC gifts and clear the live inventory slot.
 // Modified 2026-12-13 by the JA2 Native Port contributors: check for a letter before the NPC transfers it and run Legion 2's photo dialogue.
 
 #include <type_traits>
@@ -1494,7 +1495,15 @@ void HandleNPCItemGiven( UINT8 ubNPC, OBJECTTYPE *pObject, INT8 bInvPos )
 		pNPC = FindSoldierByProfileID( ubNPC, FALSE );
 		if ( pNPC )
 		{
-			AddItemToPool( pNPC->sGridNo, &(pNPC->inv[bInvPos]), TRUE, 0, 0, 0 );
+			if ( bInvPos != NO_SLOT && bInvPos >= 0 && bInvPos < (INT8)pNPC->inv.size() )
+			{
+				AddItemToPool( pNPC->sGridNo, &(pNPC->inv[bInvPos]), TRUE, 0, 0, 0 );
+				DeleteObj( &(pNPC->inv[bInvPos]) );
+			}
+			else if ( pObject != NULL )
+			{
+				AddItemToPool( pNPC->sGridNo, pObject, TRUE, 0, 0, 0 );
+			}
 			TriggerNPCWithGivenApproach( ubNPC, APPROACH_DONE_GIVING_ITEM, TRUE );
 		}
 	}

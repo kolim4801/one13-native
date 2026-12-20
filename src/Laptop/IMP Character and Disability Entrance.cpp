@@ -1,3 +1,5 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: localize the I.M.P. selection buttons.
+#include "FieldWebLocale.h"
 // Modified 2026-10-30, 2026-11-23 by the JA2 Native Port contributors: include paths in on-disk case; offer Direct Selection vs Classic Questionnaire on character creation entrance; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -90,14 +92,14 @@ void CreateIMPCharacterAndDisabilityEntranceButtons( void )
 
 	// ths begin button
 	giIMPCharacterAndDisabilityEntranceButtonImage[0]=	LoadButtonImage( "LAPTOP\\button_2.sti" ,-1,0,-1,1,-1 );
-	giIMPCharacterAndDisabilityEntranceButton[0] = CreateIconAndTextButton( giIMPCharacterAndDisabilityEntranceButtonImage[0], u"Direct Selection", FONT12ARIAL,
+	giIMPCharacterAndDisabilityEntranceButton[0] = CreateIconAndTextButton( giIMPCharacterAndDisabilityEntranceButtonImage[0], FW_TEXT("Direct Selection", "Direktauswahl", "Choix direct", "Wybór ręczny", "Прямой выбор"), FONT12ARIAL,
 														FONT_WHITE, DEFAULT_SHADOW,
 														FONT_WHITE, DEFAULT_SHADOW,
 														TEXT_CJUSTIFIED,
 														LAPTOP_SCREEN_UL_X +	( 136 ), LAPTOP_SCREEN_WEB_UL_Y + ( 262 ), BUTTON_TOGGLE, MSYS_PRIORITY_HIGH,
 															BtnGenericMouseMoveButtonCallback, (GUI_CALLBACK)BtnIMPCharacterAndDisabilityEntranceDoneCallback);
 
-	giIMPCharacterAndDisabilityEntranceButton[1] = CreateIconAndTextButton( giIMPCharacterAndDisabilityEntranceButtonImage[0], u"Classic Questionnaire", FONT12ARIAL,
+	giIMPCharacterAndDisabilityEntranceButton[1] = CreateIconAndTextButton( giIMPCharacterAndDisabilityEntranceButtonImage[0], FW_TEXT("Classic Questionnaire", "Klassischer Test", "Test classique", "Klasyczny test", "Классический тест"), FONT12ARIAL,
 														FONT_WHITE, DEFAULT_SHADOW,
 														FONT_WHITE, DEFAULT_SHADOW,
 														TEXT_CJUSTIFIED,

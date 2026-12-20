@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: initialize and parse the debug text entry as an INT32.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
@@ -5,6 +6,10 @@
 #define ja2_fprintf_ms fprintf
 #endif
 #include "builddefines.h"
+
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
 
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -2752,6 +2757,7 @@ void BtnQuestDebugStartMercTalkingButtonButtonCallback(GUI_BUTTON *btn,INT32 rea
 BOOLEAN	CreateDestroyDisplayTextEntryBox( UINT8 ubAction, STR16 pString, TEXT_ENTRY_CALLBACK EntryCallBack )
 {
 	static BOOLEAN	fMouseRegionCreated = FALSE;
+	static BOOLEAN fInvalidTextEntry = FALSE;
 	static CHAR16	zString[ 256 ];
 	static TEXT_ENTRY_CALLBACK TextEntryCallback;
 
@@ -2768,6 +2774,7 @@ BOOLEAN	CreateDestroyDisplayTextEntryBox( UINT8 ubAction, STR16 pString, TEXT_EN
 				break;
 
 			fMouseRegionCreated = TRUE;
+			fInvalidTextEntry = FALSE;
 
 			//create a mask to block out the screen
 			if( !gfBackgroundMaskEnabled )
@@ -2798,11 +2805,61 @@ BOOLEAN	CreateDestroyDisplayTextEntryBox( UINT8 ubAction, STR16 pString, TEXT_EN
 		case QD_DROP_DOWN_CANCEL:
 		case QD_DROP_DOWN_DESTROY:
 		{
-			CHAR16	zText[ 32 ];
-			INT32		iTextEntryNumber;
+			CHAR16	zText[ 260 ] = {};
+			INT32		iTextEntryNumber = 0;
+			bool fParsedOk = false;
 
 			if( !fMouseRegionCreated )
 				break;
+
+			if( ubAction != QD_DROP_DOWN_CANCEL )
+			{
+				//get the striong from the text field
+				Get16BitStringFromField( 0, zText, sizeof(zText) / sizeof(zText[0]) );
+
+				if ( zText[ (sizeof(zText) / sizeof(zText[0])) - 2 ] == u'\0' )
+				{
+					//if the text is not null
+					if( zText[0] != '\0' )
+					{
+						//get the number from the string
+						char szAscii[ 260 ];
+						size_t k = 0;
+						for (; k + 1 < sizeof(szAscii) && zText[k] != u'\0'; ++k)
+							szAscii[k] = (zText[k] < 128) ? (char)zText[k] : '?';
+						szAscii[k] = '\0';
+						if ( zText[k] == u'\0' )
+						{
+							errno = 0;
+							char *endPtr = NULL;
+							long long parsed = std::strtoll(szAscii, &endPtr, 10);
+							if (endPtr != NULL && endPtr != szAscii)
+							{
+								while (*endPtr == ' ' || *endPtr == '\t')
+									++endPtr;
+								if (*endPtr == '\0' && errno != ERANGE && parsed >= INT_MIN && parsed <= INT_MAX)
+								{
+									iTextEntryNumber = (INT32)parsed;
+									fParsedOk = true;
+								}
+							}
+						}
+					}
+					else
+					{
+						iTextEntryNumber = 0;
+						fParsedOk = true;
+					}
+				}
+
+				if ( !fParsedOk )
+				{
+					fInvalidTextEntry = TRUE;
+					SetActiveField( 0 );
+					gfRedrawQuestDebugSystem = TRUE;
+					return( FALSE );
+				}
+			}
 
 			//Remove the mouse region that disables the screen
 			if( gfBackgroundMaskEnabled )
@@ -2816,29 +2873,16 @@ BOOLEAN	CreateDestroyDisplayTextEntryBox( UINT8 ubAction, STR16 pString, TEXT_EN
 
 			// Mouse regions are removed
 			fMouseRegionCreated = FALSE;
+			fInvalidTextEntry = FALSE;
 			gfTextEntryActive = FALSE;
 
 			//redraw the entire screen
 			gfRedrawQuestDebugSystem = TRUE;
 
-			//get the striong from the text field
-			Get16BitStringFromField( 0, zText, 32 );
-
-			//if the text is not null
-			if( zText[0] != '\0' )
-			{
-				//get the number from the string
-				swscanf( zText, u"%ld", &iTextEntryNumber );
-			}
-			else
-				iTextEntryNumber = 0;
-
-
-
 			// remove the text input field
 			DestroyQuestDebugTextInputBoxes();
 
-			if( ubAction != QD_DROP_DOWN_CANCEL )
+			if( ubAction != QD_DROP_DOWN_CANCEL && TextEntryCallback != NULL )
 				( *(TextEntryCallback))( iTextEntryNumber );
 
 		}
@@ -2851,6 +2895,14 @@ BOOLEAN	CreateDestroyDisplayTextEntryBox( UINT8 ubAction, STR16 pString, TEXT_EN
 
 			//Display the text box caption
 			DisplayWrappedString( QUEST_DBS_TEB_X+10, QUEST_DBS_TEB_Y+10, QUEST_DBS_TEB_WIDTH-20, 2, QUEST_DBS_FONT_TEXT_ENTRY, QUEST_DBS_COLOR_TEXT_ENTRY, zString, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED	);
+
+			if ( fInvalidTextEntry )
+			{
+				DisplayWrappedString( QUEST_DBS_TEB_X + 10, QUEST_DBS_TEB_Y + 85, QUEST_DBS_TEB_WIDTH - 20, 2,
+					QUEST_DBS_FONT_TEXT_ENTRY, FONT_MCOLOR_LTRED,
+					const_cast<STR16>(u"Invalid integer (-2147483648..2147483647)"),
+					FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED );
+			}
 
 			InvalidateRegion( QUEST_DBS_TEB_X, QUEST_DBS_TEB_Y, QUEST_DBS_TEB_X+QUEST_DBS_TEB_WIDTH,	QUEST_DBS_TEB_Y+QUEST_DBS_TEB_HEIGHT );
 		}

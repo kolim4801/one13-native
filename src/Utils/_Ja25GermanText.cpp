@@ -1,4 +1,5 @@
-﻿// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+﻿// Modified 2026-12-16 by the JA2 Native Port contributors: separate radio operator help entries and correct the teaching format specifier.
+// Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
 //#pragma setlocale("GERMAN")
 
@@ -265,7 +266,7 @@ STR16 gzIMPMajorTraitsHelpTextsRadioOperator[]=
 	u"Kann Artillerieunterstützung von Verbündeten in Nachbarsektoren anfordern\n",
 	u"Kann Funkfrequenzen abhören und feindliche Truppen aufspüren\n",
 	u"Kann den Funkverkehr im ganzen Sektor stören\n",
-	u"Kann nach feindlichen Störsendern suchen, wenn solche aktiv sind\n"
+	u"Kann nach feindlichen Störsendern suchen, wenn solche aktiv sind\n",
 	u"Kann Unterstützung durch Milizen aus Nachbarsektoren anfordern\n",
 };
 
@@ -363,7 +364,7 @@ STR16 gzIMPMinorTraitsHelpTextsTeaching[]=
 	u"Bei der Ausbildung von Milizen +%d%s schneller\n",
 	u"Bei der Ausbildung von Milizen +%d%s Bonus zur effektiven Führungsfähigkeit\n",
 	u"Beim Ausbilden von Söldnern +%d%s schneller\n",
-	u"Beim Ausbilden von Söldnern +d% zum effektiven Fähigkeitslevel des Ausbilders\n",
+	u"Beim Ausbilden von Söldnern +%d zum effektiven Fähigkeitslevel des Ausbilders\n",
 	u"Beim eigenständigen Lernen +%d%s schneller\n",
 };
 

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Guard locale conversions, bound wide-to-narrow input, and case-fold unsigned bytes.
 // Modified 2026-12-02: Fold wide strings without locale dependence and preserve malformed UTF-8 path bytes.
 /* 
  * bfVFS : vfs/Core/vfs_string.cpp
@@ -27,8 +28,11 @@
 #include <utf8.h>
 
 #include <cctype>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
+#include <limits>
 
 #include <vfs/Core/vfs_debug.h>
 ////////////////////////////////////////////////////////////////////
@@ -55,7 +59,7 @@ namespace _StrCmp
 	////////////////////////////////////////////////////////////////
 	static inline void Advance( const char*& s1, const char*& s2 )
 	{
-		while (*s1 && *s2 && toupper(*s1) == toupper(*s2))
+		while (*s1 && *s2 && std::toupper(static_cast<unsigned char>(*s1)) == std::toupper(static_cast<unsigned char>(*s2)))
 		{
 			++s1;
 			++s2;
@@ -95,7 +99,7 @@ namespace _StrCmp
 	{
 		if (!*s1) return *s2 != 0;
 		if (!*s2) return false;
-		return toupper(*s1) < toupper(*s2);
+		return std::toupper(static_cast<unsigned char>(*s1)) < std::toupper(static_cast<unsigned char>(*s2));
 	}
 	template<typename CharType>
 	static inline bool LessCase( const CharType* s1, const CharType* s2 )
@@ -254,33 +258,192 @@ std::string vfs::String::as_utf8(std::string const& str)
 vfs::String::size_t vfs::String::narrow(std::wstring const& src, std::string& dst)
 {
 	vfs::String::size_t len = vfs::String::narrow(src.c_str(),src.length(),NULL,0);
-	if(len > 0)
+	if(len != static_cast<size_t>(-1) && len > 0)
 	{
 		dst.resize(len);
-		return vfs::String::narrow(src.c_str(),src.length(),&dst[0],len);
+		const vfs::String::size_t written = vfs::String::narrow(src.c_str(),src.length(),&dst[0],len);
+		if(written != static_cast<size_t>(-1))
+		{
+			dst.resize(written);
+			return written;
+		}
 	}
+	dst.clear();
 	return 0;
 }
 std::string vfs::String::narrow(wchar_t const* str, vfs::String::size_t length)
 {
 	std::string s;
 	vfs::String::size_t len = vfs::String::narrow(str,length,NULL,0);
-	if(len > 0)
+	if(len != static_cast<size_t>(-1) && len > 0)
 	{
 		s.resize(len);
-		vfs::String::narrow(str,length,&s[0],len);
+		const vfs::String::size_t written = vfs::String::narrow(str,length,&s[0],len);
+		if(written != static_cast<size_t>(-1))
+		{
+			s.resize(written);
+		}
+		else
+		{
+			s.clear();
+		}
 	}
 	return s;
 }
+// Converts up to src_len wide chars (stopping at L'\0'): returns required byte count (excluding NUL) when dst_str is NULL or dst_len is 0; otherwise writes up to dst_len multibyte bytes (always returning to the initial shift state, NUL-terminated whenever written < dst_len; on conversion error with a non-empty destination buffer, sets dst_str[0] = '\0' and returns static_cast<size_t>(-1)).
 vfs::String::size_t vfs::String::narrow(wchar_t const* src_str, vfs::String::size_t src_len, char* dst_str, vfs::String::size_t dst_len)
 {
-	if(src_str && src_len>0)
+	if(src_str && src_len > 0)
 	{
-		if(!dst_str || dst_len==0)
+#if !defined(_WIN32) && !defined(WIN32)
+		std::mbstate_t state = std::mbstate_t();
+		char mb_buf[MB_LEN_MAX];
+		if(!dst_str || dst_len == 0)
 		{
-			return wcstombs(NULL, src_str, src_len);
+			size_t total = 0;
+			for(size_t i = 0; i < src_len && src_str[i] != L'\0'; ++i)
+			{
+				const size_t n = std::wcrtomb(mb_buf, src_str[i], &state);
+				if(n == static_cast<size_t>(-1))
+					return static_cast<size_t>(-1);
+				if(n > std::numeric_limits<size_t>::max() - total)
+					return static_cast<size_t>(-1);
+				total += n;
+			}
+			const size_t flush_n = std::wcrtomb(mb_buf, L'\0', &state);
+			if(flush_n == static_cast<size_t>(-1))
+				return static_cast<size_t>(-1);
+			if(flush_n > 1)
+			{
+				const size_t shift_bytes = flush_n - 1;
+				if(shift_bytes > std::numeric_limits<size_t>::max() - total)
+					return static_cast<size_t>(-1);
+				total += shift_bytes;
+			}
+			return total;
 		}
-		return wcstombs(dst_str, src_str, std::min<vfs::String::size_t>(src_len,dst_len));
+
+		size_t written = 0;
+		size_t i = 0;
+		for(; i < src_len && src_str[i] != L'\0' && written < dst_len; ++i)
+		{
+			std::mbstate_t next_state = state;
+			const size_t n = std::wcrtomb(mb_buf, src_str[i], &next_state);
+			if(n == static_cast<size_t>(-1))
+			{
+				dst_str[0] = '\0';
+				return static_cast<size_t>(-1);
+			}
+			std::mbstate_t flush_check_state = next_state;
+			char flush_buf[MB_LEN_MAX];
+			const size_t flush_check = std::wcrtomb(flush_buf, L'\0', &flush_check_state);
+			if(flush_check == static_cast<size_t>(-1))
+			{
+				dst_str[0] = '\0';
+				return static_cast<size_t>(-1);
+			}
+			const size_t next_shift_bytes = (flush_check > 0) ? (flush_check - 1) : 0;
+			if(n > dst_len - written || next_shift_bytes > (dst_len - written) - n)
+				break;
+			std::memcpy(dst_str + written, mb_buf, n);
+			written += n;
+			state = next_state;
+		}
+		const size_t flush_n = std::wcrtomb(mb_buf, L'\0', &state);
+		if(flush_n == static_cast<size_t>(-1))
+		{
+			dst_str[0] = '\0';
+			return static_cast<size_t>(-1);
+		}
+		const size_t shift_bytes = (flush_n > 0) ? (flush_n - 1) : 0;
+		if(shift_bytes > 0 && shift_bytes <= dst_len - written)
+		{
+			std::memcpy(dst_str + written, mb_buf, shift_bytes);
+			written += shift_bytes;
+		}
+		if(written < dst_len)
+			dst_str[written] = '\0';
+		return written;
+#else
+		const size_t kMaxChunk = 255;
+		wchar_t chunk[256];
+		std::mbstate_t state = std::mbstate_t();
+		if(!dst_str || dst_len == 0)
+		{
+			size_t total = 0;
+			size_t pos = 0;
+			while(pos < src_len && src_str[pos] != L'\0')
+			{
+				size_t n = 0;
+				while(n < kMaxChunk && (pos + n) < src_len && src_str[pos + n] != L'\0')
+				{
+					chunk[n] = src_str[pos + n];
+					++n;
+				}
+				if(n == kMaxChunk && (pos + n) < src_len && src_str[pos + n] != L'\0' &&
+				   static_cast<unsigned int>(chunk[n - 1]) >= 0xD800u &&
+				   static_cast<unsigned int>(chunk[n - 1]) <= 0xDBFFu)
+				{
+					--n;
+				}
+				chunk[n] = L'\0';
+				pos += n;
+				const wchar_t *p = chunk;
+				const size_t b = std::wcsrtombs(NULL, &p, 0, &state);
+				if(b == static_cast<size_t>(-1))
+					return static_cast<size_t>(-1);
+				if(b > std::numeric_limits<size_t>::max() - total)
+					return static_cast<size_t>(-1);
+				total += b;
+			}
+			return total;
+		}
+
+		size_t written = 0;
+		size_t pos = 0;
+		while(pos < src_len && src_str[pos] != L'\0' && written < dst_len)
+		{
+			size_t n = 0;
+			while(n < kMaxChunk && (pos + n) < src_len && src_str[pos + n] != L'\0')
+			{
+				chunk[n] = src_str[pos + n];
+				++n;
+			}
+			if(n == kMaxChunk && (pos + n) < src_len && src_str[pos + n] != L'\0' &&
+			   static_cast<unsigned int>(chunk[n - 1]) >= 0xD800u &&
+			   static_cast<unsigned int>(chunk[n - 1]) <= 0xDBFFu)
+			{
+				--n;
+			}
+			chunk[n] = L'\0';
+			const bool is_final = ((pos + n) >= src_len || src_str[pos + n] == L'\0');
+			pos += n;
+			const wchar_t *p = chunk;
+			const size_t rem = dst_len - written;
+			const size_t b = std::wcsrtombs(dst_str + written, &p, rem, &state);
+			if(b == static_cast<size_t>(-1))
+			{
+				dst_str[0] = '\0';
+				return static_cast<size_t>(-1);
+			}
+			written += b;
+			if(p != NULL || (!is_final && written == dst_len))
+			{
+				if(written < dst_len)
+					dst_str[written] = '\0';
+				return written;
+			}
+		}
+		if(written < dst_len)
+		{
+			dst_str[written] = '\0';
+		}
+		return written;
+#endif
+	}
+	if(dst_str && dst_len > 0)
+	{
+		dst_str[0] = '\0';
 	}
 	return 0;
 }
@@ -289,7 +452,7 @@ std::wstring vfs::String::widen(char const* str, vfs::String::size_t length)
 {
 	std::wstring ws;
 	vfs::String::size_t len = vfs::String::widen(str,length,NULL,0);
-	if(len > 0)
+	if(len != static_cast<size_t>(-1) && len > 0)
 	{
 		ws.resize(len);
 		vfs::String::widen(str,length,&ws[0],len);
@@ -299,7 +462,7 @@ std::wstring vfs::String::widen(char const* str, vfs::String::size_t length)
 vfs::String::size_t vfs::String::widen(std::string const& src, std::wstring& dst)
 {
 	vfs::String::size_t len = vfs::String::widen(src.c_str(),src.length(),NULL,0);
-	if(len > 0)
+	if(len != static_cast<size_t>(-1) && len > 0)
 	{
 		dst.resize(len);
 		return vfs::String::widen(src.c_str(),src.length(),&dst[0],len);

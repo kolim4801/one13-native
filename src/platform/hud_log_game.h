@@ -17,6 +17,8 @@ void ja2_hud_log_render(Ja2TacticalRect controls, int hud_y, bool full_wing,
 bool ja2_hud_log_aid_preview_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed);
 bool ja2_hud_log_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed);
 bool ja2_hud_log_pointer_captured(uintptr_t device);
+bool ja2_hud_log_pointer_captured_device(uintptr_t *device);
+bool ja2_hud_log_side_pointer_captured_device(uintptr_t *device);
 uint64_t ja2_hud_log_side_revision();
 void ja2_hud_log_side_render(uint32_t surface, const Ja2HudLogLayout &layout, bool strategic = false);
 bool ja2_hud_log_side_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed, bool strategic = false);

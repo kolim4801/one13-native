@@ -96,7 +96,15 @@ bool ja2_tactical_camo_will_add(const int strength[4], const int current[4], int
                                 int points, bool can_replace);
 
 typedef enum { JA2_TACTICAL_DOWN, JA2_TACTICAL_MOVE, JA2_TACTICAL_UP } Ja2TacticalPointer;
-enum { JA2_TACTICAL_TOUCH_POINTER = 1 };
+typedef enum {
+    JA2_TACTICAL_POINTER_NONE = 0,
+    JA2_TACTICAL_TOUCH_POINTER = 1,
+    JA2_TACTICAL_MOUSE_POINTER = 2,
+    JA2_TACTICAL_PAD_POINTER = 3,
+    JA2_TACTICAL_SIDE_TOUCH_POINTER = 4,
+    JA2_TACTICAL_TOUCH_SYNTH_POINTER = 5,
+    JA2_TACTICAL_POINTER_DEVICE_COUNT = 5
+} Ja2TacticalPointerDevice;
 typedef struct {
     uintptr_t device;
     Ja2TacticalAction held;

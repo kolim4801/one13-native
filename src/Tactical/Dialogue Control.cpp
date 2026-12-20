@@ -1,4 +1,7 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Bound dialogue text replacement by the caller-provided capacity.
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 dialogue-queue event data is pointer-wide (GIVE_ITEM object); pre-battle interface carried by group id.
+// Modified 2026-12-15 by the JA2 Native Port contributors: Guard dialogue events, preserve NPC grid numbers, free skipped sleep events, refresh the talk panel on dialogue failure, and fix dialogue file and sound selection.
+// Modified 2026-12-16 by the JA2 Native Port contributors: Preserve UB grid numbers and guard dialogue faces, profiles, text, and speech.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 	#include "PreBattle Interface.h"
@@ -57,6 +60,7 @@
 	#include "qarray.h"
 	#include "Soldier Profile.h"
 #endif
+#include <string>
 #include <vector>
 #include "Auto Resolve.h"
 
@@ -79,7 +83,6 @@ class SOLDIERTYPE;
 
 
 #define		DIALOGUESIZE					480
-#define	QUOTE_MESSAGE_SIZE		520
 
 #define		TALK_PANEL_FACE_X				6
 #define		TALK_PANEL_FACE_Y				9
@@ -727,7 +730,7 @@ void HandleDialogue( )
 		{
 			SOLDIERTYPE * pMorris;
 			SOLDIERTYPE * pSoldier;
-			INT16	sPlayerGridNo;
+			INT32	sPlayerGridNo;
 			UINT8	ubPlayerID;
 			UINT8	ubQualifiedSoldierIDArray[ NUM_MERCS_WITH_NEW_QUOTES ];
 			UINT8	ubNumQualifiedMercs=0;
@@ -1015,24 +1018,30 @@ void HandleDialogue( )
 
 			ExecuteCharacterDialogue( QItem->ubCharacterNum, QItem->usQuoteNum, QItem->iFaceIndex, QItem->bUIHandlerID, QItem->fFromSoldier );
 
-			// Setup face with data!
-			gpCurrentTalkingFace->uiFlags				|= FACE_PCTRIGGER_NPC;
-			gpCurrentTalkingFace->uiUserData1		= QItem->uiSpecialEventData;
-			gpCurrentTalkingFace->uiUserData2		= QItem->uiSpecialEventData2;
+			if ( QItem->iFaceIndex >= 0 && gpCurrentTalkingFace != NULL )
+			{
+				// Setup face with data!
+				gpCurrentTalkingFace->uiFlags				|= FACE_PCTRIGGER_NPC;
+				gpCurrentTalkingFace->uiUserData1		= QItem->uiSpecialEventData;
+				gpCurrentTalkingFace->uiUserData2		= QItem->uiSpecialEventData2;
+			}
 
 		}
 		else if ( QItem->uiSpecialEventFlag & DIALOGUE_SPECIAL_EVENT_SHOW_CONTRACT_MENU )
 		{
-			// Setup face pointer
-			// ATE: THis is working with MARK'S STUFF :(
-			// Need this stuff so that bSelectedInfoChar is set...
-			SetInfoChar( pSoldier->ubID );
+			if ( pSoldier != NULL )
+			{
+				// Setup face pointer
+				// ATE: THis is working with MARK'S STUFF :(
+				// Need this stuff so that bSelectedInfoChar is set...
+				SetInfoChar( pSoldier->ubID );
 
-			fShowContractMenu = TRUE;
-			RebuildContractBoxForMerc( pSoldier );
-			bSelectedContractChar = bSelectedInfoChar;
-			pProcessingSoldier = pSoldier;
-			fProcessingAMerc = TRUE;
+				fShowContractMenu = TRUE;
+				RebuildContractBoxForMerc( pSoldier );
+				bSelectedContractChar = bSelectedInfoChar;
+				pProcessingSoldier = pSoldier;
+				fProcessingAMerc = TRUE;
+			}
 		}
 		else if ( QItem->uiSpecialEventFlag & DIALOGUE_SPECIAL_EVENT_DO_BATTLE_SND )
 		{
@@ -1116,10 +1125,13 @@ void HandleDialogue( )
 
 			ExecuteCharacterDialogue( QItem->ubCharacterNum, QItem->usQuoteNum, QItem->iFaceIndex, QItem->bUIHandlerID, QItem->fFromSoldier );
 
-			// Setup face with data!
-			gpCurrentTalkingFace->uiFlags				|= FACE_TRIGGER_PREBATTLE_INT;
-			gpCurrentTalkingFace->uiUserData1		= QItem->uiSpecialEventData;
-			gpCurrentTalkingFace->uiUserData2		= QItem->uiSpecialEventData2;
+			if ( QItem->iFaceIndex >= 0 && gpCurrentTalkingFace != NULL )
+			{
+				// Setup face with data!
+				gpCurrentTalkingFace->uiFlags				|= FACE_TRIGGER_PREBATTLE_INT;
+				gpCurrentTalkingFace->uiUserData1		= QItem->uiSpecialEventData;
+				gpCurrentTalkingFace->uiUserData2		= QItem->uiSpecialEventData2;
+			}
 		}
 
 		if ( QItem->uiSpecialEventFlag & DIALOGUE_SPECIAL_EVENT_SHOPKEEPER )
@@ -1217,8 +1229,10 @@ void HandleDialogue( )
 		*/
 		else if ( QItem->uiSpecialEventFlag & DIALOGUE_SPECIAL_EVENT_SKYRIDERMAPSCREENEVENT )
 		{
-			// Setup face pointer
-			gpCurrentTalkingFace = &gFacesData[ QItem->iFaceIndex ];
+			if ( QItem->iFaceIndex >= 0 && QItem->iFaceIndex < NUM_FACE_SLOTS )
+			{
+				gpCurrentTalkingFace = &gFacesData[ QItem->iFaceIndex ];
+			}
 			gubCurrentTalkingID	= QItem->ubCharacterNum;
 
 			// handle the monologue event
@@ -1228,7 +1242,7 @@ void HandleDialogue( )
 		if ( QItem->uiSpecialEventFlag & DIALOGUE_SPECIAL_EVENT_MINESECTOREVENT )
 		{
 			// Flugente: only set up face if we can access correctly
-			if ( QItem->iFaceIndex >= 0 )
+			if ( QItem->iFaceIndex >= 0 && QItem->iFaceIndex < NUM_FACE_SLOTS )
 			{
 				// Setup face pointer
 				gpCurrentTalkingFace = &gFacesData[ QItem->iFaceIndex ];
@@ -1259,7 +1273,7 @@ void HandleDialogue( )
 		{
 			if ( QItem->bUIHandlerID == DIALOGUE_NPC_UI )
 			{
-				HandleNPCGotoGridNo( (UINT8)QItem->uiSpecialEventData, (UINT16)QItem->uiSpecialEventData2, (UINT8)QItem->uiSpecialEventData3 );//dnl!!!
+				HandleNPCGotoGridNo( (UINT8)QItem->uiSpecialEventData, (INT32)QItem->uiSpecialEventData2, (UINT8)QItem->uiSpecialEventData3 );//dnl!!!
 			}
 		}
 		else if ( QItem->uiSpecialEventFlag & DIALOGUE_SPECIAL_EVENT_DO_ACTION )
@@ -1359,13 +1373,13 @@ void HandleDialogue( )
 				gTacticalStatus.ubLastQuoteProfileNUm = (UINT8)QItem->ubCharacterNum;
 				
 				// Flugente: only set up face if we can access correctly
-				if ( QItem->iFaceIndex >= 0 )
+				if ( QItem->iFaceIndex >= 0 && QItem->iFaceIndex < NUM_FACE_SLOTS )
 				{
 					// Setup face pointer
 					gpCurrentTalkingFace = &gFacesData[ QItem->iFaceIndex ];
 				}
 
-				gubCurrentTalkingID	= QItem->iFaceIndex;
+				gubCurrentTalkingID	= QItem->ubCharacterNum;
 
 				//ExecuteCharacterDialogue( QItem->ubCharacterNum, QItem->usQuoteNum, QItem->iFaceIndex, DIALOGUE_TACTICAL_UI, TRUE );
 				ExecuteSnitchCharacterDialogue( QItem->ubCharacterNum, QItem->usQuoteNum, QItem->iFaceIndex, QItem->bUIHandlerID, QItem->uiSpecialEventData2, QItem->uiSpecialEventData3, QItem->uiSpecialEventData4 );
@@ -1377,23 +1391,21 @@ void HandleDialogue( )
 			{
 				HandleEveryoneDoneTheirEndGameQuotes();
 			}
-			else
+			else if ( !( QItem->uiSpecialEventData & MULTIPURPOSE_SPECIAL_EVENT_SNITCH_DIALOGUE ) )
 			{
 				// grab soldier ptr from profile ID
 				pSoldier = FindSoldierByProfileID( (UINT8)QItem->uiSpecialEventData, FALSE );
 
-				// Now, wake these sluts up and have them say quote...
-				pSoldier->fIgnoreGetupFromCollapseCheck = FALSE;
-
-				//Get the soldier up
-				pSoldier->bCollapsed = FALSE;
-				pSoldier->ChangeSoldierStance( ANIM_STAND );
-
-				//if the soldier is Jerry
-				if( FindSoldierByProfileID( JERRY_MILO_UB, FALSE ) == pSoldier ) //JERRY
+				if ( pSoldier != NULL )
 				{
-					//Play the sound of the Antena breaking
-					PlayJA2SampleFromFile( "SOUNDS\\Metal Antenna Crunch.wav", RATE_11025, HIGHVOLUME, 1, MIDDLE );
+					pSoldier->fIgnoreGetupFromCollapseCheck = FALSE;
+					pSoldier->bCollapsed = FALSE;
+					pSoldier->ChangeSoldierStance( ANIM_STAND );
+
+					if ( FindSoldierByProfileID( JERRY_MILO_UB, FALSE ) == pSoldier )
+					{
+						PlayJA2SampleFromFile( "SOUNDS\\Metal Antenna Crunch.wav", RATE_11025, HIGHVOLUME, 1, MIDDLE );
+					}
 				}
 
 				//Turn off the flag saying we are doing the initial heli crash
@@ -1429,6 +1441,7 @@ void HandleDialogue( )
 			// no soldier, leave now
 			if( pSoldier == NULL )
 			{
+				MemFree( QItem );
 				return;
 			}
 
@@ -1912,6 +1925,19 @@ BOOLEAN SpecialCharacterDialogueEventWithExtraParam( UINT32 uiSpecialEventFlag, 
 	return( TRUE );
 }
 
+static void SetFaceTalkingWithoutSpeech( INT32 iFaceIndex, STR16 zQuoteStr )
+{
+	FACETYPE &face = gFacesData[ iFaceIndex ];
+	subsequentsounds.ubMaxSndCounter = 0;
+	face.fTalking = TRUE;
+	face.fAnimatingTalking = TRUE;
+	face.fFinishTalking = FALSE;
+	face.fValidSpeech = FALSE;
+	face.uiSoundID = SOUND_ERROR;
+	face.uiTalkingTimer = face.uiTalkingFromVeryBeginningTimer = GetJA2Clock();
+	face.uiTalkingDuration = FindDelayForString( zQuoteStr );
+}
+
 BOOLEAN ExecuteCharacterDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, INT32 iFaceIndex, UINT8 bUIHandlerID, BOOLEAN fFromSoldier )
 {
 	CHAR8		zSoundString[ 164 ];
@@ -2004,6 +2030,8 @@ BOOLEAN ExecuteCharacterDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, INT32
 		// If from a soldier, and he does not exist anymore, donot play!
 		if ( fFromSoldier )
 		{
+			if ( gfInTalkPanel )
+				gTalkPanel.fDirtyLevel = DIRTYLEVEL2;
 			return( FALSE );
 		}
 	}
@@ -2012,23 +2040,30 @@ BOOLEAN ExecuteCharacterDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, INT32
 	subsequentsounds.ubMaxSndCounter = 0;
 
 	// Check face index
-	CHECKF( iFaceIndex != -1 );
+	if ( iFaceIndex < 0 || iFaceIndex >= NUM_FACE_SLOTS )
+	{
+		if ( gfInTalkPanel )
+			gTalkPanel.fDirtyLevel = DIRTYLEVEL2;
+		return( FALSE );
+	}
 
 	if ( !GetDialogue( ubCharacterNum,
 					usQuoteNum, DIALOGUESIZE, gzQuoteStr, &uiSoundID, zSoundString) )
 	{
-	return( FALSE );
+		if ( gfInTalkPanel )
+			gTalkPanel.fDirtyLevel = DIRTYLEVEL2;
+		return( FALSE );
 	}
 
-	if( bUIHandlerID == DIALOGUE_EXTERNAL_NPC_UI )
-	{
-		// external NPC
-		SetFaceTalking(	iFaceIndex , zSoundString, gzQuoteStr, RATE_11025, 30, 1, MIDDLEPAN );
-	}
+	if ( zSoundString[0] != '\0' )
+		SetFaceTalking( iFaceIndex, zSoundString, gzQuoteStr, RATE_11025, 30, 1, MIDDLEPAN );
 	else
 	{
-		// start "talking" system (portrait animation and start wav sample)
-		SetFaceTalking( iFaceIndex, zSoundString, gzQuoteStr, RATE_11025, 30, 1, MIDDLEPAN );
+#ifndef JA2UB
+		if ( !AreInMeanwhile() )
+			TurnOnSectorLocator( gFacesData[ iFaceIndex ].ubCharacterNum );
+#endif
+		SetFaceTalkingWithoutSpeech( iFaceIndex, gzQuoteStr );
 	}
 	// pSoldier can be null here... ( if NOT from an alive soldier )
 	CreateTalkingUI( bUIHandlerID, iFaceIndex, ubCharacterNum, pSoldier, gzQuoteStr );
@@ -2043,6 +2078,9 @@ BOOLEAN ExecuteCharacterDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, INT32
 
 BOOLEAN ExecuteSnitchCharacterDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, INT32 iFaceIndex, UINT8 bUIHandlerID, UINT8 ubSnitchEventType, UINT8 ubSnitchTargetID, UINT8 ubSecondarySnitchTargetID )
 {
+	if ( iFaceIndex < 0 || iFaceIndex >= NUM_FACE_SLOTS || ubCharacterNum >= NUM_PROFILES )
+		return FALSE;
+
 	UINT32 uiSound1ID;
 	UINT32 uiSound2ID;
 	UINT32 uiSound3ID;
@@ -2057,9 +2095,18 @@ BOOLEAN ExecuteSnitchCharacterDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum,
 		{
 			return( FALSE );
 		}
-		//SetFaceTalkingMultipleSounds( iFaceIndex, zSoundString1, zSoundString2, zSoundString3, gzQuoteStr, RATE_11025, 30, 1, MIDDLEPAN );
-		//SetFaceTalking( iFaceIndex, zSoundString1, gzQuoteStr, RATE_11025, 30, 1, MIDDLEPAN );
-		SetFaceTalkingMultipleSounds( iFaceIndex, zSoundFiles, 3, gzQuoteStr, RATE_11025, 30, 1, MIDDLEPAN );
+		// The multi-sample player needs at least one existing file when speech is on.
+		BOOLEAN fHasSpeechFile = FALSE;
+		if ( gGameSettings.fOptions[ TOPTION_SPEECH ] )
+		{
+			for ( UINT8 i = 0; i < 3 && !fHasSpeechFile; ++i )
+				fHasSpeechFile = zSoundFiles[i][0] != '\0' && FileExists( zSoundFiles[i] );
+		}
+
+		if ( fHasSpeechFile )
+			SetFaceTalkingMultipleSounds( iFaceIndex, zSoundFiles, 3, gzQuoteStr, RATE_11025, 30, 1, MIDDLEPAN );
+		else
+			SetFaceTalkingWithoutSpeech( iFaceIndex, gzQuoteStr );
 		CreateTalkingUI( DIALOGUE_TACTICAL_UI, iFaceIndex, ubCharacterNum, pSoldier, gzQuoteStr );
 
 		// Set global handleer ID value, used when face desides it's done...
@@ -2074,6 +2121,8 @@ BOOLEAN ExecuteSnitchCharacterDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum,
 
 void CreateTalkingUI( INT8 bUIHandlerID, INT32 iFaceIndex, UINT8 ubCharacterNum, SOLDIERTYPE *pSoldier, STR16 zQuoteStr )
 {
+	if ( iFaceIndex < 0 || iFaceIndex >= NUM_FACE_SLOTS )
+		return;
 
 	// Show text, if on
 	if ( gGameSettings.fOptions[ TOPTION_SUBTITLES ] || !gFacesData[ iFaceIndex ].fValidSpeech )
@@ -2137,6 +2186,10 @@ CHAR8 *GetDialogueDataFilename( UINT8 ubCharacterNum, UINT16 usQuoteNum, BOOLEAN
 	UINT8		ubFileNumID;
 	BOOLEAN isBartenderSantos = FALSE;
 
+	zFileName[0] = '\0';
+	if ( ubCharacterNum >= NUM_PROFILES )
+		return zFileName;
+
 	// Are we an NPC OR an RPC that has not been recruited?
 	// ATE: Did the || clause here to allow ANY RPC that talks while the talking menu is up to use an npc quote file
 	if ( gfUseAlternateDialogueFile )
@@ -2189,7 +2242,7 @@ CHAR8 *GetDialogueDataFilename( UINT8 ubCharacterNum, UINT16 usQuoteNum, BOOLEAN
 		{
 			isBartenderSantos = TRUE;
 			sprintf( (char *)zFileNameExists,"NPCDATA\\%03d.EDT", PETER );
-			if ( !FileExists( zFileName ) )
+			if ( !FileExists( zFileNameExists ) )
 				ubFileNumID = HERVE;
 			else
 				ubFileNumID = PETER;
@@ -2198,7 +2251,7 @@ CHAR8 *GetDialogueDataFilename( UINT8 ubCharacterNum, UINT16 usQuoteNum, BOOLEAN
 		{
 			isBartenderSantos = TRUE;
 			sprintf( (char *)zFileNameExists,"NPCDATA\\%03d.EDT", ALBERTO );
-			if ( !FileExists( zFileName ) )
+			if ( !FileExists( zFileNameExists ) )
 				ubFileNumID = HERVE;
 			else
 				ubFileNumID = ALBERTO;
@@ -2207,7 +2260,7 @@ CHAR8 *GetDialogueDataFilename( UINT8 ubCharacterNum, UINT16 usQuoteNum, BOOLEAN
 		{
 			isBartenderSantos = TRUE;
 			sprintf( (char *)zFileNameExists,"NPCDATA\\%03d.EDT", CARLO );
-			if ( !FileExists( zFileName ) )
+			if ( !FileExists( zFileNameExists ) )
 				ubFileNumID = HERVE;
 			else
 				ubFileNumID = CARLO;
@@ -2402,7 +2455,10 @@ CHAR8 *GetDialogueDataFilename( UINT8 ubCharacterNum, UINT16 usQuoteNum, BOOLEAN
 CHAR8 *GetSnitchDialogueDataFilename( UINT8 ubCharacterNum, UINT16 usQuoteNum, BOOLEAN fWavFile, BOOLEAN fName )
 {
 	static CHAR8 zFileName[164];
-	static CHAR8 zFileNameExists[164];
+	zFileName[0] = '\0';
+
+	if ( ubCharacterNum >= NUM_PROFILES )
+		return zFileName;
 
 	if ( fWavFile )
 	{
@@ -2451,7 +2507,7 @@ BOOLEAN DialogueDataFileExistsForProfile( UINT8 ubCharacterNum, UINT16 usQuoteNu
 		(*ppStr ) = pFilename;
 	}
 
-	return( FileExists( pFilename ) );
+	return pFilename[0] != '\0' && FileExists( pFilename );
 }
 
 BOOLEAN SnitchDialogueDataFileExistsForProfile( UINT8 ubCharacterNum, UINT16 usQuoteNum, BOOLEAN fWavFile, STR8 *ppStr, BOOLEAN fName )
@@ -2465,7 +2521,7 @@ BOOLEAN SnitchDialogueDataFileExistsForProfile( UINT8 ubCharacterNum, UINT16 usQ
 		(*ppStr ) = pFilename;
 	}
 
-	return( FileExists( pFilename ) );
+	return pFilename[0] != '\0' && FileExists( pFilename );
 }
 
 BOOLEAN GetDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, UINT32 iDataSize, STR16 zDialogueText, UINT32 *puiSoundID, CHAR8 *zSoundString )
@@ -2531,8 +2587,9 @@ BOOLEAN GetDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, UINT32 iDataSize, 
 	// CHECK IF THE FILE EXISTS, IF NOT, USE DEFAULT!
 	pFilename = GetDialogueDataFilename( ubCharacterNum, usQuoteNum, TRUE );
 
-	// Copy
-	strcpy( zSoundString, pFilename );
+	zSoundString[0] = '\0';
+	if ( pFilename[0] != '\0' )
+		strcpy( zSoundString, pFilename );
 
 	// Double check it exists....
 
@@ -2555,7 +2612,7 @@ BOOLEAN GetDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, UINT32 iDataSize, 
 	*puiSoundID = NO_SAMPLE;
 
 	// get speech if applicable
-	if ( gGameSettings.fOptions[ TOPTION_SPEECH ] )
+	if ( gGameSettings.fOptions[ TOPTION_SPEECH ] && pFilename[0] != '\0' )
 	{
 		// Load it into memory!
 		*puiSoundID = SoundLoadSample(	pFilename );
@@ -2564,72 +2621,37 @@ BOOLEAN GetDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, UINT32 iDataSize, 
 	return (*puiSoundID != NO_SAMPLE) || fTextAvailable;
 }
 
-BOOLEAN ReplaceTextWithOtherText( CHAR16 *pFinishedString, CHAR16 compare[32], CHAR16 replace[32] )
+BOOLEAN ReplaceTextWithOtherText( CHAR16 *pFinishedString, const CHAR16 *compare, const CHAR16 *replace, size_t maxChars )
 {
-	CHAR16		pTempString[320];
-	INT32		iLength = 0;
-	INT32		iCurLocInSourceString = 0;
-	INT32		iLengthOfSourceString = wcslen( pFinishedString );		//Get the length of the source string
-	CHAR16		*pNickString = NULL;
+	if ( maxChars == 0 || pFinishedString == NULL || compare == NULL || compare[0] == u'\0' || replace == NULL )
+		return FALSE;
 
-	CHAR16		*pSubString = NULL;
-	BOOLEAN		fReplacingMercName = TRUE;
-
-	CHAR16	sSearchString[32];
-
-	//Copy the original string over to the temp string
-	wcscpy( pTempString, pFinishedString );
-
-	//Null out the string
+	const size_t maxOut = maxChars - 1;
+	const std::u16string temp( pFinishedString, wcsnlen( pFinishedString, maxOut ) );
+	const size_t compareLen = wcslen( compare );
 	pFinishedString[0] = u'\0';
 
-	//Keep looping through to replace all references to the keyword
-	while ( iCurLocInSourceString < iLengthOfSourceString )
+	const CHAR16 *pSource = temp.c_str();
+	size_t outLen = 0;
+	while ( *pSource && outLen < maxOut )
 	{
-		iLength = 0;
-		pSubString = NULL;
+		const CHAR16 *pMatch = wcsstr( pSource, compare );
+		size_t prefixLen = pMatch ? static_cast<size_t>( pMatch - pSource ) : wcslen( pSource );
+		if ( prefixLen > maxOut - outLen )
+			prefixLen = maxOut - outLen;
+		wcsncat( pFinishedString + outLen, pSource, prefixLen );
+		outLen += prefixLen;
 
-		//Find out if the $MERCNICK$ is in the string
-		pNickString = wcsstr( &pTempString[iCurLocInSourceString], compare );
+		if ( pMatch == NULL )
+			break;
 
-		if ( pNickString != NULL )
-		{
-			fReplacingMercName = TRUE;
-			pSubString = pNickString;
-			wcscpy( sSearchString, compare );
-		}
-		else
-		{
-			pSubString = NULL;
-		}
-
-		// if there is a substring
-		if ( pSubString != NULL )
-		{
-			iLength = pSubString - &pTempString[iCurLocInSourceString];
-
-			//Copy the part of the source string up to the keyword
-			wcsncat( pFinishedString, &pTempString[iCurLocInSourceString], iLength );
-
-			//increment the source string counter by how far in the keyword is and by the length of the keyword
-			iCurLocInSourceString += iLength + wcslen( sSearchString );
-
-			if ( fReplacingMercName )
-			{
-				//add the mercs name to the string
-				wcscat( pFinishedString, replace );
-			}
-		}
-		else
-		{
-			//add the rest of the string
-			wcscat( pFinishedString, &pTempString[iCurLocInSourceString] );
-
-			iCurLocInSourceString += wcslen( &pTempString[iCurLocInSourceString] );
-		}
+		const size_t replaceLen = wcsnlen( replace, maxOut - outLen );
+		wcsncat( pFinishedString + outLen, replace, replaceLen );
+		outLen += replaceLen;
+		pSource = pMatch + compareLen;
 	}
 
-	return(TRUE);
+	return TRUE;
 }
 
 // anv: special version of GetDialogue, message is put together from parts
@@ -2653,8 +2675,10 @@ BOOLEAN GetSnitchDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, UINT32 iData
 			LoadEncryptedDataFromFile( pFilename1, zDialogueText, usQuoteNum * iDataSize, iDataSize );
 
 			// Flugente: replaced SnitchDialogueReplaceMercNicksWithProperData with ReplaceTextWithOtherText - less complicated an can be used for other things than merc names
-			ReplaceTextWithOtherText( zDialogueText, u"$MERCNICK$", gMercProfiles[ubTargetProfile].zNickname );
-			ReplaceTextWithOtherText( zDialogueText, u"$MERCNICK2$", gMercProfiles[ubSecondaryTargetProfile].zNickname );
+			if ( ubTargetProfile < NUM_PROFILES )
+				ReplaceTextWithOtherText( zDialogueText, u"$MERCNICK$", gMercProfiles[ubTargetProfile].zNickname, iDataSize / sizeof(CHAR16) );
+			if ( ubSecondaryTargetProfile < NUM_PROFILES )
+				ReplaceTextWithOtherText( zDialogueText, u"$MERCNICK2$", gMercProfiles[ubSecondaryTargetProfile].zNickname, iDataSize / sizeof(CHAR16) );
 
 			if(zDialogueText[0] == 0)
 			{
@@ -2678,27 +2702,20 @@ BOOLEAN GetSnitchDialogue( UINT8 ubCharacterNum, UINT16 usQuoteNum, UINT32 iData
 	}
 
 
-	// CHECK IF THE FILE EXISTS, IF NOT, USE DEFAULT!
-	//pFilename1 = GetSnitchDialogueDataFilename( ubCharacterNum, usQuoteNum, TRUE, FALSE );
-	//pFilename2 = GetSnitchDialogueDataFilename( ubCharacterNum, ubSnitchTargetID, TRUE, TRUE );
-	//pFilename3 = GetSnitchDialogueDataFilename( ubCharacterNum, ubSecondarySnitchTargetID, TRUE, TRUE );
-
-	// Copy
-	strcpy( zSoundFiles[0], GetSnitchDialogueDataFilename( ubCharacterNum, ubTargetProfile, TRUE, TRUE ) );
-	strcpy( zSoundFiles[1], GetSnitchDialogueDataFilename( ubCharacterNum, usQuoteNum, TRUE, FALSE ) );
-	strcpy( zSoundFiles[2], GetSnitchDialogueDataFilename( ubCharacterNum, ubSecondaryTargetProfile, TRUE, TRUE ) );
-
-	*puiSound1ID = NO_SAMPLE;
-	*puiSound2ID = NO_SAMPLE;
-	*puiSound3ID = NO_SAMPLE;
-
-	// get speech if applicable
-	if ( gGameSettings.fOptions[ TOPTION_SPEECH ] )
+	const UINT16 soundQuotes[] = { ubTargetProfile, usQuoteNum, ubSecondaryTargetProfile };
+	UINT32 *const soundIDs[] = { puiSound1ID, puiSound2ID, puiSound3ID };
+	for ( UINT8 i = 0; i < 3; ++i )
 	{
-		// Load it into memory!
-		*puiSound1ID = SoundLoadSample(	zSoundFiles[0] );
-		*puiSound2ID = SoundLoadSample(	zSoundFiles[0] );
-		*puiSound3ID = SoundLoadSample(	zSoundFiles[0] );
+		zSoundFiles[i][0] = '\0';
+		*soundIDs[i] = NO_SAMPLE;
+
+		const CHAR8 *pSoundFilename = GetSnitchDialogueDataFilename( ubCharacterNum, soundQuotes[i], TRUE, i != 1 );
+		if ( pSoundFilename[0] != '\0' )
+		{
+			strcpy( zSoundFiles[i], pSoundFilename );
+			if ( gGameSettings.fOptions[ TOPTION_SPEECH ] )
+				*soundIDs[i] = SoundLoadSample( zSoundFiles[i] );
+		}
 	}
 
 	return (*puiSound2ID != NO_SAMPLE) || fTextAvailable;

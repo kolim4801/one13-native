@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound scope insertion and compact scope modes when iron sights are blocked.
 // Modified 2026-12-01: Validate mod item references, attachment slots, and ammo selection.
 // Modified 2026-12-10 by the JA2 Native Port contributors: apply tactical pocket accessibility to locksmith kit checks.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
@@ -14381,7 +14382,7 @@ void  GetScopeLists( OBJECTTYPE * pObj, std::map<INT8, OBJECTTYPE*>& arScopeMap 
 					if ( arScopeMap[i] && magfactor > Item[arScopeMap[i]->usItem].scopemagfactor )
 					{
 						// fit scope into existing list: move other entries down
-						for (INT8 j = NUM_SCOPE_MODES; j > i; --j)
+						for (INT8 j = NUM_SCOPE_MODES - 1; j > i; --j)
 						{
 							arScopeMap[j] = arScopeMap[j-1];
 						}
@@ -14422,13 +14423,11 @@ void  GetScopeLists( OBJECTTYPE * pObj, std::map<INT8, OBJECTTYPE*>& arScopeMap 
 			{
 				if ( arScopeMap[i] == pObj )
 				{
-					arScopeMap.erase(i);
-
-					// move other entries down
-					for (INT8 j = NUM_SCOPE_MODES; j > i; --j)
+					for (INT8 j = i; j < NUM_SCOPE_MODES - 1; ++j)
 					{
-						arScopeMap[j] = arScopeMap[j-1];
+						arScopeMap[j] = arScopeMap[j + 1];
 					}
+					arScopeMap[NUM_SCOPE_MODES - 1] = NULL;
 
 					break;
 				}

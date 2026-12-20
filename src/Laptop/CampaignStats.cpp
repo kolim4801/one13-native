@@ -1,8 +1,11 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: prevent incident report count underflow and bound localized attacker direction strings.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 /** 
  * @file
  * @author Flugente (bears-pit.com)
  */
+
+#include <string>
 
 #include "CampaignStats.h"
 #include "message.h"
@@ -237,226 +240,69 @@ Incident_Stats::AddStat( SOLDIERTYPE* pSoldier, UINT8 aType )
 }
 
 UINT8 tmpnr = 0;
-static CHAR16	tmpdirstring[2][ 50 ];	// we need 2 arrays, in case we need 2 name pointers in one string
+static std::basic_string<CHAR16> tmpdirstring[2];
+static CHAR16 sEmptyDirString[1] = { u'\0' };
 STR16
 Incident_Stats::GetAttackerDirString( BOOLEAN fAttacker )
 {
-	CHAR16	helperstr[ 50 ];
-	swprintf(helperstr, u"" );
-
 	++tmpnr;
 	if ( tmpnr > 1 )
 		tmpnr = 0;
 
-	tmpdirstring[tmpnr][0] =  '\0' ;
-
-	UINT8 dirs = 0;
-	CHAR16	dir1[ 10 ], dir2[ 10 ], dir3[ 10 ], dir4[ 10 ];
-	swprintf(dir1, u"" );
-	swprintf(dir2, u"" );
-	swprintf(dir3, u"" );
-	swprintf(dir4, u"" );
-
-	if ( (fAttacker && usIncidentFlags & INCIDENT_ATTACK_ENEMY) || (!fAttacker && usIncidentFlags & INCIDENT_ATTACK_PLAYERSIDE) )
+	const CHAR16 *dirs[4] = {};
+	UINT8 numDirs = 0;
+	if ( (fAttacker && (usIncidentFlags & INCIDENT_ATTACK_ENEMY)) || (!fAttacker && (usIncidentFlags & INCIDENT_ATTACK_PLAYERSIDE)) )
 	{
 		if ( usIncidentFlags & INCIDENT_ATTACKDIR_NORTH_ENEMY )
-		{
-			swprintf(dir1, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_NORTH] );
-			++dirs;
-
-			if ( usIncidentFlags & INCIDENT_ATTACKDIR_WEST_ENEMY )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_WEST] );
-				++dirs;
-
-				if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH_ENEMY )
-				{
-					swprintf(dir3, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH] );
-					++dirs;
-
-					if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST_ENEMY )
-					{
-						swprintf(dir4, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-						++dirs;
-					}
-				}
-				else if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST_ENEMY )
-				{
-					swprintf(dir3, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-					++dirs;
-				}
-			}
-			else if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH_ENEMY )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH] );
-				++dirs;
-
-				if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST_ENEMY )
-				{
-					swprintf(dir3, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-					++dirs;
-				}
-			}
-			else if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST_ENEMY )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-				++dirs;
-			}
-		}
-		else if ( usIncidentFlags & INCIDENT_ATTACKDIR_WEST_ENEMY )
-		{
-			swprintf(dir1, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_WEST] );
-			++dirs;
-
-			if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH_ENEMY )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH] );
-				++dirs;
-
-				if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST_ENEMY )
-				{
-					swprintf(dir3, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-					++dirs;
-				}
-			}
-			else if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST_ENEMY )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-				++dirs;
-			}
-		}
-		else if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH_ENEMY )
-		{
-			swprintf(dir1, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH] );
-			++dirs;
-
-			if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST_ENEMY )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-				++dirs;
-			}
-		}
-		else if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST_ENEMY )
-		{
-			swprintf(dir1, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-			++dirs;
-		}
+			dirs[numDirs++] = szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_NORTH];
+		if ( usIncidentFlags & INCIDENT_ATTACKDIR_WEST_ENEMY )
+			dirs[numDirs++] = szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_WEST];
+		if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH_ENEMY )
+			dirs[numDirs++] = szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH];
+		if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST_ENEMY )
+			dirs[numDirs++] = szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST];
 	}
 	else
 	{
 		if ( usIncidentFlags & INCIDENT_ATTACKDIR_NORTH )
-		{
-			swprintf(dir1, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_NORTH] );
-			++dirs;
-
-			if ( usIncidentFlags & INCIDENT_ATTACKDIR_WEST )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_WEST] );
-				++dirs;
-
-				if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH )
-				{
-					swprintf(dir3, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH] );
-					++dirs;
-
-					if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST )
-					{
-						swprintf(dir4, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-						++dirs;
-					}
-				}
-				else if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST )
-				{
-					swprintf(dir3, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-					++dirs;
-				}
-			}
-			else if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH] );
-				++dirs;
-
-				if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST )
-				{
-					swprintf(dir3, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-					++dirs;
-				}
-			}
-			else if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-				++dirs;
-			}
-		}
-		else if ( usIncidentFlags & INCIDENT_ATTACKDIR_WEST )
-		{
-			swprintf(dir1, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_WEST] );
-			++dirs;
-
-			if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH] );
-				++dirs;
-
-				if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST )
-				{
-					swprintf(dir3, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-					++dirs;
-				}
-			}
-			else if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-				++dirs;
-			}
-		}
-		else if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH )
-		{
-			swprintf(dir1, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH] );
-			++dirs;
-
-			if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST )
-			{
-				swprintf(dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-				++dirs;
-			}
-		}
-		else if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST )
-		{
-			swprintf(dir1, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST] );
-			++dirs;
-		}
+			dirs[numDirs++] = szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_NORTH];
+		if ( usIncidentFlags & INCIDENT_ATTACKDIR_WEST )
+			dirs[numDirs++] = szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_WEST];
+		if ( usIncidentFlags & INCIDENT_ATTACKDIR_SOUTH )
+			dirs[numDirs++] = szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_SOUTH];
+		if ( usIncidentFlags & INCIDENT_ATTACKDIR_EAST )
+			dirs[numDirs++] = szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_EAST];
 	}
 
-	switch ( dirs )
+	std::basic_string<CHAR16> &out = tmpdirstring[tmpnr];
+	out.clear();
+	if ( numDirs == 0 )
 	{
-	case 4:
-		swprintf(helperstr, u"%s, %s, %s %s %s", dir1, dir2, dir3, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_AND], dir4 );
-		break;
-
-	case 3:
-		swprintf(helperstr, u"%s, %s %s %s", dir1, dir2, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_AND], dir3 );
-		break;
-
-	case 2:
-		swprintf(helperstr, u"%s %s %s", dir1, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_AND], dir2 );
-		break;
-
-	case 1:
-		swprintf(helperstr, u"%s", dir1 );
-		break;
-
-	case 0:
-		swprintf(helperstr, szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_UNKNOWNLOCATION] );
-		break;
-
-	default:
-		break;
+		if ( szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_UNKNOWNLOCATION] != NULL )
+			out = szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_UNKNOWNLOCATION];
+	}
+	else
+	{
+		for ( UINT8 i = 0; i < numDirs; ++i )
+		{
+			if ( i > 0 )
+			{
+				if ( i + 1 == numDirs )
+				{
+					out += u" ";
+					if ( szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_AND] != NULL )
+						out += szCampaignHistoryDetail[TEXT_CAMPAIGNHISTORY_DETAIL_AND];
+					out += u" ";
+				}
+				else
+					out += u", ";
+			}
+			if ( dirs[i] != NULL )
+				out += dirs[i];
+		}
 	}
 
-	wcscat( tmpdirstring[tmpnr], helperstr );
-
-	return tmpdirstring[tmpnr];
+	return out.empty() ? sEmptyDirString : &out[0];
 }
 
 void
@@ -631,7 +477,7 @@ Campaign_Stats::Load( HWFILE hwFile )
 				return(FALSE);
 			
 			// if option is active, only read the last reports and forget the rest
-			if ( gGameExternalOptions.usReportsToLoad < 0 || i >= usNumIncidents - gGameExternalOptions.usReportsToLoad )
+			if ( gGameExternalOptions.usReportsToLoad < 0 || usNumIncidents <= (UINT32)gGameExternalOptions.usReportsToLoad || i >= usNumIncidents - (UINT32)gGameExternalOptions.usReportsToLoad )
 				mIncidentVector.push_back(incident);
 		}
 

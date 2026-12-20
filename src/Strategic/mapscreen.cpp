@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: format popup strings as text and block strategic actions during stack popups.
 // Modified 2026-12-12 by the JA2 Native Port contributors: match stock wide roster art to the campaign palette.
 // Modified 2026-12-12 by the JA2 Native Port contributors: keep strategic side controls available in sector inventory.
 // Modified 2026-12-12 by the JA2 Native Port contributors: keep strategic controls inside the fitted canvas.
@@ -4665,7 +4666,7 @@ static bool StrategyActionsBlocked()
 		fShowAssignmentMenu || fShownAssignmentMenu || fShowContractMenu || fShownContractMenu ||
 		fShowUpdateBox || fShowTownInfo || fShowMapScreenMovementList || gfInChangeArrivalSectorMode ||
 		IsMapScreenHelpTextUp() ||
-		fShowDescriptionFlag || InKeyRingPopup() || gfMilitiaPopupCreated || sSelectedMilitiaTown != 0;
+		fShowDescriptionFlag || InItemStackPopup() || InSectorStackPopup() || InKeyRingPopup() || gfMilitiaPopupCreated || sSelectedMilitiaTown != 0;
 }
 
 bool ja2_strategy_focus_log_sector(int x, int y, int z)
@@ -5202,8 +5203,31 @@ bool ja2_strategy_finish_command(const Ja2StrategyCommand &command)
 	return true;
 }
 
-bool ja2_strategy_touch_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed)
+bool ja2_strategy_touch_pointer_captured_device(uintptr_t *device)
 {
+	if (!gStrategyTouchPress.captured)
+		return false;
+	if (device)
+		*device = gStrategyTouchPress.device;
+	return true;
+}
+
+void ja2_strategy_touch_cancel_pointer()
+{
+	if (gStrategyTouchPress.held != JA2_TACTICAL_NONE)
+		fMapPanelDirty = TRUE;
+	gStrategyTouchPress = {};
+	gStrategyTouchCommand = {};
+}
+
+bool ja2_strategy_touch_pointer(Ja2TacticalPointer phase, int x, int y, Ja2TacticalPointerDevice device, bool allowed)
+{
+	if (device < JA2_TACTICAL_TOUCH_POINTER || device > JA2_TACTICAL_POINTER_DEVICE_COUNT)
+		return false;
+	if (ja2_tactical_modal_popup_open())
+		return ja2_tactical_modal_abandon_pointer(phase, device);
+	if (ja2_tactical_consume_abandoned_pointer(phase, device))
+		return true;
 	int hit = -1;
 	if (allowed && guiCurrentScreen == MAP_SCREEN && fInMapMode && !StrategyActionsBlocked())
 	{
@@ -5228,7 +5252,7 @@ bool ja2_strategy_touch_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_
 	}
 	const auto was_held = gStrategyTouchPress.held;
 	const auto event = ja2_tactical_press(&gStrategyTouchPress, phase,
-		static_cast<Ja2TacticalAction>(hit + 1), device);
+		static_cast<Ja2TacticalAction>(hit + 1), static_cast<uintptr_t>(device));
 	if (was_held != gStrategyTouchPress.held)
 		fMapPanelDirty = TRUE;
 	if (event.action != JA2_TACTICAL_NONE && event.action == gStrategyTouchCommand.action + 1)
@@ -10214,7 +10238,7 @@ void PopupText( STR16 pFontString, ...	)
 	SetFontBackground( FONT_MCOLOR_BLACK );
 	SetFontForeground( FONT_MCOLOR_DKGRAY );
 
-	mprintf_buffer( pDestBuf, uiDestPitchBYTES, LARGEFONT1, sX, sY, PopupString );
+	mprintf_buffer( pDestBuf, uiDestPitchBYTES, LARGEFONT1, sX, sY, u"%s", PopupString );
 
 	UnLockVideoSurface( FRAME_BUFFER );
 

@@ -598,6 +598,8 @@ void ja2_hud_log_cancel_pointer()
 
 void ja2_hud_log_render_aid_path()
 {
+    if (gfScrollPending || gfScrollInertia)
+        return;
     if (!route_preview.view)
         return;
     const auto &route = route_preview.route;
@@ -620,8 +622,8 @@ void ja2_hud_log_render_aid_path()
         x -= WORLD_TILE_X / 2;
         y += WORLD_TILE_Y / 2;
         const int radius = grid == route.destination ? 4 : 2;
-        if (x - radius < gsVIEWPORT_START_X || y - radius < gsVIEWPORT_START_Y ||
-            x + radius + 1 >= gsVIEWPORT_END_X || y + radius + 1 >= gsVIEWPORT_END_Y)
+        if (x - radius < gsVIEWPORT_START_X || y - radius < gsVIEWPORT_WINDOW_START_Y ||
+            x + radius + 1 >= gsVIEWPORT_END_X || y + radius + 1 >= gsVIEWPORT_WINDOW_END_Y)
             continue;
         const auto background = RegisterBackgroundRect(BGND_FLAG_SINGLE, nullptr,
             x - radius, y - radius, x + radius + 1, y + radius + 1);
@@ -661,6 +663,24 @@ bool ja2_hud_log_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t devic
 bool ja2_hud_log_pointer_captured(uintptr_t device)
 {
     return current.press.captured && current.press.device == device;
+}
+
+bool ja2_hud_log_pointer_captured_device(uintptr_t *device)
+{
+    if (!current.press.captured)
+        return false;
+    if (device)
+        *device = current.press.device;
+    return true;
+}
+
+bool ja2_hud_log_side_pointer_captured_device(uintptr_t *device)
+{
+    if (!side.press.captured)
+        return false;
+    if (device)
+        *device = side.press.device;
+    return true;
 }
 
 bool ja2_hud_log_side_pointer(Ja2TacticalPointer phase, int x, int y, uintptr_t device, bool allowed, bool strategic)

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: keep STCI file closure in the caller.
 // Modified 2026-12-11 by the JA2 Native Port contributors: allow loading a bitmap font from a specific VFS profile.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef JA2_PRECOMPILED_HEADERS
@@ -182,7 +183,6 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 		if (pSTCIPalette == NULL)
 		{
 			DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Out of memory!" );
-			FileClose( hFile );
 			return( FALSE );
 		}
 
@@ -193,14 +193,12 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 		if (!FileRead( hFile, pSTCIPalette, uiFileSectionSize, &uiBytesRead ) || uiBytesRead != uiFileSectionSize)
 		{
 			DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Problem loading palette!" );
-			FileClose( hFile );
 			MemFree( pSTCIPalette );
 			return( FALSE );
 		}
 		else if (!STCISetPalette( pSTCIPalette, hImage ))
 		{
 			DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Problem setting hImage-format palette!" );
-			FileClose( hFile );
 			MemFree( pSTCIPalette );
 			return( FALSE );
 		}
@@ -214,7 +212,6 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 		if (FileSeek( hFile, uiFileSectionSize, FILE_SEEK_FROM_CURRENT) == FALSE)
 		{
 			DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Problem seeking past palette!" );
-			FileClose( hFile );
 			return( FALSE );
 		}
 	}
@@ -230,7 +227,6 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 			if (hImage->pETRLEObject == NULL)
 			{
 				DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Out of memory!" );
-				FileClose( hFile );
 				if (fContents & IMAGE_PALETTE)
 				{
 					MemFree( hImage->pPalette );
@@ -240,7 +236,6 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 			if (!FileRead( hFile, hImage->pETRLEObject, uiFileSectionSize, &uiBytesRead ) || uiBytesRead != uiFileSectionSize)
 			{
 				DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Error loading subimage structures!" );
-				FileClose( hFile );
 				if (fContents & IMAGE_PALETTE)
 				{
 					MemFree( hImage->pPalette );
@@ -256,7 +251,6 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 		if (hImage->pImageData == NULL)
 		{
 			DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Out of memory!" );
-			FileClose( hFile );
 			if (fContents & IMAGE_PALETTE)
 			{
 				MemFree( hImage->pPalette );
@@ -270,7 +264,6 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 		else if (!FileRead( hFile, hImage->pImageData, pHeader->uiStoredSize, &uiBytesRead ) || uiBytesRead != pHeader->uiStoredSize)
 		{ // Problem reading in the image data!
 			DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Error loading image data!" );
-			FileClose( hFile );
 			MemFree( hImage->pImageData );
 			if (fContents & IMAGE_PALETTE)
 			{
@@ -289,7 +282,6 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 		if (FileSeek( hFile, pHeader->uiStoredSize, FILE_SEEK_FROM_CURRENT) == FALSE)
 		{
 			DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Problem seeking past image data!" );
-			FileClose( hFile );
 			return( FALSE );
 		}
 	}
@@ -301,7 +293,6 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 		if (hImage->pAppData == NULL)
 		{
 			DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Out of memory!" );
-			FileClose( hFile );
 			MemFree( hImage->pAppData );
 			if (fContents & IMAGE_PALETTE)
 			{
@@ -320,7 +311,6 @@ BOOLEAN STCILoadIndexed( HIMAGE hImage, UINT16 fContents, HWFILE hFile, STCIHead
 		if (!FileRead( hFile, hImage->pAppData, pHeader->uiAppDataSize, &uiBytesRead ) || uiBytesRead != pHeader->uiAppDataSize)
 		{
 			DbgMessage( TOPIC_HIMAGE, DBG_LEVEL_3, "Error loading application-specific data!" );
-			FileClose( hFile );
 			MemFree( hImage->pAppData );
 			if (fContents & IMAGE_PALETTE)
 			{

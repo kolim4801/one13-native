@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: preserve full-width grid numbers for militia retreat and cover orders.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 // Modified 2026-12-03 by the JA2 Native Port contributors: mark player militia orders for Plus AI.
 #ifdef PRECOMPILEDHEADERS
@@ -1342,7 +1343,7 @@ void MilitiaControlMenuBtnCallBack( MOUSE_REGION * pRegion, INT32 iReason )
 					{
 						if ( (pTMilitiaSoldier->bActive) && (pTMilitiaSoldier->bInSector) && (pTMilitiaSoldier->stats.bLife >= OKLIFE) )
 						{
-							INT16 sActionGridNo;
+							INT32 sActionGridNo;
 
 							pTMilitiaSoldier->aiData.bOrders = FARPATROL;
 #ifdef JA2_PLUS_AI
@@ -1493,7 +1494,7 @@ void MilitiaControlMenuBtnCallBack( MOUSE_REGION * pRegion, INT32 iReason )
 #ifdef JA2_PLUS_AI
 							INT32 sActionGridNo;
 #else
-							INT16 sActionGridNo;
+							INT32 sActionGridNo;
 #endif
 							INT32 iDummy;						
 
@@ -1609,7 +1610,7 @@ void MilitiaControlMenuBtnCallBack( MOUSE_REGION * pRegion, INT32 iReason )
 				case( MILCON_MENU_ALL_RETREAT ):
 					{
 						UINT8 cnt;
-						INT16 sActionGridNo;
+						INT32 sActionGridNo;
 						SOLDIERTYPE *pTeamSoldier;
 						
 						cnt = gTacticalStatus.Team[ MILITIA_TEAM ].bFirstID;
@@ -1874,7 +1875,7 @@ void MilitiaControlMenuBtnCallBack( MOUSE_REGION * pRegion, INT32 iReason )
 #ifdef JA2_PLUS_AI
 						INT32 sActionGridNo;
 #else
-						INT16 sActionGridNo;
+						INT32 sActionGridNo;
 #endif
 						INT32 iDummy;
 						SOLDIERTYPE *pTeamSoldier;

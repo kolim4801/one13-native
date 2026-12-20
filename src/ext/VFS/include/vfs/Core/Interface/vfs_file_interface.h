@@ -1,3 +1,4 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: cast file capabilities through their real virtual base interfaces.
 /* 
  * bfVFS : vfs/Core/Interface/vfs_file_interface.h
  *  - generic interface for read/write files
@@ -102,6 +103,7 @@ namespace vfs
 
 		virtual bool		_getRealPath(vfs::Path& path);
 	protected:
+		IBaseFile() = default;
 		vfs::Path			m_filename;
 	};
 
@@ -109,9 +111,11 @@ namespace vfs
 	 *  IReadType , IReadable
 	 */
 	class IReadType{};
-	class IReadable : public vfs::IReadType
+	class IReadable : public vfs::IReadType, public virtual vfs::IBaseFile
 	{
 	public:
+		static IReadable* cast(IBaseFile* file) { return dynamic_cast<IReadable*>(file); }
+
 		virtual bool		isOpenRead() = 0;
 		virtual bool		openRead() = 0;
 		virtual vfs::size_t	read(vfs::Byte* data, vfs::size_t bytesToRead) = 0;	
@@ -126,9 +130,11 @@ namespace vfs
 	 *  IWriteType , IWritable
 	 */
 	class IWriteType{};
-	class IWritable : public vfs::IWriteType
+	class IWritable : public vfs::IWriteType, public virtual vfs::IBaseFile
 	{
 	public:
+		static IWritable* cast(IBaseFile* file) { return dynamic_cast<IWritable*>(file); }
+
 		virtual bool		isOpenWrite() = 0;
 		virtual bool		openWrite(bool createWhenNotExist = false, bool truncate = false) = 0;
 		virtual vfs::size_t	write(const vfs::Byte* data, vfs::size_t bytesToWrite) = 0;	
@@ -148,7 +154,7 @@ namespace vfs
 	 *  IFileTemplate 
 	 */
 	template<typename ReadType=vfs::IReadType, typename WriteType=vfs::IWriteType>
-	class VFS_API TFileTemplate : public vfs::IBaseFile, public ReadType, public WriteType
+	class VFS_API TFileTemplate : public virtual vfs::IBaseFile, public ReadType, public WriteType
 	{
 	public:
 		typedef ReadType read_type;
@@ -157,9 +163,11 @@ namespace vfs
 		typedef vfs::TFileTemplate<read_type,vfs::IWritable> write_file_type;
 		typedef vfs::TFileTemplate<vfs::IReadable,write_type> read_file_type;
 	public:
-		TFileTemplate(vfs::Path const& fileName) 
-			: vfs::IBaseFile(fileName), ReadType(), WriteType()
-		{};
+		TFileTemplate(vfs::Path const& fileName)
+		{
+			// The most-derived file constructs the shared virtual base.
+			m_filename = fileName;
+		}
 		virtual ~TFileTemplate()
 		{};
 		virtual bool	implementsWritable()
@@ -172,85 +180,14 @@ namespace vfs
 		}
 	};
 
-	/**
-	 *  TReadableFile 
-	 */
-	template<class WriteType=vfs::IWriteType>
-	class TReadableFile : public vfs::TFileTemplate<vfs::IReadable,WriteType>
-	{
-		typedef vfs::TFileTemplate<vfs::IReadable,WriteType> tBaseClass;
-	public:
-		typedef vfs::TReadableFile<WriteType> read_file_type;
 
-		/////////////////////////////////////////
-		TReadableFile(vfs::Path const& sFilename)
-			: tBaseClass(sFilename)
-		{};
-		virtual ~TReadableFile(){};
-
-		/////////////////////////////////////////
-		read_file_type* operator=(vfs::IBaseFile const& t)
-		{
-			return read_file_type::cast(t);
-		}
-
-		/////////////////////////////////////////
-		static read_file_type* cast(vfs::IBaseFile* bf)
-		{
-			if(bf && bf->implementsReadable())
-			{
-				return static_cast<read_file_type*>(bf);
-			}
-			return NULL;
-		}
-	protected:
-		TReadableFile();
-	};
-
-	/**
-	 *  TWritableFile 
-	 */
-	template<class ReadType=vfs::IReadType>
-	class TWritableFile : public vfs::TFileTemplate<ReadType,vfs::IWritable>
-	{
-		typedef vfs::TFileTemplate<ReadType,vfs::IWritable> tBaseClass;
-	public:
-		typedef vfs::TWritableFile<ReadType> write_file_type;
-
-		/////////////////////////////////////////
-		TWritableFile(vfs::Path const& sFilename)
-			: tBaseClass(sFilename)
-		{};
-		virtual ~TWritableFile(){};
-
-		/////////////////////////////////////////
-		write_file_type& operator=(vfs::IBaseFile const& t)
-		{
-			return *write_file_type::cast(t);
-		}
-
-		/////////////////////////////////////////
-		static write_file_type* cast(IBaseFile* bf)
-		{
-			if(bf && bf->implementsWritable())
-			{
-				return static_cast<write_file_type*>(bf);
-			}
-			return NULL;
-		}
-	protected:
-		TWritableFile();
-	};
-
-
-	/******************************************************************/
 	/******************************************************************/
 	
 	/**
 	 *  typedef's
 	 */
-	typedef vfs::TReadableFile<vfs::IWriteType> tReadableFile;
-	typedef vfs::TWritableFile<vfs::IReadable>	tWritableFile;
+	typedef vfs::IReadable tReadableFile;
+	typedef vfs::IWritable tWritableFile;
 
 } // end namespace
 

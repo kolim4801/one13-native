@@ -119,6 +119,20 @@ for (unsigned i = 0; i < 3u; ++i) {
     assert(ja2_field_status(facts) == JA2_FIELD_HIDDEN);
 }
 
+facts = ready;
+facts.action = JA2_FIELD_CLIMB_WALL;
+assert(ja2_field_vault_status(facts, true) == JA2_FIELD_BACKPACK);
+assert(ja2_field_vault_status(facts, false) == JA2_FIELD_READY);
+facts.enough_ap = false;
+assert(ja2_field_vault_status(facts, true) == JA2_FIELD_BACKPACK);
+facts = ready;
+facts.action = JA2_FIELD_VAULT_FENCE;
+assert(ja2_field_vault_status(facts, true) == JA2_FIELD_READY);
+facts.action = JA2_FIELD_VAULT_WINDOW;
+assert(ja2_field_vault_status(facts, true) == JA2_FIELD_READY);
+facts.action = JA2_FIELD_BREAK_WINDOW;
+assert(ja2_field_vault_status(facts, true) == JA2_FIELD_READY);
+
 const uint64_t first_item = ja2_field_add_item(0, 5, 32, 1);
 const uint64_t more_items = ja2_field_add_item(first_item, 6, 12, 2);
 assert(first_item != ja2_field_add_item(0, 5, 32, 2));

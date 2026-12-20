@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: stop path continuation after starting or cancelling an action.
+// Modified 2026-12-15 by the JA2 Native Port contributors: bound patrol searches and reject invalid patrol counts.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
@@ -255,26 +257,27 @@ INT8 PointPatrolAI(SOLDIERTYPE *pSoldier)
 	STR16 tempstr;
 #endif
 
+	if (pSoldier->aiData.bPatrolCnt < 1 || pSoldier->aiData.bPatrolCnt >= MAXPATROLGRIDS)
+	{
+		pSoldier->aiData.bOrders = FARPATROL;
+		return(FALSE);
+	}
+
 	sPatrolPoint = pSoldier->aiData.sPatrolGrid[pSoldier->aiData.bNextPatrolPnt];
 
 	// if we're already there, advance next patrol point
 	if (pSoldier->sGridNo == sPatrolPoint || pSoldier->aiData.bNextPatrolPnt == 0)
 	{
-		// find next valid patrol point
-		do
+		sPatrolPoint = NOWHERE;
+		for (INT8 bTries = 0; bTries < pSoldier->aiData.bPatrolCnt; ++bTries)
 		{
-			sPatrolPoint = NextPatrolPoint(pSoldier);
-		}	
-		while (( !TileIsOutOfBounds(sPatrolPoint)) && !NewOKDestination(pSoldier,sPatrolPoint,IGNOREPEOPLE, pSoldier->pathing.bLevel) );
-
-		// if we're back where we started, then ALL other patrol points are junk!
-		if (pSoldier->sGridNo == sPatrolPoint)
-		{
-#ifdef BETAVERSION
-			NumMessage("PROBLEM WITH SCENARIO: All other patrol points are invalid for guynum ",pSoldier->ubID);
-#endif
-			// force change of orders & an abort
-			sPatrolPoint = NOWHERE;
+			const INT32 sCandidate = NextPatrolPoint(pSoldier);
+			if (sCandidate != pSoldier->sGridNo && !TileIsOutOfBounds(sCandidate) &&
+				NewOKDestination(pSoldier, sCandidate, IGNOREPEOPLE, pSoldier->pathing.bLevel))
+			{
+				sPatrolPoint = sCandidate;
+				break;
+			}
 		}
 	}
 
@@ -330,42 +333,47 @@ INT8 RandomPointPatrolAI(SOLDIERTYPE *pSoldier)
 	STR16 tempstr;
 #endif
 	INT32 sPatrolPoint;
-	INT8	bOldOrders, bPatrolIndex;
-	INT8	bCnt;
+	INT8	bOldOrders;
+
+	if (pSoldier->aiData.bPatrolCnt < 1 || pSoldier->aiData.bPatrolCnt >= MAXPATROLGRIDS)
+	{
+		pSoldier->aiData.bOrders = FARPATROL;
+		return(FALSE);
+	}
 
 	sPatrolPoint = pSoldier->aiData.sPatrolGrid[pSoldier->aiData.bNextPatrolPnt];
 
 	// if we're already there, advance next patrol point
 	if (pSoldier->sGridNo == sPatrolPoint || pSoldier->aiData.bNextPatrolPnt == 0)
 	{
-		// find next valid patrol point
-		// we keep a count of the # of times we are in here to make sure we don't get into an endless
-		//loop
-		bCnt = 0;
-		do
+		INT8 bCnt;
+		for (bCnt = 0; bCnt < pSoldier->aiData.bPatrolCnt; ++bCnt)
 		{
-			// usPatrolGrid[0] gets used for centre of close etc patrols, so we have to add 1 to the Random #
-			bPatrolIndex = (INT8) PreRandom( pSoldier->aiData.bPatrolCnt ) + 1;
-			sPatrolPoint = pSoldier->aiData.sPatrolGrid[ bPatrolIndex];
-			bCnt++;
-		}		
-		while ( (sPatrolPoint == pSoldier->sGridNo) || ( (!TileIsOutOfBounds(sPatrolPoint)) && (bCnt < pSoldier->aiData.bPatrolCnt) && !NewOKDestination(pSoldier,sPatrolPoint,IGNOREPEOPLE, pSoldier->pathing.bLevel )) );
-
-		if (bCnt == pSoldier->aiData.bPatrolCnt)
-		{
-			// ok, we tried doing this randomly, didn't work well, so now do a linear search
-			pSoldier->aiData.bNextPatrolPnt = 0;
-			do
+			// Slot 0 is reserved for the patrol center.
+			const INT8 bPatrolIndex = (INT8) PreRandom(pSoldier->aiData.bPatrolCnt) + 1;
+			sPatrolPoint = pSoldier->aiData.sPatrolGrid[bPatrolIndex];
+			if (sPatrolPoint != pSoldier->sGridNo && !TileIsOutOfBounds(sPatrolPoint) &&
+				NewOKDestination(pSoldier, sPatrolPoint, IGNOREPEOPLE, pSoldier->pathing.bLevel))
 			{
-				sPatrolPoint = NextPatrolPoint(pSoldier);
-			}			
-			while ((!TileIsOutOfBounds(sPatrolPoint)) && !NewOKDestination(pSoldier,sPatrolPoint,IGNOREPEOPLE, pSoldier->pathing.bLevel) );
+				break;
+			}
 		}
 
-		// do nothing this time around
-		if (pSoldier->sGridNo == sPatrolPoint)
+		if (bCnt >= pSoldier->aiData.bPatrolCnt)
 		{
-			return( FALSE );
+			// Search each patrol point after the random attempts fail.
+			pSoldier->aiData.bNextPatrolPnt = 0;
+			sPatrolPoint = NOWHERE;
+			for (INT8 bTries = 0; bTries < pSoldier->aiData.bPatrolCnt; ++bTries)
+			{
+				const INT32 sCandidate = NextPatrolPoint(pSoldier);
+				if (sCandidate != pSoldier->sGridNo && !TileIsOutOfBounds(sCandidate) &&
+					NewOKDestination(pSoldier, sCandidate, IGNOREPEOPLE, pSoldier->pathing.bLevel))
+				{
+					sPatrolPoint = sCandidate;
+					break;
+				}
+			}
 		}
 	}
 
@@ -782,6 +790,7 @@ void SoldierTriesToContinueAlongPath(SOLDIERTYPE *pSoldier)
 
 			// perform the chosen action
 			pSoldier->aiData.bActionInProgress = ExecuteAction(pSoldier); // if started, mark us as busy
+			return;
 		}
 		else
 		{
@@ -796,6 +805,7 @@ void SoldierTriesToContinueAlongPath(SOLDIERTYPE *pSoldier)
 		DebugMsg( TOPIC_JA2AI, DBG_LEVEL_3,
 			String("Soldier (%d) HAS NOT ENOUGH AP to continue along path",pSoldier->ubID) );
 #endif
+		return;
 	}
 
 	usNewGridNo = NewGridNo( pSoldier->sGridNo, DirectionInc( (UINT8)pSoldier->pathing.usPathingData[ pSoldier->pathing.usPathIndex ] ) );

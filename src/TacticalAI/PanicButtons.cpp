@@ -1,5 +1,6 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 // Modified 2026-12-12 by the JA2 Native Port contributors: route retreat through the staircase on the loaded palace map.
+// Modified 2026-12-16 by the JA2 Native Port contributors: guard panic kill percentages in empty sectors.
 #ifdef PRECOMPILEDHEADERS
 	#include "AI All.h"
 #else
@@ -212,7 +213,8 @@ void PossiblyMakeThisEnemyChosenOne( SOLDIERTYPE * pSoldier )
 
 	sPanicTriggerGridNo = gTacticalStatus.sPanicTriggerGridNo[ bPanicTrigger ];
 
-	uiPercentEnemiesKilled = (UINT32)( 100 * (UINT32)(gTacticalStatus.ubArmyGuysKilled) / (UINT32)( gTacticalStatus.Team[ ENEMY_TEAM ].bMenInSector + gTacticalStatus.ubArmyGuysKilled ) );
+	const UINT32 uiTotalEnemies = (UINT32)( gTacticalStatus.Team[ ENEMY_TEAM ].bMenInSector + gTacticalStatus.ubArmyGuysKilled );
+	uiPercentEnemiesKilled = uiTotalEnemies > 0 ? 100 * (UINT32)gTacticalStatus.ubArmyGuysKilled / uiTotalEnemies : 0;
 	if ( gTacticalStatus.ubPanicTolerance[ bPanicTrigger ] > uiPercentEnemiesKilled )
 	{
 		// not yet... not yet
@@ -431,7 +433,8 @@ INT8 ClosestPanicTrigger( SOLDIERTYPE * pSoldier )
 	INT8		bClosestTrigger = -1;
 	UINT32	uiPercentEnemiesKilled;
 
-	uiPercentEnemiesKilled = (UINT32)( 100 * (UINT32)(gTacticalStatus.ubArmyGuysKilled) / (UINT32)( gTacticalStatus.Team[ ENEMY_TEAM ].bMenInSector + gTacticalStatus.ubArmyGuysKilled ) );
+	const UINT32 uiTotalEnemies = (UINT32)( gTacticalStatus.Team[ ENEMY_TEAM ].bMenInSector + gTacticalStatus.ubArmyGuysKilled );
+	uiPercentEnemiesKilled = uiTotalEnemies > 0 ? 100 * (UINT32)gTacticalStatus.ubArmyGuysKilled / uiTotalEnemies : 0;
 
 	for ( bLoop = 0; bLoop < NUM_PANIC_TRIGGERS; bLoop++ )
 	{		

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: pass decoded character count and guard random line seeks.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 // Modified 2026-11-17 by the JA2 Native Port contributors: RUSSIAN EDT strings are CP1251 bytes widened to CHAR16 - DecodeString maps them to Unicode (H-14-Vis-F12, ja2n_lang.h).
 #ifdef PRECOMPILEDHEADERS
@@ -19,7 +20,10 @@ BOOLEAN LoadEncryptedDataFromFileRandomLine(STR pFileName, STR16 pDestString, UI
 	HWFILE		hFile;	
 	UINT32		uiBytesRead;
 	UINT32		uiSeekFrom;
- 
+
+	if (pDestString == NULL || uiSeekAmount < sizeof(CHAR16))
+		return FALSE;
+
 	hFile = FileOpen(pFileName, FILE_ACCESS_READ, FALSE);
 	if ( !hFile )
 	{
@@ -27,7 +31,14 @@ BOOLEAN LoadEncryptedDataFromFileRandomLine(STR pFileName, STR16 pDestString, UI
 		return( FALSE );
 	}
 
-	uiSeekFrom = Random( ( FileGetSize(hFile) / uiSeekAmount ) - 1 );
+	UINT32 fileSize = FileGetSize(hFile);
+	UINT32 numLines = fileSize / uiSeekAmount;
+	if (numLines == 0)
+	{
+		FileClose(hFile);
+		return FALSE;
+	}
+	uiSeekFrom = (numLines > 1) ? Random(numLines - 1) : 0;
 
 	if ( FileSeek( hFile, uiSeekFrom * uiSeekAmount, FILE_SEEK_FROM_START ) == FALSE )
 	{
@@ -43,7 +54,16 @@ BOOLEAN LoadEncryptedDataFromFileRandomLine(STR pFileName, STR16 pDestString, UI
 		return( FALSE );
 	}
 
-	DecodeString(pDestString, uiSeekAmount);
+	UINT32 maxChars = uiSeekAmount / sizeof(CHAR16);
+	UINT32 readChars = uiBytesRead / sizeof(CHAR16);
+	if (readChars > maxChars)
+		readChars = maxChars;
+	if (readChars < maxChars)
+		pDestString[readChars] = 0;
+	else if (maxChars > 0)
+		pDestString[maxChars - 1] = 0;
+
+	DecodeString(pDestString, readChars);
 
 	FileClose(hFile);
 	return(TRUE);
@@ -87,7 +107,16 @@ BOOLEAN LoadEncryptedDataFromFile(STR pFileName, STR16 pDestString, UINT32 uiSee
 
 	//}
 
-	DecodeString(pDestString, uiSeekAmount);
+	UINT32 maxChars = uiSeekAmount / sizeof(CHAR16);
+	UINT32 readChars = uiBytesRead / sizeof(CHAR16);
+	if (readChars > maxChars)
+		readChars = maxChars;
+	if (readChars < maxChars)
+		pDestString[readChars] = 0;
+	else if (maxChars > 0)
+		pDestString[maxChars - 1] = 0;
+
+	DecodeString(pDestString, readChars);
 
 	FileClose(hFile);
 	return(TRUE);

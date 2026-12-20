@@ -84,6 +84,15 @@ Ja2FieldStatus ja2_field_status(Ja2FieldFacts facts)
     return JA2_FIELD_READY;
 }
 
+Ja2FieldStatus ja2_field_vault_status(Ja2FieldFacts facts, bool backpack_blocks_roof_climb)
+{
+    const Ja2FieldStatus status = ja2_field_status(facts);
+    if (backpack_blocks_roof_climb && facts.action == JA2_FIELD_CLIMB_WALL &&
+        (status == JA2_FIELD_READY || status == JA2_FIELD_NO_AP))
+        return JA2_FIELD_BACKPACK;
+    return status;
+}
+
 bool ja2_field_same(const Ja2FieldIdentity *first, const Ja2FieldIdentity *second)
 {
     return first->grid == second->grid && first->sector == second->sector &&

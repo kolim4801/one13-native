@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: validate vehicle and seat indices before checking blocked shots.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 #include "Tactical All.h"
@@ -1277,9 +1278,12 @@ void	QueryRTRightButton( UINT32 *puiNewEvent )
 											pSoldier = MercPtrs[ gusSelectedSoldier ];
 											if( pSoldier->flags.uiStatusFlags & ( SOLDIER_DRIVER | SOLDIER_PASSENGER ) )
 											{
-												SOLDIERTYPE *pVehicle = GetSoldierStructureForVehicle( pSoldier->iVehicleId );
-												INT8 bSeatIndex = GetSeatIndexFromSoldier( pSoldier );
-												if( gNewVehicle[ pVehicleList[ pSoldier->iVehicleId ].ubVehicleType ].VehicleSeats[bSeatIndex].fBlockedShots == TRUE )
+												const BOOLEAN fValidVehicle = VehicleIdIsValid( pSoldier->iVehicleId );
+												const INT32 iVehicleType = fValidVehicle ? pVehicleList[ pSoldier->iVehicleId ].ubVehicleType : -1;
+												const INT8 bSeatIndex = fValidVehicle ? GetSeatIndexFromSoldier( pSoldier ) : -1;
+												if( !fValidVehicle || iVehicleType < 0 || iVehicleType >= NUM_PROFILES ||
+													bSeatIndex < 0 || bSeatIndex >= MAXPASSENGERS ||
+													gNewVehicle[ iVehicleType ].VehicleSeats[bSeatIndex].fBlockedShots == TRUE )
 												{
 													ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, pVehicleSeatsStrings[0] );
 													break;

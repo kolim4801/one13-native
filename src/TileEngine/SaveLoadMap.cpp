@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: handle empty map temp files and clean up failed temp file operations, including short reads of revealed map data.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "TileEngine All.h"
@@ -338,21 +339,28 @@ BOOLEAN LoadAllMapChangesFromMapTempFileAndApplyThem( )
 
 	//Get the size of the file
 	uiFileSize = FileGetSize( hFile );
+	if( uiFileSize == 0 )
+	{
+		FileClose( hFile );
+		FileDelete( zMapName );
+		ReSetSectorFlag( gWorldSectorX, gWorldSectorY, gbWorldSectorZ, SF_MAP_MODIFICATIONS_TEMP_FILE_EXISTS );
+		return( TRUE );
+	}
 
 
 	//Allocate memory for the buffer
 	pTempArrayOfMaps = (MODIFY_MAP *) MemAlloc( uiFileSize );
 	if( pTempArrayOfMaps == NULL )
 	{
-		Assert( 0 );
-		return( TRUE );
+		FileClose( hFile );
+		return( FALSE );
 	}
 
 	//Read the map temp file into a buffer
-	FileRead( hFile, pTempArrayOfMaps, uiFileSize, &uiNumBytesRead );
-	if( uiNumBytesRead != uiFileSize )
+	if( !FileRead( hFile, pTempArrayOfMaps, uiFileSize, &uiNumBytesRead ) || uiNumBytesRead != uiFileSize )
 	{
 		FileClose( hFile );
+		MemFree( pTempArrayOfMaps );
 		return( FALSE );
 	}
 
@@ -503,6 +511,7 @@ BOOLEAN LoadAllMapChangesFromMapTempFileAndApplyThem( )
 
 				// Save this struct back to the temp file
 				SaveModifiedMapStructToMapTempFile( pMap, gWorldSectorX, gWorldSectorY, gbWorldSectorZ );
+				uiNumberOfElementsSavedBackToFile++;
 				break;
 #endif
 			default:
@@ -517,12 +526,6 @@ BOOLEAN LoadAllMapChangesFromMapTempFileAndApplyThem( )
 	{
 		ReSetSectorFlag( gWorldSectorX, gWorldSectorY, gbWorldSectorZ, SF_MAP_MODIFICATIONS_TEMP_FILE_EXISTS );
 	}
-#ifndef USE_VFS
-	FileClose( hFile );
-#else
-	// FileClose( hFile );
-	// file already deleted. can't close it anymore (handle is invalid)
-#endif
 
 	//Free the memory used for the temp array
 	MemFree( pTempArrayOfMaps );
@@ -907,6 +910,9 @@ BOOLEAN LoadRevealedStatusArrayFromRevealedTempFile()
 	FileRead( hFile, gpRevealedMap, NUM_REVEALED_BYTES, &uiNumBytesRead );
 	if( uiNumBytesRead != NUM_REVEALED_BYTES )
 	{
+		FileClose( hFile );
+		MemFree( gpRevealedMap );
+		gpRevealedMap = NULL;
 		return( FALSE );
 	}
 
@@ -1181,20 +1187,25 @@ BOOLEAN RemoveGraphicFromTempFile( INT32 uiMapIndex, UINT16 usIndex, INT16 sSect
 
 	//Get the size of the temp file
 	uiFileSize = FileGetSize( hFile );
+	if( uiFileSize == 0 )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
 
 	//Allocate memory for the buffer
 	pTempArrayOfMaps = (MODIFY_MAP *) MemAlloc( uiFileSize );
 	if( pTempArrayOfMaps == NULL )
 	{
-		Assert( 0 );
+		FileClose( hFile );
 		return( FALSE );
 	}
 
 	//Read the map temp file into a buffer
-	FileRead( hFile, pTempArrayOfMaps, uiFileSize, &uiNumBytesRead );
-	if( uiNumBytesRead != uiFileSize )
+	if( !FileRead( hFile, pTempArrayOfMaps, uiFileSize, &uiNumBytesRead ) || uiNumBytesRead != uiFileSize )
 	{
 		FileClose( hFile );
+		MemFree( pTempArrayOfMaps );
 		return( FALSE );
 	}
 
@@ -1228,6 +1239,7 @@ BOOLEAN RemoveGraphicFromTempFile( INT32 uiMapIndex, UINT16 usIndex, INT16 sSect
 		}
 	}
 
+	MemFree( pTempArrayOfMaps );
 	return( fRetVal );
 }
 
@@ -1373,14 +1385,19 @@ BOOLEAN ChangeStatusOfOpenableStructInUnloadedSector( UINT16 usSectorX, UINT16 u
 
 	//Get the size of the file
 	uiFileSize = FileGetSize( hFile );
+	if( uiFileSize == 0 )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
 
 
 	//Allocate memory for the buffer
 	pTempArrayOfMaps = (MODIFY_MAP *) MemAlloc( uiFileSize );
 	if( pTempArrayOfMaps == NULL )
 	{
-		Assert( 0 );
-		return( TRUE );
+		FileClose( hFile );
+		return( FALSE );
 	}
 
 	//Read the map temp file into a buffer

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: Guard trimString against empty slices.
 /* 
  * bfVFS : vfs/Tools/vfs_tools.cpp
  *  - simple from/to string (list) conversion functions, 
@@ -58,7 +59,7 @@ std::string vfs::trimString<std::string>(std::string const& sStr, vfs::size_t iM
 	::size_t iStart,iEnd;
 	iStart = sStr.find_first_not_of(" \t\r\n",(::size_t)iMinPos);
 	iEnd   = sStr.find_last_not_of(" \t\r\n",(::size_t)iMaxPos);
-	if( (iStart != std::string::npos) && (iEnd != std::string::npos) )
+	if( (iStart != std::string::npos) && (iEnd != std::string::npos) && (iStart <= iEnd) )
 	{
 		return sStr.substr(iStart,iEnd-iStart+1);
 	}
@@ -74,7 +75,7 @@ std::wstring vfs::trimString<std::wstring>(std::wstring const& sStr, vfs::size_t
 	::size_t iStart,iEnd;
 	iStart = sStr.find_first_not_of(L" \t\r\n",(::size_t)iMinPos);
 	iEnd   = sStr.find_last_not_of(L" \t\r\n",(::size_t)iMaxPos);
-	if( (iStart != std::wstring::npos) && (iEnd != std::wstring::npos) )
+	if( (iStart != std::wstring::npos) && (iEnd != std::wstring::npos) && (iStart <= iEnd) )
 	{
 		return sStr.substr(iStart,iEnd-iStart+1);
 	}

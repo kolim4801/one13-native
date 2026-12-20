@@ -260,13 +260,29 @@ bool ja2c_install_ub_base(const Ja2InstallOpts* opts, const char* game_dir, char
                     ok = false;
                 }
             }
-            if (ok) {
-                ja2c_remove_tree(dst_ub);
-                if (rename(dst_tmp, dst_ub) != 0) {
-                    if (err && errsz) snprintf(err, errsz, "Failed activating Data-UB-GOG");
+            char dst_bak[JA2C_MAX_PATH];
+            bool backup_moved = false;
+            if (ok && ja2c_file_exists(dst_ub)) {
+                int n = snprintf(dst_bak, sizeof(dst_bak), "%s.bak", dst_ub);
+                if (n < 0 || (size_t)n >= sizeof(dst_bak)) {
+                    if (err && errsz) snprintf(err, errsz, "Data-UB-GOG backup path is too long");
                     ok = false;
+                } else if (!ja2c_remove_tree(dst_bak) || rename(dst_ub, dst_bak) != 0) {
+                    if (err && errsz) snprintf(err, errsz, "Failed backing up Data-UB-GOG");
+                    ok = false;
+                } else {
+                    backup_moved = true;
                 }
             }
+            if (ok && rename(dst_tmp, dst_ub) != 0) {
+                if (backup_moved && rename(dst_bak, dst_ub) != 0) {
+                    if (err && errsz) snprintf(err, errsz, "Failed activating Data-UB-GOG and restoring its backup");
+                } else {
+                    if (err && errsz) snprintf(err, errsz, "Failed activating Data-UB-GOG");
+                }
+                ok = false;
+            }
+            if (ok && backup_moved) ja2c_remove_tree(dst_bak);
             if (!ok) ja2c_remove_tree(dst_tmp);
         }
     }

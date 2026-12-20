@@ -1,8 +1,10 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: preserve strategic insertion grids, validate Lua indices and ranges, handle missing Lua table strings, and fix sector enemy updates, Lua global bounds and defaults, and briefing mission bounds.
 // Modified 2026-12-13 by the JA2 Native Port contributors: restore Legion 2's legacy inventory and photo dialogue calls.
 // Modified 2026-12-02 by the JA2 Native Port contributors: StartNPCDialogue core-talk Lua hook + JA2N_LuaRunChunk one-shot chunks (E-5-Lang-2a4c) + MercPtsrTeleportToSector timing/ID fix (E-5-Lang-2a) + strategic teleport map-entry unlock (E-5-Lang-2a2) + r7609 Lua API compat (GetStartingCash<Level>) + Legion 2 Lua registration. Modified 2026-12-12: preserve NPC insertion positions on large maps.
 #include <iostream>
 #include <sstream>
 #include <vector>
+#include <cmath>
 
 #include "Lua Interpreter.h"
 #include "Strategic Mines.h"
@@ -2456,13 +2458,13 @@ UINT8  ubBodyType = -1;
 			ubBodyType = lh_getIntegerFromTable(L, "BodyType");	
 
 		
-			if ((x != -1 )&& (x >= 1 || x <= 16) )
+			if ((x != -1 )&& (x >= 1 && x <= 16) )
 				pProfile->sSectorX = x;
 				
-			if((y != -1) && (y >= 1 || y <= 16) )
+			if((y != -1) && (y >= 1 && y <= 16) )
 				pProfile->sSectorY = y;
 			
-			if ((z != -1) && (z >= 0 || z <= 3) )
+			if ((z != -1) && (z >= 0 && z <= 3) )
 				pProfile->bSectorZ = z;
 				
 			if ( usEyesX != -1 )
@@ -3573,7 +3575,7 @@ int i;
 			if (i == 2 ) sSectorY = lua_tointeger(L,i);
 		}	
 		
-	if ( ( sSectorX >= 1 || sSectorX <= 16 ) && ( sSectorY >= 1 || sSectorY <= 16 ) )
+	if ( ( sSectorX >= 1 && sSectorX <= 16 ) && ( sSectorY >= 1 && sSectorY <= 16 ) )
 		{
 			gsMercArriveSectorX	= sSectorX;
 			gsMercArriveSectorY	= sSectorY;
@@ -4545,32 +4547,99 @@ INT16 sSectorY;
 
 static int l_SectorEnemy(lua_State *L)
 {
-UINT16 x = -1;
-UINT16 y = -1;
-UINT16 z = -1;
-UINT8 TROOPS_ILOSC = 0;
-UINT8 ELITA_ILOSC = 0;
-UINT8 CREATURE_ILOSC = 0;
-UINT8 TANKS_ILOSC = 0;
+	if ( !lua_istable(L, -1) )
+		return 0;
 
-	if ( ( x >= 1 || x <= 16 ) && ( y >= 1 || y <= 16 ) )
+	auto readCoord = [&](const char *field, int minVal, int maxVal, bool optionalZero, int &out) -> bool {
+		lua_getfield(L, -1, field);
+		if ( lua_isnil(L, -1) )
 		{
-			x = lh_getIntegerFromTable(L, "SectorX");
-			y = lh_getIntegerFromTable(L, "SectorY");
-			
-			TROOPS_ILOSC = lh_getIntegerFromTable(L, "Troops");
-			ELITA_ILOSC = lh_getIntegerFromTable(L, "Elite");
-			CREATURE_ILOSC = lh_getIntegerFromTable(L, "Creature");
-			TANKS_ILOSC = lh_getIntegerFromTable(L, "Tanks");
-				
-			//z = lh_getIntegerFromTable(L, "SectorZ");
-					
-			SectorInfo[ (UINT8)SECTOR(  x,  y ) ].ubNumTroops = TROOPS_ILOSC;
-			SectorInfo[ (UINT8)SECTOR(  x,  y ) ].ubNumElites = ELITA_ILOSC;
-			SectorInfo[ (UINT8)SECTOR(  x,  y ) ].ubNumCreatures = CREATURE_ILOSC;	
-			SectorInfo[ (UINT8)SECTOR(  x,  y ) ].ubNumTanks = TANKS_ILOSC;
+			lua_pop(L, 1);
+			if ( optionalZero ) { out = 0; return true; }
+			return false;
 		}
-		
+		if ( !lua_isnumber(L, -1) )
+		{
+			lua_pop(L, 1);
+			return false;
+		}
+		const lua_Number num = lua_tonumber(L, -1);
+		lua_pop(L, 1);
+		if ( !(num == num) || num < static_cast<lua_Number>(minVal) || num > static_cast<lua_Number>(maxVal) )
+			return false;
+		const int iv = static_cast<int>(num);
+		if ( static_cast<lua_Number>(iv) != num )
+			return false;
+		out = iv;
+		return true;
+	};
+
+	auto readOptionalCount = [&](const char *field, bool &hasOut, UINT8 &valOut) -> bool {
+		hasOut = false;
+		lua_getfield(L, -1, field);
+		if ( lua_isnil(L, -1) )
+		{
+			lua_pop(L, 1);
+			return true;
+		}
+		if ( !lua_isnumber(L, -1) )
+		{
+			lua_pop(L, 1);
+			return false;
+		}
+		const lua_Number num = lua_tonumber(L, -1);
+		lua_pop(L, 1);
+		if ( !std::isfinite(num) || std::trunc(num) != num || num < 0.0 || num > 255.0 )
+			return false;
+		valOut = static_cast<UINT8>(num);
+		hasOut = true;
+		return true;
+	};
+
+	int x = 0, y = 0, z = 0;
+	if ( readCoord("SectorX", 1, 16, false, x) &&
+	     readCoord("SectorY", 1, 16, false, y) &&
+	     readCoord("SectorZ", 0, 3, true, z) )
+	{
+		bool hasTroops = false, hasElites = false, hasCreatures = false, hasTanks = false;
+		UINT8 troops = 0, elites = 0, creatures = 0, tanks = 0;
+		auto writeCounts = [&](UINT8 &numTroops, UINT8 troopsInBattle,
+		                       UINT8 &numElites, UINT8 elitesInBattle,
+		                       UINT8 &numCreatures, UINT8 creaturesInBattle,
+		                       UINT8 &numTanks, UINT8 tanksInBattle) {
+			if ( hasTroops )    numTroops    = (troops < troopsInBattle)       ? troopsInBattle    : troops;
+			if ( hasElites )    numElites    = (elites < elitesInBattle)       ? elitesInBattle    : elites;
+			if ( hasCreatures ) numCreatures = (creatures < creaturesInBattle) ? creaturesInBattle : creatures;
+			if ( hasTanks )     numTanks     = (tanks < tanksInBattle)         ? tanksInBattle     : tanks;
+		};
+
+		if ( readOptionalCount("Troops", hasTroops, troops) &&
+		     readOptionalCount("Elite", hasElites, elites) &&
+		     readOptionalCount("Creature", hasCreatures, creatures) &&
+		     readOptionalCount("Tanks", hasTanks, tanks) )
+		{
+			if ( z == 0 )
+			{
+				SECTORINFO &si = SectorInfo[(UINT8)SECTOR(x, y)];
+				writeCounts(si.ubNumTroops, si.ubTroopsInBattle,
+				            si.ubNumElites, si.ubElitesInBattle,
+				            si.ubNumCreatures, si.ubCreaturesInBattle,
+				            si.ubNumTanks, si.ubTanksInBattle);
+			}
+			else
+			{
+				UNDERGROUND_SECTORINFO *pUnderground = FindUnderGroundSector(static_cast<INT16>(x), static_cast<INT16>(y), static_cast<UINT8>(z));
+				if ( pUnderground )
+				{
+					writeCounts(pUnderground->ubNumTroops, pUnderground->ubTroopsInBattle,
+					            pUnderground->ubNumElites, pUnderground->ubElitesInBattle,
+					            pUnderground->ubNumCreatures, pUnderground->ubCreaturesInBattle,
+					            pUnderground->ubNumTanks, pUnderground->ubTanksInBattle);
+				}
+			}
+		}
+	}
+
 	return 0;
 }
 
@@ -5621,37 +5690,37 @@ static int l_SetMusicID (lua_State *L)
 		
 		if ( MusicType == 1 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SetMusicModeID( MUSIC_TACTICAL_NOTHING, MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalNothing[z] );
 			}	
 		else if ( MusicType == 2 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SetMusicModeID( MUSIC_TACTICAL_ENEMYPRESENT, MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalTensor[z] );
 			}	
 		else if ( MusicType == 3 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SetMusicModeID( MUSIC_TACTICAL_BATTLE, MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalBattle[z] );
 			}	
 		else if ( MusicType == 4 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SetMusicModeID( MUSIC_TACTICAL_VICTORY, MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalVictory[z] );
 			}	
 		else if ( MusicType == 5 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SetMusicModeID( MUSIC_TACTICAL_DEATH, MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalDeath[z] );
 			}	
 		else if ( MusicType == 6 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SetMusicModeID( MUSIC_TACTICAL_BATTLE, MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalBattleCreature[z] );
 			}	
 		else if ( MusicType == 7 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SetMusicModeID( MUSIC_TACTICAL_BATTLE, MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalBattleCreepy[z] );
 			}	
 	}
@@ -5673,37 +5742,37 @@ INT32 SoundID = -1;
 		
 		if ( MusicType == 1 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SoundID = MusicSoundValues[SECTOR( x, y )].SoundTacticalNothing[z];
 			}	
 		else if ( MusicType == 2 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SoundID = MusicSoundValues[SECTOR( x, y )].SoundTacticalTensor[z];
 			}	
 		else if ( MusicType == 3 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SoundID = MusicSoundValues[SECTOR( x, y )].SoundTacticalBattle[z];
 			}	
 		else if ( MusicType == 4 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SoundID = MusicSoundValues[SECTOR( x, y )].SoundTacticalVictory[z];
 			}	
 		else if ( MusicType == 5 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SoundID = MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalDeath[z];
 			}	
 		else if ( MusicType == 6 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SoundID = MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalBattleCreature[z];
 			}	
 		else if ( MusicType == 7 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					SoundID = MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalBattleCreepy[z];
 			}	
 	}
@@ -5732,37 +5801,37 @@ static int l_gAddMusic(lua_State *L)
 	*/
 		if ( MusicType == 1 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					MusicSoundValues[SECTOR( x, y )].SoundTacticalNothing[z] = SoundId;
 			}	
 		else if ( MusicType == 2 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					MusicSoundValues[SECTOR( x, y )].SoundTacticalTensor[z] = SoundId;
 			}	
 		else if ( MusicType == 3 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					MusicSoundValues[SECTOR( x, y )].SoundTacticalBattle[z] = SoundId;
 			}	
 		else if ( MusicType == 4 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					MusicSoundValues[SECTOR( x, y )].SoundTacticalVictory[z] = SoundId;
 			}	
 		else if ( MusicType == 5 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalDeath[z] = SoundId;
 			}	
 		else if ( MusicType == 6 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalBattleCreature[z] = SoundId;
 			}	
 		else if ( MusicType == 7 ) 
 			{
-				if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+				if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 					MusicSoundValues[ SECTOR( x, y ) ].SoundTacticalBattleCreepy[z] = SoundId;
 			}		
 	}
@@ -5792,7 +5861,7 @@ static int l_MusicPlayId (lua_State *L)
 		UINT32 uiNum = lua_tointeger(L,1);
 		UINT32 uiType = lua_tointeger(L,2);
 
-		if (uiType>=1 || uiType<=5 )
+		if (uiType>=1 && uiType<=5 )
 			MusicPlay( uiNum, uiType, TRUE);
 	}	
 return 0;
@@ -7491,7 +7560,7 @@ static int l_SetOffBombsByFrequency (lua_State *L)
 		UINT8 ID = lua_tointeger(L,2);
 
 
-		if (ACTION >= 1 || ACTION <=4)
+		if (ACTION >= 1 && ACTION <=4)
 		{
 			//pSoldier = FindSoldierByProfileID( ID, TRUE );
 			//if (pSoldier)
@@ -7527,97 +7596,118 @@ static int l_TeleportSoldier (lua_State *L)
 
 //-------------------------------------------
 
+static bool lh_getStrictIntegerArg(lua_State *L, int idx, lua_Integer &out)
+{
+    if ( lua_gettop(L) < idx || !lua_isnumber(L, idx) )
+        return false;
+    const lua_Number num = lua_tonumber(L, idx);
+    if ( !std::isfinite(num) || std::trunc(num) != num )
+        return false;
+    const double dnum = static_cast<double>(num);
+    if ( dnum < static_cast<double>(INT_MIN) || dnum > static_cast<double>(INT_MAX) )
+        return false;
+    const lua_Integer iv = static_cast<lua_Integer>(num);
+    if ( static_cast<lua_Number>(iv) != num )
+        return false;
+    out = iv;
+    return true;
+}
+
 static int l_SetGlobalLuaBoolFalse (lua_State *L)
 {
-	if ( lua_gettop(L) >= 1 )
+	lua_Integer val;
+	if ( lh_getStrictIntegerArg(L, 1, val) )
 	{
-		UINT32 val = lua_tointeger(L,1);
-
-		gLuaGlobal[val].fGlobalLuaBool = FALSE;	
+		if ( val >= 0 && val < 1000 )
+			gLuaGlobal[val].fGlobalLuaBool = FALSE;
 	}
-	
+
 	return 0;
 }
 
 static int l_SetGlobalLuaBoolTrue (lua_State *L)
 {
-	if ( lua_gettop(L) >= 1 )
+	lua_Integer val;
+	if ( lh_getStrictIntegerArg(L, 1, val) )
 	{
-		UINT32 val = lua_tointeger(L,1);
-
-		gLuaGlobal[val].fGlobalLuaBool = TRUE;	
+		if ( val >= 0 && val < 1000 )
+			gLuaGlobal[val].fGlobalLuaBool = TRUE;
 	}
-	
+
 	return 0;
 }
 
 static int l_SetGlobalLuaBool (lua_State *L)
 {
-	if ( lua_gettop(L) >= 2 )
+	lua_Integer val;
+	if ( lua_gettop(L) >= 2 && lh_getStrictIntegerArg(L, 1, val) )
 	{
-		UINT32 val = lua_tointeger(L,1);
 		BOOLEAN set = lua_toboolean(L,2);
 
-		// Flugente: I assume '<= 1000' is meant here...
-		if ( val >= 0 && val <= 1000 ) 
+		if ( val >= 0 && val < 1000 )
 			gLuaGlobal[val].fGlobalLuaBool = set;
 	}
-	
+
 	return 0;
 }
 
 static int l_SetGlobalLuaVal (lua_State *L)
 {
-	if ( lua_gettop(L) >= 2 )
+	lua_Integer val = 0;
+	lua_Integer set = 0;
+	if ( lh_getStrictIntegerArg(L, 1, val) && lh_getStrictIntegerArg(L, 2, set) )
 	{
-		UINT32 val = lua_tointeger(L,1);
-		INT32 set = lua_tointeger(L,2);
-
-		if ( val >=0 ||  1000<= val ) 
-			gLuaGlobal[val].iGlobalLuaVal = set;
+		if ( val >= 0 && val < 1000 )
+			gLuaGlobal[val].iGlobalLuaVal = static_cast<INT32>(set);
 	}	
 	return 0;
 }
 
 static int l_GetGlobalLuaVal (lua_State *L)
 {
-	UINT8  n = lua_gettop(L);
-	UINT32 val;
-	INT32 set;
+	lua_Integer val;
+	if ( lh_getStrictIntegerArg(L, 1, val) )
+	{
+		if ( val >= 0 && val < 1000 )
+		{
+			lua_pushinteger(L, gLuaGlobal[val].iGlobalLuaVal);
+			return 1;
+		}
+	}
 
-	if (n >= 1 )
-		val = lua_tointeger(L,1);
-	else
-		return 1;
-
-	set = gLuaGlobal[val].iGlobalLuaVal;
-	
-	lua_pushinteger(L, set);
-	
+	lua_pushinteger(L, 0);
 	return 1;
 }
 
 static int l_CheckGlobalLuaBool (lua_State *L)
 {
-	if ( lua_gettop(L) >= 1 )
+	lua_Integer val;
+	if ( lh_getStrictIntegerArg(L, 1, val) )
 	{
-		UINT32 val = lua_tointeger(L,1);
-		BOOLEAN Bool = gLuaGlobal[val].fGlobalLuaBool;
-		lua_pushboolean(L, Bool);
+		if ( val >= 0 && val < 1000 )
+		{
+			lua_pushboolean(L, gLuaGlobal[val].fGlobalLuaBool);
+			return 1;
+		}
 	}
-	
+
+	lua_pushboolean(L, FALSE);
 	return 1;
 }
 
 static int l_CheckGlobalLuaVal (lua_State *L)
 {
-	if ( lua_gettop(L) >= 1 )
+	lua_Integer val;
+	if ( lh_getStrictIntegerArg(L, 1, val) )
 	{
-		UINT32 val = lua_tointeger(L,1);
-		INT32 set = gLuaGlobal[val].iGlobalLuaVal;
-		lua_pushinteger(L, set);
+		if ( val >= 0 && val < 1000 )
+		{
+			lua_pushinteger(L, gLuaGlobal[val].iGlobalLuaVal);
+			return 1;
+		}
 	}
-	
+
+	lua_pushinteger(L, 0);
 	return 1;
 }
 
@@ -8649,7 +8739,7 @@ static int l_CreateItemInv (lua_State *L)
 	pSoldier = FindSoldierByProfileID( UBID, FALSE );
 	if (pSoldier) 
 	{
-		if (slot >= HELMETPOS || slot <= SMALLPOCK30POS )
+		if (slot >= HELMETPOS && slot <= SMALLPOCK30POS )
 			CreateItem( (UINT16) (BItemId), 100, &( pSoldier->inv[ slot ] ) );
 	}
 	
@@ -9339,7 +9429,7 @@ static void LuaStrategicTeleportSoldier( SOLDIERTYPE * pSoldier, INT16 sX, INT16
 
 	// Set gridno
 	pSoldier->ubStrategicInsertionCode = INSERTION_CODE_GRIDNO;
-	pSoldier->usStrategicInsertionData = (UINT16)uiGridNo;
+	pSoldier->usStrategicInsertionData = uiGridNo;
 }
 
 // E-5-Lang-2a2: a strategic teleport moves the squad out of the loaded world, but the map
@@ -9790,21 +9880,17 @@ static int l_AnimMercPtsrusStrategicInsertionData(lua_State *L)
 {
 	UINT8  n = lua_gettop(L);
 	int i = 0;
-	UINT32 ubID = 0,GridNo = 0;
-	BOOLEAN Bool = FALSE;
+	lua_Integer ubID = 0;
+	UINT32 GridNo = 0;
 
 	for (i= 1; i<=n; i++ )
 	{
 		if (i == 1 ) ubID = lua_tointeger(L,i);
 		if (i == 2 ) GridNo = lua_tointeger(L,i);
 	}
-	
-	if ( MercPtrs[ ubID ]->bInSector )
-		Bool = TRUE;
-	else
-		Bool = FALSE;
-		
-	if ( Bool == TRUE )
+
+	if ( ubID >= 0 && ubID < TOTAL_SOLDIERS && MercPtrs[ ubID ] != NULL &&
+		 MercPtrs[ ubID ]->bInSector )
 		MercPtrs[ ubID ]->usStrategicInsertionData = GridNo;
 		
 	return 0;
@@ -11175,7 +11261,7 @@ static int l_AddAltUnderGroundSectorNew(lua_State *L)
 		if (i == 3 ) z = lua_tointeger(L,i);
 	}
 	
-	if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+	if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 	{	
 		UNDERGROUND_SECTORINFO *pSector;
 		pSector = FindUnderGroundSector( x, y, z ); 
@@ -11202,7 +11288,7 @@ static int l_UnderGroundSectorVisited(lua_State *L)
 		if (i == 3 ) z = lua_tointeger(L,i);
 	}
 	
-	if ((x>=1 || x<=16) && (y>=1 || y<=16) && (z>=0 || z<=3) )
+	if ((x>=1 && x<=16) && (y>=1 && y<=16) && (z>=0 && z<=3) )
 	{	
 		UNDERGROUND_SECTORINFO *pSector;
 		pSector = FindUnderGroundSector( x, y, z ); 
@@ -11231,7 +11317,7 @@ static int l_AddAlternateSectorNew(lua_State *L)
 		if (i == 2 ) y = lua_tointeger(L,i);
 	}
 
-	if ((x>=1 || x<=16) && (y>=1 || y<=16))
+	if ((x>=1 && x<=16) && (y>=1 && y<=16))
 	{	
 		SectorInfo[ SECTOR( x, y ) ].uiFlags |= SF_USE_ALTERNATE_MAP;
 	}
@@ -11255,7 +11341,7 @@ static int l_AddNPCTOSECTOR(lua_State *L)
 		if (i == 4 ) z = lua_tointeger(L,i);
 	}
 	 
-	if ( (x>=0 || x<=16) && (y>=0 || y<=16) && (z>=0 || z<=3) )
+	if ( (x>=0 && x<=16) && (y>=0 && y<=16) && (z>=0 && z<=3) )
 	{
 		pProfile = &(gMercProfiles[ id ]);
 
@@ -12379,29 +12465,22 @@ static int l_AddAltUnderGroundSector(lua_State *L)
 
 static int l_SetEndMission(lua_State *L)
 {
-	UINT32 idMission, nextMission;
-	UINT8 n = lua_gettop(L);
-	int i = 0;
-	
-	for (i= 1; i<=n; i++ )
+	lua_Integer val;
+
+	if ( lh_getStrictIntegerArg(L, 1, val) && val >= 0 && val < NUM_MISSION && gBriefingRoomData[val].CheckMission == MISSIONSTART )
 	{
-		if (i == 1 ) idMission = lua_tointeger(L,i);
+		gBriefingRoomData[val].CheckMission = MISSIONEND; //set end mission
+		const INT32 nextMission = gBriefingRoomData[val].NextMission;
+		if ( nextMission >= 0 && nextMission < NUM_MISSION )
+			gBriefingRoomData[nextMission].Hidden = TRUE; // set next mission
 	}
-	
-	if ( idMission != -1 && gBriefingRoomData[idMission].CheckMission == MISSIONSTART ) 
-	{
-		gBriefingRoomData[idMission].CheckMission = MISSIONEND; //set end mission 
-		nextMission = gBriefingRoomData[idMission].NextMission;
-		if ( nextMission != -1 )
-		gBriefingRoomData[nextMission].Hidden = TRUE; // set next mission
-	}
-	 
+
 	return 0;
 }
 
 static int l_SetStartMission(lua_State *L)
 {
-	UINT32 idMission = 0;
+	lua_Integer idMission = 0;
 	UINT8 n = lua_gettop(L);
 	int i = 0;
 	
@@ -12410,13 +12489,13 @@ static int l_SetStartMission(lua_State *L)
 		if (i == 1 ) idMission = lua_tointeger(L,i);
 	}
 	
-	if ( idMission != -1 ) 
+	if ( idMission >= 0 && idMission < NUM_MISSION )
 	{
-	if ( gBriefingRoomData[idMission].CheckMission != MISSIONSTART || gBriefingRoomData[idMission].CheckMission != MISSIONEND || gBriefingRoomData[idMission].CheckMission == MISSIONNOSTARTED ) 
-	{
-		gBriefingRoomData[idMission].CheckMission = MISSIONSTART; //set start mission 
-		gBriefingRoomData[idMission].Hidden = TRUE; // set next mission
-	}
+		if ( gBriefingRoomData[idMission].CheckMission != MISSIONSTART && gBriefingRoomData[idMission].CheckMission != MISSIONEND && gBriefingRoomData[idMission].CheckMission == MISSIONNOSTARTED )
+		{
+			gBriefingRoomData[idMission].CheckMission = MISSIONSTART; //set start mission
+			gBriefingRoomData[idMission].Hidden = TRUE; // set next mission
+		}
 	}
 	 
 	return 0;
@@ -12426,7 +12505,7 @@ static int l_CheckMission (lua_State *L)
 {
 	UINT8  n = lua_gettop(L);
 	int i = 0;
-	UINT32 idMission = 0;
+	lua_Integer idMission = 0;
 	UINT32 Bool = 0;
 
 	for (i= 1; i<=n; i++ )
@@ -12434,12 +12513,13 @@ static int l_CheckMission (lua_State *L)
 		if (i == 1 ) idMission = lua_tointeger(L,i);
 	}
 
-	if ( idMission != -1 && gBriefingRoomData[idMission].CheckMission == MISSIONNOSTARTED)
-		Bool = 0;
-	else if ( idMission != -1 && gBriefingRoomData[idMission].CheckMission == MISSIONSTART)
-		Bool = 1;
-	else if (idMission != -1 && gBriefingRoomData[idMission].CheckMission == MISSIONEND)	
-		Bool = 2;
+	if ( idMission >= 0 && idMission < NUM_MISSION )
+	{
+		if ( gBriefingRoomData[idMission].CheckMission == MISSIONSTART )
+			Bool = 1;
+		else if ( gBriefingRoomData[idMission].CheckMission == MISSIONEND )
+			Bool = 2;
+	}
 		
 	lua_pushinteger(L, Bool);
 		
@@ -12522,17 +12602,12 @@ static int l_EraseTown (lua_State *L)
 */
 static int l_HiddenTown (lua_State *L)
 {
-	UINT8 n = lua_gettop(L);
-	UINT8 TownID;
-	
-	int i = 0;
+	UINT8 TownID = 0;
+	const lua_Integer town = lua_tointeger(L, 1);
+	if ( town > 0 && town < MAX_TOWNS )
+		TownID = static_cast<UINT8>(town);
 
-	for (i= 1; i<=n; i++ )
-	{
-		if (i == 1 ) TownID = lua_tointeger(L,i);
-	}
-	
-	if ( TownID > 0 && TownID <= NUM_TOWNS )
+	if ( TownID > 0 && TownID < NUM_TOWNS )
 		gfHiddenTown[TownID] = FALSE;
 
 	return 0;
@@ -12540,17 +12615,12 @@ static int l_HiddenTown (lua_State *L)
 
 static int l_VisibleTown (lua_State *L)
 {
-	UINT8 n = lua_gettop(L);
-	UINT8 TownID;
-	
-	int i = 0;
+	UINT8 TownID = 0;
+	const lua_Integer town = lua_tointeger(L, 1);
+	if ( town > 0 && town < MAX_TOWNS )
+		TownID = static_cast<UINT8>(town);
 
-	for (i= 1; i<=n; i++ )
-	{
-		if (i == 1 ) TownID = lua_tointeger(L,i);
-	}
-	
-	if ( TownID > 0 && TownID <= NUM_TOWNS )
+	if ( TownID > 0 && TownID < NUM_TOWNS )
 		gfHiddenTown[TownID] = TRUE;
 
 	return 0;
@@ -13274,7 +13344,8 @@ static int lh_getIntegerFromTable(lua_State *L, const char * fieldname)
 static std::string lh_getStringFromTable(lua_State *L, const char * fieldname)
 {
 	lua_getfield(L, -1, fieldname);
-	string s = lua_tostring(L, -1);
+	const char *raw = lua_tostring(L, -1);
+	string s = raw ? raw : "";
 	lua_pop(L, 1);
 	return s;
 }

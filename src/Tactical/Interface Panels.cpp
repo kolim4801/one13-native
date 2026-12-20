@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: reject EPC recipients in TacticalInventoryPassHeldItem.
 // Modified 2026-12-12 by the JA2 Native Port contributors: share the native item and stack actions with the tactical HUD.
 // Modified 2026-12-11 by the JA2 Native Port contributors: preserve campaign roster art and use its material in tactical panels.
 // Modified 2026-10-30 by the JA2 Native Port contributors: CO-8 item rule disables another player's inventory
@@ -3652,6 +3653,7 @@ bool TacticalInventoryCanPassItem(SOLDIERTYPE *from, SOLDIERTYPE *to)
 bool TacticalInventoryPassHeldItem(SOLDIERTYPE *from, SOLDIERTYPE *to, INT8 slot)
 {
     if (!gpItemPointer || gpItemPointerSoldier != from || gpSMCurrentMerc != from ||
+        AM_AN_EPC(to) ||
         !TacticalInventoryCanPassItem(from, to) ||
         !TacticalInventoryCanReceiveItem(to, gpItemPointer, slot, gpItemPointer->ubNumberOfObjects))
         return false;

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: fix dialogue box ownership and cache the portrait shade.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""); see git log.
 /**
 * @file
@@ -90,7 +91,8 @@ DDBox::Destroy( )
 	if ( !IsInit( ) )
 		return;
 
-	DeleteVideoObjectFromIndex( musFaceImage );
+	if ( mfFaceImageExists )
+		DeleteVideoObjectFromIndex( musFaceImage );
 
 	musFaceImage = 0;
 		
@@ -99,10 +101,6 @@ DDBox::Destroy( )
 	mfFaceImageExists = FALSE;
 
 	SetRenderFlags( RENDER_FLAG_FULL );
-
-	Refresh( );
-	
-	RemoveDDBox( GetID( ) );
 }
 
 void
@@ -142,14 +140,13 @@ DDBox::Display( )
 		//Get the merc's face
 		if ( GetVideoObject( &hPixHandle, musFaceImage ) )
 		{
-			//if the merc is dead, shade the face red
-			if ( IsMercDead( mEvent.usSpeaker ) )
+			// Cache the red shade on the face video object, which owns the palette.
+			if ( IsMercDead( mEvent.usSpeaker ) && hPixHandle->pPaletteEntry )
 			{
-				// if the merc is dead, shade the face red, (to signify that he is dead)
-				hPixHandle->pShades[0] = Create16BPPPaletteShaded( hPixHandle->pPaletteEntry, 255, 55, 55, TRUE );
+				if ( !hPixHandle->pShades[0] )
+					hPixHandle->pShades[0] = Create16BPPPaletteShaded( hPixHandle->pPaletteEntry, 255, 55, 55, TRUE );
 
-				//set the red pallete to the face
-				SetObjectHandleShade( musFaceImage, 0 );
+				SetObjectShade( hPixHandle, 0 );
 			}
 
 			//Get and display the mercs face
@@ -181,10 +178,10 @@ DDBox::Refresh( )
 		{
 			;
 		}
-		// outdated -> destroy
+		// outdated -> remove from the list
 		else if ( musEndTime < GetJA2Clock( ) )
 		{
-			Destroy( );
+			RemoveDDBox( GetID( ) );
 		}
 		else
 		{
@@ -193,7 +190,7 @@ DDBox::Refresh( )
 	}
 	else
 	{
-		Destroy( );
+		RemoveDDBox( GetID( ) );
 	}
 }
 
@@ -285,6 +282,7 @@ GetDDBox( UINT8 aID )
 		}
 	}
 
+	delete gDDBox;
 	return NULL;
 }
 
@@ -297,7 +295,7 @@ BOOLEAN RemoveDDBox( UINT8 aID )
 		{
 			gDDBoxList[i]->Destroy( );
 
-			MemFree( gDDBoxList[i] );
+			delete gDDBoxList[i];
 
 			gDDBoxList[i] = NULL;
 			
@@ -676,7 +674,7 @@ void DestroyAllDynamicDialogueBoxes( )
 		{
 			gDDBoxList[i]->Destroy( );
 
-			MemFree( gDDBoxList[i] );
+			delete gDDBoxList[i];
 
 			gDDBoxList[i] = NULL;
 		}

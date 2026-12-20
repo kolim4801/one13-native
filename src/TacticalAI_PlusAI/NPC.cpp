@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: load every backup quote record, return the selected conversation record, and check hostile quote candidates in sector, and correct Pablo's first threat approach.
+// Modified 2026-12-15 by the JA2 Native Port contributors: Fix JA2UB quote selection and Joe conflicts, quote-loader cleanup, NPC item transfers, and conversation target validation.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
 // Modified 2026-12-10 by the JA2 Native Port contributors: Preserve item pointers through NPC dialogue.
 // Modified 2026-12-12 by the JA2 Native Port contributors: resolve interrogation and palace dialogue coordinates.
@@ -243,7 +245,7 @@ NPCQuoteInfo * LoadQuoteFile( UINT8 ubNPC )
 	}
 
 #ifdef JA2UB
-	if ( ubNPC == MANUEL_UB||
+	else if ( ubNPC == MANUEL_UB ||
 		ubNPC == BIGGENS_UB ||
 		ubNPC == JOHN_K_UB ||
 		ubNPC == TEX_UB ||
@@ -358,7 +360,10 @@ NPCQuoteInfo * LoadQuoteFile( UINT8 ubNPC )
 	// WANNE - BMP: DONE!
 	//<SB> new script format
 	if (!FileRead( hFile, &uiSignature, sizeof(uiSignature), &uiBytesRead ) || uiBytesRead != sizeof(uiSignature) )
+	{
+		FileClose( hFile );
 		return NULL;
+	}
 
 	if(uiSignature == NPCEX_SIGNATURE)//new fmt
 	{
@@ -392,11 +397,19 @@ NPCQuoteInfo * LoadQuoteFile( UINT8 ubNPC )
 		}
 
 		FileClose( hFile );
+		if (!pFileData_old_)
+			return NULL;
+
 		//check for Russian script & make a runtime conversion of it to International
 		if( *(DWORD*)pFileData_old_ == 0x00350039 )
 		{
 			//just offset records 4 bytes backward
 			_old_NPCQuoteInfo * pEnglishScript = ( _old_NPCQuoteInfo * )MemAlloc( uiFileSize );
+			if (!pEnglishScript)
+			{
+				MemFree( pFileData_old_ );
+				return NULL;
+			}
 			memcpy( pEnglishScript, ((char*)pFileData_old_)+4, uiFileSize-4 );
 			MemFree( pFileData_old_ );
 			pFileData_old_ = pEnglishScript;
@@ -405,6 +418,11 @@ NPCQuoteInfo * LoadQuoteFile( UINT8 ubNPC )
 		// Now it's time for conversion
 		uiFileSize = sizeof(NPCQuoteInfo) * NUM_NPC_QUOTE_RECORDS;
 		pFileData = (NPCQuoteInfo*)MemAlloc(uiFileSize);
+		if (!pFileData)
+		{
+			MemFree( pFileData_old_ );
+			return NULL;
+		}
 		for(iRecord=0; iRecord<NUM_NPC_QUOTE_RECORDS; iRecord++)
 			pFileData[iRecord] = pFileData_old_[iRecord];//dnl ch46 021009
 		MemFree(pFileData_old_);
@@ -704,7 +722,10 @@ NPCQuoteInfo * LoadCivQuoteFile( UINT8 ubIndex )
 	// WANNE: This fixes the bug, that NPCs do not give hints
 	// Problem was, the missing conversion from old to new NPC structure!
 	if (!FileRead( hFile, &uiSignature, sizeof(uiSignature), &uiBytesRead ) || uiBytesRead != sizeof(uiSignature) )
+	{
+		FileClose( hFile );
 		return NULL;
+	}
 
 	if(uiSignature == NPCEX_SIGNATURE)//new fmt
 	{
@@ -738,11 +759,19 @@ NPCQuoteInfo * LoadCivQuoteFile( UINT8 ubIndex )
 		}
 
 		FileClose( hFile );
+		if (!pFileData_old_)
+			return NULL;
+
 		//check for Russian script & make a runtime conversion of it to International
 		if( *(DWORD*)pFileData_old_ == 0x00350039 )
 		{
 			//just offset records 4 bytes backward
 			_old_NPCQuoteInfo * pEnglishScript = ( _old_NPCQuoteInfo * )MemAlloc( uiFileSize );
+			if (!pEnglishScript)
+			{
+				MemFree( pFileData_old_ );
+				return NULL;
+			}
 			memcpy( pEnglishScript, ((char*)pFileData_old_)+4, uiFileSize-4 );
 			MemFree( pFileData_old_ );
 			pFileData_old_ = pEnglishScript;
@@ -751,6 +780,11 @@ NPCQuoteInfo * LoadCivQuoteFile( UINT8 ubIndex )
 		// Now it's time for conversion
 		uiFileSize = sizeof(NPCQuoteInfo) * NUM_NPC_QUOTE_RECORDS;
 		pFileData = (NPCQuoteInfo*)MemAlloc(uiFileSize);
+		if (!pFileData)
+		{
+			MemFree( pFileData_old_ );
+			return NULL;
+		}
 		for(iRecord=0; iRecord<NUM_NPC_QUOTE_RECORDS; iRecord++)
 			pFileData[iRecord] = pFileData_old_[iRecord];//dnl ch46 021009
 		MemFree(pFileData_old_);
@@ -1058,13 +1092,15 @@ UINT8 NPCConsiderTalking( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, UINT8 ubRec
 	// that the NPC is willing to say to the merc.  It can also provide the quote #.
 	MERCPROFILESTRUCT *		pNPCProfile=NULL;
 	NPCQuoteInfo *				pNPCQuoteInfo=NULL;
-	UINT8									ubTalkDesire, ubLoop, ubQuote, ubHighestOpinionRequired = 0;
+	UINT8									ubTalkDesire, ubLoop, ubHighestOpinionRequired = 0;
+	NPCQuoteInfo *pBestQuoteInfo = NULL;
+	UINT8 ubBestRecord = 0;
 	BOOLEAN								fQuoteFound = FALSE;
 	UINT32								uiDay;
 	UINT8									ubFirstQuoteRecord, ubLastQuoteRecord;
 	SOLDIERTYPE						*pSoldier=NULL;
 
-	ubTalkDesire = ubQuote = 0;
+	ubTalkDesire = 0;
 
 	pSoldier = FindSoldierByProfileID( ubNPC, FALSE );
 	if (pSoldier == NULL)
@@ -1101,7 +1137,7 @@ UINT8 NPCConsiderTalking( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, UINT8 ubRec
 		// What's our willingness to divulge?
 		ubTalkDesire = CalcDesireToTalk( ubNPC, ubMerc, APPROACH_THREATEN );
 
-		if ( pNPCProfile->bApproached & gbFirstApproachFlags[APPROACH_THREATEN - 1] )
+		if ( !(pNPCProfile->bApproached & gbFirstApproachFlags[APPROACH_THREATEN - 1]) )
 		{
 			ApproachedForFirstTime( pNPCProfile, APPROACH_THREATEN );
 		}
@@ -1156,7 +1192,8 @@ UINT8 NPCConsiderTalking( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, UINT8 ubRec
 				{
 					fQuoteFound = TRUE;
 					ubHighestOpinionRequired = pNPCQuoteInfo->ubOpinionRequired;
-					ubQuote = pNPCQuoteInfo->ubQuoteNum;
+					pBestQuoteInfo = pNPCQuoteInfo;
+					ubBestRecord = ubLoop;
 				}
 			}
 			else
@@ -1182,11 +1219,11 @@ UINT8 NPCConsiderTalking( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, UINT8 ubRec
 	{
 		if (ppResultQuoteInfo)
 		{
-			(*ppResultQuoteInfo) = pNPCQuoteInfo;
+			*ppResultQuoteInfo = pBestQuoteInfo;
 		}
 		if ( pubQuoteNum )
 		{
-			(*pubQuoteNum) = ubQuote;
+			*pubQuoteNum = ubBestRecord;
 		}
 
 		return( ubHighestOpinionRequired );
@@ -1219,7 +1256,11 @@ UINT8 NPCConsiderReceivingItemFromMerc( UINT8 ubNPC, UINT8 ubMerc, OBJECTTYPE * 
 	(*ppResultQuoteInfo) = NULL;
 	(*pubQuoteNum)			 = 0;
 
+#ifndef JA2UB
 	if ( CheckFact( FACT_NPC_IS_ENEMY, ubNPC ) && ubNPC != JOE )
+#else
+	if ( CheckFact( FACT_NPC_IS_ENEMY, ubNPC ) )
+#endif
 	{
 		// don't accept any items when we are the player's enemy
 		return( 0 );
@@ -1496,12 +1537,14 @@ UINT8 NPCConsiderReceivingItemFromMerc( UINT8 ubNPC, UINT8 ubMerc, OBJECTTYPE * 
 
 					}
 					break;
+#ifndef JA2UB
 				case JOE:
 					if ( ubNPC == JOE && usItemToConsider == MONEY && pNPCQuoteInfo->sActionData != NPC_ACTION_JOE_GIVEN_CASH )
 					{
 						break;
 					}
 					// else fall through
+#endif
 				case GERARD:
 					if ( ubNPC == GERARD && usItemToConsider == MONEY && pNPCQuoteInfo->sActionData != NPC_ACTION_GERARD_GIVEN_CASH )
 					{
@@ -1682,6 +1725,7 @@ BOOLEAN HandleNPCBeingGivenMoneyByPlayer( UINT8 ubNPC, UINT32 uiMoneyAmount, UIN
 			*pQuoteValue = 11;
 		}
 		break;
+#ifndef JA2UB
 	case JOE:
 		gMercProfiles[ JOE ].iBalance += uiMoneyAmount;
 		if ( (gMercProfiles[ JOE ].iBalance) >= 10000 )
@@ -1693,6 +1737,7 @@ BOOLEAN HandleNPCBeingGivenMoneyByPlayer( UINT8 ubNPC, UINT32 uiMoneyAmount, UIN
 			*pQuoteValue = 6;
 		}
 		break;
+#endif
 	}
 
 	return( TRUE );
@@ -2413,6 +2458,22 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachDa
 					else
 					{
 						RemoveObjectFromSoldierProfile( ubMerc, pObj->usItem );
+						if ( pSoldier != NULL )
+						{
+							INT8 bGiveSlot = pSoldier->bPendingActionData5;
+							if ( bGiveSlot >= 0 && bGiveSlot < (INT8)pSoldier->inv.size() && pSoldier->inv[ bGiveSlot ].usItem == pObj->usItem )
+							{
+								DeleteObj( &(pSoldier->inv[ bGiveSlot ]) );
+							}
+							else
+							{
+								INT8 bFoundSlot = FindObj( pSoldier, pObj->usItem );
+								if ( bFoundSlot != NO_SLOT )
+								{
+									DeleteObj( &(pSoldier->inv[ bFoundSlot ]) );
+								}
+							}
+						}
 					}
 				}
 				// CC: now handled below
@@ -2518,7 +2579,10 @@ void Converse( UINT8 ubNPC, UINT8 ubMerc, INT8 bApproach, uintptr_t uiApproachDa
 					// Look for item....
 					INT8 bInvPos = FindObj(pSoldier, pQuotePtr->usGiftItem);
 					AssertMsg(bInvPos != NO_SLOT, "NPC.C:  Gift item does not exist in NPC.");
-					TalkingMenuGiveItem(ubNPC, &(pSoldier->inv[bInvPos]), bInvPos);
+					if ( bInvPos != NO_SLOT )
+					{
+						TalkingMenuGiveItem(ubNPC, &(pSoldier->inv[bInvPos]), bInvPos);
+					}
 				}
 			}
 			// Action before movement?
@@ -2709,7 +2773,7 @@ INT32 NPCConsiderInitiatingConv( SOLDIERTYPE * pNPC, UINT8 * pubDesiredMerc )
 			}
 
 			// if they're not visible, don't think about it
-			if (pNPC->aiData.bOppList[ubMerc] != SEEN_CURRENTLY)
+			if (pMerc->ubID >= MAX_NUM_SOLDIERS || pNPC->aiData.bOppList[pMerc->ubID] != SEEN_CURRENTLY)
 			{
 				continue;
 			}
@@ -2722,18 +2786,18 @@ INT32 NPCConsiderInitiatingConv( SOLDIERTYPE * pNPC, UINT8 * pubDesiredMerc )
 				if (ubTalkDesire > ubHighestTalkDesire)
 				{
 					ubHighestTalkDesire = ubTalkDesire;
-					ubDesiredMerc = ubMerc;
-					pDesiredMerc = MercSlots[ubMerc];
+					ubDesiredMerc = pMerc->ubID;
+					pDesiredMerc = pMerc;
 					sDesiredMercDist = PythSpacesAway( sMyGridNo, pDesiredMerc->sGridNo );
 				}
 				else if (ubTalkDesire == ubHighestTalkDesire)
 				{
-					sDist = PythSpacesAway( sMyGridNo, MercSlots[ubMerc]->sGridNo );
+					sDist = PythSpacesAway( sMyGridNo, pMerc->sGridNo );
 					if (sDist < sDesiredMercDist)
 					{
 						// we can say the same thing to this merc, and they're closer!
-						ubDesiredMerc = ubMerc;
-						pDesiredMerc = MercSlots[ubMerc];
+						ubDesiredMerc = pMerc->ubID;
+						pDesiredMerc = pMerc;
 						sDesiredMercDist = sDist;
 					}
 				}
@@ -2755,6 +2819,12 @@ INT32 NPCConsiderInitiatingConv( SOLDIERTYPE * pNPC, UINT8 * pubDesiredMerc )
 UINT8 NPCTryToInitiateConv( SOLDIERTYPE * pNPC )
 { // assumes current action is ACTION_APPROACH_MERC
 	if (pNPC->aiData.bAction != AI_ACTION_APPROACH_MERC)
+	{
+		return( AI_ACTION_NONE );
+	}
+	if ( pNPC->aiData.usActionData >= MAX_NUM_SOLDIERS ||
+		MercPtrs[pNPC->aiData.usActionData] == NULL ||
+		!MercPtrs[pNPC->aiData.usActionData]->bActive )
 	{
 		return( AI_ACTION_NONE );
 	}
@@ -3698,58 +3768,67 @@ BOOLEAN LoadBackupNPCInfoFromSavedGameFile( HWFILE hFile, UINT32 uiSaveGameVersi
 
 			//Load the NPC quote entry
 			numBytesRead = 0;
+			for(UINT32 cnt2 = 0; cnt2 < NUM_NPC_QUOTE_RECORDS; cnt2++)
+			{
+				if(guiCurrentSaveGameVersion >= STOMP12_SAVEGAME_DATATYPE_CHANGE)
+				{
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].fFlags, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->fFlags), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].sRequiredItem, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredItem), sizeof(INT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usFactMustBeTrue, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeTrue), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usFactMustBeFalse, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeFalse), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubQuest), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubFirstDay, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubFirstDay), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubLastDay, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubLastDay), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubApproachRequired, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubApproachRequired), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubOpinionRequired, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubOpinionRequired), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubQuoteNum, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubQuoteNum), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubNumQuotes, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubNumQuotes), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubStartQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubStartQuest), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubEndQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubEndQuest), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubTriggerNPC, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPC), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubTriggerNPCRec, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPCRec), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubFiller, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubFiller), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usSetFactTrue, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usSetFactTrue), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usGiftItem, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usGiftItem), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usUnused, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usUnused), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].sActionData, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sActionData), sizeof(INT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].sRequiredGridNo, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredGridNo), sizeof(INT32), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usGoToGridNo, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usGoToGridNo), sizeof(INT32), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usSourceDialogueLevel, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usSourceDialogueLevel), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usDestDialogueLevel, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usDestDialogueLevel), sizeof(UINT16), numBytesRead);
+				}
+				else
+				{
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].fFlags, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->fFlags), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].sRequiredItem, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredItem), sizeof(INT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].sRequiredGridNo, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredGridNo), sizeof(INT32), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usFactMustBeTrue, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeTrue), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usFactMustBeFalse, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeFalse), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubQuest), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubFirstDay, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubFirstDay), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubLastDay, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubLastDay), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubApproachRequired, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubApproachRequired), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubOpinionRequired, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubOpinionRequired), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &padding, sizeof(padding), sizeof(UINT8), numBytesRead);	//previous ubUnused no longer exists
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubQuoteNum, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubQuoteNum), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubNumQuotes, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubNumQuotes), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubStartQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubStartQuest), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubEndQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubEndQuest), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubTriggerNPC, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPC), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].ubTriggerNPCRec, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPCRec), sizeof(UINT8), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usSetFactTrue, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usSetFactTrue), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usGiftItem, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usGiftItem), sizeof(UINT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].sActionData, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sActionData), sizeof(INT16), numBytesRead);
+					numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ][cnt2].usGoToGridNo, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usGoToGridNo), sizeof(INT32), numBytesRead);
+				}
+			}
 			if(guiCurrentSaveGameVersion >= STOMP12_SAVEGAME_DATATYPE_CHANGE)
 			{
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->fFlags, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->fFlags), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredItem, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredItem), sizeof(INT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeTrue, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeTrue), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeFalse, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeFalse), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubQuest), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubFirstDay, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubFirstDay), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubLastDay, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubLastDay), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubApproachRequired, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubApproachRequired), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubOpinionRequired, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubOpinionRequired), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubQuoteNum, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubQuoteNum), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubNumQuotes, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubNumQuotes), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubStartQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubStartQuest), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubEndQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubEndQuest), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPC, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPC), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPCRec, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPCRec), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubFiller, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubFiller), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usSetFactTrue, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usSetFactTrue), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usGiftItem, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usGiftItem), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usUnused, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usUnused), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->sActionData, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sActionData), sizeof(INT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredGridNo, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredGridNo), sizeof(INT32), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usGoToGridNo, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usGoToGridNo), sizeof(INT32), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usSourceDialogueLevel, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usSourceDialogueLevel), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usDestDialogueLevel, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usDestDialogueLevel), sizeof(UINT16), numBytesRead);
 				while(numBytesRead != (sizeof( NPCQuoteInfo )  * NUM_NPC_QUOTE_RECORDS) )
 					numBytesRead = ReadFieldByField(hFile, &padding, sizeof(padding), sizeof(INT8), numBytesRead);
 			}
 			else
 			{
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->fFlags, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->fFlags), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredItem, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredItem), sizeof(INT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredGridNo, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sRequiredGridNo), sizeof(INT32), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeTrue, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeTrue), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeFalse, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usFactMustBeFalse), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubQuest), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubFirstDay, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubFirstDay), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubLastDay, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubLastDay), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubApproachRequired, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubApproachRequired), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubOpinionRequired, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubOpinionRequired), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &padding, sizeof(padding), sizeof(UINT8), numBytesRead);	//previous ubUnused no longer exists
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubQuoteNum, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubQuoteNum), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubNumQuotes, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubNumQuotes), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubStartQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubStartQuest), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubEndQuest, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubEndQuest), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPC, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPC), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPCRec, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->ubTriggerNPCRec), sizeof(UINT8), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usSetFactTrue, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usSetFactTrue), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usGiftItem, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usGiftItem), sizeof(UINT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->sActionData, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->sActionData), sizeof(INT16), numBytesRead);
-				numBytesRead = ReadFieldByField(hFile, &gpBackupNPCQuoteInfoArray[ cnt ]->usGoToGridNo, sizeof(gpBackupNPCQuoteInfoArray[ cnt ]->usGoToGridNo), sizeof(INT32), numBytesRead);
 				while(numBytesRead != 1800 )
 					numBytesRead = ReadFieldByField(hFile, &padding, sizeof(padding), sizeof(INT8), numBytesRead);
 				numBytesRead += 200;
@@ -3796,7 +3875,7 @@ void TriggerFriendWithHostileQuote( UINT8 ubNPC )
 	for ( pTeamSoldier = MercPtrs[ cnt ]; cnt <= gTacticalStatus.Team[ bTeam ].bLastID; cnt++,pTeamSoldier++ )
 	{
 		// Add guy if he's a candidate...
-		if ( pTeamSoldier->bActive && pSoldier->bInSector && pTeamSoldier->stats.bLife >= OKLIFE && pTeamSoldier->bBreath >= OKBREATH && pTeamSoldier->aiData.bOppCnt > 0 && pTeamSoldier->ubProfile != NO_PROFILE )
+		if ( pTeamSoldier->bActive && pTeamSoldier->bInSector && pTeamSoldier->stats.bLife >= OKLIFE && pTeamSoldier->bBreath >= OKBREATH && pTeamSoldier->aiData.bOppCnt > 0 && pTeamSoldier->ubProfile != NO_PROFILE )
 		{
 			if ( bTeam == CIV_TEAM && pSoldier->ubCivilianGroup != NON_CIV_GROUP && pTeamSoldier->ubCivilianGroup != pSoldier->ubCivilianGroup )
 			{

@@ -1,3 +1,4 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: avoid corrupting guiScrollDirection with bitwise OR and fall back to full render when scroll increments exceed viewport and clear pending scroll on full redraw to prevent double scrolling. Correct rectangular world render limits and center. Saturate scroll inertia and restore overlays when centering mid-scroll.
 // Modified 2026-10-30 by the JA2 Native Port contributors: portable C++ ports of x86 inline-asm z-strip blitters (D-016/D-017). Updated 2026-11-16 (A-D1f-6): three more z-strip clip blitters moved to renderworld_zblitters.cpp.
 #include "builddefines.h"
 #if !defined(_WIN32) || defined(_WIN64)
@@ -2672,23 +2673,42 @@ void ScrollBackground(UINT32 uiDirection, INT16 sScrollXIncrement, INT16 sScroll
 	}
 	else
 	{
-		if ( gfRenderScroll == FALSE )
+		const bool diagonal = uiDirection == SCROLL_UPLEFT || uiDirection == SCROLL_UPRIGHT
+			|| uiDirection == SCROLL_DOWNLEFT || uiDirection == SCROLL_DOWNRIGHT;
+		const bool usesX = diagonal || uiDirection == SCROLL_LEFT || uiDirection == SCROLL_RIGHT;
+		const bool usesY = diagonal || uiDirection == SCROLL_UP || uiDirection == SCROLL_DOWN;
+		const INT16 addX = usesX ? sScrollXIncrement : 0;
+		const INT16 addY = usesY ? sScrollYIncrement : 0;
+		const bool validIncrements = (usesX || usesY) && (!usesX || addX > 0) && (!usesY || addY > 0);
+		const int viewportWidth = gsVIEWPORT_END_X - gsVIEWPORT_START_X;
+		const int viewportHeight = gsVIEWPORT_WINDOW_END_Y - gsVIEWPORT_WINDOW_START_Y;
+
+		if ( gfRenderScroll == FALSE && validIncrements
+			&& (!usesX || addX < viewportWidth)
+			&& (!usesY || addY < viewportHeight) )
 		{
-			guiScrollDirection   = uiDirection;
-			gfScrollStart				 = TRUE;
-			gsScrollXIncrement	 = 0;
-			gsScrollYIncrement	 = 0;
+			guiScrollDirection = uiDirection;
+			gfScrollStart = TRUE;
+			gsScrollXIncrement = addX;
+			gsScrollYIncrement = addY;
+			gfRenderScroll = TRUE;
+		}
+		else if ( gfRenderScroll && validIncrements && guiScrollDirection == uiDirection
+			&& (!usesX || gsScrollXIncrement + addX < viewportWidth)
+			&& (!usesY || gsScrollYIncrement + addY < viewportHeight) )
+		{
+			gfScrollStart = FALSE;
+			gsScrollXIncrement += addX;
+			gsScrollYIncrement += addY;
 		}
 		else
 		{
-			guiScrollDirection   |= uiDirection;
+			gfRenderScroll = FALSE;
 			gfScrollStart = FALSE;
-
+			gsScrollXIncrement = 0;
+			gsScrollYIncrement = 0;
+			SetRenderFlags(RENDER_FLAG_FULL);
 		}
-
-		gfRenderScroll =	TRUE;
-		gsScrollXIncrement	+= sScrollXIncrement;
-		gsScrollYIncrement	+= sScrollYIncrement;
 	}
 
 
@@ -2775,6 +2795,10 @@ UINT32 cnt = 0;
 
 	if(gRenderFlags&RENDER_FLAG_FULL)
 	{
+		gfRenderScroll = FALSE;
+		gfScrollStart = FALSE;
+		gsScrollXIncrement = 0;
+		gsScrollYIncrement = 0;
 		gfRenderFullThisFrame = TRUE;
 
 		// Dirty the interface...
@@ -3781,7 +3805,8 @@ void ScrollWorld( )
 			gfScrollPending = FALSE;
 
 			// INcrement scroll intertia
-			gfScrollInertia++;
+			if ( gfScrollInertia < 255 )
+				gfScrollInertia++;
 			if(gfScrollInertia == 1)//dnl ch78 271113
 				RestoreBackgroundRects();
 
@@ -3882,23 +3907,23 @@ void InitRenderParams( UINT8 ubRestrictionID )
 
 			case 1:		// BAEMENT LEVEL 1
 
-				gTopLeftWorldLimitX = ( 3 * WORLD_ROWS / 10 ) * CELL_X_SIZE;
+				gTopLeftWorldLimitX = ( 3 * WORLD_COLS / 10 ) * CELL_X_SIZE;
 				gTopLeftWorldLimitY = ( WORLD_ROWS / 2 ) * CELL_X_SIZE;
 
-				gTopRightWorldLimitX = ( WORLD_ROWS / 2 ) * CELL_X_SIZE;
-				gTopRightWorldLimitY = ( 3 * WORLD_COLS / 10 ) * CELL_X_SIZE;
+				gTopRightWorldLimitX = ( WORLD_COLS / 2 ) * CELL_X_SIZE;
+				gTopRightWorldLimitY = ( 3 * WORLD_ROWS / 10 ) * CELL_Y_SIZE;
 
-				gBottomLeftWorldLimitX = ( WORLD_ROWS / 2 ) * CELL_X_SIZE;
-				gBottomLeftWorldLimitY = ( 7 * WORLD_COLS / 10 ) * CELL_X_SIZE;
+				gBottomLeftWorldLimitX = ( WORLD_COLS / 2 ) * CELL_X_SIZE;
+				gBottomLeftWorldLimitY = ( 7 * WORLD_ROWS / 10 ) * CELL_Y_SIZE;
 
-				gBottomRightWorldLimitX = ( 7 * WORLD_ROWS / 10 ) * CELL_X_SIZE;
+				gBottomRightWorldLimitX = ( 7 * WORLD_COLS / 10 ) * CELL_X_SIZE;
 				gBottomRightWorldLimitY = ( WORLD_ROWS / 2 ) * CELL_X_SIZE;
 				break;
 
 		}
 
-		gCenterWorldX = ( WORLD_ROWS ) / 2 * CELL_X_SIZE;
-		gCenterWorldY = ( WORLD_COLS ) / 2 * CELL_Y_SIZE;
+		gCenterWorldX = ( WORLD_COLS ) / 2 * CELL_X_SIZE;
+		gCenterWorldY = ( WORLD_ROWS ) / 2 * CELL_Y_SIZE;
 
 		// Convert Bounding box into screen coords
 		FromCellToScreenCoordinates( gTopLeftWorldLimitX, gTopLeftWorldLimitY, &gsTLX, &gsTLY );
@@ -5173,7 +5198,7 @@ void SetRenderCenter( INT16 sNewX, INT16 sNewY )
 
 	gfPlotNewMovement = TRUE;
 
-	if ( gfScrollPending == TRUE )
+	if ( gfScrollPending == TRUE || gfScrollInertia != FALSE )
 	{
 		// Do a complete rebuild!
 		gfScrollPending = FALSE;

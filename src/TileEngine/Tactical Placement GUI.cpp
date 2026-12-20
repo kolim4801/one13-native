@@ -1,5 +1,6 @@
 // Modified 2026-12-07 by the JA2 Native Port contributors: trigger deferred sector-entry autosave after KillTacticalPlacementGUI.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-16 by the JA2 Native Port contributors: Clear the selected soldier after the final tactical placement.
 #include "builddefines.h"
 
 // WANNE 2 <changed some lines>
@@ -1536,7 +1537,7 @@ void SelectNextUnplacedUnit()
 		gubSelectedGroupID = 0;
 		gfTacticalPlacementGUIDirty = TRUE;
 		gfValidLocationsChanged = TRUE;
-		gpTacticalPlacementSelectedSoldier = gMercPlacement[ i ].pSoldier;
+		gpTacticalPlacementSelectedSoldier = NULL;
 	}
 }
 

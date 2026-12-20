@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: bound popup labels and mouse regions, guard callbacks, and release owned resources.
+// Modified 2026-12-15 by the JA2 Native Port contributors: encode submenu names as bounded UTF-8 and release owned submenus.
 // Modified 2026-10-30 by the JA2 Native Port contributors: game text as char16_t, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 	#include "Map Screen Interface.h"
 	#include "PopUpBox.h"
@@ -18,6 +20,10 @@
 	#include "popup_callback.h"
 	#include "popup_class.h"
 
+#include <codecvt>
+#include <cstdio>
+#include <locale>
+#include <utility>
 #include <vector>
 using std::vector;
 
@@ -33,6 +39,7 @@ UINT32			POPUP::nextid = 0;
 
 UINT32 POPUP::uiPOPUPBORDERS = 0;
 UINT32 POPUP::uiPOPUPTEX = 0;
+static UINT32 gPopupBoxUsers = 0;
 
 
 ///////////////////////
@@ -120,10 +127,6 @@ POPUP_OPTION::POPUP_OPTION(void)
 {
 	this->name = u"unnamed option";
 
-	this->action = 0;
-	this->avail = 0;
-	this->hover = 0;
-
 	// set highlight color
 	this->color_highlight = FONT_WHITE;
 
@@ -137,21 +140,10 @@ POPUP_OPTION::POPUP_OPTION(void)
 	this->color_shade = FONT_GRAY7 ;
 }
 
-POPUP_OPTION::~POPUP_OPTION(void)
-{
-	if(this->action)	delete(this->action);
-	if(this->avail)		delete(this->avail);
-	if(this->hover)		delete(this->hover);
-}
-
-
-POPUP_OPTION::POPUP_OPTION(const std::u16string& newName, popupCallback* newFunction)
+POPUP_OPTION::POPUP_OPTION(const std::u16string& newName, PopupCallbackOwner newFunction)
+	: action(std::move(newFunction))
 {
 	this->name = newName;
-
-	this->action = newFunction;
-	this->avail = 0;
-	this->hover = 0;
 
 	// set highlight color
 	this->color_highlight = FONT_WHITE;
@@ -172,23 +164,23 @@ BOOLEAN POPUP_OPTION::setName( const std::u16string& newName )
 	return TRUE;
 }
 
-BOOLEAN POPUP_OPTION::setAction( popupCallback *fun )
+BOOLEAN POPUP_OPTION::setAction( PopupCallbackOwner fun )
 {
-	this->action = fun;
+	this->action = std::move(fun);
 
 	return TRUE;
 }
 
-BOOLEAN POPUP_OPTION::setAvail( popupCallback *fun )
+BOOLEAN POPUP_OPTION::setAvail( PopupCallbackOwner fun )
 {
-	this->avail = fun;
+	this->avail = std::move(fun);
 
 	return TRUE;
 }
 
-BOOLEAN POPUP_OPTION::setHover( popupCallback *fun )
+BOOLEAN POPUP_OPTION::setHover( PopupCallbackOwner fun )
 {
-	this->hover = fun;
+	this->hover = std::move(fun);
 
 	return TRUE;
 }
@@ -196,9 +188,9 @@ BOOLEAN POPUP_OPTION::setHover( popupCallback *fun )
 
 BOOLEAN POPUP_OPTION::checkAvailability()
 {
-	if (this->avail != 0)
+	if (this->avail)
 		return ( this->avail->call() == true );
-	else if ( this->action == 0 )	// options with no action are always shaded
+	else if (!this->action)	// options with no action are always shaded
 		return false;
 	else
 		return true;
@@ -207,7 +199,7 @@ BOOLEAN POPUP_OPTION::checkAvailability()
 BOOLEAN POPUP_OPTION::runHoverCallback(MOUSE_REGION * pRegion)
 {
 	// TODO: pass the mouse region data to the function (if it can accept it)
-	if (this->hover != 0)
+	if (this->hover)
 		return ( this->hover->call() == true );
 	else
 		return true;
@@ -216,7 +208,7 @@ BOOLEAN POPUP_OPTION::runHoverCallback(MOUSE_REGION * pRegion)
 BOOLEAN POPUP_OPTION::run()
 {
 	// check if it's aaliable at this time
-	if ( this->action != 0 && this->checkAvailability() )
+	if ( this->action && this->checkAvailability() )
 	{
 		this->action->call();
 
@@ -228,7 +220,7 @@ BOOLEAN POPUP_OPTION::run()
 
 BOOLEAN POPUP_OPTION::forceRun()
 {
-	if (this->action != 0)
+	if (this->action)
 		this->action->call();
 	else
 		return FALSE;
@@ -262,7 +254,7 @@ POPUP_SUB_POPUP_OPTION::POPUP_SUB_POPUP_OPTION(const std::u16string& newName, co
 // destructor
 POPUP_SUB_POPUP_OPTION::~POPUP_SUB_POPUP_OPTION(void)
 {
-
+	this->destroySubPopup();
 }
 
 void POPUP_SUB_POPUP_OPTION::showPopup()
@@ -280,7 +272,8 @@ void POPUP_SUB_POPUP_OPTION::showPopup()
 
 void POPUP_SUB_POPUP_OPTION::hidePopup()
 {
-	this->subPopup->hide();
+	if (this->subPopup)
+		this->subPopup->hide();
 }
 
 void POPUP_SUB_POPUP_OPTION::positionSubPopup()
@@ -346,7 +339,17 @@ static void unShadeOpenSubPopup( POPUP_SUB_POPUP_OPTION * opt ){
 
 void POPUP_SUB_POPUP_OPTION::initSubPopup()
 {
-	this->subPopup = new POPUP( (CHAR*) std::u16string(this->name).c_str() );
+	std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> converter("?");
+	std::string utf8Name = converter.to_bytes(this->name);
+	const std::size_t maxNameBytes = sizeof(POPUP::name) - 1;
+	if (utf8Name.size() > maxNameBytes)
+	{
+		std::size_t length = maxNameBytes;
+		while ((static_cast<unsigned char>(utf8Name[length]) & 0xC0) == 0x80)
+			--length;
+		utf8Name.resize(length);
+	}
+	this->subPopup = new POPUP(&utf8Name[0]);
 	this->subPopup->setCallback(POPUP_CALLBACK_SHOW,new popupCallbackFunction<void,POPUP_SUB_POPUP_OPTION*>( &shadeOpenSubPopup, this ));
 	this->subPopup->setCallback(POPUP_CALLBACK_HIDE,new popupCallbackFunction<void,POPUP_SUB_POPUP_OPTION*>( &unShadeOpenSubPopup, this ));
 
@@ -367,7 +370,11 @@ void POPUP_SUB_POPUP_OPTION::initSubPopup()
 
 void POPUP_SUB_POPUP_OPTION::destroySubPopup()
 {
-	this->subPopup->~POPUP();
+	if (this->subPopup)
+	{
+		delete this->subPopup;
+		this->subPopup = NULL;
+	}
 }
 
   //////////////////////////////////////////////////////////////////
@@ -387,7 +394,7 @@ POPUP::POPUP(void)
 
 POPUP::POPUP(CHAR* name)
 {
-	strcpy((char*) this->name, (char*) name);
+	std::snprintf((char*)this->name, sizeof(this->name), "%s", name ? (const char*)name : "");
 	this->optionCount = 0;
 
 	this->addToIndex();
@@ -406,16 +413,17 @@ POPUP::~POPUP(void)
 {
 	if(this->PopupVisible)
 		this->hide();
+	else if (this->boxId != -1)
+		this->DestroyPopUpBoxes();
 
 	for (UINT16 i = 0; i<this->options.size(); i++)
 	{
-		this->options[i]->~POPUP_OPTION();
+		delete this->options[i];
 	}
 
 	for (UINT16 i = 0; i<this->subPopupOptions.size(); i++)
 	{
-		this->subPopupOptions[i]->subPopup->hide();
-		this->subPopupOptions[i]->~POPUP_SUB_POPUP_OPTION();
+		delete this->subPopupOptions[i];
 	}
 
 	#ifdef JA2TESTVERSION
@@ -426,37 +434,27 @@ POPUP::~POPUP(void)
 
 	this->removeFromIndex();
 
-	if (this->initCallback) this->initCallback->~popupCallback();
-	if (this->ShowCallback) this->ShowCallback->~popupCallback();
-	if (this->HideCallback) this->HideCallback->~popupCallback();
-
-	if (this->EndCallback) {
+	if (this->EndCallback)
 		this->EndCallback->call();
-		this->EndCallback->~popupCallback();
-	}
 }
 
 // callback handlers
 
-BOOLEAN POPUP::setCallback(UINT8 type, popupCallback * callback){
-	if(callback == NULL) return FALSE;
+BOOLEAN POPUP::setCallback(UINT8 type, PopupCallbackOwner callback){
+	if (!callback) return FALSE;
 
 	switch(type){
 		case POPUP_CALLBACK_INIT: 
-			if (this->initCallback) this->initCallback->~popupCallback();
-			this->initCallback = callback;
+			this->initCallback = std::move(callback);
 			break;
 		case POPUP_CALLBACK_END:  
-			if (this->EndCallback) this->EndCallback->~popupCallback();
-			this->EndCallback = callback;
+			this->EndCallback = std::move(callback);
 			break;
 		case POPUP_CALLBACK_SHOW: 
-			if (this->ShowCallback) this->ShowCallback->~popupCallback();
-			this->ShowCallback = callback;
+			this->ShowCallback = std::move(callback);
 			break;
 		case POPUP_CALLBACK_HIDE: 
-			if (this->HideCallback) this->HideCallback->~popupCallback();
-			this->HideCallback = callback;
+			this->HideCallback = std::move(callback);
 			break;
 
 		default: return false;
@@ -509,6 +507,7 @@ BOOLEAN POPUP::removeFromIndex()
 	for(std::vector<POPUP*>::iterator cPopup=gPopupIndex.begin(); cPopup != gPopupIndex.end(); ++cPopup)
 		if ((*cPopup)->id == this->id){
 			gPopupIndex.erase(cPopup);
+			--gPopupIndexCounter;
 			return TRUE;
 		}
 
@@ -555,23 +554,20 @@ void POPUP::setInitialValues(void)
 	this->PopupVisible = FALSE;
 	this->FirstClickInScreenMask = FALSE;
 	this->BoxPersist = FALSE;
+	this->boxId = -1;
+	this->menuRegionCount = 0;
 
 	this->subPopupOptionCount = 0;
 	this->optionCount = 0;
-
-	this->initCallback = NULL;
-	this->EndCallback = NULL;
-	this->ShowCallback = NULL;
-	this->HideCallback = NULL;
 }
 
 // setup functions
 
-POPUP_OPTION *  POPUP::addOption(const std::u16string& name, popupCallback* action)
+POPUP_OPTION *  POPUP::addOption(const std::u16string& name, PopupCallbackOwner action)
 {	
 	if (this->optionCount < POPUP_MAX_OPTIONS)
 	{
-		this->options.push_back( new POPUP_OPTION ( name, action ) );
+		this->options.push_back( new POPUP_OPTION ( name, std::move(action) ) );
 		this->optionCount++;
 		return this->options.back();
 	}
@@ -658,7 +654,7 @@ INT16 POPUP::getCurrentWidth(void){
 
 		for(std::vector<POPUP_SUB_POPUP_OPTION*>::iterator cOption=this->subPopupOptions.begin(); cOption != this->subPopupOptions.end(); ++cOption)
 		{
-			swprintf( sString, (*cOption)->name.c_str() );	  
+			swprintf( sString, sizeof(sString) / sizeof(sString[0]), u"%s", (*cOption)->name.c_str() );
 			longestStringTmp = StringPixLength(	sString, MAP_SCREEN_FONT);
 			if( longestString < longestStringTmp ) longestString = longestStringTmp;
 		}
@@ -666,7 +662,7 @@ INT16 POPUP::getCurrentWidth(void){
 	if (this->optionCount > 0)
 		for(std::vector<POPUP_OPTION*>::iterator cOption=this->options.begin(); cOption != this->options.end(); ++cOption)
 		{
-			swprintf( sString, (*cOption)->name.c_str() );	  
+			swprintf( sString, sizeof(sString) / sizeof(sString[0]), u"%s", (*cOption)->name.c_str() );
 			longestStringTmp = StringPixLength(	sString, MAP_SCREEN_FONT);
 			if( longestString < longestStringTmp ) longestString = longestStringTmp;
 		}
@@ -742,10 +738,8 @@ BOOLEAN POPUP::show()
 	// can't show an empty popup. 
 	if ( (this->optionCount + this->subPopupOptionCount) == 0) return FALSE;
 
-	// set the box to visible
+	if (!this->CreatePopUpBoxes()) return FALSE;
 	this->PopupVisible = TRUE;
-	// should take care of creating the box
-	this->CreatePopUpBoxes();
 	// set the position before creating the screen mask and mouse regions
 	this->DetermineBoxPositions();
 	// create all the GUI areas
@@ -788,7 +782,7 @@ BOOLEAN POPUP::hide()
 
 	for (UINT16 i = 0; i<this->subPopupOptions.size(); i++)
 	{
-		this->subPopupOptions[i]->subPopup->hide();
+		this->subPopupOptions[i]->hidePopup();
 	}
 
 	#ifdef JA2TESTVERSION
@@ -800,12 +794,8 @@ BOOLEAN POPUP::hide()
 	this->DestroyMouseRegions();	
 	this->DestroyScreenMask();
 
-	HideBox(this->boxId);
-	RemoveBox(this->boxId);
-
 	this->DestroyPopUpBoxes();
 
-	this->boxId = -1;
 	this->PopupVisible = FALSE;
 
 	if (this->HideCallback) this->HideCallback->call();
@@ -840,10 +830,9 @@ BOOLEAN POPUP::callOption(int optIndex)
 BOOLEAN POPUP::forceDraw(){
 
 	if (!this->PopupVisible) {
+	if (!this->CreatePopUpBoxes()) return FALSE;
 	// set the box to visible
 	this->PopupVisible = TRUE;
-	// should take care of creating the box
-	this->CreatePopUpBoxes();
 	// set the position before creating the screen mask and mouse regions
 	this->DetermineBoxPositions();
 	// create all the GUI areas
@@ -970,7 +959,10 @@ BOOLEAN POPUP::CreateBox()
 	}
 
 	// create basic box
-	CreatePopUpBox(&this->boxId, this->Dimensions, this->Position, (POPUP_BOX_FLAG_CLIP_TEXT|POPUP_BOX_FLAG_CENTER_TEXT|POPUP_BOX_FLAG_RESIZE ));
+	INT32 boxId;
+	if (!CreatePopUpBox(&boxId, this->Dimensions, this->Position, (POPUP_BOX_FLAG_CLIP_TEXT|POPUP_BOX_FLAG_CENTER_TEXT|POPUP_BOX_FLAG_RESIZE )))
+		return FALSE;
+	this->boxId = boxId;
 
 	// which buffer will box render to
 	SetBoxBuffer(this->boxId, FRAME_BUFFER);
@@ -1017,7 +1009,7 @@ void POPUP::AddSubPopupStrings()
 
 		for(std::vector<POPUP_SUB_POPUP_OPTION*>::iterator cOption=this->subPopupOptions.begin(); cOption != this->subPopupOptions.end(); ++cOption)
 		{
-			swprintf( sString, (*cOption)->name.c_str() );
+			swprintf( sString, sizeof(sString) / sizeof(sString[0]), u"%s", (*cOption)->name.c_str() );
 
 			AddMonoString((UINT32 *)&hStringHandle, sString );
 	  
@@ -1036,7 +1028,7 @@ void POPUP::AddOptionStrings()
 	if (this->optionCount > 0)
 		for(std::vector<POPUP_OPTION*>::iterator cOption=this->options.begin(); cOption != this->options.end(); ++cOption)
 		{
-			swprintf( sString, (*cOption)->name.c_str() );
+			swprintf( sString, sizeof(sString) / sizeof(sString[0]), u"%s", (*cOption)->name.c_str() );
 
 			AddMonoString((UINT32 *)&hStringHandle, sString );
 	  
@@ -1094,55 +1086,60 @@ void POPUP::UpdateTextProperties()
 	ResizeBoxToText( this->boxId );
 }
 
-BOOLEAN POPUP::CreateDestroyPopUpBoxes( void )
-{
-	static BOOLEAN fCreated = FALSE;
-	BOOLEAN returnStatus = TRUE;
-
-	if( ( this->PopupVisible == TRUE ) && ( fCreated == FALSE ) )
-	{
-		returnStatus = this->CreatePopUpBoxes();
-		fCreated = TRUE;
-	}
-	else if( ( this->PopupVisible  == FALSE ) && ( fCreated == TRUE ) )
-	{
-		returnStatus = this->DestroyPopUpBoxes();
-		fCreated = FALSE;		
-	}
-
-
-	return( returnStatus );
-}
-
 BOOLEAN POPUP::CreatePopUpBoxes()
 {
-	VSURFACE_DESC		vs_desc;
-	VOBJECT_DESC    VObjectDesc; 
+	if (this->boxId != -1) return TRUE;
 
-	// load textures
-	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
-	FilenameForBPP("INTERFACE\\popup.sti", VObjectDesc.ImageFile);
-	CHECKF(AddVideoObject(&VObjectDesc, &POPUP::uiPOPUPBORDERS));
+	if (gPopupBoxUsers == 0)
+	{
+		VOBJECT_DESC VObjectDesc = {};
+		VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
+		FilenameForBPP("INTERFACE\\popup.sti", VObjectDesc.ImageFile);
+		CHECKF(AddVideoObject(&VObjectDesc, &POPUP::uiPOPUPBORDERS));
 
-	vs_desc.fCreateFlags = VSURFACE_CREATE_FROMFILE | VSURFACE_SYSTEM_MEM_USAGE;
-	strcpy(vs_desc.ImageFile, "INTERFACE\\popupbackground.pcx");
-	CHECKF(AddVideoSurface(&vs_desc, &POPUP::uiPOPUPTEX));
+		VSURFACE_DESC vs_desc = {};
+		vs_desc.fCreateFlags = VSURFACE_CREATE_FROMFILE | VSURFACE_SYSTEM_MEM_USAGE;
+		strcpy(vs_desc.ImageFile, "INTERFACE\\popupbackground.pcx");
+		if (!AddVideoSurface(&vs_desc, &POPUP::uiPOPUPTEX))
+		{
+			DeleteVideoObjectFromIndex(POPUP::uiPOPUPBORDERS);
+			POPUP::uiPOPUPBORDERS = 0;
+			return FALSE;
+		}
+	}
 
-	// does some other stff
-	this->CreateBox();
-	
+	if (!this->CreateBox())
+	{
+		if (gPopupBoxUsers == 0)
+			ReleasePopUpBoxTextures();
+		return FALSE;
+	}
+
+	++gPopupBoxUsers;
 	return TRUE;
 }
 
 BOOLEAN POPUP::DestroyPopUpBoxes()
 {
-	if ( gPopupIndex.size() < 2 ){
-		DeleteVideoObjectFromIndex(POPUP::uiPOPUPBORDERS);
-		DeleteVideoSurfaceFromIndex(POPUP::uiPOPUPTEX);
-	}
+	if (this->boxId == -1) return FALSE;
+
+	HideBox(this->boxId);
+	RemoveBox(this->boxId);
+	this->boxId = -1;
+
+	if (--gPopupBoxUsers == 0)
+		ReleasePopUpBoxTextures();
 
 	gfIgnoreScrolling = FALSE;
 	return TRUE;
+}
+
+void POPUP::ReleasePopUpBoxTextures()
+{
+	DeleteVideoObjectFromIndex(POPUP::uiPOPUPBORDERS);
+	DeleteVideoSurfaceFromIndex(POPUP::uiPOPUPTEX);
+	POPUP::uiPOPUPBORDERS = 0;
+	POPUP::uiPOPUPTEX = 0;
 }
 
 void POPUP::CreateDestroyScreenMask( void )
@@ -1262,7 +1259,7 @@ void POPUP::CreateMouseRegions( void )
 	SetCurrentBox( this->boxId );
 	
 	// define regions for sub popups 
-	for( iCounter = 0; iCounter < this->subPopupOptionCount ; iCounter++ )
+	for( iCounter = 0; iCounter < this->subPopupOptionCount && iTotal < POPUP_MAX_OPTIONS + POPUP_MAX_SUB_POPUPS; iCounter++ )
 	{
 		// add mouse region for each line of text..and set user data
 		
@@ -1288,7 +1285,7 @@ void POPUP::CreateMouseRegions( void )
 	}
 
 	// define regions for options 
-	for( iCounter = 0; iCounter < this->optionCount ; iCounter++ )
+	for( iCounter = 0; iCounter < this->optionCount && iTotal < POPUP_MAX_OPTIONS + POPUP_MAX_SUB_POPUPS; iCounter++ )
 	{
 		// add mouse region for each line of text..and set user data
 		
@@ -1313,6 +1310,8 @@ void POPUP::CreateMouseRegions( void )
 
 
 
+	this->menuRegionCount = iTotal;
+
 	// unhighlight all strings in box
 	UnHighLightBox( this->boxId );
 	this->CheckAndUpdateTacticalPopUpPositions();
@@ -1322,11 +1321,12 @@ void POPUP::DestroyMouseRegions( void )
 {
 	UINT32 iCounter = 0;
 	
-	for( iCounter = 0; iCounter < GetNumberOfLinesOfTextInBox( this->boxId ); iCounter++ )
+	for( iCounter = 0; iCounter < this->menuRegionCount; iCounter++ )
 	{
 		unregisterPopupRegion(this->MenuRegion[ iCounter ].IDNumber);
 		MSYS_RemoveRegion( &this->MenuRegion[ iCounter ] );
 	}
+	this->menuRegionCount = 0;
 
 	SetRenderFlags( RENDER_FLAG_FULL );
 }
@@ -1361,7 +1361,8 @@ void POPUP::AdjustMouseRegions( void )
 	iBoxWidth = pDimensions.iRight;
 
 	// adjust regions for sub popups 
-	for( iCounter = 0; iCounter < this->subPopupOptionCount ; iCounter++ )
+	for( iCounter = 0; iCounter < this->subPopupOptionCount && iTotal < this->menuRegionCount &&
+		iTotal < POPUP_MAX_OPTIONS + POPUP_MAX_SUB_POPUPS; iCounter++ )
 	{
 		this->MenuRegion[ iTotal ].RegionTopLeftX = ( INT16 )( iBoxXPosition );
 		this->MenuRegion[ iTotal ].RegionTopLeftY = ( INT16 )( iBoxYPosition 
@@ -1376,7 +1377,8 @@ void POPUP::AdjustMouseRegions( void )
 	}
 
 	// adjust regions for options 
-	for( iCounter = 0; iCounter < this->optionCount ; iCounter++ )
+	for( iCounter = 0; iCounter < this->optionCount && iTotal < this->menuRegionCount &&
+		iTotal < POPUP_MAX_OPTIONS + POPUP_MAX_SUB_POPUPS; iCounter++ )
 	{
 		this->MenuRegion[ iTotal ].RegionTopLeftX = ( INT16 )( iBoxXPosition );
 		this->MenuRegion[ iTotal ].RegionTopLeftY = ( INT16 )( iBoxYPosition 
@@ -1704,15 +1706,15 @@ void POPUP::CheckAndUpdateTacticalPopUpPositions( void )
 void POPUP::RepositionMouseRegions( void )
 {
 	INT16 sDeltaX, sDeltaY;
-	INT32 iCounter = 0;
+	UINT32 iCounter = 0;
 
-	if( this->PopupVisible == TRUE )
+	if( this->PopupVisible && this->menuRegionCount > 0 )
 	{
 		sDeltaX = this->BoxesX - this->MenuRegion[ 0 ].RegionTopLeftX;
 		sDeltaY = ( INT16 ) ( this->BoxesY - this->MenuRegion[ 0 ].RegionTopLeftY + GetTopMarginSize( this->boxId ) );
 
 		// find the delta from the old to the new, and alter values accordingly
-		for( iCounter = 0; iCounter < ( INT32 )GetNumberOfLinesOfTextInBox( this->boxId ); iCounter++ )
+		for( iCounter = 0; iCounter < this->menuRegionCount; iCounter++ )
 		{
 			this->MenuRegion[ iCounter ].RegionTopLeftX += sDeltaX;
 			this->MenuRegion[ iCounter ].RegionTopLeftY += sDeltaY;
@@ -1777,11 +1779,7 @@ BOOLEAN registerPopupRegion(UINT16 rID, UINT32 cID)
 	}
 	*/
 
-	PopupIndex * pi = new PopupIndex;
-	pi->regionId = rID;
-	pi->classId = cID;
-
-	gPopupRegionIndex.push_back(*pi); // FIXME: memory leak
+	gPopupRegionIndex.push_back(PopupIndex{rID, cID});
 	gPopupRegionIndexCounter++;
 
 	return TRUE;
@@ -1792,6 +1790,7 @@ BOOLEAN unregisterPopupRegion(UINT16 regionId)
 	for(std::vector<PopupIndex>::iterator cPopupIndex=gPopupRegionIndex.begin(); cPopupIndex != gPopupRegionIndex.end(); ++cPopupIndex)
 		if ((*cPopupIndex).regionId == regionId){
 			gPopupRegionIndex.erase(cPopupIndex);
+			--gPopupRegionIndexCounter;
 			return TRUE;
 		}
 
@@ -1829,29 +1828,29 @@ void rebuildPopupRegionIndex(void)
 
 void popupMaskCallback(MOUSE_REGION *pRegion, INT32 iReason)
 {
-	UINT32 cID = findMouseRegionInIndex(pRegion->IDNumber)->classId;
-	if (cID < 0) return;
+	PopupIndex *idx = findMouseRegionInIndex(pRegion->IDNumber);
+	if (!idx) return;
 
-	POPUP * p = findPopupInIndex(cID);
+	POPUP * p = findPopupInIndex(idx->classId);
 	if (p) { p->ScreenMaskBtnCallback(pRegion, iReason); }
 	
 }
 
 void popupMouseMoveCallback(MOUSE_REGION *pRegion, INT32 iReason)
 {
-	UINT32 cID = findMouseRegionInIndex(pRegion->IDNumber)->classId;
-	if (cID < 0) return;
+	PopupIndex *idx = findMouseRegionInIndex(pRegion->IDNumber);
+	if (!idx) return;
 
-	POPUP * p = findPopupInIndex(cID);
+	POPUP * p = findPopupInIndex(idx->classId);
 	if (p) p->MenuMvtCallBack(pRegion, iReason);
 }
 
 void popupMouseClickCallback(MOUSE_REGION *pRegion, INT32 iReason)
 {
-	UINT32 cID = findMouseRegionInIndex(pRegion->IDNumber)->classId;
-	if (cID < 0) return;
+	PopupIndex *idx = findMouseRegionInIndex(pRegion->IDNumber);
+	if (!idx) return;
 
-	POPUP * p = findPopupInIndex(cID);
+	POPUP * p = findPopupInIndex(idx->classId);
 	if (p) {
 		p->MenuBtnCallBack(pRegion, iReason);
 	}

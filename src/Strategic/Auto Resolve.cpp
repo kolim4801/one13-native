@@ -1,4 +1,8 @@
+// Modified 2026-12-15 by the JA2 Native Port contributors: record surviving foot group arrivals after victory.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+#ifdef JA2UB
+#include "FieldWeb.h"
+#endif
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
 	#include "GameSettings.h"
@@ -2113,6 +2117,9 @@ void RenderAutoResolve()
 
 					SectorInfo[ SECTOR( gpAR->ubSectorX, gpAR->ubSectorY ) ].bLastKnownEnemies = 0;
 					SetThisSectorAsPlayerControlled( gpAR->ubSectorX, gpAR->ubSectorY, 0, TRUE );
+#ifdef JA2UB
+					RecordFieldWebConquestArrivals(gpAR->ubSectorX, gpAR->ubSectorY, 0);
+#endif
 					#ifdef NEWMUSIC
 					GlobalSoundID  = MusicSoundValues[ SECTOR( gpAR->ubSectorX, gpAR->ubSectorY ) ].SoundTacticalVictory[0];
 					if ( MusicSoundValues[ SECTOR( gpAR->ubSectorX, gpAR->ubSectorY ) ].SoundTacticalVictory[0] != -1 )

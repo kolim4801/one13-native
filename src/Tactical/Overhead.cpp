@@ -1,3 +1,5 @@
+// Modified 2026-12-16 by the JA2 Native Port contributors: complete the AI action label table and guard vehicle squad selection.
+// Modified 2026-12-15 by the JA2 Native Port contributors: record surviving foot group arrivals after victory. Guard Classic Arulco JOE against the JA2UB Oskar slot collision.
 // Modified 2026-12-12 by the JA2 Native Port contributors: finish boarding only at the selected vehicle.
 // Modified 2026-12-12 by the JA2 Native Port contributors: retain actual battle sector coordinates when defeat unloads the tactical map.
 // Modified 2026-12-07 by the JA2 Native Port contributors: trigger deferred sector-entry autosave after tactical walk-on completes.
@@ -86,6 +88,9 @@
 #include "World Items.h"
 #include "Smell.h"
 #include "Player Command.h"
+#ifdef JA2UB
+#include "FieldWeb.h"
+#endif
 #include "GameSettings.h"
 #include "MessageBoxScreen.h"
 #include "Game Clock.h"
@@ -347,6 +352,25 @@ CHAR8 gzActionStr[][ 30 ] =
     "TRAVERSE DOWN",
     "OFFER SURRENDER",
     "RAISE GUN",
+    "STEAL MOVE",
+    "RELOAD GUN",
+    "JUMP WINDOW",
+    "FREE PRISONER",
+    "USE SKILL",
+    "DOCTOR",
+    "DOCTOR SELF",
+#ifdef JA2_PLUS_AI
+    "SELFDETONATE",
+    "SWITCH FLASHLIGHT",
+    "FAKE ALERT",
+    "STOP MEDIC",
+    "DRINK CANTEEN",
+    "USE DRUG",
+    "CANCEL DRAG",
+    "HANDLE ITEM",
+    "PLANT BOMB",
+    "STOP FOCUS",
+#endif
 };
 
 CHAR8 gzDirectionStr[][ 30 ] =
@@ -3205,7 +3229,9 @@ void InternalSelectSoldier( UINT16 usSoldierID, BOOLEAN fAcknowledge, BOOLEAN fF
     // find which squad this guy is, then set selected squad to this guy
 	if( pSoldier->bAssignment == VEHICLE )
 	{
-		SetCurrentSquad( GetSoldierStructureForVehicle(pSoldier->iVehicleId)->bAssignment, FALSE );	
+		SOLDIERTYPE *pVeh = GetSoldierStructureForVehicle(pSoldier->iVehicleId);
+		if (pVeh != NULL)
+			SetCurrentSquad( pVeh->bAssignment, FALSE );
 	}
 	else
 	{
@@ -3967,7 +3993,9 @@ void HandleNPCTeamMemberDeath( SOLDIERTYPE *pSoldierOld )
             {
                 case CARMEN:
                 case QUEEN:
+#ifndef JA2UB
                 case JOE:
+#endif
                 case ANNIE:
                 case CHRIS:
                 case KINGPIN:
@@ -7451,6 +7479,9 @@ BOOLEAN CheckForEndOfBattle( BOOLEAN fAnEnemyRetreated )
         if ( gTacticalStatus.bBoxingState == NOT_BOXING ) // if boxing don't do any of this stuff
         {
             SetThisSectorAsPlayerControlled( gWorldSectorX, gWorldSectorY, gbWorldSectorZ, TRUE );
+#ifdef JA2UB
+            RecordFieldWebConquestArrivals(gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
+#endif
             HandleVictoryInNPCSector( gWorldSectorX, gWorldSectorY,( INT16 ) gbWorldSectorZ );
 
 			LogBattleResults( LOG_VICTORY );
