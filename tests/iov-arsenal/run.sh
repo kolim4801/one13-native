@@ -34,6 +34,7 @@ def table(directory, file, tag, rows=(), root=None):
     write(directory / (file + ".xml"), ET.tostring(xml))
 def item(idx, name, cls, graphic, reliability=0, size=6):
     return dict(uiIndex=idx, ubClassIndex=idx, szItemName=name, szLongItemName=name,
+                szBRName=name, szItemDesc=f"{name} description",
                 usItemClass=cls, ubGraphicType=0, ubGraphicNum=graphic,
                 bReliability=reliability, ItemSize=size, ubCoolness=4, BR_NewInventory=0)
 def weapon(idx, name, kind, calibre, capacity, **overrides):
@@ -64,7 +65,8 @@ palette_b = bytes(3) + bytes((0, 0, 96)) * 255
 stock_guns = [(1, "Glock 17", 1, 1, 17), (2, "AKM-74", 6, 2, 30)]
 iov_guns = [(201, "Glock17", 1, 1, 17), (202, "AKM-74 Tactical", 6, 2, 30),
             (203, "AKM-74 Folded", 3, 31, 30), (204, "QBZ-95", 6, 31, 30),
-            (205, "M16A1 Vietnam", 6, 32, 20), (206, "MP5K Police", 3, 1, 17)]
+            (205, "M16A1 Vietnam", 6, 32, 20), (206, "MP5K Police", 3, 1, 17),
+            (207, "Stub Gun", 6, 31, 30)]
 for directory, guns, palette, mags, extra in (
     (stock, stock_guns, palette_a, [(101, 1, 17, 0), (102, 2, 30, 0)], []),
     (iov, iov_guns, palette_b, [(301, 31, 30, 6), (302, 32, 20, 6)],
@@ -72,7 +74,10 @@ for directory, guns, palette, mags, extra in (
       dict(item(402, "Classic sight", 0x10000000, 8), Attachment=1)]),
 ):
     table(directory, f"{items}/Items", "ITEM",
-          [item(idx, name, 2, graphic, 10 if idx == 204 else 0, 55 if idx == 204 else 6)
+          [dict(item(idx, name, 2, graphic, 10 if idx == 204 else 0, 55 if idx == 204 else 6),
+                **({204: dict(szBRName="", szItemDesc="Real bullpup rifle.", szBRDesc="Not for sale through BR."),
+                    205: dict(szBRName="", szItemDesc="Classic jungle rifle.", szBRDesc="."),
+                    207: dict(szBRName="", szItemDesc=".", szBRDesc=".")}.get(idx, {})))
            for graphic, (idx, name, *_) in enumerate(guns, 1)]
           + [item(idx, {1: "9x19mm", 2: "5.45x39mm", 31: "5.8x42mm", 32: "5.56x45mm"}[cal]
                   + f" {cap}rd", 1024, 0) for idx, cal, cap, _ in mags] + extra)
@@ -105,6 +110,8 @@ table(stock, tony[:-4], "INVENTORY", [dict(uiIndex=0, sItemIndex=1, ubOptimalNum
 choices(stock, "Gun", 11, 1)
 choices(stock, "Item", 21, 101)
 shutil.copytree(stock, base)
+write(stock / "BigItems/gun01.sti", b"stock BigItem")
+write(base / "BigItems/GUN99.STI", b"base BigItem")
 
 subprocess.run([sys.executable, "tools/iov-arsenal-merge.py", "--stock-dir", str(stock),
                 "--base-data-dir", str(base), "--iov-dir", str(iov), "--out-dir", str(out),
@@ -114,10 +121,16 @@ def xml(file, directory=out):
     return ET.parse(directory / file).getroot()
 def num(row, tag):
     return int(row.findtext(tag))
-assert json.loads(report.read_text())["duplicate_weapons"] == 0
+results = json.loads(report.read_text())
+assert results["duplicate_weapons"] == 0
+assert results["excluded_placeholder_items"] >= 1
 merged = {row.findtext("szItemName"): row for row in xml(f"{items}/Items.xml")}
 assert not {"Glock17", "AKM-74 Tactical", "AKM-74 Folded"} & merged.keys()
+assert "Stub Gun" not in merged
 qbz = merged["QBZ-95"]
+assert qbz.findtext("szBRName") == "QBZ-95"
+assert qbz.findtext("szBRDesc") == "Real bullpup rifle."
+assert merged["M16A1 Vietnam"].findtext("szBRDesc") == "Classic jungle rifle."
 qbz_id = num(qbz, "uiIndex")
 weapons = xml(f"{items}/Weapons.xml")
 assert not weapons.findall(".//HeavyWeapon")
@@ -154,7 +167,9 @@ for sheet in sheets:
         offset, length, _, _, h, w = struct.unpack_from("<IIhhHH", blob, 832 + 16 * i)
         assert (h, w, length) == (1, 2, 4) and offset + length <= size
         assert blob[start + offset:start + offset + length] == bytes((0x81, 1, 1, 0))
-assert (out / f"BigItems/gun{graphic:02d}.sti").is_file()
+assert (out / f"BigItems/gun{graphic:02d}.sti").read_bytes() == (iov / "BigItems/gun04.sti").read_bytes()
+assert (out / "BigItems/gun01.sti").read_bytes() == b"stock BigItem"
+assert (out / "BigItems/GUN99.STI").read_bytes() == b"base BigItem"
 samples, bursts = (xml(f"{sounds}/{name}.xml").findall("SOUND") for name in ("Sounds", "BurstSounds"))
 assert len(samples) < 5000 and len(bursts) < 5000
 sample, burst = num(gun, "sSound"), num(gun, "sBurstSound")

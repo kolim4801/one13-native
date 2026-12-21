@@ -524,7 +524,8 @@ def append_stci_assets(stock_dir, iov_dir, base_dir, out_dir, item_els, report):
                 default = "BigItems/" + bigitem_name(big_prefix, 0)
                 big = next((path for root, name in ((iov_dir, rel),
                                                     (stock_dir, default), (base_dir, default))
-                            if (path := find_ci(root, name)) and os.path.isfile(path)), None)
+                            if (path := find_ci(root, name)) and not os.path.islink(os.path.dirname(path))
+                            and not os.path.islink(path) and os.path.isfile(path)), None)
                 if big is None:
                     for tag in graphic_tags:
                         set_text(item, tag, 0)
@@ -550,7 +551,22 @@ def append_stci_assets(stock_dir, iov_dir, base_dir, out_dir, item_els, report):
             "stock_md": original[0], "stock_sm": original[1], "appended": len(added),
             "merged_md": len(frames[0]), "merged_sm": len(frames[1]),
         }
-    return sheets, copies
+    stock_copies = []
+    bigitem_dests = {os.path.basename(dest).lower() for _, dest in copies}
+    for root in dict.fromkeys((stock_dir, base_dir)):
+        bigitems = find_ci(root, "BigItems")
+        if not bigitems or os.path.islink(bigitems) or not os.path.isdir(bigitems):
+            continue
+        for name in sorted(os.listdir(bigitems)):
+            key = name.lower()
+            if not key.endswith(".sti") or key in bigitem_dests:
+                continue
+            source = os.path.join(bigitems, name)
+            if os.path.islink(source) or not os.path.isfile(source):
+                continue
+            stock_copies.append((source, os.path.join(out_dir, "BigItems", name)))
+            bigitem_dests.add(key)
+    return sheets, stock_copies + copies
 
 def collect_excluded_transforms(iov_dir):
     path = find_ci(iov_dir, "TableData/Items/Item_Transformations.xml")
@@ -788,6 +804,7 @@ def main():
     wstats = (compute_overheat_stats(rows["Weapons"]), compute_overheat_stats(src["Weapons"]))
     excluded = collect_excluded_transforms(iov)
     excluded_transform_guns = 0
+    excluded_placeholder_ids = set()
     items, weapons = rows["Items"], rows["Weapons"]
     items_root, weapons_root = roots["Items"], roots["Weapons"]
     stock_items_max, stock_weapons_max = (tables[0][table][2] for table in ("Items", "Weapons"))
@@ -802,11 +819,28 @@ def main():
     def class_row(table, i, item):
         return table.get(read_int(item, "ubClassIndex", i))
 
+    def skip_placeholder(i, item):
+        if ((item.findtext("szItemDesc") or "").strip() in ("", ".")
+                and (item.findtext("szBRDesc") or "").strip() in ("", ".")
+                and (item.findtext("szBRName") or "").strip() in ("", ".")):
+            excluded_placeholder_ids.add(i)
+            return True
+        return False
+
     def add_item(source, category, companion=None, class_id=None):
         nonlocal next_item_id
         item = deepcopy(source)
         normalize_item_and_weapon(item, companion, *wstats, cal_map, snd, burst,
                                   fallback_snd, fallback_burst, next_item_id)
+        br_name, long_name, short_name, br_desc, item_desc = (
+            (item.findtext(tag) or "").strip()
+            for tag in ("szBRName", "szLongItemName", "szItemName", "szBRDesc", "szItemDesc")
+        )
+        fallback_name = long_name if long_name not in ("", ".") else short_name
+        if br_name in ("", "."):
+            set_text(item, "szBRName", fallback_name)
+        if br_desc in ("", ".") or "not for sale" in br_desc.lower() or "not buyable" in br_desc.lower():
+            set_text(item, "szBRDesc", item_desc if item_desc not in ("", ".") else fallback_name)
         set_text(item, "uiIndex", next_item_id)
         if class_id is not None:
             set_text(item, "ubClassIndex", class_id)
@@ -841,6 +875,8 @@ def main():
             continue
         if iov_id in excluded:
             excluded_transform_guns += 1
+            continue
+        if skip_placeholder(iov_id, item):
             continue
         orig_cal = read_int(weapon, "ubCalibre")
         if orig_cal > 0 and orig_cal not in cal_map:
@@ -889,7 +925,7 @@ def main():
             continue
         cal, size, ammo, kind = (read_int(mag, tag) for tag in mag_tags)
         pair, ammo = (cal_map.get(cal, 0), size), at_map.get(ammo)
-        if pair not in needed:
+        if pair not in needed or skip_placeholder(i, item):
             continue
         if kind < 2:
             templates.setdefault(pair, (item, mag))
@@ -933,6 +969,8 @@ def main():
             record = class_row(src[table], i, item)
             if next_item_id >= MAX_ITEMS or not read_int(item, "usItemClass") & mask or not cname or cname in item_names or record is None:
                 continue
+            if skip_placeholder(i, item):
+                continue
             class_id = next(slots, None)
             if class_id is None:
                 break
@@ -964,6 +1002,8 @@ def main():
         if att_id is None:
             if not cname or next_item_id >= MAX_ITEMS or read_int(source, "usItemClass") & (
                     IC_WEAPON_MASK | IC_AMMO | IC_ARMOUR | IC_EXPLOSIVE_MASK):
+                continue
+            if skip_placeholder(att, source):
                 continue
             att_id = iov_item_map[att] = item_names[cname] = next_item_id
             add_item(source, "attachments")
@@ -1022,6 +1062,7 @@ def main():
                   duplicate_weapons=len(added_gun_names) - len(set(added_gun_names) - stock_gun_name_set),
                   stock_duplicate_weapons=len(stock_gun_names) - len(stock_gun_name_set),
                   excluded_transform_guns=excluded_transform_guns,
+                  excluded_placeholder_items=len(excluded_placeholder_ids),
                   reliability_range=[min(reliability, default=0), max(reliability, default=0)],
                   itemsize_max=max(sizes, default=0), iov_gun_ids=added["guns"])
     data = (json.dumps(report, indent=2, sort_keys=True) + "\n").encode()
