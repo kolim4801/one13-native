@@ -1,4 +1,5 @@
-﻿// Modified 2026-12-16 by the JA2 Native Port contributors: add missing armor repair and poison damage tooltips. Add the final weapon tooltip entry and restore multiplayer and IMP format placeholders.
+﻿// Modified 2026-12-20 by the JA2 Native Port contributors: fix French save prompt, typo, and apostrophe glyphs.
+// Modified 2026-12-16 by the JA2 Native Port contributors: add missing armor repair and poison damage tooltips. Add the final weapon tooltip entry and restore multiplayer and IMP format placeholders.
 // Modified 2026-12-15 by the JA2 Native Port contributors: add missing web titles and restore the editor item stats text as UTF-16.
 // Modified 2026-10-30 by the JA2 Native Port contributors: encyclopedia filter text sizes, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // WANNE: Yes, this should be disabled, otherwise we get weird behavior when running the game with a VS 2005 build!
@@ -5478,7 +5479,7 @@ STR16			zSaveLoadText[] =
 #endif
 
 	u"Êtes-vous sûr de vouloir écraser la sauvegarde #%d ?",
-	u"Voulez-vous charger la sauvegarde #%d ?",
+	u"Voulez-vous charger la sauvegarde n°", // Matches _EnglishText.cpp:5472 (no %d)
 
 
 	//The first %d is a number that contains the amount of free space on the users hard drive,
@@ -5571,7 +5572,7 @@ STR16 pMilitiaConfirmStrings[] =
 	u"Vous ne pouvez pas payer les %d $ nécessaires à l'entraînement.",
 	u"Vous ne pouvez poursuivre l'entraînement de la milice à %s que si cette ville est à niveau de loyauté de %d pour cent.",
 	u"Vous ne pouvez plus entraîner de milice à %s.",
-	u"Yous ne pouvez pas payer les %d $ nécessaires à l'entraînement de la milice mobile.", // HEADROCK HAM 3.6: Mobile Militia
+	u"Vous ne pouvez pas payer les %d $ nécessaires à l'entraînement de la milice mobile.", // HEADROCK HAM 3.6: Mobile Militia
 	u"Voulez-vous poursuivre l'entraînement de la milice mobile à %s (%s %d)?", // HEADROCK HAM 3.6: Mobile Militia	
 	u"L'entraînement des milices mobiles dans %d secteurs vous coûtera %d $. %s", // HEADROCK HAM 3.6: Mobile Militia
 	u"L'entraînement de la milice mobile vous coûtera $ ", // HEADROCK HAM 3.6: Mobile Militia
@@ -6810,7 +6811,7 @@ STR16	New113AIMMercMailTexts[] =
 {
 	// Monk
 	u"TR du serveur AIM : Message de Kolesnikov Victor",
-	u"Salut. Ici Monk. Message reçu. Je suis disponible si vous voulez me voir. ± ± J’attends votre appel. ±",
+	u"Salut. Ici Monk. Message reçu. Je suis disponible si vous voulez me voir. ± ± J'attends votre appel. ±",
 
 	// Brain
 	u"TR du serveur AIM : Message de Allik Janno",
@@ -6822,7 +6823,7 @@ STR16	New113AIMMercMailTexts[] =
 
 	// Henning
 	u"TR du serveur AIM : Message de von Branitz Henning",
-	u"J’ai reçu votre message, merci. Pour parler d’embauche, contactez-moi sur le site web de l’AIM. ± ± Von Branitz Henning ±",
+	u"J'ai reçu votre message, merci. Pour parler d'embauche, contactez-moi sur le site web de l'AIM. ± ± Von Branitz Henning ±",
 
 	// Luc
 	u"TR du serveur AIM : Message de Fabre Luc",
@@ -6830,15 +6831,15 @@ STR16	New113AIMMercMailTexts[] =
 
 	// Laura
 	u"TR du serveur AIM : Message du Dr Colin Laura",
-	u"Salutations ! Merci pour votre message, il semble intéressant. ± ± Visiter l’AIM à nouveau, je serais ravie d’en entendre plus. ± ± Cordialement ! ± ± Dr Colin Laura ±",
+	u"Salutations ! Merci pour votre message, il semble intéressant. ± ± Visiter l'AIM à nouveau, je serais ravie d'en entendre plus. ± ± Cordialement ! ± ± Dr Colin Laura ±",
 
 	// Grace
 	u"TR du serveur AIM : Message de Girelli Graziella",
-	u"Vous vouliez me contacter, mais vous n’avez pas réussi. ± ± Une réunion de famille. Je suis sûr que vous comprenez ? J’en ai maintenant assez de la famille et serais très heureuse si vous voulez me contacter de nouveau sur le site AIM. ± ± Ciao ! ±",
+	u"Vous vouliez me contacter, mais vous n'avez pas réussi. ± ± Une réunion de famille. Je suis sûr que vous comprenez ? J'en ai maintenant assez de la famille et serais très heureuse si vous voulez me contacter de nouveau sur le site AIM. ± ± Ciao ! ±",
 
 	// Rudolf
 	u"TR du serveur AIM : Message de Steiger Rudolf",
-	u"Vous savez combien j’ai d’appel par jour ? Tous les branleurs pensent pouvoir m’appeler. ± ± Mais je suis de retour, si vous avez quelque chose d’intéressant pour moi. ±",
+	u"Vous savez combien j'ai d'appel par jour ? Tous les branleurs pensent pouvoir m'appeler. ± ± Mais je suis de retour, si vous avez quelque chose d'intéressant pour moi. ±",
 
 	// WANNE: Generic mail, for additional merc made by modders, index >= 178
 	u"TR du serveur AIM : Message des disponibilités des mercs",

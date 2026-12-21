@@ -2716,6 +2716,9 @@ INT8 WhichHated( UINT8 ubCharNum, UINT8 ubHated )
 
 BOOLEAN IsProfileATerrorist( UINT8 ubProfile )
 {
+#ifdef JA2UB
+	return FALSE;
+#else
 	if ( ubProfile == 83 || ubProfile == 111 ||
 			ubProfile == 64 || ubProfile == 112 ||
 			ubProfile == 82 || ubProfile == 110 )
@@ -2726,6 +2729,7 @@ BOOLEAN IsProfileATerrorist( UINT8 ubProfile )
 	{
 		return( FALSE );
 	}
+#endif
 }
 
 BOOLEAN IsProfileAHeadMiner( UINT8 ubProfile )

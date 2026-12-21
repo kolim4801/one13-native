@@ -10,6 +10,8 @@
 	#include "XML.h"
 	#include "Inventory Choosing.h"
 #endif
+#include <errno.h>
+#include <stdlib.h>
 
 struct
 {
@@ -19,22 +21,48 @@ struct
 	ARMY_GUN_CHOICE_TYPE		curArmyItemChoices;
 	ARMY_GUN_CHOICE_TYPE *	curArray;
 	UINT32			maxArraySize;
+	BOOLEAN hasInvalidValue;
+	BOOLEAN sawRoot;
+	BOOLEAN sawUiIndex;
+	bool slotSeen[MAX_ARMY_ITEM_CHOICES];
 
 	UINT32			currentDepth;
 	UINT32			maxReadDepth;
 }
 typedef armyitemchoicesParseData;
 
+static bool parse_item_choice_slot(const XML_Char *name, size_t *out_idx)
+{
+	if (!name || !out_idx || strncmp(name, "bItemNo", 7) != 0)
+		return false;
+	const XML_Char *p = name + 7;
+	if (*p < '1' || *p > '9')
+		return false;
+	size_t n = 0;
+	for (; *p != '\0'; ++p)
+	{
+		if (*p < '0' || *p > '9')
+			return false;
+		n = n * 10 + (size_t)(*p - '0');
+		if (n > MAX_ARMY_ITEM_CHOICES)
+			return false;
+	}
+	*out_idx = n - 1;
+	return true;
+}
+
 static void XMLCALL
 armyitemchoicesStartElementHandle(void *userData, const XML_Char *name, const XML_Char **atts)
 {
 	armyitemchoicesParseData * pData = (armyitemchoicesParseData *)userData;
+	size_t slotIdx;
 
 	if(pData->currentDepth <= pData->maxReadDepth) //are we reading this element?
 	{
 		if(strcmp(name, "ENEMYITEMCHOICESLIST") == 0 && pData->curElement == ELEMENT_NONE)
 		{
 			pData->curElement = ELEMENT_LIST;
+			pData->sawRoot = TRUE;
 
 			memset(pData->curArray,0,sizeof(ARMY_GUN_CHOICE_TYPE)*pData->maxArraySize);
 
@@ -45,67 +73,21 @@ armyitemchoicesStartElementHandle(void *userData, const XML_Char *name, const XM
 			pData->curElement = ELEMENT;
 
 			memset(&pData->curArmyItemChoices,0,sizeof(ARMY_GUN_CHOICE_TYPE));
+			pData->sawUiIndex = FALSE;
+			memset(pData->slotSeen, 0, sizeof(pData->slotSeen));
 
 			pData->maxReadDepth++; //we are not skipping this element
 		}
 		else if(pData->curElement == ELEMENT &&
 				(strcmp(name, "uiIndex") == 0 ||
 				strcmp(name, "ubChoices") == 0 ||
-				strcmp(name, "bItemNo1") == 0 ||
-				strcmp(name, "bItemNo2") == 0 ||
-				strcmp(name, "bItemNo3") == 0 ||
-				strcmp(name, "bItemNo4") == 0 ||
-				strcmp(name, "bItemNo5") == 0 ||
-				strcmp(name, "bItemNo6") == 0 ||
-				strcmp(name, "bItemNo7") == 0 ||
-				strcmp(name, "bItemNo8") == 0 ||
-				strcmp(name, "bItemNo9") == 0 ||
-				strcmp(name, "bItemNo10") == 0 ||
-				strcmp(name, "bItemNo11") == 0 ||
-				strcmp(name, "bItemNo12") == 0 ||
-				strcmp(name, "bItemNo13") == 0 ||
-				strcmp(name, "bItemNo14") == 0 ||
-				strcmp(name, "bItemNo15") == 0 ||
-				strcmp(name, "bItemNo16") == 0 ||
-				strcmp(name, "bItemNo17") == 0 ||
-				strcmp(name, "bItemNo18") == 0 ||
-				strcmp(name, "bItemNo19") == 0 ||
-				strcmp(name, "bItemNo20") == 0 ||
-				strcmp(name, "bItemNo21") == 0 ||
-				strcmp(name, "bItemNo22") == 0 ||
-				strcmp(name, "bItemNo23") == 0 ||
-				strcmp(name, "bItemNo24") == 0 ||
-				strcmp(name, "bItemNo25") == 0 ||
-				strcmp(name, "bItemNo26") == 0 ||
-				strcmp(name, "bItemNo27") == 0 ||
-				strcmp(name, "bItemNo28") == 0 ||
-				strcmp(name, "bItemNo29") == 0 ||
-				strcmp(name, "bItemNo30") == 0 ||
-				strcmp(name, "bItemNo31") == 0 ||
-				strcmp(name, "bItemNo32") == 0 ||
-				strcmp(name, "bItemNo33") == 0 ||
-				strcmp(name, "bItemNo34") == 0 ||
-				strcmp(name, "bItemNo35") == 0 ||
-				strcmp(name, "bItemNo36") == 0 ||
-				strcmp(name, "bItemNo37") == 0 ||
-				strcmp(name, "bItemNo38") == 0 ||
-				strcmp(name, "bItemNo39") == 0 ||
-				strcmp(name, "bItemNo40") == 0 ||
-				strcmp(name, "bItemNo41") == 0 ||
-				strcmp(name, "bItemNo42") == 0 ||
-				strcmp(name, "bItemNo43") == 0 ||
-				strcmp(name, "bItemNo44") == 0 ||
-				strcmp(name, "bItemNo45") == 0 ||
-				strcmp(name, "bItemNo46") == 0 ||
-				strcmp(name, "bItemNo47") == 0 ||
-				strcmp(name, "bItemNo48") == 0 ||
-				strcmp(name, "bItemNo49") == 0 ||
-				strcmp(name, "bItemNo50") == 0 ))
+				parse_item_choice_slot(name, &slotIdx) ))
 		{
 			pData->curElement = ELEMENT_PROPERTY;
 
 			pData->maxReadDepth++; //we are not skipping this element
 		}
+		else if (pData->curElement == ELEMENT && strncmp(name, "bItemNo", 7) == 0 && !parse_item_choice_slot(name, &slotIdx)) pData->hasInvalidValue = TRUE;
 
 		pData->szCharData[0] = '\0';
 	}
@@ -131,6 +113,7 @@ static void XMLCALL
 armyitemchoicesEndElementHandle(void *userData, const XML_Char *name)
 {
 	armyitemchoicesParseData * pData = (armyitemchoicesParseData *)userData;
+	size_t slotIdx;
 
 	if(pData->currentDepth <= pData->maxReadDepth) //we're at the end of an element that we've been reading
 	{
@@ -142,7 +125,19 @@ armyitemchoicesEndElementHandle(void *userData, const XML_Char *name)
 		{
 			pData->curElement = ELEMENT_LIST;
 
-			if(pData->curArmyItemChoices.uiIndex < pData->maxArraySize)
+			if (!pData->sawUiIndex)
+				pData->hasInvalidValue = TRUE;
+			/* All active slots 1..ubChoices must be populated (0 blank active slots in stock/IoV). */
+			for (UINT32 k = 0; k < pData->curArmyItemChoices.ubChoices; ++k)
+			{
+				if (!pData->slotSeen[k])
+				{
+					pData->hasInvalidValue = TRUE;
+					break;
+				}
+			}
+
+			if (pData->sawUiIndex && !pData->hasInvalidValue)
 			{
 				pData->curArray[pData->curArmyItemChoices.uiIndex] = pData->curArmyItemChoices; //write the armyitemchoices into the table
 			}
@@ -150,262 +145,56 @@ armyitemchoicesEndElementHandle(void *userData, const XML_Char *name)
 		else if(strcmp(name, "uiIndex") == 0)
 		{
 			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.uiIndex	= (UINT32) strtoul(pData->szCharData, NULL, 0);
+			const char *start = pData->szCharData + strspn(pData->szCharData, " \t\r\n");
+			errno = 0;
+			char *end = NULL;
+			unsigned long val = strtoul(start, &end, 0);
+			if (end != start)
+				while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')
+					++end;
+			if (*start == '-' || end == start || *end != '\0' || errno == ERANGE || val >= pData->maxArraySize)
+				pData->hasInvalidValue = TRUE;
+			else
+			{
+				pData->curArmyItemChoices.uiIndex = (UINT32)val;
+				pData->sawUiIndex = TRUE;
+			}
 		}
 		else if(strcmp(name, "ubChoices") == 0)
 		{
 			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.ubChoices	= (UINT8) atol(pData->szCharData);
+			errno = 0;
+			char *end = NULL;
+			long choices = strtol(pData->szCharData, &end, 10);
+			if (end != pData->szCharData)
+				while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')
+					++end;
+			if (end == pData->szCharData || *end != '\0' || errno == ERANGE || choices < 0 || choices > MAX_ARMY_ITEM_CHOICES)
+				pData->hasInvalidValue = TRUE;
+			else
+				pData->curArmyItemChoices.ubChoices = (UINT8)choices;
 		}
-		else if(strcmp(name, "bItemNo1") == 0)
+		else if(parse_item_choice_slot(name, &slotIdx))
 		{
 			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[0] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo2") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[1] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo3") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[2] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo4") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[3] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo5") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[4] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo6") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[5] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo7") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[6] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo8") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[7] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo9") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[8] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo10") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[9] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo11") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[10] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo12") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[11] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo13") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[12] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo14") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[13] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo15") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[14] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo16") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[15] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo17") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[16] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo18") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[17] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo19") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[18] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo20") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[19] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo21") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[20] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo22") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[21] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo23") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[22] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo24") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[23] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo25") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[24] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo26") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[25] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo27") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[26] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo28") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[27] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo29") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[28] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo30") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[29] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo31") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[30] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo32") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[31] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo33") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[32] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo34") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[33] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo35") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[34] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo36") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[35] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo37") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[36] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo38") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[37] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo39") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[38] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo40") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[39] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo41") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[40] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo42") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[41] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo43") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[42] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo44") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[43] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo45") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[44] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo46") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[45] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo47") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[46] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo48") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[47] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo49") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[48] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "bItemNo50") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curArmyItemChoices.bItemNo[49] = (INT16) atol(pData->szCharData);
+			if (*(pData->szCharData + strspn(pData->szCharData, " \t\r\n")) == '\0')
+				pData->curArmyItemChoices.bItemNo[slotIdx] = 0;
+			else
+			{
+				errno = 0;
+				char *end = NULL;
+				long val = strtol(pData->szCharData, &end, 10);
+				if (end != pData->szCharData)
+					while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')
+						++end;
+				if (end == pData->szCharData || *end != '\0' || errno == ERANGE || val < -1 || val >= MAXITEMS)
+					pData->hasInvalidValue = TRUE;
+				else
+				{
+					pData->curArmyItemChoices.bItemNo[slotIdx] = (INT16)val;
+					pData->slotSeen[slotIdx] = true;
+				}
+			}
 		}
 
 		pData->maxReadDepth--;
@@ -453,8 +242,10 @@ BOOLEAN ReadInArmyItemChoicesStats(ARMY_GUN_CHOICE_TYPE* pGunChoice, STR fileNam
 	XML_SetCharacterDataHandler(parser, armyitemchoicesCharacterDataHandle);
 
 
+	ARMY_GUN_CHOICE_TYPE tmpArray[MAX_ITEM_TYPES];
+	memset(tmpArray, 0, sizeof(tmpArray));
 	memset(&pData,0,sizeof(pData));
-	pData.curArray = pGunChoice;
+	pData.curArray = tmpArray;
 	pData.maxArraySize = MAX_ITEM_TYPES;
 
 	XML_SetUserData(parser, &pData);
@@ -468,6 +259,7 @@ BOOLEAN ReadInArmyItemChoicesStats(ARMY_GUN_CHOICE_TYPE* pGunChoice, STR fileNam
 		LiveMessage(errorBuf);
 
 		MemFree(lpcBuffer);
+		XML_ParserFree(parser);
 		return FALSE;
 	}
 
@@ -477,7 +269,14 @@ BOOLEAN ReadInArmyItemChoicesStats(ARMY_GUN_CHOICE_TYPE* pGunChoice, STR fileNam
 	XML_ParserFree(parser);
 
 
-	return( TRUE );
+	if (!pData.sawRoot || pData.hasInvalidValue)
+	{
+		LiveMessage("XML Parser Error in EnemyItemChoices.xml: invalid or missing root/choice value");
+		return FALSE;
+	}
+
+	memcpy(pGunChoice, tmpArray, sizeof(tmpArray));
+	return TRUE;
 }
 BOOLEAN WriteArmyItemChoicesStats()
 {
@@ -501,7 +300,7 @@ BOOLEAN WriteArmyItemChoicesStats()
 
 			FilePrintf(hFile,"\t\t<uiIndex>%d</uiIndex>\r\n",								cnt );
 			FilePrintf(hFile,"\t\t<ubChoices>%d</ubChoices>\r\n",							gArmyItemChoices[SOLDIER_CLASS_NONE][cnt].ubChoices	);
-			for (int i=0;i<50;i++)
+			for (int i=0;i<MAX_ARMY_ITEM_CHOICES;i++)
 				FilePrintf(hFile,"\t\t<bItemNo%d>%d</bItemNo%d>\r\n",i+1,gArmyItemChoices[SOLDIER_CLASS_NONE][cnt].bItemNo[i],i+1	);
 
 

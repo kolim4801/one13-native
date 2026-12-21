@@ -156,7 +156,9 @@ void InitializeMines( void )
 	// Buggler: set mining site flag for AI Viewer.cpp
 	for (i=0; i < MAX_NUMBER_OF_MINES; i++)
 	{
-		SectorInfo[ SECTOR( gMineStatus[i].sSectorX, gMineStatus[i].sSectorY ) ].uiFlags |= SF_MINING_SITE;
+		if (gMineStatus[i].sSectorX >= 1 && gMineStatus[i].sSectorX <= 16 &&
+		    gMineStatus[i].sSectorY >= 1 && gMineStatus[i].sSectorY <= 16)
+			SectorInfo[ SECTOR( gMineStatus[i].sSectorX, gMineStatus[i].sSectorY ) ].uiFlags |= SF_MINING_SITE;
 	}
 #if 0
 	UINT8 ubMineIndex;

@@ -1626,7 +1626,7 @@ int AStarPathfinder::CalcG(int* pPrevCost)
 					break;
 			}
 
-			if ( fPathingForPlayer && gpWorldLevelData[ iDoorGridNo ].ubExtFlags[0] & MAPELEMENT_EXT_DOOR_STATUS_PRESENT )
+			if ( fPathingForPlayer && iDoorGridNo >= 0 && iDoorGridNo < WORLD_MAX && gpWorldLevelData[ iDoorGridNo ].ubExtFlags[0] & MAPELEMENT_EXT_DOOR_STATUS_PRESENT )
 			{
 				// check door status
 				DOOR_STATUS* pDoorStatus = GetDoorStatus( iDoorGridNo );
@@ -3310,7 +3310,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 							break;
 					}
 
-					if ( fPathingForPlayer && gpWorldLevelData[ iDoorGridNo ].ubExtFlags[0] & MAPELEMENT_EXT_DOOR_STATUS_PRESENT )
+					if ( fPathingForPlayer && iDoorGridNo >= 0 && iDoorGridNo < WORLD_MAX && gpWorldLevelData[ iDoorGridNo ].ubExtFlags[0] & MAPELEMENT_EXT_DOOR_STATUS_PRESENT )
 					{
 						// check door status
 						pDoorStatus = GetDoorStatus( iDoorGridNo );
@@ -5348,10 +5348,10 @@ UINT8 InternalDoorTravelCost( SOLDIERTYPE * pSoldier, INT32 iGridNo, UINT8 ubMov
 		if (piDoorGridNo)
 		{
 			// return gridno of door through pointer
-			*piDoorGridNo = iDoorGridNo;
+			*piDoorGridNo = (iDoorGridNo >= 0 && iDoorGridNo < WORLD_MAX) ? iDoorGridNo : NOWHERE;
 		}
 
-		if ( fReturnPerceivedValue && gpWorldLevelData[ iDoorGridNo ].ubExtFlags[0] & MAPELEMENT_EXT_DOOR_STATUS_PRESENT )
+		if ( fReturnPerceivedValue && iDoorGridNo >= 0 && iDoorGridNo < WORLD_MAX && gpWorldLevelData[ iDoorGridNo ].ubExtFlags[0] & MAPELEMENT_EXT_DOOR_STATUS_PRESENT )
 		{
 			// check door status
 			pDoorStatus = GetDoorStatus( iDoorGridNo );

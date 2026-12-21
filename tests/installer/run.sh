@@ -25,7 +25,7 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.3 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.4 --out "$t/cbin" || exit 1
 
 # A preload interposer must not depend on ASan, even when CC includes sanitizer flags.
 cc -std=c11 -O2 -Wall -Wextra -fPIC -shared "$here/rename_failure.c" -ldl \
@@ -234,7 +234,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.6.3" 'echo "$v" | grep -Fq "1.6.3"'
+check "ja2n-install --version prints 1.6.4" 'echo "$v" | grep -Fq "1.6.4"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -779,8 +779,8 @@ CRED_OUT=$("$t/cbin/ja2n-install" --credits --manifests "$t/manifests" 2>&1)
 check "--credits disclaimer mentions one13-native and Strategy First but not ja2-stracciatella" \
   'echo "$CRED_OUT" | grep -q "one13-native" && echo "$CRED_OUT" | grep -q "Strategy First" && ! echo "$CRED_OUT" | grep -q "ja2-stracciatella"'
 
-check "ja2n-campaign --version reports 1.6.3" \
-  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.3$"'
+check "ja2n-campaign --version reports 1.6.4" \
+  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.4$"'
 
 MISS_BANNER_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
   --script "click:300,645;dump;click:766,516;click:826,584" 2>&1)
@@ -1857,6 +1857,77 @@ EOF
      [ -s "$metavira_layer/TableData/Map/SectorNames.xml" ] &&
      [ ! -e "$metavira_layer/MapSettings/StrategicMap.txt" ]'
 fi
+
+iov_game="$t/iov-zip/game"
+iov_zip="$t/iov-zip"
+iov_subpath=Repo-abc/Data-IoV_Revised
+iov_target=Data-IoV-Arsenal-Src
+mkdir -p "$iov_game" "$iov_zip/man" "$iov_zip/mods" "$iov_zip/src/$iov_subpath/TableData/Items"
+printf 'fixture' > "$iov_zip/src/Repo-abc/BackEnd.dll"
+printf 'fixture' > "$iov_zip/src/Repo-abc/XML Editor.exe"
+printf 'sibling' > "$iov_zip/src/Repo-abc/README.txt"
+printf '<ITEMLIST/>' > "$iov_zip/src/$iov_subpath/TableData/Items/Items.xml"
+printf 'fixture' > "$iov_zip/src/$iov_subpath/evil.exe"
+printf '{"campaigns":[]}\n' > "$iov_zip/man/campaigns.json"
+install_iov_zip() {
+  iov_archive="$iov_zip/mods/$1.zip"
+  shift
+  (cd "$iov_zip/src" && zip -q "$iov_archive" "$@") || exit 1
+  iov_size=$(wc -c < "$iov_archive") || exit 1
+  iov_sha=$(sha256sum < "$iov_archive") || exit 1
+  cat > "$iov_zip/man/components.json" <<EOF
+{"components":[{"id":"mod-iov-test","name":"IoV fixture","archive":"${iov_archive##*/}","size":$iov_size,"sha256":"${iov_sha%% *}","download_layout":"zip_subpath","archive_subpath":"$iov_subpath","target_dir":"$iov_target"}]}
+EOF
+  "$t/cbin/ja2n-campaign" --install-mod mod-iov-test "$iov_zip/mods" --offline \
+    --manifests "$iov_zip/man" --game-dir "$iov_game" --bin-dir "$t/pf2/bin"
+}
+check "IoV ZIP installs only the selected subtree and rejects executables inside it" \
+  'install_iov_zip good Repo-abc/BackEnd.dll "Repo-abc/XML Editor.exe" Repo-abc/README.txt "$iov_subpath/TableData/Items/Items.xml" >"$iov_zip/good.log" 2>&1 &&
+   [ -f "$iov_game/$iov_target/TableData/Items/Items.xml" ] &&
+   [ ! -e "$iov_game/README.txt" ] && [ ! -e "$iov_game/$iov_target/README.txt" ] &&
+   executables=$(find "$iov_game" \( -iname "*.exe" -o -iname "*.dll" \) -print) && [ -z "$executables" ] &&
+   ! install_iov_zip bad "$iov_subpath/evil.exe" >"$iov_zip/bad.log" 2>&1 &&
+   [ -f "$iov_game/$iov_target/TableData/Items/Items.xml" ] &&
+   [ "$(cat "$iov_game/$iov_target/TableData/Items/Items.xml")" = "<ITEMLIST/>" ] &&
+   grep -Fq "Forbidden extension: evil.exe" "$iov_zip/bad.log" &&
+   evil=$(find "$iov_game" -iname evil.exe -print) && [ -z "$evil" ]'
+
+iov_vfs_game="$t/iov-vfs/game"
+iov_stock="$iov_vfs_game/Data-1.13"
+iov_pool="$iov_vfs_game/Profiles/Shared/UnifiedPool"
+iov_arsenal_pool="$iov_vfs_game/Profiles/Shared/IoVArsenal/Pool"
+iov_drop="$iov_vfs_game/Profiles/Shared/IoVArsenal/Drops/arulco-revisited"
+mkdir -p "$iov_stock/TableData/Items" "$iov_stock/Interface" "$iov_pool" \
+  "$iov_arsenal_pool/TableData/Items" "$iov_arsenal_pool/Interface" \
+  "$iov_drop/TableData/Inventory" "$iov_vfs_game/Data-PlusAI"
+cp "$t/pf2/game/Data-PlusAI/Skills_Settings.INI" "$iov_vfs_game/Data-PlusAI/"
+printf 'stock-items' > "$iov_stock/TableData/Items/Items.xml"
+printf 'stock-md' > "$iov_stock/Interface/MDGUNS.sti"
+printf 'stock-mercs' > "$iov_stock/TableData/MercProfiles.xml"
+printf '{}' > "$iov_arsenal_pool/.iov-arsenal-v1"
+printf 'iov-items' > "$iov_arsenal_pool/TableData/Items/Items.xml"
+printf 'iov-md' > "$iov_arsenal_pool/Interface/MDGUNS.sti"
+printf 'drop' > "$iov_drop/TableData/Inventory/EnemyGunChoices.xml"
+"$t/cbin/ja2n-campaign" --prepare arulco-revisited --engine plus-ai --manifests "$repo/installer/manifests" \
+  --game-dir "$iov_vfs_game" --bin-dir "$t/pf2/bin" >"$t/l-iov-prepare" 2>&1
+iov_prepare_rc=$?
+check "IoV marker preserves arsenal files while filling missing stock files" \
+  '[ "$iov_prepare_rc" = 0 ] && [ "$(cat "$iov_pool/TableData/MercProfiles.xml")" = stock-mercs ] &&
+   [ "$(cat "$iov_arsenal_pool/TableData/Items/Items.xml")" = iov-items ] &&
+   [ "$(cat "$iov_arsenal_pool/Interface/MDGUNS.sti")" = iov-md ]'
+iov_mounts_in_order() {
+  awk '{ sub(/\r$/, "") }
+       /^PROFILES = / { sub(/^PROFILES = /, ""); n = split($0, profiles, /, */); for (i = 1; i <= n; i++) order[profiles[i]] = i }
+       /^\[LOC_layer[0-9]+\]$/ { layer = substr($0, 6, length($0) - 6) }
+       $0 == "PATH = Profiles/Shared/UnifiedPool" { pool = NR; p = order[layer] }
+       $0 == "PATH = Profiles/Shared/IoVArsenal/Pool" { arsenal = NR; iov = order[layer] }
+       $0 == "PATH = Profiles/Shared/IoVArsenal/Drops/arulco-revisited" { drops = NR; d = order[layer] }
+       $0 == "PATH = Data-PlusAI" { ai = NR; a = order[layer] }
+       END { exit !(pool && pool < arsenal && arsenal < drops && drops < ai && p && p < iov && iov < d && d < a) }' \
+    "$iov_vfs_game/vfs_config.ja2n-arulco-revisited.ini"
+}
+check "UnifiedPool, IoV arsenal pool, IoV drops, and Data-PlusAI mount in order" \
+  '[ "$iov_prepare_rc" = 0 ] && iov_mounts_in_order'
 
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

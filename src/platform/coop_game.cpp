@@ -90,7 +90,7 @@ void ja2n_coop_after_load(const char *save) {
     return;
   }
   ja2n::coop::Meta none; none.holder = a->holder();
-  a->load_meta(none);  // also drops slots reserved for an earlier save
+  a->load_meta(none, in_game_seats, true);  // also drops slots reserved for an earlier save
   in_game_seats = true;
 }
 

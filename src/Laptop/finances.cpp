@@ -297,9 +297,14 @@ static Ja2FinanceSummary ReadFinanceSummary()
 static Ja2SupportCreditResult BookVerifiedTransaction(uint8_t code, uint8_t second_code, int32_t amount,
                                                        uint32_t stamp, UINT8 income_category)
 {
-    const int64_t total = static_cast<int64_t>(gCampaignStats.sMoneyEarned[income_category]) + amount;
-    if (total > INT32_MAX || total < INT32_MIN)
-        return JA2N_SUPPORT_NOT_BOOKED;
+    // MINE_FUND_CONTRIBUTION is an outgoing expense. Credits and income reversals adjust sMoneyEarned.
+    const bool tracks_income = (code != MINE_FUND_CONTRIBUTION);
+    if (tracks_income)
+    {
+        const int64_t total = static_cast<int64_t>(gCampaignStats.sMoneyEarned[income_category]) + amount;
+        if (total > INT32_MAX || total < INT32_MIN)
+            return JA2N_SUPPORT_NOT_BOOKED;
+    }
 
     Ja2SupportLedger booked{};
     Ja2SupportCreditResult result;
@@ -320,7 +325,7 @@ static Ja2SupportCreditResult BookVerifiedTransaction(uint8_t code, uint8_t seco
     if (result == JA2N_SUPPORT_NOT_BOOKED) return result;
 
     LaptopSaveInfo.iCurrentBalance = booked.balance;
-    gCampaignStats.AddMoneyEarned(income_category, amount);
+    if (tracks_income) gCampaignStats.AddMoneyEarned(income_category, amount);
     guiLastPageInRecordsList = (booked.records - 1) / NUM_RECORDS_PER_PAGE;
     if (fInFinancialMode)
     {

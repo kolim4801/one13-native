@@ -208,9 +208,9 @@ static void windowOf(const Sprite &s, int iX, int iY, const SGPRect *clip,
 // 20-column strip walk (ja2_zstrip_cols semantics) along a path of its own. colDelta is the
 // per-change step and the one real split between the two families: the TransZTransShadow pair
 // steps by Z_SUBLAYERS, the TransZInc* trio by Z_STRIP_DELTA_Y (Z_SUBLAYERS*10) — both scale
-// the initial change byte by Z_STRIP_DELTA_Y in the prologue. preSkipFromFirstWidth is the
-// second upstream split: the Shadow pair enters its pre-skip change loop when
-// LeftSkip >= usZStartCols (usZColsToGo), the TransZInc* trio when LeftSkip >= ubFirstZStripWidth.
+// the initial change byte by Z_STRIP_DELTA_Y in the prologue. Both families now enter the
+// pre-skip change loop when LeftSkip >= ubFirstZStripWidth after fixing the Shadow pair's
+// upstream comparison against usZColsToGo.
 static void refZCols(UINT16 zval, const ZStripInfo &zi, int LeftSkip, int n, UINT16 colDelta, bool preSkipFromFirstWidth, UINT16 *out)
 {
 	UINT16 startLevel = (UINT16)((INT16)zval + (INT16)zi.bInitialZChange * Z_SUBLAYERS * 10);
@@ -282,7 +282,7 @@ static void refIncClip(Bufs &b, const Sprite &s, const ZFixture &fx, int iX, int
 	int n = (int)s.w - LS - RS;
 	if (n <= 0 || (int)s.h - TS - BS <= 0) return;
 	static std::vector<UINT16> zcol; if (zcol.size() < (size_t)n) zcol.resize(n);
-	refZCols(zval, fx.zinfo, LS, n, Z_SUBLAYERS, false, zcol.data());
+	refZCols(zval, fx.zinfo, LS, n, Z_SUBLAYERS, true, zcol.data());
 	for (int y = TS; y < (int)s.h - BS; y++)
 	{
 		int dy = iY + y;
@@ -311,7 +311,7 @@ static void refIncObscureClip(Bufs &b, const Sprite &s, const ZFixture &fx, int 
 	int n = (int)s.w - LS - RS;
 	if (n <= 0 || (int)s.h - TS - BS <= 0) return;
 	static std::vector<UINT16> zcol; if (zcol.size() < (size_t)n) zcol.resize(n);
-	refZCols(zval, fx.zinfo, LS, n, Z_SUBLAYERS, false, zcol.data());
+	refZCols(zval, fx.zinfo, LS, n, Z_SUBLAYERS, true, zcol.data());
 	for (int y = TS; y < (int)s.h - BS; y++)
 	{
 		int dy = iY + y;

@@ -682,6 +682,7 @@ void HandleNPCSystemEvent( UINT32 uiEvent )
 				SetFactTrue( (UINT16) uiEvent );
 				break;
 
+#ifndef JA2UB
 			case FACT_KINGPIN_KNOWS_MONEY_GONE:
 				// more generally events for kingpin quest
 				if ( CheckFact( FACT_KINGPIN_KNOWS_MONEY_GONE, 0 ) == FALSE )
@@ -696,11 +697,7 @@ void HandleNPCSystemEvent( UINT32 uiEvent )
 						// KP knows money is gone, hasn't told player, if this event is called then the 2
 						// days are up... send email
 
-#ifdef JA2UB
-// no UB
-#else						
 						AddEmail( KING_PIN_LETTER, KING_PIN_LETTER_LENGTH, KING_PIN, GetWorldTotalMin(), -1, -1 , TYPE_EMAIL_EMAIL_EDT );
-#endif
 						StartQuest( QUEST_KINGPIN_MONEY, gMercProfiles[ KINGPIN ].sSectorX, gMercProfiles[ KINGPIN ].sSectorY );
 						// add event to send terrorists two days from now
 						AddFutureDayStrategicEvent( EVENT_SET_BY_NPC_SYSTEM, Random( 120 ), FACT_KINGPIN_KNOWS_MONEY_GONE, 2 );
@@ -717,6 +714,7 @@ void HandleNPCSystemEvent( UINT32 uiEvent )
 					}
 				}
 				break;
+#endif
 		}
 	}
 	else
@@ -750,6 +748,7 @@ void HandleNPCSystemEvent( UINT32 uiEvent )
 				HandleNPCDoAction( 107, NPC_ACTION_SET_GIRLS_AVAILABLE, 0 );
 				break;
 
+#ifndef JA2UB
 			case NPC_ACTION_READY_ROBOT:
 				{
 					if ( CheckFact( FACT_FIRST_ROBOT_DESTROYED, 0 ) )
@@ -798,6 +797,7 @@ void HandleNPCSystemEvent( UINT32 uiEvent )
 					}
 				}
 				break;
+#endif
 
 			case NPC_ACTION_SEND_ENRICO_MIGUEL_EMAIL:
 #ifdef JA2UB

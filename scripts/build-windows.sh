@@ -181,7 +181,7 @@ cp -r installer/manifests installer/preset installer/custom_imp_faces installer/
 cp -f installer/gamecontrollerdb.txt "$stage/installer/"
 mkdir -p "$stage/tools"
 cp -f tools/unified-item-pool.py tools/ub-sector-audit.py \
-  tools/metavira-to-113.py tools/aimnas-bigmap-complete.py "$stage/tools/"
+  tools/metavira-to-113.py tools/aimnas-bigmap-complete.py tools/iov-arsenal-merge.py "$stage/tools/"
 cp -r manifests/lang "$stage/manifests/"
 cp -f README.md CREDITS.md CHANGELOG.md LICENSE LICENSES.md LEGAL.md "$stage/"
 mkdir -p "$stage/Shaders/xbr"
@@ -260,7 +260,7 @@ def sha256_file(p):
             h.update(chunk)
     return h.hexdigest()
 for c in doc.get('components', []):
-    if c.get('id') in ('hud-scenery', 'legion2-languages'):
+    if c.get('id') in ('hud-scenery', 'legion2-languages') or c.get('permission') == 'upstream_direct':
         continue
     arc = c.get('download_archive') or c.get('archive')
     if not arc:

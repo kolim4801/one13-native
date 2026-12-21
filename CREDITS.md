@@ -4,6 +4,7 @@
 - JA2 v1.13 Team for the [engine source](https://github.com/1dot13/source) and [game directory](https://github.com/1dot13/gamedir).
 - `sevenfm` for [Ja2_AI](https://github.com/sevenfm/Ja2_AI). Permission granted 2026-12-02 under the non-commercial SFI-SCLA terms.
 - `travnik` for [Ja2_AI_travnik](https://github.com/travnik/Ja2_AI_travnik). Permission granted 2026-12-02.
+- `zwwooooo` and the Instruments of Violence (IoV Revised) contributors for [IoV](https://github.com/zwwooooo/IoV). `mod-iov-arsenal` downloads upstream data directly (`upstream_direct`, never re-hosted) and integrates weapons/items via `tools/iov-arsenal-merge.py` using original JA2 1.13 Classic aiming and jamming mechanics.
 - `smeagol` (AIMNAS creator) and `tais` (repository maintainer) for [AIMNAS Bigmaps](https://github.com/aimnas/core). On 2026-12-02, repository maintainer `tais` noted that the public GitHub repositories may be used with proper credits and repository links if `smeagol` does not respond.
 - The JA2 Native Port contributors created the original graphics for the in-game web directory and its sites with [PixelLab](https://www.pixellab.ai/).
 

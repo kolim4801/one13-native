@@ -44,7 +44,7 @@ attachmentStartElementHandle(void *userData, const XML_Char *name, const XML_Cha
 
 			//DebugMsg(TOPIC_JA2, DBG_LEVEL_3,"AttachmentStartElementHandle: setting memory for curAttachment");
 
-			memset(&pData->curAttachment,0,sizeof(UINT16[2]));
+			memset(&pData->curAttachment,0,sizeof(pData->curAttachment));
 
 			pData->maxReadDepth++; //we are not skipping this element
 			pData->curIndex++;
@@ -101,6 +101,7 @@ attachmentEndElementHandle(void *userData, const XML_Char *name)
 				Attachment[pData->curIndex][0] = pData->curAttachment[0]; //write the attachment into the table
 				Attachment[pData->curIndex][1] = pData->curAttachment[1];
 				Attachment[pData->curIndex][2] = pData->curAttachment[2];
+				Attachment[pData->curIndex][3] = pData->curAttachment[3];
 			}
 		}
 		else if(strcmp(name, "attachmentIndex") == 0)

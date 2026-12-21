@@ -1347,7 +1347,9 @@ BOOLEAN GridNoOnEdgeOfMap( INT32 sGridNo, INT8 * pbDirection )
 
 	for (bDir = NORTHEAST; bDir < NUM_WORLD_DIRECTIONS; bDir += 2 )
 	{
-		if (gubWorldMovementCosts[ (sGridNo + DirectionInc( bDir ) ) ][ bDir ][ 0 ] == TRAVELCOST_OFF_MAP)
+		INT32 next = sGridNo + DirectionInc( bDir );
+		if ( next < 0 || next >= WORLD_MAX || OutOfBounds( sGridNo, next ) ||
+			 gubWorldMovementCosts[ next ][ bDir ][ 0 ] == TRAVELCOST_OFF_MAP )
 		//if ( !GridNoOnVisibleWorldTile( (INT16) (sGridNo + DirectionInc( bDir ) ) ) )
 		{
 			*pbDirection = bDir;

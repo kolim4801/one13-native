@@ -753,6 +753,31 @@
    "mode": "bundle",
    "download_layout": "direct_layers",
    "layers": ["Data-HudScenery"]
+  },
+  {
+   "id": "mod-iov-arsenal",
+   "name": "Instruments of Violence (IoV Revised Arsenal)",
+   "authors": [
+    "zwwooooo",
+    "IoV mod contributors"
+   ],
+   "urls": [
+    "https://github.com/zwwooooo/IoV"
+   ],
+   "archive": "iov-revised-c6283eed.zip",
+   "size": 73944173,
+   "sha256": "1d0e83d810bc19ffac3731c4c402825e19d4c15f8bea39879fc25e2861d8add2",
+   "licence": "none",
+   "permission": "upstream_direct",
+   "mode": "fetch",
+   "download_layout": "zip_subpath",
+   "download_archive": "iov-revised-c6283eed.zip",
+   "download_url": "https://github.com/zwwooooo/IoV/archive/c6283eedfb9c79c28e96dbb8704fe6768c9d99bf.zip",
+   "download_size": 73944173,
+   "download_sha256": "1d0e83d810bc19ffac3731c4c402825e19d4c15f8bea39879fc25e2861d8add2",
+   "default": true,
+   "archive_subpath": "IoV-c6283eedfb9c79c28e96dbb8704fe6768c9d99bf/Data-IoV_Revised",
+   "target_dir": "Data-IoV-Arsenal-Src"
   }
  ]
 }

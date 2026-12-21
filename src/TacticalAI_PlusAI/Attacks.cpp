@@ -4153,6 +4153,7 @@ INT32 AdvanceToFiringRange( SOLDIERTYPE * pSoldier, INT32 sClosestOpponent )
 
 void CheckIfShotPossible(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 {
+	pBestShot->ubAimTime = 0;
 	//DebugShot( pSoldier, String("\nCheckIfShotPossible"));
 	INT16 ubMinAPcost;
 	pBestShot->ubPossible = FALSE;

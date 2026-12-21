@@ -1,4 +1,13 @@
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#if !defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0600
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+#else
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+#define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 #endif
@@ -9,6 +18,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <inttypes.h>
+#include <stdatomic.h>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -18,8 +28,28 @@
 #define FTELL(f) ((uint64_t)_ftelli64(f))
 #define FTELL_I64(f) ((int64_t)_ftelli64(f))
 #else
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#if defined(__linux__)
+#include <limits.h>
+#ifdef __has_include
+#if __has_include(<sys/syscall.h>)
+/* This header supplies SYS_openat2 when the libc headers support it. */
+#include <sys/syscall.h>
+#endif
+#endif
+#endif
+#if defined(__linux__) && defined(SYS_openat2)
+#ifdef __has_include
+#if __has_include(<linux/openat2.h>)
+#include <linux/openat2.h>
+#define ZIP_HAVE_OPENAT2 1
+#endif
+#endif
+#endif
 #define FSEEK(f, off, origin) fseeko(f, (off_t)(off), origin)
 #define FTELL(f) ((uint64_t)ftello(f))
 #define FTELL_I64(f) ((int64_t)ftello(f))
@@ -306,129 +336,652 @@ bool ja2c_zip_read_entry(const Ja2ZipArchive* za, const Ja2ZipEntry* e, uint8_t*
     return ok;
 }
 
-bool ja2c_zip_extract_direct_layers(const char* zip_path, const char* dst_dir, bool block_data_slfs, const Ja2HashSet* base_hashes, int* files_written_out, Ja2ZipExtractCb cb, void* userdata, char* err, size_t errsz) {
+static char* normalize_zip_name(char* name) {
+    ja2c_normalize_slashes(name);
+    while (strncmp(name, "./", 2) == 0) name += 2;
+    return name;
+}
+
+static bool has_dot_segment(const char* name) {
+    for (const char* p = name; *p; ) {
+        size_t len = strcspn(p, "/");
+        size_t trimmed = len;
+        while (trimmed && p[trimmed - 1] == ' ') --trimmed;
+        if ((trimmed == 1 && p[0] == '.') ||
+            (trimmed == 2 && p[0] == '.' && p[1] == '.')) return true;
+        p += len;
+        if (*p) ++p;
+    }
+    return false;
+}
+
+static size_t trimmed_zip_length(const char* name, size_t len) {
+    while (len && (name[len - 1] == ' ' || name[len - 1] == '.')) --len;
+    return len;
+}
+
+static bool is_reserved_dos_name(const char* rel_name) {
+    for (const char* p = rel_name; *p; ) {
+        size_t len = strcspn(p, "/");
+        size_t stem = trimmed_zip_length(p, len);
+        const char* dot = memchr(p, '.', stem);
+        if (dot) stem = trimmed_zip_length(p, (size_t)(dot - p));
+        if (stem == 3 && (ja2c_strncasecmp(p, "CON", 3) == 0 ||
+                          ja2c_strncasecmp(p, "PRN", 3) == 0 ||
+                          ja2c_strncasecmp(p, "AUX", 3) == 0 ||
+                          ja2c_strncasecmp(p, "NUL", 3) == 0)) return true;
+        if (stem == 4 && p[3] >= '1' && p[3] <= '9' &&
+            (ja2c_strncasecmp(p, "COM", 3) == 0 ||
+             ja2c_strncasecmp(p, "LPT", 3) == 0)) return true;
+        p += len;
+        if (*p) ++p;
+    }
+    return false;
+}
+
+static bool has_zip_extension(const char* name, size_t len, const char* extension) {
+    return len >= 4 && ja2c_strncasecmp(name + len - 4, extension, 4) == 0;
+}
+
+static bool is_forbidden_data_slf(const char* rel_name) {
+    size_t segments = 0;
+    bool ends_in_slf = false;
+    for (const char* p = rel_name; *p; ) {
+        size_t len = strcspn(p, "/");
+        size_t trimmed = trimmed_zip_length(p, len);
+        if (trimmed) {
+            if (segments == 0 && (trimmed != 4 || ja2c_strncasecmp(p, "Data", 4) != 0)) return false;
+            ++segments;
+            ends_in_slf = has_zip_extension(p, trimmed, ".slf");
+        }
+        p += len;
+        if (*p) ++p;
+    }
+    return segments >= 2 && ends_in_slf;
+}
+
+static const char* zip_relative_name(Ja2ZipEntry* e, const char* subpath, size_t subpath_len) {
+    const char* name = normalize_zip_name(e->name);
+    if (subpath) {
+        if (ja2c_strncasecmp(name, subpath, subpath_len) != 0 || name[subpath_len] != '/') return NULL;
+        name += subpath_len + 1;
+        while (strncmp(name, "./", 2) == 0) name += 2;
+    }
+    return name;
+}
+
+#if defined(_WIN32)
+static bool has_symlink_component(char* path) {
+    for (char* p = path + 1; ; ++p) {
+        char ch = *p;
+        if (ch && ch != '/' && ch != '\\') continue;
+        *p = '\0';
+        bool is_link = ja2c_is_symlink(path);
+        *p = ch;
+        if (is_link || !ch) return is_link;
+    }
+}
+
+static bool zip_final_path(HANDLE handle, char path[JA2C_MAX_PATH]) {
+    DWORD len = GetFinalPathNameByHandleA(handle, path, JA2C_MAX_PATH,
+                                          FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (!len || len >= JA2C_MAX_PATH) return false;
+    ja2c_normalize_slashes(path);
+    if (ja2c_strncasecmp(path, "//?/UNC/", 8) == 0) {
+        memmove(path + 2, path + 8, len - 8 + 1);
+    } else if (strncmp(path, "//?/", 4) == 0) {
+        memmove(path, path + 4, len - 4 + 1);
+    }
+    return true;
+}
+
+static size_t zip_windows_root_length(const char* root) {
+    size_t len = strlen(root);
+    while (len && root[len - 1] == '/') --len;
+    return len;
+}
+
+static bool zip_handle_inside(HANDLE handle, const char* root) {
+    char path[JA2C_MAX_PATH];
+    size_t len = zip_windows_root_length(root);
+    return zip_final_path(handle, path) && strlen(path) > len + 1 &&
+           ja2c_strncasecmp(path, root, len) == 0 && path[len] == '/';
+}
+
+static HANDLE zip_open_windows_dir(const char* path) {
+    HANDLE dir = CreateFileA(path, FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (dir == INVALID_HANDLE_VALUE) return dir;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (GetFileInformationByHandle(dir, &info) &&
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return dir;
+    CloseHandle(dir);
+    return INVALID_HANDLE_VALUE;
+}
+
+static bool zip_publish_windows_file(HANDLE file, HANDLE dir, const char* bname, size_t len) {
+    size_t size = sizeof(FILE_RENAME_INFO) + (len + 1) * sizeof(WCHAR);
+    FILE_RENAME_INFO* rename_info = calloc(1, size);
+    if (!rename_info) return false;
+    int chars = MultiByteToWideChar(CP_ACP, 0, bname, (int)len, rename_info->FileName, (int)len);
+    rename_info->ReplaceIfExists = TRUE;
+    rename_info->RootDirectory = dir;
+    rename_info->FileNameLength = (DWORD)((size_t)chars * sizeof(WCHAR));
+    bool ok = chars > 0 && SetFileInformationByHandle(file, FileRenameInfo, rename_info, (DWORD)size);
+    free(rename_info);
+    return ok;
+}
+
+static bool zip_write_windows_file(HANDLE dir, const char* parent, const char* root,
+                                   const char* bname, const uint8_t* buf, size_t len) {
+    size_t name_len = trimmed_zip_length(bname, strlen(bname));
+    if (!name_len || strlen(parent) + 1 + strlen(bname) >= JA2C_MAX_PATH) return false;
+    char path[JA2C_MAX_PATH];
+    ja2c_path_join(path, sizeof(path), parent, bname);
+    if (ja2c_is_symlink(path)) return false;
+
+    static _Atomic unsigned long long tmp_seq = 0;
+    char tmpname[64];
+    HANDLE file;
+    for (;;) {
+        unsigned long long seq = atomic_fetch_add_explicit(&tmp_seq, 1ULL, memory_order_relaxed);
+        snprintf(tmpname, sizeof(tmpname), ".ja2n-tmp.%lu.%llu", (unsigned long)GetCurrentProcessId(), seq);
+        size_t tmp_len = strlen(tmpname);
+        if (tmp_len == name_len && ja2c_strncasecmp(tmpname, bname, name_len) == 0) continue;
+        if (strlen(parent) + 1 + tmp_len >= JA2C_MAX_PATH) return false;
+        ja2c_path_join(path, sizeof(path), parent, tmpname);
+        file = CreateFileA(path, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (file != INVALID_HANDLE_VALUE) break;
+        DWORD error = GetLastError();
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return false;
+    }
+
+    char final_parent[JA2C_MAX_PATH];
+    bool ok = zip_handle_inside(file, root) && zip_final_path(dir, final_parent) &&
+              zip_handle_inside(file, final_parent);
+    while (ok && len) {
+        DWORD chunk = len > 65536 ? 65536 : (DWORD)len;
+        DWORD n;
+        ok = WriteFile(file, buf, chunk, &n, NULL) && n > 0;
+        if (ok) {
+            buf += n;
+            len -= n;
+        }
+    }
+    if (ok) ok = zip_publish_windows_file(file, dir, bname, name_len);
+    if (!ok) {
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+    }
+    CloseHandle(file);
+    return ok;
+}
+
+static bool zip_extract_windows_file(HANDLE root_handle, const char* root, const char* rel_parent,
+                                     const char* bname, const uint8_t* buf, size_t len) {
+    char parent[JA2C_MAX_PATH];
+    ja2c_ci_dst(root, strcmp(rel_parent, ".") == 0 ? "" : rel_parent, parent, sizeof(parent));
+    if (!parent[0]) return false;
+
+    /* Hold each directory open without delete sharing while resolving its children. */
+    HANDLE dirs[JA2C_MAX_PATH / 2];
+    size_t count = 0;
+    bool ok = false;
+    char* p = parent + zip_windows_root_length(root);
+    while (*p == '/' && p[1]) {
+        char* end = p + 1 + strcspn(p + 1, "/");
+        char saved = *end;
+        *end = '\0';
+        if (!CreateDirectoryA(parent, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) goto done;
+        HANDLE dir = zip_open_windows_dir(parent);
+        if (dir == INVALID_HANDLE_VALUE) goto done;
+        dirs[count++] = dir;
+        if (!zip_handle_inside(dir, root)) goto done;
+        *end = saved;
+        p = end;
+    }
+    HANDLE dir = count ? dirs[count - 1] : root_handle;
+    ok = zip_write_windows_file(dir, parent, root, bname, buf, len);
+done:
+    while (count) CloseHandle(dirs[--count]);
+    return ok;
+}
+#else
+static bool zip_ci_match_at(int dirfd, const char* name, char match[JA2C_MAX_PATH]) {
+    match[0] = '\0';
+    /* Open an independent directory stream so scans don't share an offset. */
+    int scanfd = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (scanfd < 0) return false;
+    DIR* dir = fdopendir(scanfd);
+    if (!dir) {
+        close(scanfd);
+        return false;
+    }
+    struct dirent* entry;
+    errno = 0;
+    while ((entry = readdir(dir)) != NULL) {
+        bool exact = strcmp(entry->d_name, name) == 0;
+        if (exact || (!match[0] && ja2c_strcasecmp(entry->d_name, name) == 0)) {
+            memcpy(match, entry->d_name, strlen(name) + 1);
+            if (exact) break;
+        }
+        errno = 0;
+    }
+    bool ok = entry != NULL || errno == 0;
+    if (closedir(dir) != 0) ok = false;
+    return ok;
+}
+
+static bool zip_same_inode(const struct stat* a, const struct stat* b) {
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+
+static bool zip_stat_dir(int fd, struct stat* st) {
+    return fstat(fd, st) == 0 && S_ISDIR(st->st_mode) && st->st_nlink != 0 &&
+           (st->st_uid == geteuid() || st->st_uid == 0);
+}
+
+static bool zip_root_matches(int rootfd, const char* dst_dir) {
+    struct stat root, resolved;
+    if (!zip_stat_dir(rootfd, &root)) return false;
+    char* path = realpath(dst_dir, NULL);
+    if (!path) return false;
+    bool ok = lstat(path, &resolved) == 0 && S_ISDIR(resolved.st_mode) &&
+              zip_same_inode(&root, &resolved);
+    free(path);
+    return ok;
+}
+
+#if defined(__linux__)
+static int zip_read_fd_path(int fd, char path[PATH_MAX]) {
+    char link[64];
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    ssize_t len = readlink(link, path, PATH_MAX);
+    if (len < 0) return errno;
+    if (len == 0 || len >= PATH_MAX) return EINVAL;
+    path[len] = '\0';
+    return strstr(path, " (deleted)") == NULL ? 0 : EINVAL;
+}
+#endif
+
+/* Callers extract into private 0700 staging directories (ja2c_mkdtemp),
+   where concurrent writers are not expected. */
+static bool zip_dir_within_root(int rootfd, int dirfd) {
+#if defined(__linux__)
+    char root_path[PATH_MAX], dir_path[PATH_MAX];
+    int err = zip_read_fd_path(rootfd, root_path);
+    if (err == 0) err = zip_read_fd_path(dirfd, dir_path);
+    if (err == 0) {
+        if (strcmp(root_path, "/") == 0) return dir_path[0] == '/';
+        size_t root_len = strlen(root_path);
+        if (root_path[root_len - 1] == '/') root_path[--root_len] = '\0';
+        return strcmp(dir_path, root_path) == 0 ||
+               (strncmp(dir_path, root_path, root_len) == 0 && dir_path[root_len] == '/');
+    }
+    if (err != ENOENT && err != ENOTDIR && err != EACCES) return false;
+#endif
+    struct stat sr, sd;
+    return fstat(rootfd, &sr) == 0 && fstat(dirfd, &sd) == 0;
+}
+
+static int zip_open_dir_at(int rootfd, const char* path, int dirfd, const char* name) {
+    const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW;
+#if defined(ZIP_HAVE_OPENAT2)
+    if (rootfd >= 0) {
+        const struct open_how how = {
+            .flags = flags,
+            .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
+        };
+        int fd = (int)syscall(SYS_openat2, rootfd, path, &how, sizeof(how));
+        if (fd >= 0 || (errno != ENOSYS && errno != EINVAL)) return fd;
+    }
+#else
+    (void)rootfd;
+    (void)path;
+#endif
+    return openat(dirfd, name, flags);
+}
+
+/* The caller retains rootfd. The returned descriptor belongs to the caller. */
+static int zip_walk_dirs(int rootfd, char* path, bool match_case) {
+    struct stat st;
+    if (!zip_stat_dir(rootfd, &st)) return -1;
+    int dirfd = dup(rootfd);
+    if (dirfd < 0) return -1;
+    char relative[JA2C_MAX_PATH];
+    size_t used = 0;
+    /* Archive parents are relative to the extraction root. A user-specified
+       destination can include ".." when walking from the current directory. */
+    int anchor = match_case ? rootfd : -1;
+    char* rest;
+    for (char* name = strtok_r(path, "/", &rest); name; name = strtok_r(NULL, "/", &rest)) {
+        size_t len = strlen(name);
+        if (used) {
+            if (used == sizeof(relative) - 1) goto fail;
+            relative[used++] = '/';
+        }
+        if (len >= sizeof(relative) - used) goto fail;
+        memcpy(relative + used, name, len + 1);
+        char* component = relative + used;
+        int next = zip_open_dir_at(anchor, relative, dirfd, name);
+        if (next < 0 && errno == ENOENT) {
+            char match[JA2C_MAX_PATH];
+            match[0] = '\0';
+            if (match_case && !zip_ci_match_at(dirfd, name, match)) goto fail;
+            if (match[0]) {
+                memcpy(component, match, len + 1);
+                next = zip_open_dir_at(anchor, relative, dirfd, match);
+            } else {
+                if (match_case && used) {
+                    /* Recheck the open parent against its rooted path before mkdirat. */
+                    relative[used - 1] = '\0';
+                    int checkfd = zip_open_dir_at(anchor, relative, dirfd, ".");
+                    relative[used - 1] = '/';
+                    if (checkfd < 0) goto fail;
+                    struct stat check;
+                    bool same = zip_stat_dir(checkfd, &check) && zip_same_inode(&st, &check);
+                    close(checkfd);
+                    if (!same) goto fail;
+                }
+                if (match_case && !zip_dir_within_root(rootfd, dirfd)) goto fail;
+                if (mkdirat(dirfd, name, 0755) != 0 && errno != EEXIST) goto fail;
+                next = zip_open_dir_at(anchor, relative, dirfd, name);
+            }
+        }
+        if (next < 0) goto fail;
+        struct stat entry;
+        bool same = zip_stat_dir(next, &st) &&
+                    fstatat(dirfd, component, &entry, AT_SYMLINK_NOFOLLOW) == 0 &&
+                    zip_same_inode(&st, &entry);
+        close(dirfd);
+        dirfd = next;
+        if (!same) goto fail;
+        used += len;
+    }
+    if (match_case && !zip_dir_within_root(rootfd, dirfd)) goto fail;
+    return dirfd;
+
+fail:
+    close(dirfd);
+    return -1;
+}
+
+static bool zip_temp_matches(int fd, int dirfd, const struct stat* parent, const char* name) {
+    struct stat st_dir, st_fd, st_name;
+    return zip_stat_dir(dirfd, &st_dir) && zip_same_inode(parent, &st_dir) &&
+           fstat(fd, &st_fd) == 0 && S_ISREG(st_fd.st_mode) &&
+           fstatat(dirfd, name, &st_name, AT_SYMLINK_NOFOLLOW) == 0 &&
+           zip_same_inode(&st_fd, &st_name);
+}
+
+static bool zip_write_file_at(int rootfd, int dirfd, const char* bname, const uint8_t* buf, size_t len,
+                              bool* published_out) {
+    *published_out = false;
+    struct stat parent, original_collision = {0};
+    if (!zip_stat_dir(dirfd, &parent)) return false;
+    char collision[JA2C_MAX_PATH];
+    if (!zip_ci_match_at(dirfd, bname, collision)) return false;
+    bool has_collision = collision[0] && strcmp(collision, bname) != 0;
+    if (has_collision &&
+        (fstatat(dirfd, collision, &original_collision, AT_SYMLINK_NOFOLLOW) != 0 ||
+         S_ISDIR(original_collision.st_mode))) return false;
+
+    const int flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW;
+    int fd = -1;
+    static _Atomic unsigned long long tmp_seq = 0;
+    char tmpname[64];
+    while (fd < 0) {
+        unsigned long long seq = atomic_fetch_add_explicit(&tmp_seq, 1ULL, memory_order_relaxed);
+        snprintf(tmpname, sizeof(tmpname), ".ja2n-tmp.%jd.%llu", (intmax_t)getpid(), seq);
+        if (ja2c_strcasecmp(tmpname, bname) == 0) continue;
+        fd = openat(dirfd, tmpname, flags, 0644);
+        if (fd < 0 && errno != EEXIST) return false;
+    }
+
+    if (!zip_temp_matches(fd, dirfd, &parent, tmpname)) goto fail;
+    while (len) {
+        ssize_t n = write(fd, buf, len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        buf += n;
+        len -= (size_t)n;
+    }
+    if (len || !zip_temp_matches(fd, dirfd, &parent, tmpname)) goto fail;
+    if (!zip_dir_within_root(rootfd, dirfd) || renameat(dirfd, tmpname, dirfd, bname) != 0)
+        goto fail;
+    if (!zip_temp_matches(fd, dirfd, &parent, bname)) goto fail;
+    *published_out = true;
+    bool ok = true;
+    if (has_collision) {
+        struct stat current_collision, published;
+        if (fstat(fd, &published) != 0 ||
+            fstatat(dirfd, collision, &current_collision, AT_SYMLINK_NOFOLLOW) != 0) {
+            ok = false;
+        } else if (zip_same_inode(&current_collision, &published)) {
+            ok = zip_dir_within_root(rootfd, dirfd) && renameat(dirfd, collision, dirfd, bname) == 0;
+        } else {
+            ok = zip_same_inode(&current_collision, &original_collision) &&
+                 unlinkat(dirfd, collision, 0) == 0;
+        }
+    }
+    return close(fd) == 0 && ok;
+
+fail:
+    if (zip_temp_matches(fd, dirfd, &parent, tmpname)) unlinkat(dirfd, tmpname, 0);
+    close(fd);
+    return false;
+}
+#endif
+
+static bool extract_zip(const char* zip_path, const char* subpath, const char* dst_dir,
+                        bool block_data_slfs, const Ja2HashSet* base_hashes,
+                        int* files_written_out, Ja2ZipExtractCb cb, void* userdata,
+                        char* err, size_t errsz) {
+    char dummy_err[1];
+    if (!err || !errsz) { err = dummy_err; errsz = sizeof(dummy_err); }
     if (files_written_out) *files_written_out = 0;
     if (!dst_dir || !dst_dir[0]) {
-        if (err && errsz) snprintf(err, errsz, "Invalid destination directory");
+        snprintf(err, errsz, "Invalid destination directory");
         return false;
     }
+    size_t subpath_len = subpath ? strlen(subpath) : 0;
+#if defined(_WIN32)
+    char dst[JA2C_MAX_PATH];
+    int n = snprintf(dst, sizeof(dst), "%s", dst_dir);
+    if (n < 0 || (size_t)n >= sizeof(dst) || has_symlink_component(dst)) {
+        snprintf(err, errsz, "Invalid destination directory: %s", dst_dir);
+        return false;
+    }
+#endif
     Ja2ZipArchive za;
     if (!ja2c_zip_open(&za, zip_path, err, errsz)) return false;
-    FILE* zf = fopen(za.path, "rb");
+    FILE* zf = NULL;
+    uint8_t* buf = NULL;
+    int written = 0;
+#if defined(_WIN32)
+    HANDLE root_handle = INVALID_HANDLE_VALUE;
+#else
+    int rootfd = -1;
+#endif
+
+    size_t matched_files = 0;
+    for (size_t i = 0; i < za.count; ++i) {
+        Ja2ZipEntry* e = &za.entries[i];
+        const char* rel_name = zip_relative_name(e, subpath, subpath_len);
+        if (!rel_name) continue;
+        if (!e->is_dir) ++matched_files;
+        /* A root directory marker has no relative component to extract. */
+        if (e->is_dir && !e->is_symlink && (!*rel_name || (!subpath && strcmp(rel_name, ".") == 0))) continue;
+        if (e->is_symlink || !*rel_name || *rel_name == '/' || strchr(rel_name, ':') ||
+            has_dot_segment(rel_name) || is_reserved_dos_name(rel_name)) {
+            snprintf(err, errsz, "Security violation: %s", rel_name);
+            goto fail;
+        }
+        if (e->is_dir) continue;
+
+        const char* chk_name = rel_name;
+        size_t name_len = strlen(chk_name);
+        size_t chk_len = trimmed_zip_length(chk_name, name_len);
+        const char* end = chk_name + name_len;
+        while (end > chk_name && end[-1] == '/') --end;
+        const char* bname = end;
+        while (bname > chk_name && bname[-1] != '/') --bname;
+        size_t basename_len = trimmed_zip_length(bname, (size_t)(end - bname));
+        if (has_zip_extension(chk_name, chk_len, ".exe") || has_zip_extension(chk_name, chk_len, ".dll") ||
+            has_zip_extension(bname, basename_len, ".exe") || has_zip_extension(bname, basename_len, ".dll")) {
+            snprintf(err, errsz, "Forbidden extension: %s", rel_name);
+            goto fail;
+        }
+        if (block_data_slfs && is_forbidden_data_slf(rel_name)) {
+            snprintf(err, errsz, "Forbidden SLF: %s", rel_name);
+            goto fail;
+        }
+    }
+    if (subpath && matched_files == 0) {
+        snprintf(err, errsz, "No files found under archive subpath");
+        goto fail;
+    }
+
+    zf = fopen(za.path, "rb");
     if (!zf) {
-        if (err && errsz) snprintf(err, errsz, "Failed to open ZIP: %s", za.path);
-        ja2c_zip_close(&za);
-        return false;
+        snprintf(err, errsz, "Failed to open ZIP: %s", za.path);
+        goto fail;
     }
     if (FSEEK(zf, 0, SEEK_END) != 0) {
-        if (err && errsz) snprintf(err, errsz, "Seek failed");
-        fclose(zf); ja2c_zip_close(&za);
-        return false;
+        snprintf(err, errsz, "Seek failed");
+        goto fail;
     }
     int64_t fsz_i = FTELL_I64(zf);
     if (fsz_i < 0) {
-        if (err && errsz) snprintf(err, errsz, "Tell failed");
-        fclose(zf); ja2c_zip_close(&za);
-        return false;
+        snprintf(err, errsz, "Tell failed");
+        goto fail;
     }
     uint64_t file_size = (uint64_t)fsz_i;
-    char last_rel_parent[JA2C_MAX_PATH] = "";
-    char last_parent[JA2C_MAX_PATH] = "";
-    bool has_last_parent = false;
-    int written = 0;
+#if defined(_WIN32)
+    char root_path[JA2C_MAX_PATH];
+    if (!ja2c_is_dir(dst) && !ja2c_mkdir_p(dst)) {
+        snprintf(err, errsz, "Failed creating directory: %s", dst);
+        goto fail;
+    }
+    root_handle = zip_open_windows_dir(dst);
+    if (root_handle == INVALID_HANDLE_VALUE || has_symlink_component(dst) ||
+        !zip_final_path(root_handle, root_path)) {
+        snprintf(err, errsz, "Invalid destination directory: %s", dst);
+        goto fail;
+    }
+#else
+    char root_path[JA2C_MAX_PATH];
+    int root_len = snprintf(root_path, sizeof(root_path), "%s", dst_dir);
+    if (root_len < 0 || (size_t)root_len >= sizeof(root_path)) {
+        snprintf(err, errsz, "Destination path too long: %s", dst_dir);
+        goto fail;
+    }
+    /* Walk and create the destination itself without following ancestor symlinks. */
+    int startfd = open(*root_path == '/' ? "/" : ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (startfd >= 0) {
+        rootfd = zip_walk_dirs(startfd, root_path, false);
+        close(startfd);
+    }
+    if (rootfd < 0 || !zip_root_matches(rootfd, dst_dir)) {
+        snprintf(err, errsz, "Invalid destination directory: %s", dst_dir);
+        goto fail;
+    }
+#endif
+
     for (size_t i = 0; i < za.count; ++i) {
         Ja2ZipEntry* e = &za.entries[i];
-        for (char* p = e->name; *p; p++) if (*p == '\\') *p = '/';
-        while (strncmp(e->name, "./", 2) == 0) memmove(e->name, e->name + 2, strlen(e->name) - 1);
-        if ((e->name[0] == '\0' && e->is_dir) || strcmp(e->name, ".") == 0) continue;
-        bool has_dot_dot = false;
-        for (const char* p = e->name; *p; ) {
-            if (strncmp(p, "..", 2) == 0) {
-                if ((p == e->name || *(p - 1) == '/') && (p[2] == '/' || p[2] == '\0')) { has_dot_dot = true; break; }
-            }
-            while (*p && *p != '/') p++;
-            if (*p == '/') p++;
-        }
-        if (e->is_symlink || e->name[0] == '\0' || e->name[0] == '/' || strchr(e->name, ':') || has_dot_dot) {
-            if (err && errsz) snprintf(err, errsz, "Security violation: %s", e->name);
-            fclose(zf); ja2c_zip_close(&za); return false;
-        }
+        const char* rel_name = zip_relative_name(e, subpath, subpath_len);
+        if (!rel_name || !*rel_name) continue;
         if (e->is_dir) continue;
-        char chk_name[JA2C_MAX_PATH];
-        snprintf(chk_name, sizeof(chk_name), "%s", e->name);
-        size_t len = strlen(chk_name);
-        while (len > 0 && (chk_name[len - 1] == ' ' || chk_name[len - 1] == '.')) chk_name[--len] = '\0';
-        if (len >= 4 && (ja2c_strcasecmp(chk_name + len - 4, ".exe") == 0 || ja2c_strcasecmp(chk_name + len - 4, ".dll") == 0)) {
-            if (err && errsz) snprintf(err, errsz, "Forbidden extension: %s", e->name);
-            fclose(zf); ja2c_zip_close(&za); return false;
-        }
-        if (block_data_slfs && len >= 9 && ja2c_strncasecmp(chk_name, "Data/", 5) == 0 && ja2c_strcasecmp(chk_name + len - 4, ".slf") == 0) {
-            if (err && errsz) snprintf(err, errsz, "Forbidden SLF: %s", e->name);
-            fclose(zf); ja2c_zip_close(&za); return false;
-        }
-        uint8_t* buf = NULL;
-        if (!read_entry_fp(zf, file_size, e, &buf, err, errsz)) { fclose(zf); ja2c_zip_close(&za); return false; }
-        if (base_hashes && base_hashes->count > 0 && len >= 4 &&
-            (ja2c_strcasecmp(chk_name + len - 4, ".slf") == 0 || ja2c_strcasecmp(chk_name + len - 4, ".dat") == 0)) {
+        if (!read_entry_fp(zf, file_size, e, &buf, err, errsz)) goto fail;
+        const char* bname = ja2c_basename(rel_name);
+        size_t len = trimmed_zip_length(bname, strlen(bname));
+        if (base_hashes && base_hashes->count > 0 &&
+            (has_zip_extension(bname, len, ".slf") || has_zip_extension(bname, len, ".dat"))) {
             char hex[65]; ja2c_sha256_bytes(buf, (size_t)e->uncomp_size, hex);
             bool found = false;
             for (size_t j = 0; j < base_hashes->count; j++) if (strcmp(hex, base_hashes->hashes[j]) == 0) { found = true; break; }
-            if (found) { free(buf); continue; }
+            if (found) { free(buf); buf = NULL; continue; }
         }
-        char rel_parent[JA2C_MAX_PATH]; ja2c_parent_dir(rel_parent, sizeof(rel_parent), e->name);
-        if (!has_last_parent || strcmp(rel_parent, last_rel_parent) != 0) {
-            if (rel_parent[0] && strcmp(rel_parent, ".") != 0) {
-                ja2c_ci_dst(dst_dir, rel_parent, last_parent, sizeof(last_parent));
-                if (!last_parent[0]) {
-                    if (err && errsz) snprintf(err, errsz, "Destination path too long: %s", e->name);
-                    free(buf); fclose(zf); ja2c_zip_close(&za); return false;
-                }
-            } else {
-                int pn = snprintf(last_parent, sizeof(last_parent), "%s", dst_dir);
-                if (pn < 0 || (size_t)pn >= sizeof(last_parent)) {
-                    if (err && errsz) snprintf(err, errsz, "Destination path too long: %s", e->name);
-                    free(buf); fclose(zf); ja2c_zip_close(&za); return false;
-                }
-            }
-            if (!ja2c_mkdir_p(last_parent)) {
-                if (err && errsz) snprintf(err, errsz, "Failed creating directory: %s", last_parent);
-                free(buf); fclose(zf); ja2c_zip_close(&za); return false;
-            }
-            snprintf(last_rel_parent, sizeof(last_rel_parent), "%s", rel_parent);
-            has_last_parent = true;
+        char rel_parent[JA2C_MAX_PATH]; ja2c_parent_dir(rel_parent, sizeof(rel_parent), rel_name);
+#if defined(_WIN32)
+        if (!zip_extract_windows_file(root_handle, root_path, rel_parent, bname,
+                                      buf, (size_t)e->uncomp_size)) {
+            snprintf(err, errsz, "Failed writing file under destination: %s", rel_name);
+            goto fail;
         }
-        const char* bname = ja2c_basename(e->name);
-        if (strlen(last_parent) + 1 + strlen(bname) >= JA2C_MAX_PATH) {
-            if (err && errsz) snprintf(err, errsz, "Destination file path too long: %s", e->name);
-            free(buf); fclose(zf); ja2c_zip_close(&za); return false;
+        written++;
+#else
+        int dirfd = zip_root_matches(rootfd, dst_dir) ?
+                    zip_walk_dirs(rootfd, rel_parent, true) : -1;
+        if (dirfd < 0) {
+            snprintf(err, errsz, "Failed opening destination directory for: %s", rel_name);
+            goto fail;
         }
-        char dst_path[JA2C_MAX_PATH];
-        ja2c_path_join(dst_path, sizeof(dst_path), last_parent, bname);
-#if !defined(_WIN32)
-        char collision[JA2C_MAX_PATH];
-        bool has_collision = ja2c_ci_find(last_parent, bname, collision, sizeof(collision)) && strcmp(collision, dst_path) != 0;
+        bool published = false;
+        bool ok = zip_root_matches(rootfd, dst_dir) &&
+                  zip_write_file_at(rootfd, dirfd, bname, buf, (size_t)e->uncomp_size, &published);
+        close(dirfd);
+        if (published) written++;
+        if (!ok) {
+            snprintf(err, errsz, "Failed writing file: %s", rel_name);
+            goto fail;
+        }
 #endif
-        if (ja2c_write_file_atomic(dst_path, buf, (size_t)e->uncomp_size)) {
-#if !defined(_WIN32)
-            if (has_collision) {
-                struct stat st_c, st_d;
-                if (lstat(collision, &st_c) == 0 && lstat(dst_path, &st_d) == 0) {
-                    if (st_c.st_dev != st_d.st_dev || st_c.st_ino != st_d.st_ino) remove(collision);
-                    else rename(collision, dst_path);
-                }
-            }
-#endif
-            written++;
-            if (cb) cb(i, za.count, e->name, userdata);
-        } else {
-            if (err && errsz) snprintf(err, errsz, "Failed writing file: %s", dst_path);
-            fclose(zf); ja2c_zip_close(&za); free(buf); return false;
-        }
+        if (cb) cb(i, za.count, rel_name, userdata);
         free(buf);
+        buf = NULL;
     }
+#if defined(_WIN32)
+    CloseHandle(root_handle);
+#else
+    close(rootfd);
+#endif
     fclose(zf);
     if (files_written_out) *files_written_out = written;
     ja2c_zip_close(&za);
     return true;
+
+fail:
+#if defined(_WIN32)
+    if (root_handle != INVALID_HANDLE_VALUE) CloseHandle(root_handle);
+#else
+    if (rootfd >= 0) close(rootfd);
+#endif
+    if (files_written_out) *files_written_out = written;
+    free(buf);
+    if (zf) fclose(zf);
+    ja2c_zip_close(&za);
+    return false;
 }
 
+bool ja2c_zip_extract_direct_layers(const char* zip_path, const char* dst_dir,
+                                     bool block_data_slfs, const Ja2HashSet* base_hashes,
+                                     int* files_written_out, Ja2ZipExtractCb cb, void* userdata,
+                                     char* err, size_t errsz) {
+    return extract_zip(zip_path, NULL, dst_dir, block_data_slfs, base_hashes,
+                       files_written_out, cb, userdata, err, errsz);
+}
+
+bool ja2c_zip_extract_subpath(const char* zip_path, const char* subpath,
+                             const char* dst_dir, bool block_data_slfs, const Ja2HashSet* base_hashes,
+                             int* files_written_out, Ja2ZipExtractCb cb, void* userdata,
+                             char* err, size_t errsz) {
+    if (files_written_out) *files_written_out = 0;
+    char path[JA2C_MAX_PATH];
+    if (subpath && strlen(subpath) < sizeof(path)) {
+        strcpy(path, subpath);
+        char* norm = normalize_zip_name(path);
+        size_t len = strlen(norm);
+        while (len && norm[len - 1] == '/') norm[--len] = '\0';
+        if (len && *norm != '/' && !strchr(norm, ':') && !has_dot_segment(norm)) {
+            return extract_zip(zip_path, norm, dst_dir, block_data_slfs, base_hashes,
+                               files_written_out, cb, userdata, err, errsz);
+        }
+    }
+    if (err && errsz) snprintf(err, errsz, "Invalid archive subpath");
+    return false;
+}

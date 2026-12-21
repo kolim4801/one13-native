@@ -1456,9 +1456,12 @@ void ExpandWindow()
 
 	//The new rect now determines the state of the current rectangle.
 	pDestBuf = LockVideoSurface( FRAME_BUFFER, &uiDestPitchBYTES );
-	SetClippingRegionAndImageWidth( uiDestPitchBYTES, 0 + xResOffset, 0, SCREEN_WIDTH, SCREEN_HEIGHT );
-	RectangleDraw( TRUE, gpAR->ExRect.iLeft, gpAR->ExRect.iTop, gpAR->ExRect.iRight, gpAR->ExRect.iBottom, Get16BPPColor( FROMRGB( 200, 200, 100 ) ), pDestBuf );
-	UnLockVideoSurface( FRAME_BUFFER );
+	if( pDestBuf != NULL )
+	{
+		SetClippingRegionAndImageWidth( uiDestPitchBYTES, 0 + xResOffset, 0, (SCREEN_WIDTH > xResOffset ? SCREEN_WIDTH - xResOffset : 0), SCREEN_HEIGHT );
+		RectangleDraw( TRUE, gpAR->ExRect.iLeft, gpAR->ExRect.iTop, gpAR->ExRect.iRight, gpAR->ExRect.iBottom, Get16BPPColor( FROMRGB( 200, 200, 100 ) ), pDestBuf );
+		UnLockVideoSurface( FRAME_BUFFER );
+	}
 	//left
 	InvalidateRegion( gpAR->ExRect.iLeft, gpAR->ExRect.iTop, gpAR->ExRect.iLeft+1, gpAR->ExRect.iBottom+1 );
 	//right

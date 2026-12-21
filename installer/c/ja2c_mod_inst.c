@@ -266,6 +266,44 @@ static bool is_regular_stage_file(const char* path) {
 #endif
 }
 
+static bool preserve_zip_entry(const char* rel, const char* src, bool is_dir, bool is_symlink,
+                               uint64_t size, void* stage) {
+    (void)size;
+    if (is_symlink) return false;
+    if (!is_dir) {
+#ifdef _WIN32
+        DWORD attr = GetFileAttributesA(src);
+        if (attr == INVALID_FILE_ATTRIBUTES) return false;
+        if (attr & (FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+#else
+        struct stat st;
+        if (lstat(src, &st) != 0) return false;
+        if (!S_ISREG(st.st_mode)) return false;
+#endif
+    }
+#ifdef _WIN32
+    if (!is_safe_stage_rel_path(rel)) return false;
+#else
+    if (strchr(rel, '\\')) return false;
+#endif
+    char dst[JA2C_MAX_PATH];
+    if (ja2c_ci_find(stage, rel, dst, sizeof(dst))) return true;
+    /* A ZIP file that replaced a directory takes precedence over its old subtree. */
+    char prefix[JA2C_MAX_PATH];
+    for (const char* slash = strchr(rel, '/'); slash; slash = strchr(slash + 1, '/')) {
+        size_t len = (size_t)(slash - rel);
+        if (len >= sizeof(prefix)) return false;
+        memcpy(prefix, rel, len);
+        prefix[len] = '\0';
+        if (ja2c_ci_find(stage, prefix, dst, sizeof(dst)) && !ja2c_is_dir(dst)) return true;
+    }
+    ja2c_ci_dst(stage, rel, dst, sizeof(dst));
+    if (!dst[0]) return false;
+    if (is_dir) return ja2c_mkdir_p(dst);
+    bool skipped;
+    return copy_stage_file(src, dst, NULL, false, &skipped);
+}
+
 static bool copy_7z_stage_cb(const char* rel_path, const char* full_path, bool is_dir, bool is_symlink, uint64_t size, void* ud) {
     (void)size;
     Stage7zCtx* ctx = (Stage7zCtx*)ud;
@@ -1237,7 +1275,69 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
     int written = 0;
     if (log_cb) log_cb("Extracting...", userdata);
     if (len >= 4 && ja2c_strcasecmp(mod_path + len - 4, ".zip") == 0) {
-        success = ja2c_zip_extract_direct_layers(mod_path, game_dir, true, base_hashes, &written, ex_cb, userdata, err, errsz);
+        bool zip_subpath = strcmp(comp->download_layout, "zip_subpath") == 0;
+        if (zip_subpath && (!comp->archive_subpath[0] || !comp->target_dir[0])) {
+            if (err && errsz) snprintf(err, errsz, "Invalid zip_subpath component: missing archive_subpath or target_dir");
+            success = false;
+        } else if (zip_subpath) {
+            if (!is_safe_layer_dir(comp->target_dir)) {
+                if (err && errsz) snprintf(err, errsz, "Unsafe ZIP target directory");
+            } else {
+                char sub_dst[JA2C_MAX_PATH];
+                ja2c_ci_dst(game_dir, comp->target_dir, sub_dst, sizeof(sub_dst));
+                size_t game_len = strlen(game_dir);
+                while (game_len > 0 && (game_dir[game_len - 1] == '/'
+#ifdef _WIN32
+                       || game_dir[game_len - 1] == '\\'
+#endif
+                       )) --game_len;
+                char parent[JA2C_MAX_PATH];
+                ja2c_parent_dir(parent, sizeof(parent), sub_dst);
+                if (!game_dir[0] || !sub_dst[0] || ja2c_is_symlink(game_dir) || ja2c_is_symlink(sub_dst) ||
+                    strncmp(sub_dst, game_dir, game_len) != 0 || sub_dst[game_len] != '/' ||
+                    !is_safe_layer_dir(sub_dst + game_len + 1) || !ja2c_is_dir(parent)) {
+                    if (err && errsz) snprintf(err, errsz, "Unsafe ZIP destination");
+                } else {
+                    char stage[JA2C_MAX_PATH - 4];
+                    int stage_len = snprintf(stage, sizeof(stage), "%s/.ja2n-zipsub.XXXXXX", game_dir);
+                    if (stage_len < 0 || (size_t)stage_len >= sizeof(stage) || !ja2c_mkdtemp(stage)) {
+                        if (err && errsz) snprintf(err, errsz, "Cannot create ZIP staging directory");
+                    } else {
+                        if (ja2c_zip_extract_subpath(mod_path, comp->archive_subpath, stage, true,
+                                                     base_hashes, &written, ex_cb, userdata, err, errsz)) {
+                            char backup[JA2C_MAX_PATH];
+                            snprintf(backup, sizeof(backup), "%s.bak", stage);
+                            bool had_dst = ja2c_file_exists(sub_dst);
+                            if (ja2c_is_dir(sub_dst) && !ja2c_is_symlink(sub_dst) &&
+                                !ja2c_walk_dir(sub_dst, preserve_zip_entry, stage)) {
+                                if (err && errsz) snprintf(err, errsz, "Cannot preserve existing files in ZIP target directory");
+                            } else if (ja2c_is_symlink(sub_dst) || (had_dst &&
+                                (ja2c_file_exists(backup) || ja2c_is_symlink(backup) || rename(sub_dst, backup) != 0))) {
+                                if (err && errsz) snprintf(err, errsz, "Cannot back up ZIP target directory");
+                            } else if (rename(stage, sub_dst) == 0) {
+                                success = true;
+                                if (had_dst) ja2c_remove_tree(backup);
+                            } else if (had_dst && rename(backup, sub_dst) != 0) {
+                                if (err && errsz) snprintf(err, errsz, "Cannot restore ZIP target from %s", backup);
+                            } else {
+                                if (err && errsz) snprintf(err, errsz, "Cannot activate ZIP target directory");
+                            }
+                        }
+                        if (!success) ja2c_remove_tree(stage);
+                    }
+                }
+            }
+            // Staged extraction handles its own rollback before returning.
+            if (!success) {
+                if (downloaded_temp) {
+                    remove(mod_path);
+                    if (dl_dir[0]) ja2c_remove_tree(dl_dir);
+                }
+                return false;
+            }
+        } else {
+            success = ja2c_zip_extract_direct_layers(mod_path, game_dir, true, base_hashes, &written, ex_cb, userdata, err, errsz);
+        }
     } else if (is_7z) {
         char stage_tpl[JA2C_MAX_PATH];
         int stage_len = snprintf(stage_tpl, sizeof(stage_tpl), "%s/.ja2n-7z-tmp.XXXXXX", game_dir);

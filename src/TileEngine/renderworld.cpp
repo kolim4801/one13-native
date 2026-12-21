@@ -1,4 +1,4 @@
-// Modified 2026-12-16 by the JA2 Native Port contributors: avoid corrupting guiScrollDirection with bitwise OR and fall back to full render when scroll increments exceed viewport and clear pending scroll on full redraw to prevent double scrolling. Correct rectangular world render limits and center. Saturate scroll inertia and restore overlays when centering mid-scroll.
+// Modified 2026-12-20 by the JA2 Native Port contributors: guard failed room-info surface locks; avoid corrupting guiScrollDirection with bitwise OR and fall back to full render when scroll increments exceed viewport and clear pending scroll on full redraw to prevent double scrolling. Correct rectangular world render limits and center. Saturate scroll inertia and restore overlays when centering mid-scroll.
 // Modified 2026-10-30 by the JA2 Native Port contributors: portable C++ ports of x86 inline-asm z-strip blitters (D-016/D-017). Updated 2026-11-16 (A-D1f-6): three more z-strip clip blitters moved to renderworld_zblitters.cpp.
 #include "builddefines.h"
 #if !defined(_WIN32) || defined(_WIN64)
@@ -4445,6 +4445,8 @@ void RenderRoomInfo( INT16 sStartPointX_M, INT16 sStartPointY_M, INT16 sStartPoi
 	sAnchorPosY_S = sStartPointY_S;
 
 	pDestBuf = LockVideoSurface( FRAME_BUFFER, &uiDestPitchBYTES );
+	if ( pDestBuf == NULL )
+		return;
 
 	do
 	{

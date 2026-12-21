@@ -233,6 +233,10 @@ static bool is_port_install_dir(const char* p) {
     if (ja2c_ci_find(p, "Data-PlusAI", tmp, sizeof(tmp))) return true;
     if (ja2c_ci_find(p, "bin/ja2-campaign-gui", tmp, sizeof(tmp))) return true;
     if (ja2c_ci_find(p, "ja2-campaign-gui", tmp, sizeof(tmp))) return true;
+#ifdef _WIN32
+    if (ja2c_ci_find(p, "bin/ja2-campaign-gui.exe", tmp, sizeof(tmp))) return true;
+    if (ja2c_ci_find(p, "ja2-campaign-gui.exe", tmp, sizeof(tmp))) return true;
+#endif
     return false;
 }
 

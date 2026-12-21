@@ -263,7 +263,7 @@ BOOLEAN CIniReader::ReadBoolean(const CHAR8* szSection, const CHAR8* szKey, bool
 	sprintf(szDefault, "%s", defaultValue? "TRUE" : "FALSE");
 	GetPrivateProfileString(szSection, szKey, szDefault, szResult, 255, m_szFileName);
 	for (int idx=0; (szResult[idx] != 0) && (idx < 255); ++idx)
-		szResult[idx] = toupper(szResult[idx]);
+		szResult[idx] = toupper((unsigned char)szResult[idx]);
 	if (strcmp(szResult, "TRUE") == 0)
 		return TRUE;
 	else if (strcmp(szResult, "FALSE") == 0)

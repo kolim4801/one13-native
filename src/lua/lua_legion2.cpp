@@ -460,7 +460,8 @@ int AddMercInventory(lua_State *L)
 {
 	auto *merc = FindProfileSoldier(Profile(L));
 	const double slot = Integer(L, 2), item = Integer(L, 3), status = Integer(L, 4), count = Integer(L, 5);
-	if (!merc || !InRange(item, 1, MAXITEMS - 1) || item > gMAXITEMS_READ ||
+	if (!merc || !InRange(item, 1, MAXITEMS - 1) || item >= gMAXITEMS_READ ||
+	    Item[static_cast<UINT16>(item)].usItemClass == IC_NONE || Item[static_cast<UINT16>(item)].usItemClass == 0 ||
 	    !InRange(status, 1, 100) || !InRange(count, 1, 255))
 		return 0;
 	OBJECTTYPE object;

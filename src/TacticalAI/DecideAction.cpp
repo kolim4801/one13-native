@@ -2461,11 +2461,11 @@ INT8 DecideActionRed(SOLDIERTYPE *pSoldier, UINT8 ubUnconsciousOK)
 
 	if ( pSoldier->ubProfile != NO_PROFILE )
 	{
+		if ( (pSoldier->ubProfile == QUEEN
 #ifndef JA2UB
-		if ( (pSoldier->ubProfile == QUEEN || pSoldier->ubProfile == JOE) && ubCanMove )
-#else
-		if ( (pSoldier->ubProfile == QUEEN) && ubCanMove )
+			|| pSoldier->ubProfile == JOE
 #endif
+			) && ubCanMove )
 		{
 			if ( gWorldSectorX == 3 && gWorldSectorY == MAP_ROW_P && gbWorldSectorZ == 0 && !gfUseAlternateQueenPosition )
 			{

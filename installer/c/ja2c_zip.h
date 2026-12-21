@@ -56,6 +56,13 @@ bool ja2c_zip_extract_direct_layers(const char* zip_path, const char* dst_dir,
                                      int* files_written_out, Ja2ZipExtractCb cb,
                                      void* userdata, char* err, size_t errsz);
 
+/* Extract entries strictly under subpath (case-insensitive) into dst_dir. */
+bool ja2c_zip_extract_subpath(const char* zip_path, const char* subpath,
+                              const char* dst_dir, bool block_data_slfs,
+                              const Ja2HashSet* base_hashes,
+                              int* files_written_out, Ja2ZipExtractCb cb,
+                              void* userdata, char* err, size_t errsz);
+
 /* SLF v1/v2 format support functions */
 
 /* Validate SLF archive header (532-byte header, bounds, stride 276/280) */

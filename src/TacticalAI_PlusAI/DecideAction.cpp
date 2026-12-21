@@ -1,6 +1,8 @@
 // Modified 2026-12-16 by the JA2 Native Port contributors: read focus and cover counters from Plus AI state, fix class logging bounds and cover lookup, and restrict fence cutting to wire fences.
 // Modified 2026-12-15 by the JA2 Native Port contributors: fix inventory and facing bounds, knife sequencing, adrenaline targeting, boxer path selection, squadleader thresholds, and UB profile handling.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
+#include <stddef.h>
+
 #ifdef PRECOMPILEDHEADERS
 #include "AI All.h"
 #else
@@ -68,6 +70,7 @@ STR8 gStr8Attitude[] = {"DEFENSIVE", "BRAVESOLO", "BRAVEAID", "CUNNINGSOLO", "CU
 STR8 gStr8Orders[] = {"STATIONARY", "ONGUARD", "CLOSEPATROL", "FARPATROL", "POINTPATROL", "ONCALL", "SEEKENEMY", "RNDPTPATROL", "SNIPER"};
 STR8 gStr8Team[] = {"OUR_TEAM", "ENEMY_TEAM", "CREATURE_TEAM", "MILITIA_TEAM", "CIV_TEAM", "LAST_TEAM", "PLAYER_PLAN", "LAN_TEAM_ONE", "LAN_TEAM_TWO", "LAN_TEAM_THREE", "LAN_TEAM_FOUR"};
 STR8 gStr8Class[] = {"SOLDIER_CLASS_NONE", "SOLDIER_CLASS_ADMINISTRATOR", "SOLDIER_CLASS_ELITE", "SOLDIER_CLASS_ARMY", "SOLDIER_CLASS_GREEN_MILITIA", "SOLDIER_CLASS_REG_MILITIA", "SOLDIER_CLASS_ELITE_MILITIA", "SOLDIER_CLASS_CREATURE", "SOLDIER_CLASS_MINER", "SOLDIER_CLASS_ZOMBIE", "SOLDIER_CLASS_TANK"};
+extern const size_t gStr8ClassCount = sizeof(gStr8Class) / sizeof(gStr8Class[0]);
 STR8 gStr8Knowledge[] = {"HEARD_3_TURNS_AGO", "HEARD_2_TURNS_AGO", "HEARD_LAST_TURN", "HEARD_THIS_TURN", "NOT_HEARD_OR_SEEN", "SEEN_CURRENTLY", "SEEN_THIS_TURN", "SEEN_LAST_TURN", "SEEN_2_TURNS_AGO", "SEEN_3_TURNS_AGO"};
 
 extern STR szAction[];
@@ -10186,6 +10189,9 @@ INT8 DecideActionBlack(SOLDIERTYPE *pSoldier)
 
 	// avoid attacking empty vehicle if there is reachable regular opponent
 	if (BestAttack.ubPossible &&
+		BestAttack.ubOpponent != NOBODY &&
+		BestAttack.ubOpponent < TOTAL_SOLDIERS &&
+		MercPtrs[BestAttack.ubOpponent] != NULL &&
 		MercPtrs[BestAttack.ubOpponent]->IsEmptyVehicle() &&
 		!TileIsOutOfBounds(sClosestDisturbance) &&
 		ubThreatID != NOBODY &&
@@ -10778,6 +10784,9 @@ INT8 DecideActionBlack(SOLDIERTYPE *pSoldier)
 		pSoldier->aiData.bAIMorale > MORALE_CONFIDENT &&
 		(!fAnyCover || !fProneSightCover || pSoldier->RushAttackAdvance()) &&
 		(gAnimControl[ pSoldier->usAnimState ].ubEndHeight >= ANIM_CROUCH || !pSoldier->aiData.bUnderFire) &&
+		BestAttack.ubOpponent != NOBODY &&
+		BestAttack.ubOpponent < TOTAL_SOLDIERS &&
+		MercPtrs[BestAttack.ubOpponent] != NULL &&
 		20 + MercPtrs[BestAttack.ubOpponent]->aiData.bShock > BestAttack.ubChanceToReallyHit &&
 		(	fOvercrowded ||
 			pSoldier->RushAttackAdvance() ||

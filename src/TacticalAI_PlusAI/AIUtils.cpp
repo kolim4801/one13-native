@@ -585,7 +585,7 @@ UINT16 DetermineMovementMode(SOLDIERTYPE * pSoldier, INT8 bAction, BOOLEAN fReve
 						(ubStance <= ANIM_CROUCH || !gfTurnBasedAI) &&
 						(ubStance == ANIM_PRONE || IsValidStance(pSoldier, ANIM_PRONE)) &&
 						(bAction == AI_ACTION_GET_CLOSER ||	bAction == AI_ACTION_TAKE_COVER) &&	// no crawling for SEEK_OPPONENT
-						(bAction == AI_ACTION_TAKE_COVER || CountNearbyFences(pSoldier->sGridNo, pSoldier->pathing.bLevel)) == 0)
+						(bAction == AI_ACTION_TAKE_COVER || CountNearbyFences(pSoldier->sGridNo, pSoldier->pathing.bLevel) == 0))
 					{
 						return CRAWLING;
 					}

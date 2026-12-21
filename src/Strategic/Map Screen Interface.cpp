@@ -1686,6 +1686,9 @@ void HandleLeavingOfEquipmentInCurrentSector( UINT32 uiMercId )
 
 void HandleMercLeavingEquipmentInOmerta( UINT32 uiMercId )
 {
+#ifdef JA2UB
+	HandleLeavingOfEquipmentInCurrentSector( uiMercId );
+#else
 	INT32 iSlotIndex = 0;
 
 	// stash the items into a linked list hanging of a free "leave item list" slot
@@ -1699,11 +1702,15 @@ void HandleMercLeavingEquipmentInOmerta( UINT32 uiMercId )
 		// otherwise there's no free slots left (shouldn't ever happen)
 		AssertMsg( FALSE, "HandleMercLeavingEquipmentInOmerta: No more free slots, equipment lost" );
 	}
+#endif
 }
 
 
 void HandleMercLeavingEquipmentInDrassen( UINT32 uiMercId )
 {
+#ifdef JA2UB
+	HandleLeavingOfEquipmentInCurrentSector( uiMercId );
+#else
 	INT32 iSlotIndex = 0;
 
 	// stash the items into a linked list hanging of a free "leave item list" slot
@@ -1717,6 +1724,7 @@ void HandleMercLeavingEquipmentInDrassen( UINT32 uiMercId )
 		// otherwise there's no free slots left (shouldn't ever happen)
 		AssertMsg( FALSE, "HandleMercLeavingEquipmentInDrassen: No more free slots, equipment lost" );
 	}
+#endif
 }
 
 

@@ -10,10 +10,11 @@
 #define RPG_GRENADE_CLASS	101
 
 
+#define MAX_ARMY_ITEM_CHOICES 120
 typedef struct ARMY_GUN_CHOICE_TYPE
 {
 	UINT8		ubChoices;						// how many valid choices there are in this category
-	INT16		bItemNo[50];						// room for up to 50 choices of gun in each category
+	INT16		bItemNo[MAX_ARMY_ITEM_CHOICES];	// Item choices in this category
 
 	UINT32		uiIndex;						
 } ARMY_GUN_CHOICE_TYPE;

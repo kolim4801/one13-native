@@ -1,3 +1,4 @@
+// Modified 2026-12-20 by the JA2 Native Port contributors: start path traversal and AP costing at the current path index.
 // Modified 2026-12-16 by the JA2 Native Port contributors: stop path continuation after starting or cancelling an action.
 // Modified 2026-12-15 by the JA2 Native Port contributors: bound patrol searches and reject invalid patrol counts.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
@@ -643,7 +644,7 @@ INT32 InternalGoAsFarAsPossibleTowards(SOLDIERTYPE *pSoldier, INT32 sDesGrid, IN
  // we'll only go as far along the plotted route as is within our
  // permitted roaming range, and we'll stop as soon as we're down to <= 5 APs
 
- for (sLoop = 0; sLoop < (pSoldier->pathing.usPathDataSize - pSoldier->pathing.usPathIndex); sLoop++)
+ for (sLoop = pSoldier->pathing.usPathIndex; sLoop < pSoldier->pathing.usPathDataSize; sLoop++)
 	{
 	// what is the next gridno in the path?
 
@@ -703,7 +704,7 @@ INT32 InternalGoAsFarAsPossibleTowards(SOLDIERTYPE *pSoldier, INT32 sDesGrid, IN
 	if (gfTurnBasedAI)
 	{
 		// if we're just starting the "costing" process (first gridno)
-		if (sLoop == 0)
+		if (sLoop == pSoldier->pathing.usPathIndex)
 			{
 			/*
 			// first, add any additional costs - such as intermediate animations, etc.

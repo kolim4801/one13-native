@@ -201,10 +201,12 @@ Incident_Stats::AddStat( SOLDIERTYPE* pSoldier, UINT8 aType )
 		{
 			usKills[group]++;
 
+#ifndef JA2UB
 			if ( pSoldier->ubProfile == KINGPIN )
 				usOneTimeEventFlags |= INCIDENT_ONETIMEEVENT_DEATH_KINGPIN;
 			else if ( pSoldier->ubProfile == DARREL )
 				usOneTimeEventFlags |= INCIDENT_ONETIMEEVENT_MASSACRE_HICKS;
+#endif
 		}
 		break;
 

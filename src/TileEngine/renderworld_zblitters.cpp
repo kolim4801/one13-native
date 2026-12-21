@@ -77,6 +77,7 @@ BOOLEAN Blt8BPPDataTo16BPPBufferTransZTransShadowIncObscureClip( UINT16 *pBuffer
 	// calculate the remaining rows and columns to blit
 	BlitLength=((INT32)usWidth-LeftSkip-RightSkip);
 	BlitHeight=((INT32)usHeight-TopSkip-BottomSkip);
+	if ( BlitLength <= 0 || BlitHeight <= 0 ) return TRUE;
 
 	// check if whole thing is clipped
 	if((LeftSkip >=(INT32)usWidth) || (RightSkip >=(INT32)usWidth))
@@ -121,7 +122,7 @@ BOOLEAN Blt8BPPDataTo16BPPBufferTransZTransShadowIncObscureClip( UINT16 *pBuffer
 
 	pZArray=pZInfo->pbZChange;
 
-	if(LeftSkip >= usZColsToGo)
+	if(LeftSkip >= pZInfo->ubFirstZStripWidth)
 	{
 		// Index into array after doing left clipping
 		usZStartIndex=1 + ((LeftSkip-pZInfo->ubFirstZStripWidth)/20);
@@ -518,6 +519,7 @@ BOOLEAN Blt8BPPDataTo16BPPBufferTransZTransShadowIncClip( UINT16 *pBuffer, UINT3
 	// calculate the remaining rows and columns to blit
 	BlitLength=((INT32)usWidth-LeftSkip-RightSkip);
 	BlitHeight=((INT32)usHeight-TopSkip-BottomSkip);
+	if ( BlitLength <= 0 || BlitHeight <= 0 ) return TRUE;
 
 	// check if whole thing is clipped
 	if((LeftSkip >=(INT32)usWidth) || (RightSkip >=(INT32)usWidth))
@@ -562,7 +564,7 @@ BOOLEAN Blt8BPPDataTo16BPPBufferTransZTransShadowIncClip( UINT16 *pBuffer, UINT3
 
 	pZArray=pZInfo->pbZChange;
 
-	if(LeftSkip >= usZColsToGo)
+	if(LeftSkip >= pZInfo->ubFirstZStripWidth)
 	{
 		// Index into array after doing left clipping
 		usZStartIndex=1 + ((LeftSkip-pZInfo->ubFirstZStripWidth)/20);
@@ -1300,6 +1302,7 @@ BOOLEAN Blt8BPPDataTo16BPPBufferTransZIncClip( UINT16 *pBuffer, UINT32 uiDestPit
 	// calculate the remaining rows and columns to blit
 	BlitLength=((INT32)usWidth-LeftSkip-RightSkip);
 	BlitHeight=((INT32)usHeight-TopSkip-BottomSkip);
+	if ( BlitLength <= 0 || BlitHeight <= 0 ) return TRUE;
 
 	// check if whole thing is clipped
 	if((LeftSkip >=(INT32)usWidth) || (RightSkip >=(INT32)usWidth))
@@ -1709,6 +1712,7 @@ BOOLEAN Blt8BPPDataTo16BPPBufferTransZIncClipZSameZBurnsThrough( UINT16 *pBuffer
 	// calculate the remaining rows and columns to blit
 	BlitLength=((INT32)usWidth-LeftSkip-RightSkip);
 	BlitHeight=((INT32)usHeight-TopSkip-BottomSkip);
+	if ( BlitLength <= 0 || BlitHeight <= 0 ) return TRUE;
 
 	// check if whole thing is clipped
 	if((LeftSkip >=(INT32)usWidth) || (RightSkip >=(INT32)usWidth))
@@ -2124,6 +2128,7 @@ BOOLEAN Blt8BPPDataTo16BPPBufferTransZIncObscureClip( UINT16 *pBuffer, UINT32 ui
 	// calculate the remaining rows and columns to blit
 	BlitLength=((INT32)usWidth-LeftSkip-RightSkip);
 	BlitHeight=((INT32)usHeight-TopSkip-BottomSkip);
+	if ( BlitLength <= 0 || BlitHeight <= 0 ) return TRUE;
 
 	// check if whole thing is clipped
 	if((LeftSkip >=(INT32)usWidth) || (RightSkip >=(INT32)usWidth))

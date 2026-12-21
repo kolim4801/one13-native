@@ -2,7 +2,7 @@
 ; Built on Linux via makensis (NSIS 3.x) by scripts/build-windows.sh
 
 !ifndef JA2N_VERSION
-  !define JA2N_VERSION "1.6.3"
+  !define JA2N_VERSION "1.6.4"
 !endif
 !ifndef JA2N_STAGE
   !if /FileExists "build\release-stage-win64\LICENSE"
@@ -134,6 +134,10 @@ Section "Uninstall"
   Delete "$INSTDIR\VERSION"
   Delete "$INSTDIR\SETUP-WINDOWS.txt"
   Delete "$INSTDIR\Play.bat"
+  Delete "$INSTDIR\Play Jagged Alliance 2.bat"
+  Delete "$INSTDIR\JA2 Campaigns.bat"
+  Delete "$INSTDIR\JA2 Launcher.bat"
+  Delete "$INSTDIR\.ja2n-install.json"
   Delete "$INSTDIR\Uninstall.exe"
   ; Note: keep $INSTDIR\game (contains user game data & Profiles\SavedGames) unless empty
   RMDir "$INSTDIR"

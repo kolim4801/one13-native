@@ -4942,15 +4942,19 @@ void CycleItemDescriptionItem( INT16 sX, INT16 sY )
 
 INT16 CycleItems( INT16 usOldItem )
 {
+	if ( gMAXITEMS_READ <= 1 ) return 0;
+
+	UINT32 tries = 0;
 	if ( _KeyDown( SHIFT ) )
 	{
 		--usOldItem;
-		if ( usOldItem < 1 )
+		if ( usOldItem < 1 || usOldItem >= gMAXITEMS_READ )
 		{
 			usOldItem = gMAXITEMS_READ - 1;
 		}
-		while ( usOldItem > 0 && ( Item[usOldItem].usItemClass == IC_NONE || Item[usOldItem].usItemClass == 0 ))
+		while ( tries < gMAXITEMS_READ && usOldItem > 0 && ( Item[usOldItem].usItemClass == IC_NONE || Item[usOldItem].usItemClass == 0 ))
 		{
+			++tries;
 			--usOldItem;
 			if(usOldItem < 1)
 				usOldItem = gMAXITEMS_READ - 1;
@@ -4959,19 +4963,20 @@ INT16 CycleItems( INT16 usOldItem )
 	else
 	{
 		++usOldItem;
-		if ( usOldItem > gMAXITEMS_READ )
+		if ( usOldItem < 0 || usOldItem >= gMAXITEMS_READ )
 		{
 			usOldItem = 0;
 		}
-		while ( usOldItem < gMAXITEMS_READ && (Item[usOldItem].usItemClass == IC_NONE || Item[usOldItem].usItemClass == 0) )
+		while ( tries < gMAXITEMS_READ && usOldItem < gMAXITEMS_READ && (Item[usOldItem].usItemClass == IC_NONE || Item[usOldItem].usItemClass == 0) )
 		{
+			++tries;
 			++usOldItem;
 			if ( usOldItem >= gMAXITEMS_READ )
 				usOldItem = 1;
 		}
 	}
 
-	if ( usOldItem > gMAXITEMS_READ )
+	if ( usOldItem >= gMAXITEMS_READ || tries == gMAXITEMS_READ )
 	{
 		usOldItem = 0;
 	}

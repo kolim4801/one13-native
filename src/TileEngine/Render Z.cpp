@@ -1,3 +1,4 @@
+// Modified 2026-12-20: Fix duplicate rotting corpse roof offset.
 #include "Render Z.h"
 #include "worlddef.h"
 #include "renderworld.h"
@@ -65,10 +66,6 @@ INT16 OnRoofZLevel( INT16 sMapX, INT16 sMapY, INT16& sWorldY, UINT32 uiLevelNode
 {
 	sWorldY = GetMapXYWorldY( sMapX, sMapY );
 
-	if ( uiLevelNodeFlags & LEVELNODE_ROTTINGCORPSE )
-	{
-		sWorldY += ( WALL_HEIGHT + 40 );
-	}
 	if ( uiLevelNodeFlags & LEVELNODE_ROTTINGCORPSE )
 	{
 		sWorldY += ( WALL_HEIGHT + 40 );

@@ -2087,6 +2087,8 @@ BOOLEAN InternalTacticalRemoveSoldier( UINT16 usSoldierIndex, BOOLEAN fRemoveVeh
 	}
 
 	pSoldier = MercPtrs[ usSoldierIndex ];
+	if ( pSoldier == NULL )
+		return FALSE;
 
 	return TacticalRemoveSoldierPointer( pSoldier, fRemoveVehicle );
 }

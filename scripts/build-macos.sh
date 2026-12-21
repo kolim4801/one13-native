@@ -337,7 +337,8 @@ for top in ('installer', 'manifests/lang'):  # includes installer/plus_ai
             p = os.path.join(root, f)
             files.append((p, p, 0o755 if os.access(p, os.X_OK) else 0o644))
 for p in ('tools/unified-item-pool.py', 'tools/ub-sector-audit.py',
-          'tools/metavira-to-113.py', 'tools/aimnas-bigmap-complete.py'):
+          'tools/metavira-to-113.py', 'tools/aimnas-bigmap-complete.py',
+          'tools/iov-arsenal-merge.py'):
     files.append((p, p, 0o755))
 for p in ('README.md', 'CREDITS.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', 'LEGAL.md', 'docs/user-guide.md',
           'Shaders/xbr/xbr-lv2-noblend.glsl',
@@ -452,7 +453,7 @@ def sha256_file(p):
             h.update(chunk)
     return h.hexdigest()
 for c in doc.get('components', []):
-    if c.get('id') in ('hud-scenery', 'legion2-languages'):
+    if c.get('id') in ('hud-scenery', 'legion2-languages') or c.get('permission') == 'upstream_direct':
         continue
     arc = c.get('download_archive') or c.get('archive')
     if not arc:

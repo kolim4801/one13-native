@@ -157,6 +157,8 @@ void RTHandleAI( SOLDIERTYPE * pSoldier )
 					// the item pool index was stored in the special data field
 					pSoldier->aiData.uiPendingActionData1 = pSoldier->iNextActionSpecialData;
 				}
+
+				pSoldier->iNextActionSpecialData = 0;
 			}			
 			else if (!TileIsOutOfBounds(pSoldier->sAbsoluteFinalDestination))
 			{
@@ -172,6 +174,11 @@ void RTHandleAI( SOLDIERTYPE * pSoldier )
 			}
 			else
 			{
+				pSoldier->aiData.bNextAction = AI_ACTION_NONE;
+				pSoldier->aiData.usNextActionData = 0;
+				pSoldier->aiData.bNextTargetLevel = 0;
+				pSoldier->iNextActionSpecialData = 0;
+
 				if (!(gTacticalStatus.uiFlags & ENGAGED_IN_CONV))
 				{
                     if(!pSoldier->ai_masterplan_) // if the Soldier has no plan, create one

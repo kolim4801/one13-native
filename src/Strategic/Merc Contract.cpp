@@ -1163,7 +1163,10 @@ void NotifyPlayerOfMercDepartureAndPromptEquipmentPlacement( SOLDIERTYPE *pSoldi
 	CHAR16 sString[ 1024 ];
 	BOOLEAN fInSector = FALSE;
 //	INT16					zTownIDString[50];
-	CHAR16				zShortTownIDString[ 50 ], zShortDropOffString[ 50 ], zDropOffString[ 50 ];
+	CHAR16				zShortTownIDString[ 50 ];
+#ifndef JA2UB
+	CHAR16				zShortDropOffString[ 50 ], zDropOffString[ 50 ];
+#endif
 
 	// use YES/NO Pop up box, settup for particular screen
 	SGPRect pCenteringRect= {0 + xResOffset, 0 + yResOffset, SCREEN_WIDTH - xResOffset, SCREEN_HEIGHT - yResOffset};
@@ -1193,10 +1196,12 @@ void NotifyPlayerOfMercDepartureAndPromptEquipmentPlacement( SOLDIERTYPE *pSoldi
 		fAddRehireButton = FALSE;
 	}
 
+#ifndef JA2UB
 	//if the character is an RPC
 	//if( pSoldier->ubProfile >= FIRST_RPC && pSoldier->ubProfile < FIRST_NPC )
 	//new profiles by Jazz
 	if ( gProfilesRPC[pSoldier->ubProfile].ProfilId == pSoldier->ubProfile )
+#endif
 	{
 		if( gMercProfiles[ pSoldier->ubProfile ].bSex == MALE )
 		{
@@ -1209,6 +1214,7 @@ void NotifyPlayerOfMercDepartureAndPromptEquipmentPlacement( SOLDIERTYPE *pSoldi
 		fInSector = TRUE;
 	}
 
+#ifndef JA2UB
 	// check if drassen controlled
 	else if( StrategicMap[	( AIRPORT_X + ( MAP_WORLD_X * AIRPORT_Y ) ) ].fEnemyControlled == FALSE )
 	{
@@ -1276,6 +1282,7 @@ void NotifyPlayerOfMercDepartureAndPromptEquipmentPlacement( SOLDIERTYPE *pSoldi
 		}
 	}
 
+#endif
 	/// which screen are we in?
 	if ( (guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) )
 	{
@@ -1349,6 +1356,9 @@ void MercDepartEquipmentBoxCallBack( UINT8 bExitValue )
 	}
 	else
 	{
+#ifdef JA2UB
+		HandleLeavingOfEquipmentInCurrentSector( pLeaveSoldier->ubID );
+#else
 		// no
 		if( StrategicMap[ AIRPORT_X + ( AIRPORT_Y * MAP_WORLD_X ) ].fEnemyControlled == FALSE )
 		{
@@ -1358,6 +1368,7 @@ void MercDepartEquipmentBoxCallBack( UINT8 bExitValue )
 		{
 			HandleMercLeavingEquipmentInOmerta( pLeaveSoldier->ubID );
 		}
+#endif
 	}
 
 

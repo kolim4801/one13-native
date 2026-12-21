@@ -1057,10 +1057,12 @@ BOOLEAN LoadCivQuotesFromLoadGameFile( HWFILE hFile )
 void PossiblyStartEnemyTaunt( SOLDIERTYPE *pCiv, TAUNTTYPE iTauntType, UINT32 uiTargetID )
 {
 	SOLDIERTYPE *pTarget = NULL;
-	if( uiTargetID != NOBODY )
+	if( uiTargetID != NOBODY && ( uiTargetID >= TOTAL_SOLDIERS || MercPtrs[uiTargetID] == NULL ) )
 	{
-		pTarget = MercPtrs[uiTargetID];
+		return;
 	}
+	if( uiTargetID != NOBODY )
+		pTarget = MercPtrs[uiTargetID];
 	if (is_networked)	// No taunts in multiplayer
 		return;
 

@@ -89,7 +89,8 @@ for top in ('installer', 'manifests/lang'):
             p = os.path.join(root, f)
             files.append((p, p, 0o755 if os.access(p, os.X_OK) else 0o644))
 for p in ('tools/unified-item-pool.py', 'tools/ub-sector-audit.py',
-          'tools/metavira-to-113.py', 'tools/aimnas-bigmap-complete.py'):
+          'tools/metavira-to-113.py', 'tools/aimnas-bigmap-complete.py',
+          'tools/iov-arsenal-merge.py'):
     files.append((p, p, 0o755))
 for p in ('README.md', 'CREDITS.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', 'LEGAL.md', 'docs/user-guide.md',
           'Shaders/xbr/xbr-lv2-noblend.glsl',
@@ -176,7 +177,7 @@ if mods_dir:
     comp_doc = json.load(open('installer/manifests/components.json', encoding='utf-8'))
     mods_list = []
     for c in comp_doc.get('components', []):
-        if c.get('id') in ('hud-scenery', 'legion2-languages'):
+        if c.get('id') in ('hud-scenery', 'legion2-languages') or c.get('permission') == 'upstream_direct':
             continue
         arc = c.get('download_archive') or c.get('archive')
         if not arc:

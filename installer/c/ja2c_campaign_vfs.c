@@ -1,8 +1,20 @@
+#if defined(__linux__)
+#define _GNU_SOURCE
+#elif defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "ja2c_campaign.h"
 #include "ja2c_zip.h"
+#ifdef __linux__
+#include <fcntl.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 typedef struct {
     char path[JA2C_MAX_PATH];
@@ -57,9 +69,14 @@ static void add_layer(char layers[][64], size_t* count, size_t cap, const char* 
 static bool path_has_symlink_under(const char* root, const char* full_path) {
     if (!root || !root[0] || !full_path || !full_path[0] || ja2c_is_symlink(root)) return true;
     size_t root_len = strlen(root);
-    while (root_len > 1 && root[root_len - 1] == '/') --root_len;
+    while (root_len > 1 && (root[root_len - 1] == '/'
+#ifdef _WIN32
+                           || root[root_len - 1] == '\\'
+#endif
+                           )) --root_len;
     if (strncmp(root, full_path, root_len) != 0 ||
-        (full_path[root_len] != '\0' && full_path[root_len] != '/')) return true;
+        (root[root_len - 1] != '/' && full_path[root_len] != '\0' &&
+         full_path[root_len] != '/')) return true;
 
     char current[JA2C_MAX_PATH];
     if (root_len >= sizeof(current)) return true;
@@ -72,7 +89,7 @@ static bool path_has_symlink_under(const char* root, const char* full_path) {
         size_t part_len = end ? (size_t)(end - part) : strlen(part);
         size_t current_len = strlen(current);
         if (part_len == 0 || current_len + 1 + part_len >= sizeof(current)) return true;
-        current[current_len++] = '/';
+        if (current[current_len - 1] != '/') current[current_len++] = '/';
         memcpy(current + current_len, part, part_len);
         current[current_len + part_len] = '\0';
         if (ja2c_is_symlink(current)) return true;
@@ -81,6 +98,228 @@ static bool path_has_symlink_under(const char* root, const char* full_path) {
         while (*part == '/') ++part;
     }
     return false;
+}
+
+static bool is_regular_non_symlink(const char* path) {
+    if (ja2c_is_symlink(path)) return false;
+#ifdef _WIN32
+    struct _stat st;
+    return _stat(path, &st) == 0 && (st.st_mode & _S_IFMT) == _S_IFREG;
+#else
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+
+static bool iov_find_drop_file(const char* rel, const char* src, bool is_dir, bool is_symlink,
+                               uint64_t size, void* userdata) {
+    (void)size;
+    const char* suffix = strchr(rel, '/');
+    if (is_dir || is_symlink || !suffix || suffix == rel ||
+        ja2c_strcasecmp(suffix, "/TableData/Inventory/EnemyGunChoices.xml") != 0 ||
+        !is_regular_non_symlink(src)) return true;
+    *(bool*)userdata = true;
+    return false;
+}
+
+static bool iov_find_table_file(const char* root, const char* subdir, const char* name,
+                                char path[JA2C_MAX_PATH]) {
+    char table_data[JA2C_MAX_PATH], table_dir[JA2C_MAX_PATH];
+    return ja2c_ci_find(root, "TableData", table_data, sizeof(table_data)) &&
+           !ja2c_is_symlink(table_data) && ja2c_is_dir(table_data) &&
+           ja2c_ci_find(table_data, subdir, table_dir, sizeof(table_dir)) &&
+           !ja2c_is_symlink(table_dir) && ja2c_is_dir(table_dir) &&
+           ja2c_ci_find(table_dir, name, path, JA2C_MAX_PATH) && is_regular_non_symlink(path);
+}
+
+static bool iov_arsenal_ready(const char* root, const char* required_cid) {
+    if (ja2c_is_symlink(root) || !ja2c_is_dir(root)) return false;
+    char pool[JA2C_MAX_PATH], drops[JA2C_MAX_PATH], file[JA2C_MAX_PATH];
+    if (!ja2c_ci_find(root, "Pool", pool, sizeof(pool)) ||
+        ja2c_is_symlink(pool) || !ja2c_is_dir(pool) ||
+        !ja2c_ci_find(pool, ".iov-arsenal-v1", file, sizeof(file)) ||
+        !is_regular_non_symlink(file) ||
+        !iov_find_table_file(pool, "Items", "Items.xml", file) ||
+        !ja2c_ci_find(root, "Drops", drops, sizeof(drops)) ||
+        ja2c_is_symlink(drops) || !ja2c_is_dir(drops)) return false;
+
+    if (required_cid && required_cid[0]) {
+        char drop_dir[JA2C_MAX_PATH];
+        return ja2c_ci_find(drops, required_cid, drop_dir, sizeof(drop_dir)) &&
+               !ja2c_is_symlink(drop_dir) && ja2c_is_dir(drop_dir) &&
+               iov_find_table_file(drop_dir, "Inventory", "EnemyGunChoices.xml", file);
+    }
+
+    bool found = false;
+    ja2c_walk_dir(drops, iov_find_drop_file, &found);
+    return found;
+}
+
+typedef struct {
+    char* rel_path;
+    uint64_t size;
+    char sha256[65];
+} IovTableEntry;
+
+typedef struct {
+    IovTableEntry* entries;
+    size_t count;
+    size_t cap;
+} IovTableEntries;
+
+static bool iov_collect_table_entry(const char* rel_path, const char* full_path, bool is_dir,
+                                    bool is_symlink, uint64_t size, void* userdata) {
+    if (is_dir || is_symlink || !is_regular_non_symlink(full_path)) return true;
+
+    IovTableEntries* table = userdata;
+    if (table->count == table->cap) {
+        if (table->cap > SIZE_MAX / sizeof(*table->entries) / 2) return false;
+        size_t cap = table->cap ? table->cap * 2 : 64;
+        IovTableEntry* entries = realloc(table->entries, cap * sizeof(*entries));
+        if (!entries) return false;
+        table->entries = entries;
+        table->cap = cap;
+    }
+
+    IovTableEntry* entry = &table->entries[table->count];
+    if (!ja2c_sha256_file(full_path, entry->sha256)) return false;
+    size_t path_len = strlen(rel_path) + 1;
+    entry->rel_path = malloc(path_len);
+    if (!entry->rel_path) return false;
+    memcpy(entry->rel_path, rel_path, path_len);
+    entry->size = size;
+    ++table->count;
+    return true;
+}
+
+static int iov_compare_table_entries(const void* lhs, const void* rhs) {
+    const IovTableEntry* a = lhs;
+    const IovTableEntry* b = rhs;
+    return strcmp(a->rel_path, b->rel_path);
+}
+
+static bool iov_table_fingerprint(const char* root, char digest[65]) {
+    char table_data[JA2C_MAX_PATH];
+    bool found = ja2c_ci_find(root, "TableData", table_data, sizeof(table_data));
+    if (found && ja2c_is_symlink(table_data)) return false;
+    if (!found || !ja2c_is_dir(table_data)) {
+        ja2c_sha256_bytes("no-tabledata", sizeof("no-tabledata") - 1, digest);
+        return true;
+    }
+
+    IovTableEntries table = { 0 };
+    bool ok = ja2c_walk_dir(table_data, iov_collect_table_entry, &table);
+    if (ok) {
+        if (table.count > 1)
+            qsort(table.entries, table.count, sizeof(*table.entries), iov_compare_table_entries);
+        ja2c_sha256_bytes("tabledata", sizeof("tabledata") - 1, digest);
+        for (size_t i = 0; i < table.count; ++i) {
+            const IovTableEntry* entry = &table.entries[i];
+            /* Fixed-width digests and size followed by the relative path. */
+            uint8_t input[64 + 64 + 8 + JA2C_MAX_PATH];
+            memcpy(input, digest, 64);
+            memcpy(input + 64, entry->sha256, 64);
+            for (size_t j = 0; j < 8; ++j)
+                input[128 + j] = (uint8_t)(entry->size >> (56 - 8 * j));
+            size_t path_len = strlen(entry->rel_path);
+            memcpy(input + 136, entry->rel_path, path_len);
+            ja2c_sha256_bytes(input, 136 + path_len, digest);
+        }
+    }
+    for (size_t i = 0; i < table.count; ++i) free(table.entries[i].rel_path);
+    free(table.entries);
+    return ok;
+}
+
+static bool iov_input_fingerprint(const char* game_dir, const char* stock_dir, const char* iov_src,
+                                  const char* cjson, const char* merger, const char* base_dir,
+                                  char fp[13]) {
+    const char* roots[] = { stock_dir, iov_src };
+    char digests[5 * 64 + 1];
+    for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
+        if (path_has_symlink_under(game_dir, roots[i]) ||
+            !iov_table_fingerprint(roots[i], digests + i * 64)) return false;
+    }
+    if (!is_regular_non_symlink(cjson) || !ja2c_sha256_file(cjson, digests + 2 * 64) ||
+        !is_regular_non_symlink(merger) || !ja2c_sha256_file(merger, digests + 3 * 64)) return false;
+    if (base_dir && !path_has_symlink_under(game_dir, base_dir)) {
+        if (!iov_table_fingerprint(base_dir, digests + 4 * 64)) return false;
+    } else {
+        ja2c_sha256_bytes("no-base", sizeof("no-base") - 1, digests + 4 * 64);
+    }
+
+    char hash[65];
+    ja2c_sha256_bytes(digests, sizeof(digests) - 1, hash);
+    memcpy(fp, hash, 12);
+    fp[12] = '\0';
+    return true;
+}
+
+static bool iov_publish_stage(const char* stage, const char* target) {
+#if defined(__linux__)
+    return renameat2(AT_FDCWD, stage, AT_FDCWD, target, RENAME_NOREPLACE) == 0;
+#elif defined(__APPLE__)
+    return renamex_np(stage, target, RENAME_EXCL) == 0;
+#elif defined(_WIN32)
+    return rename(stage, target) == 0;
+#else
+    return !ja2c_file_exists(target) && !ja2c_is_symlink(target) && rename(stage, target) == 0;
+#endif
+}
+
+static bool iov_publish_arsenal(const char* stage, const char* target, const char* req_cid) {
+    if (!ja2c_is_dir(target) || ja2c_is_symlink(target) || iov_arsenal_ready(target, req_cid))
+        return iov_publish_stage(stage, target);
+
+    char broken[JA2C_MAX_PATH];
+    int len = snprintf(broken, sizeof(broken), "%s.broken", stage);
+    if (len < 0 || (size_t)len >= sizeof(broken) || !iov_publish_stage(target, broken))
+        return false;
+
+    if (iov_publish_stage(stage, target)) {
+        if (!ja2c_remove_tree(broken))
+            fprintf(stderr, "warning: could not remove old IoV arsenal at %s.\n", broken);
+        return true;
+    }
+    if (!iov_publish_stage(broken, target))
+        fprintf(stderr, "warning: could not restore old IoV arsenal from %s.\n", broken);
+    return false;
+}
+
+static void iov_build_arsenal(const char* game_dir, const char* shared, const char* iov_target,
+                              const char* stock_dir, const char* iov_src, const char* cjson,
+                              const char* merger, const char* base_dir, const char* req_cid) {
+    char stage_path[JA2C_MAX_PATH];
+    int len = snprintf(stage_path, sizeof(stage_path), "%s/.ja2n-iov-stage.XXXXXX", shared);
+    if (len < 0 || (size_t)len >= sizeof(stage_path)) return;
+    const char* stage = ja2c_mkdtemp(stage_path);
+    if (!stage) return;
+
+    char pool_tmp[JA2C_MAX_PATH], drops_tmp[JA2C_MAX_PATH];
+    ja2c_ci_dst(stage, "Pool", pool_tmp, sizeof(pool_tmp));
+    ja2c_ci_dst(stage, "Drops", drops_tmp, sizeof(drops_tmp));
+    if (pool_tmp[0] && drops_tmp[0]) {
+        const char* argv[] = {
+            "python3", merger, "--stock-dir", stock_dir, "--iov-dir", iov_src,
+            "--out-dir", pool_tmp, "--drops-out", drops_tmp, "--campaigns-json", cjson,
+            base_dir ? "--base-data-dir" : NULL, base_dir, NULL
+        };
+        char output[1];
+        int ec = -1;
+        int rc = ja2c_run_process(argv, NULL, NULL, output, sizeof(output), &ec);
+#ifdef _WIN32
+        if ((rc != 0 || ec != 0) && ja2c_remove_tree(pool_tmp) && ja2c_remove_tree(drops_tmp)) {
+            argv[0] = "python";
+            rc = ja2c_run_process(argv, NULL, NULL, output, sizeof(output), &ec);
+        }
+#endif
+        if (rc == 0 && ec == 0 && iov_arsenal_ready(stage, req_cid) &&
+            !path_has_symlink_under(game_dir, iov_target) &&
+            iov_publish_arsenal(stage, iov_target, req_cid)) return;
+    }
+    if (!ja2c_remove_tree(stage)) {
+        fprintf(stderr, "warning: could not remove IoV staging directory.\n");
+    }
 }
 
 static bool is_ub_sector_zip(const char* rel_path, char* out_dat, size_t out_sz) {
@@ -311,9 +550,17 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
         return false;
     }
     const Ja2CampaignMeta* camp = ja2c_find_campaign(cat, campaign_id);
-    if (!camp) {
-        if (err && errsz) snprintf(err, errsz, "Unknown campaign: %s", campaign_id);
-        return false;
+    bool in_catalog = camp != NULL;
+    bool safe_cid = campaign_id[0] && !strchr(campaign_id, '/') && !strchr(campaign_id, '\\') &&
+                    !strchr(campaign_id, ':') && !strstr(campaign_id, "..") && strcmp(campaign_id, ".") != 0;
+    const char* req_cid = (in_catalog && safe_cid) ? campaign_id : NULL;
+    if (!in_catalog) {
+        if (!safe_cid || strlen(campaign_id) >= sizeof(camp->id) || strpbrk(campaign_id, "\r\n")) {
+            if (err && errsz) snprintf(err, errsz, "Invalid custom campaign ID");
+            return false;
+        }
+        static const Ja2CampaignMeta custom_campaign = { 0 };
+        camp = &custom_campaign;
     }
 
     Ja2LauncherPrefs prefs;
@@ -321,6 +568,16 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
     else ja2c_load_launcher_prefs(game_dir, &prefs);
 
     char prof_rel[160], profile[JA2C_MAX_PATH], prof_sg[JA2C_MAX_PATH], shared[JA2C_MAX_PATH], pool[JA2C_MAX_PATH];
+    char profiles_dir[JA2C_MAX_PATH];
+    ja2c_ci_dst(game_dir, "Profiles", profiles_dir, sizeof(profiles_dir));
+    ja2c_ci_dst(game_dir, "Profiles/Shared", shared, sizeof(shared));
+    ja2c_ci_dst(shared, "UnifiedPool", pool, sizeof(pool));
+    bool safe_pool_path = profiles_dir[0] && shared[0] && !path_has_symlink_under(game_dir, pool);
+    if (!safe_pool_path) {
+        if (err && errsz) snprintf(err, errsz, "Unsafe UnifiedPool symlink path");
+        return false;
+    }
+
     snprintf(prof_rel, sizeof(prof_rel), "%s%s", camp->profile_dir[0] ? camp->profile_dir : "Profiles/UserProfile_113", plus_ai ? "_AI" : "");
     ja2c_ci_dst(game_dir, prof_rel, profile, sizeof(profile));
     ja2c_ci_dst(profile, "SavedGames", prof_sg, sizeof(prof_sg));
@@ -333,9 +590,51 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
         ja2c_mkdir_p(lsg);
     }
 
-    ja2c_ci_dst(game_dir, "Profiles/Shared", shared, sizeof(shared));
-    ja2c_ci_dst(shared, "UnifiedPool", pool, sizeof(pool));
     ja2c_mkdir_p(pool);
+
+    char chosen_iov[JA2C_MAX_PATH] = "";
+    {
+        char iov_src[JA2C_MAX_PATH], stock_dir[JA2C_MAX_PATH], cjson[JA2C_MAX_PATH];
+        char prefix_dir[JA2C_MAX_PATH], merger[JA2C_MAX_PATH], base_dir[JA2C_MAX_PATH], fp[13];
+        ja2c_parent_dir(prefix_dir, sizeof(prefix_dir), game_dir);
+        if (!ja2c_ci_find(game_dir, "Data", base_dir, sizeof(base_dir)) ||
+            path_has_symlink_under(game_dir, base_dir) ||
+            !ja2c_is_dir(base_dir)) {
+            base_dir[0] = '\0';
+        }
+        const char* base = base_dir[0] ? base_dir : NULL;
+        if (ja2c_ci_find(game_dir, "Data-IoV-Arsenal-Src", iov_src, sizeof(iov_src)) &&
+            ja2c_is_dir(iov_src) && !ja2c_is_symlink(iov_src) &&
+            ja2c_ci_find(game_dir, "Data-1.13", stock_dir, sizeof(stock_dir)) &&
+            ja2c_is_dir(stock_dir) && !ja2c_is_symlink(stock_dir) && !ja2c_is_symlink(prefix_dir) &&
+            ja2c_ci_find(prefix_dir, "installer/manifests/campaigns.json", cjson, sizeof(cjson)) &&
+            !path_has_symlink_under(prefix_dir, cjson) &&
+            ja2c_ci_find(prefix_dir, "tools/iov-arsenal-merge.py", merger, sizeof(merger)) &&
+            !path_has_symlink_under(prefix_dir, merger) &&
+            iov_input_fingerprint(game_dir, stock_dir, iov_src, cjson, merger, base, fp)) {
+            char iov_name[sizeof("IoVArsenal-") + 12], iov_target[JA2C_MAX_PATH];
+            snprintf(iov_name, sizeof(iov_name), "IoVArsenal-%s", fp);
+            ja2c_ci_dst(shared, iov_name, iov_target, sizeof(iov_target));
+            if (!path_has_symlink_under(game_dir, iov_target)) {
+                bool ready = iov_arsenal_ready(iov_target, req_cid);
+                if (!ready) {
+                    iov_build_arsenal(game_dir, shared, iov_target, stock_dir, iov_src, cjson,
+                                      merger, base, req_cid);
+                    ready = !path_has_symlink_under(game_dir, iov_target) &&
+                            iov_arsenal_ready(iov_target, req_cid);
+                    if (!ready) fprintf(stderr, "warning: IoV arsenal merge or installation failed.\n");
+                }
+                if (ready) snprintf(chosen_iov, sizeof(chosen_iov), "%s", iov_target);
+            }
+        }
+    }
+    if (!chosen_iov[0]) {
+        char iov_fallback[JA2C_MAX_PATH];
+        ja2c_ci_dst(shared, "IoVArsenal", iov_fallback, sizeof(iov_fallback));
+        if (!path_has_symlink_under(game_dir, iov_fallback) &&
+            iov_arsenal_ready(iov_fallback, req_cid))
+            snprintf(chosen_iov, sizeof(chosen_iov), "%s", iov_fallback);
+    }
 
     /* Populate shared UnifiedPool from Data-1.13 / Data */
     char pool_items[JA2C_MAX_PATH];
@@ -368,7 +667,7 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
     }
 
     bool is_ub = (strcmp(camp->engine, "ja2-ub") == 0);
-    VfsMount* mounts = (VfsMount*)calloc(256, sizeof(VfsMount));
+    VfsMount* mounts = (VfsMount*)calloc(320, sizeof(VfsMount));
     if (!mounts) return false;
     size_t mcount = 0;
 
@@ -377,7 +676,7 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
     ja2c_ci_dst(game_dir, "Data-UB", ub_dir, sizeof(ub_dir));
     ja2c_ci_dst(game_dir, "Data-UB-GOG", ub_gog, sizeof(ub_gog));
     bool use_ub_gog = is_ub && ja2c_ci_find(ub_gog, "FACES.SLF", t1, sizeof(t1)) && ja2c_ci_find(ub_gog, "TILESETS.SLF", t2, sizeof(t2));
-    add_dir_slfs(mounts, &mcount, 256, use_ub_gog ? ub_gog : data_dir, is_ub && !use_ub_gog);
+    add_dir_slfs(mounts, &mcount, 320, use_ub_gog ? ub_gog : data_dir, is_ub && !use_ub_gog);
     if (use_ub_gog) {
         static const char* const lang_slfs[8] = {
             "GERMAN.SLF", "FRENCH.SLF", "POLISH.SLF", "RUSSIAN.SLF",
@@ -387,7 +686,7 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
             char lslf[JA2C_MAX_PATH];
             if (!ja2c_ci_find(ub_gog, lang_slfs[li], lslf, sizeof(lslf)) &&
                 ja2c_ci_find(data_dir, lang_slfs[li], lslf, sizeof(lslf))) {
-                add_mount(mounts, &mcount, 256, lslf, "LIBRARY", "");
+                add_mount(mounts, &mcount, 320, lslf, "LIBRARY", "");
             }
         }
     }
@@ -402,11 +701,11 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
             char bd[JA2C_MAX_PATH], mp[JA2C_MAX_PATH];
             if (ja2c_ci_find(game_dir, ubs[i], bd, sizeof(bd)) &&
                 ja2c_ci_find(bd, "Campaigns/Unfinished Business/MAPS.SLF", mp, sizeof(mp))) {
-                add_mount(mounts, &mcount, 256, mp, "LIBRARY", "Maps");
+                add_mount(mounts, &mcount, 320, mp, "LIBRARY", "Maps");
                 break;
             }
         }
-        add_dir_slfs(mounts, &mcount, 256, ub_dir, false);
+        add_dir_slfs(mounts, &mcount, 320, ub_dir, false);
         if (use_ub_gog) snprintf(layers[lcount++], 64, "Data-UB-GOG");
         snprintf(layers[lcount++], 64, "Data-UB");
         snprintf(layers[lcount++], 64, "Data-UB/AddOns/Data-UB-1.13");
@@ -420,10 +719,10 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
         char lp[JA2C_MAX_PATH];
         if (!ja2c_ci_find(game_dir, layers[i], lp, sizeof(lp)) || !ja2c_is_dir(lp)) continue;
         if (strcmp(lp, data_dir) != 0 && strcmp(lp, ub_gog) != 0 && (!is_ub || strcmp(lp, ub_dir) != 0)) {
-            add_dir_slfs(mounts, &mcount, 256, lp, false);
+            add_dir_slfs(mounts, &mcount, 320, lp, false);
         }
-        add_mount(mounts, &mcount, 256, lp, "DIRECTORY", "");
-        if (is_ub) mount_ub_campaign_maps(mounts, &mcount, 256, lp, i >= mod_layer_start);
+        add_mount(mounts, &mcount, 320, lp, "DIRECTORY", "");
+        if (is_ub) mount_ub_campaign_maps(mounts, &mcount, 320, lp, i >= mod_layer_start);
     }
 
     if (strcmp(campaign_id, "tc-legion2") == 0) {
@@ -438,21 +737,34 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
         bool found = ja2c_ci_find(game_dir, relative, directory, sizeof(directory)) && ja2c_is_dir(directory);
         if (!found && strcmp(locale, "English") != 0)
             found = ja2c_ci_find(game_dir, "Data-Legion2-Language/English", directory, sizeof(directory)) && ja2c_is_dir(directory);
-        if (found) add_mount(mounts, &mcount, 256, directory, "DIRECTORY", "");
+        if (found) add_mount(mounts, &mcount, 320, directory, "DIRECTORY", "");
     }
 
     char cpool_rel[96], cpool[JA2C_MAX_PATH], cpool_items[JA2C_MAX_PATH];
     snprintf(cpool_rel, sizeof(cpool_rel), "Data-Unified-Pool-%s", campaign_id);
-    if (ja2c_ci_find(game_dir, cpool_rel, cpool, sizeof(cpool)) && ja2c_ci_find(cpool, "TableData/Items/Items.xml", cpool_items, sizeof(cpool_items))) {
-        add_mount(mounts, &mcount, 256, cpool, "DIRECTORY", "");
+    bool use_campaign_pool = ja2c_ci_find(game_dir, cpool_rel, cpool, sizeof(cpool)) &&
+                             ja2c_ci_find(cpool, "TableData/Items/Items.xml", cpool_items, sizeof(cpool_items));
+    if (use_campaign_pool) {
+        add_mount(mounts, &mcount, 320, cpool, "DIRECTORY", "");
     } else {
-        add_mount(mounts, &mcount, 256, pool, "DIRECTORY", "");
+        add_mount(mounts, &mcount, 320, pool, "DIRECTORY", "");
+        if (chosen_iov[0]) {
+            char iov_pool[JA2C_MAX_PATH], iov_drops[JA2C_MAX_PATH], drop_dir[JA2C_MAX_PATH];
+            ja2c_ci_dst(chosen_iov, "Pool", iov_pool, sizeof(iov_pool));
+            add_mount(mounts, &mcount, 320, iov_pool, "DIRECTORY", "");
+            if (safe_cid && ja2c_ci_find(chosen_iov, "Drops", iov_drops, sizeof(iov_drops)) &&
+                ja2c_ci_find(iov_drops, campaign_id, drop_dir, sizeof(drop_dir)) &&
+                ja2c_is_dir(drop_dir) && !ja2c_is_symlink(drop_dir) &&
+                !path_has_symlink_under(game_dir, drop_dir)) {
+                add_mount(mounts, &mcount, 320, drop_dir, "DIRECTORY", "");
+            }
+        }
     }
 
     char ai_dir[JA2C_MAX_PATH];
     if (plus_ai && ja2c_ci_find(game_dir, "Data-PlusAI", ai_dir, sizeof(ai_dir)) && ja2c_is_dir(ai_dir)) {
-        add_dir_slfs(mounts, &mcount, 256, ai_dir, false);
-        add_mount(mounts, &mcount, 256, ai_dir, "DIRECTORY", "");
+        add_dir_slfs(mounts, &mcount, 320, ai_dir, false);
+        add_mount(mounts, &mcount, 320, ai_dir, "DIRECTORY", "");
     }
 
     char vfs_name[96], vfs_path[JA2C_MAX_PATH];

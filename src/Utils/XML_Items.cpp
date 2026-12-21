@@ -57,6 +57,8 @@ struct
 	INVTYPE		curItem;
 	INVTYPE *	curArray;
 	UINT32			maxArraySize;
+	UINT32 maxItemsRead;
+	BOOLEAN sawItemList;
 	INT8		curStance;
 	const UINT16 *namedItemsBegin;
 	const UINT16 *namedItemsEnd;
@@ -87,7 +89,11 @@ itemStartElementHandle(void *userData, const XML_Char *name, const XML_Char **at
 			pData->curElement = ELEMENT_LIST;
 
 			if ( !localizedTextOnly )
-				memset(pData->curArray,0,sizeof(INVTYPE)*pData->maxArraySize);
+			{
+				memset(pData->curArray, 0, sizeof(INVTYPE) * pData->maxArraySize);
+				pData->maxItemsRead = 0;
+				pData->sawItemList = TRUE;
+			}
 
 			pData->maxReadDepth++; //we are not skipping this element
 		}
@@ -423,8 +429,9 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 
 					pData->curArray[pData->curItem.uiIndex] = pData->curItem; //write the item into the table
 
-					// Flugente: new item -> read items increase
-					gMAXITEMS_READ = pData->curItem.uiIndex;
+					// Flugente: new item -> read items increase (monotonic for out-of-order XML rows)
+					if ( !localizedTextOnly && pData->curItem.uiIndex + 1 > pData->maxItemsRead )
+						pData->maxItemsRead = pData->curItem.uiIndex + 1;
 				}
 				else if ( sizeof(pData->curItem.szItemName)>0 && localizedTextOnly )
 				{
@@ -1538,6 +1545,8 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 static BOOLEAN ReadItemFile(STR fileName, BOOLEAN localizedVersion, const UINT16 *namedItemsBegin,
                             const UINT16 *namedItemsEnd, UINT16 *namedItemIds)
 {
+	std::vector<INVTYPE> stagedItems(localizedVersion ? 0 : MAXITEMS);
+
 	// An optional translation may be absent.
 	HWFILE file = FileOpen(fileName, FILE_ACCESS_READ, FALSE);
 	if (!file) return localizedVersion;
@@ -1567,7 +1576,7 @@ static BOOLEAN ReadItemFile(STR fileName, BOOLEAN localizedVersion, const UINT16
 	}
 	localizedTextOnly = localizedVersion;
 	itemParseData data{};
-	data.curArray = Item;
+	data.curArray = localizedVersion ? Item : stagedItems.data();
 	data.maxArraySize = MAXITEMS;
 	data.namedItemsBegin = namedItemsBegin;
 	data.namedItemsEnd = namedItemsEnd;
@@ -1578,7 +1587,7 @@ static BOOLEAN ReadItemFile(STR fileName, BOOLEAN localizedVersion, const UINT16
 	XML_SetCharacterDataHandler(parser, itemCharacterDataHandle);
 	XML_SetUserData(parser, &data);
 
-	const bool parsed = XML_Parse(parser, buffer, size, TRUE) == XML_STATUS_OK;
+	bool parsed = XML_Parse(parser, buffer, size, TRUE) == XML_STATUS_OK;
 	if (!parsed)
 	{
 		char error[511];
@@ -1599,7 +1608,18 @@ static BOOLEAN ReadItemFile(STR fileName, BOOLEAN localizedVersion, const UINT16
 			if (*in.szBRDesc) wcscpy(out.szBRDesc, in.szBRDesc);
 		}
 	}
-	else ++gMAXITEMS_READ;
+	else if (!localizedVersion)
+	{
+		if (data.sawItemList)
+		{
+			memcpy(Item, stagedItems.data(), sizeof(INVTYPE) * MAXITEMS);
+			gMAXITEMS_READ = data.maxItemsRead;
+		}
+		else
+		{
+			parsed = false;
+		}
+	}
 
 	XML_ParserFree(parser);
 	MemFree(buffer);

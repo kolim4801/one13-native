@@ -7584,9 +7584,11 @@ UINT16 DefaultMagazine( UINT16 usItem )
 	}
 
 	pWeapon = &(Weapon[usItem]);
-	usLoop = 0;
-	while ( Magazine[usLoop].ubCalibre != NOAMMO )
+	// XML_Magazine.cpp zeroes Magazine[] on <MAGAZINELIST>, so NOAMMO marks empty slots in this sparse table.
+	for ( usLoop = 0; usLoop < MAXITEMS; ++usLoop )
 	{
+		if ( Magazine[usLoop].ubCalibre == NOAMMO ) continue;
+
 		if (Magazine[usLoop].ubCalibre == pWeapon->ubCalibre &&
 				Magazine[usLoop].ubMagSize == pWeapon->ubMagSize &&
 				AmmoTypes[ Magazine[usLoop].ubAmmoType ].standardIssue )
@@ -7595,17 +7597,17 @@ UINT16 DefaultMagazine( UINT16 usItem )
 			if ( !pWeapon->ubShotsPerBurst && !pWeapon->bAutofireShotsPerFiveAP && AmmoTypes[ Magazine[usLoop].ubAmmoType ].tracerEffect )
 			{
 				// don't use this one...
-				usLoop++;
 				continue;
 			}
 			else
 			{
+				UINT16 usMagItem = MagazineClassIndexToItemType( usLoop );
+				if ( usMagItem == NONE ) continue;
+
 				DebugMsg(TOPIC_JA2,DBG_LEVEL_3,String("DefaultMagazine: found at index %d",usLoop));
-				return(MagazineClassIndexToItemType(usLoop));
+				return( usMagItem );
 			}
 		}
-
-		usLoop++;
 	}
 
 	DebugMsg(TOPIC_JA2,DBG_LEVEL_3,String("DefaultMagazine: can't find any"));
@@ -7617,29 +7619,32 @@ UINT16 FindReplacementMagazine( UINT8 ubCalibre, UINT16 ubMagSize, UINT8 ubAmmoT
 	UINT16 usLoop;
 	UINT16 usDefault;
 
-	usLoop = 0;
 	usDefault = NOTHING;
 	DebugMsg(TOPIC_JA2,DBG_LEVEL_3,String("FindReplacementMagazine: calibre = %d, Mag size = %d, ammo type = %d",ubCalibre,ubMagSize,ubAmmoType));
 
-	while ( Magazine[usLoop].ubCalibre != NOAMMO )
+	// XML_Magazine.cpp zeroes Magazine[] on <MAGAZINELIST>, so NOAMMO marks empty slots in this sparse table.
+	for ( usLoop = 0; usLoop < MAXITEMS; ++usLoop )
 	{
+		if ( Magazine[usLoop].ubCalibre == NOAMMO ) continue;
+
 		if (Magazine[usLoop].ubCalibre == ubCalibre &&
 				Magazine[usLoop].ubMagSize == ubMagSize )
 		{
+			UINT16 usMagItem = MagazineClassIndexToItemType( usLoop );
+			if ( usMagItem == NONE ) continue;
+
 			if ( Magazine[usLoop].ubAmmoType == ubAmmoType )
 			{
-				DebugMsg(TOPIC_JA2,DBG_LEVEL_3,String("FindReplacementMagazine: returning item = %d",MagazineClassIndexToItemType( usLoop )));
-				return( MagazineClassIndexToItemType( usLoop ) );
+				DebugMsg(TOPIC_JA2,DBG_LEVEL_3,String("FindReplacementMagazine: returning item = %d",usMagItem));
+				return( usMagItem );
 			}
 			else if ( usDefault == NOTHING )
 			{
 				// store this one to use if all else fails
-				usDefault = MagazineClassIndexToItemType( usLoop );
+				usDefault = usMagItem;
 			}
 
 		}
-
-		usLoop++;
 	}
 
 	DebugMsg(TOPIC_JA2,DBG_LEVEL_3,String("FindReplacementMagazine: returning default item = %d",usDefault));

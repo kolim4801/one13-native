@@ -573,7 +573,7 @@ BOOLEAN UpdateWorldItemsTempFile( INT16 sMapX, INT16 sMapY, INT8 bMapZ )
 	if (fReturn == false)
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("GetNumberOfWorldItemsFromTempItemFile failed" ) );
-		Assert( fReturn );
+		return FALSE;
 	}
 
 	if( uiTotalNumberOfItems > 0 )
@@ -700,6 +700,12 @@ BOOLEAN LoadWorldItemsFromTempItemFile( INT16 sMapX, INT16 sMapY, INT8 bMapZ, st
 		return( FALSE );
 	}
 
+	if( uiNumberOfItems > pData.size() )
+	{
+		FileClose( hFile );
+		return( FALSE );
+	}
+
 	// Load the World ITem table
 	for (unsigned int x = 0; x < uiNumberOfItems; ++x)
 	{
@@ -788,10 +794,17 @@ BOOLEAN GetNumberOfWorldItemsFromTempItemFile( INT16 sMapX, INT16 sMapY, INT8 bM
 
 
 	// Load the size of the World ITem table
-	FileRead( hFile, &uiNumberOfItems, sizeof( UINT32 ), &uiNumBytesRead );
-	if( uiNumBytesRead != sizeof( UINT32 ) )
+	if( !FileRead( hFile, &uiNumberOfItems, sizeof( UINT32 ), &uiNumBytesRead ) || uiNumBytesRead != sizeof( UINT32 ) )
 	{
-		//Error Writing size of array to disk
+		FileClose( hFile );
+		return( FALSE );
+	}
+
+	// An empty stack writes only the two POD prefixes and the stack count.
+	constexpr size_t kMinSerializedWorldItemBytes = SIZEOF_WORLDITEM_POD + SIZEOF_OBJECTTYPE_POD + sizeof( int );
+	UINT32 uiFileSize = FileGetSize( hFile );
+	if( uiFileSize < sizeof( UINT32 ) || uiNumberOfItems > ( uiFileSize - sizeof( UINT32 ) ) / kMinSerializedWorldItemBytes )
+	{
 		FileClose( hFile );
 		return( FALSE );
 	}
@@ -1136,7 +1149,7 @@ void HandleAllReachAbleItemsInTheSector( INT16 sSectorX, INT16 sSectorY, INT8 bS
 	{
 		sGridNo2 = gMapInformation.sIsolatedGridNo;
 
-		for( uiCounter = gTacticalStatus.Team[ gbPlayerNum ].bFirstID; uiCounter < gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++uiCounter )
+		for( uiCounter = gTacticalStatus.Team[ gbPlayerNum ].bFirstID; uiCounter <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++uiCounter )
 		{
 			pSoldier = MercPtrs[ uiCounter ];
 			if ( pSoldier && pSoldier->bActive && pSoldier->stats.bLife > 0 && pSoldier->sSectorX == sSectorX && pSoldier->sSectorY == sSectorY && pSoldier->bSectorZ == bSectorZ )
@@ -2022,7 +2035,9 @@ BOOLEAN AddWorldItemsToUnLoadedSector( INT16 sMapX, INT16 sMapY, INT8 bMapZ, INT
 			pWorldItems[ uiLastItemPos ].usFlags |= WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT;
 
 			// Display warning.....
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_BETAVERSION, u"Error: Trying to add item ( %d: %s ) to invalid gridno in unloaded sector. Please Report.", pWorldItem[ uiLoop ].object.usItem, ItemNames[pWorldItem[ uiLoop ].object.usItem] );
+			const UINT16 usItem = pWorldItem[ uiLoop ].object.usItem;
+			const CHAR16 *pItemName = usItem < MAXITEMS ? ItemNames[ usItem ] : u"Unknown item";
+			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_BETAVERSION, u"Error: Trying to add item ( %d: %s ) to invalid gridno in unloaded sector. Please Report.", usItem, pItemName );
 		}
 
 
@@ -2315,23 +2330,12 @@ BOOLEAN DoesTempFileExistsForMap( UINT32 uiType, INT16 sMapX, INT16 sMapY, INT8 
 
 INT16 GetSoldierIDFromAnyMercID(UINT8 ubMercID)
 {
-	UINT16 cnt;
-	UINT8		ubLastTeamID;
-	SOLDIERTYPE		*pTeamSoldier;
-
-	cnt = gTacticalStatus.Team[ OUR_TEAM ].bFirstID;
-
-	ubLastTeamID = TOTAL_SOLDIERS;
-
-  // look for all mercs on the same team,
-  for ( pTeamSoldier = MercPtrs[ cnt ]; cnt <= ubLastTeamID; cnt++,pTeamSoldier++)
+	for( UINT16 cnt = gTacticalStatus.Team[ OUR_TEAM ].bFirstID; cnt < TOTAL_SOLDIERS; ++cnt )
 	{
-		if( pTeamSoldier->bActive )
+		SOLDIERTYPE *pTeamSoldier = MercPtrs[ cnt ];
+		if( pTeamSoldier && pTeamSoldier->bActive && pTeamSoldier->ubProfile == ubMercID )
 		{
-			if ( pTeamSoldier->ubProfile == ubMercID )
-			{
-				return( cnt );
-			}
+			return( cnt );
 		}
 	}
 
@@ -2361,10 +2365,8 @@ BOOLEAN InitTempNpcQuoteInfoForNPCFromTempFile()
 	}
 
 
-	//loop through all the npc accounts and write the temp array to disk
-	//for( usCnt1=0; usCnt1< ( GASTON-FIRST_RPC ); usCnt1++)
-	//new profiles by Jazz
-	for( usCnt1=0; usCnt1< NUM_PROFILES; usCnt1++)
+	// Match the FIRST_RPC-relative offsets used to save and load individual profiles.
+	for( usCnt1 = FIRST_RPC; usCnt1 < NUM_PROFILES; ++usCnt1 )
 	{
 
 		memset( TempNpcQuote, 0, uiSizeOfTempArray );
@@ -2397,6 +2399,9 @@ BOOLEAN InitTempNpcQuoteInfoForNPCFromTempFile()
 
 BOOLEAN SaveTempNpcQuoteInfoForNPCToTempFile( UINT8 ubNpcId )
 {
+	if( ubNpcId < FIRST_RPC || ubNpcId >= NUM_PROFILES )
+		return( FALSE );
+
 	UINT32	uiNumBytesWritten;
 	UINT8	ubCnt;
 	TempNPCQuoteInfoSave TempNpcQuote[ NUM_NPC_QUOTE_RECORDS ];
@@ -2451,6 +2456,9 @@ BOOLEAN SaveTempNpcQuoteInfoForNPCToTempFile( UINT8 ubNpcId )
 
 BOOLEAN LoadTempNpcQuoteInfoForNPCFromTempFile( UINT8 ubNpcId )
 {
+	if( ubNpcId < FIRST_RPC || ubNpcId >= NUM_PROFILES )
+		return( FALSE );
+
 	UINT32	uiNumBytesRead;
 	UINT8		ubCnt;
 	TempNPCQuoteInfoSave TempNpcQuote[ NUM_NPC_QUOTE_RECORDS ];
@@ -2801,7 +2809,6 @@ BOOLEAN AddDeadSoldierToUnLoadedSector( INT16 sMapX, INT16 sMapY, UINT8 bMapZ, S
 	UINT16			uiFlagsForWorldItems=0;
 	UINT16			usFlagsForRottingCorpse=0;
 	ROTTING_CORPSE_DEFINITION		Corpse;
-	INT16				sXPos, sYPos;
 	UINT32			uiDeathAnim;
 	UINT32			uiPossibleDeathAnims[] = {	GENERIC_HIT_DEATH,
 																					FALLBACK_HIT_DEATH,
@@ -2921,10 +2928,8 @@ BOOLEAN AddDeadSoldierToUnLoadedSector( INT16 sMapX, INT16 sMapY, UINT8 bMapZ, S
 	Corpse.ubBodyType							= pSoldier->ubBodyType;
 	Corpse.sGridNo								= sGridNo;
 
-	ConvertGridNoToXY( sGridNo, &sXPos, &sYPos );
-
-	Corpse.dXPos									= (FLOAT)( CenterX( sXPos ) );
-	Corpse.dYPos									= (FLOAT)( CenterY( sYPos ) );
+	Corpse.dXPos									= (FLOAT)( CenterX( sGridNo ) );
+	Corpse.dYPos									= (FLOAT)( CenterY( sGridNo ) );
 	Corpse.sHeightAdjustment			= pSoldier->sHeightAdjustment;
 	Corpse.bVisible								=	TRUE;
 
@@ -3341,10 +3346,10 @@ void SynchronizeItemTempFileVisbleItemsToSectorInfoVisbleItems( INT16 sMapX, INT
 	}*/
 
 	fReturn = GetNumberOfWorldItemsFromTempItemFile( sMapX, sMapY, bMapZ, &( uiTotalNumberOfItems ), FALSE );
-	if (fReturn == TRUE)
+	if (fReturn == FALSE)
 	{
 		DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("GetNumberOfWorldItemsFromTempItemFile failed" ) );
-		Assert( fReturn );
+		return;
 	}
 
 	if( uiTotalNumberOfItems > 0 )

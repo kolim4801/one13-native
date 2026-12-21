@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.4 (2026-12-21)
+
+- **Instruments of Violence (IoV Revised) Arsenal Integration (`upstream_direct`).** Integrated the IoV Revised pool via `tools/iov-arsenal-merge.py`: 425 added weapons (392 `IC_GUN` firearms), 432 magazines, 2,868 total items, and 11,421 attachments. Preserved original JA2 1.13 Classic aiming and jamming mechanics (`USE_NCTH=0`, `INVENTORY_ATTACHMENTS=0`, `reliability_range [-3, 4]`), with exact normalized `canon_name` deduplication and zero duplicate imported weapons, remapped or stripped item-ID reference tags, STCI palette-remapped sprites, sound fallbacks, and Bobby Ray's and NPC merchant integration. No IoV game data is committed or redistributed.
+- **27-Campaign Themed Weapon Drops.** Generated deterministic, unique weapon-drop subsets for all 27 campaigns under `Profiles/Shared/IoVArsenal-<fp>/Drops/<campaign_id>/`, mounted above the untouched Stock `UnifiedPool` so campaigns drop distinct themed weapons.
+- **Installer & VFS Hardening.** Added `mod-iov-arsenal` with `permission: "upstream_direct"` and `download_layout: "zip_subpath"`; `ja2c_zip_extract_subpath` with two-pass validation, DOS-device, symlink and executable guards, and atomic writes; dynamic `bItemNo1..120` parsing (`MAX_ARMY_ITEM_CHOICES=120`) in `XML_EnemyWeaponChoice` and `XML_EnemyItemChoice`; content-addressed `IoVArsenal-<fp>` staging and publishing; and offline bundler exclusion for `upstream_direct` assets.
+- **Round 21 & 5 Dedicated Audit/Fix Rounds.** Included Round 21 cross-platform rendering, AI, localization, and installer fixes; the `TacticalRemoveSoldier` early-UB restart null guard (`326bab9`); and five dedicated audit/fix rounds verified with Linux Clang `-Wall -Wextra -Werror`, the Win64 MinGW C11 installer, synthetic IoV tests, a real-data merge, unit tests, and 21/21 plus cross builds.
+
 ## 1.6.3 (2026-12-20)
 
 Release summary covering the runtime, AI, HUD, localization, and C11 installer fixes landed in bugfix Rounds 16–20 since v1.6.2; this release commit bumps version strings, installer build defaults, installer test expectations, and release documentation to 1.6.3.
