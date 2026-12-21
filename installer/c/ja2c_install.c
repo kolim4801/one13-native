@@ -7,7 +7,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.4"
+#define JA2N_VERSION "1.6.5"
 #endif
 
 const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one13-native)\n"

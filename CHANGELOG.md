@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.5 (2026-12-21)
+
+- **Tactical Chopper Extraction.** In `src/Tactical/Merc Entering.cpp`, `RequestChopperExtractRun` and `BeginChopperExtractNow` now check `INCOMBAT` in place of `INCOMBAT | TURNBASED`. Tactical initialization sets `TURNBASED`, so the previous check blocked extraction even outside combat.
+- **Version bump.** Updated the C11 installers, launchers, NSIS script, packaging defaults, and installer test expectations to `1.6.5`.
+
 ## 1.6.4 (2026-12-21)
 
 - **Instruments of Violence (IoV Revised) Arsenal Integration (`upstream_direct`).** Integrated the IoV Revised pool via `tools/iov-arsenal-merge.py`: 425 added weapons (392 `IC_GUN` firearms), 432 magazines, 2,868 total items, and 11,421 attachments. Preserved original JA2 1.13 Classic aiming and jamming mechanics (`USE_NCTH=0`, `INVENTORY_ATTACHMENTS=0`, `reliability_range [-3, 4]`), with exact normalized `canon_name` deduplication and zero duplicate imported weapons, remapped or stripped item-ID reference tags, STCI palette-remapped sprites, sound fallbacks, and Bobby Ray's and NPC merchant integration. No IoV game data is committed or redistributed.

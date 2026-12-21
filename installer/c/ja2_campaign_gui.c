@@ -20,7 +20,7 @@
 #include <string.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.4"
+#define JA2N_VERSION "1.6.5"
 #endif
 
 #define CAMP_W 960

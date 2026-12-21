@@ -526,7 +526,7 @@ static BOOLEAN CanBoardExtractionChopper( const SOLDIERTYPE *p )
 BOOLEAN RequestChopperExtractRun( void )
 {
 	if ( gfHandleHeli || gfPendingChopperExtract || gbWorldSectorZ != 0 ||
-		(gTacticalStatus.uiFlags & (INCOMBAT | TURNBASED)) )
+		(gTacticalStatus.uiFlags & INCOMBAT) )
 		return FALSE;
 
 	for ( INT32 id = gTacticalStatus.Team[ gbPlayerNum ].bFirstID; id <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++id )
@@ -626,7 +626,7 @@ static BOOLEAN IsExtractionStagingGridNo( INT32 sGridNo )
 static void BeginChopperExtractNow( void )
 {
 	gfPendingChopperExtract = FALSE;
-	if ( gbWorldSectorZ != 0 || (gTacticalStatus.uiFlags & (INCOMBAT | TURNBASED)) )
+	if ( gbWorldSectorZ != 0 || (gTacticalStatus.uiFlags & INCOMBAT) )
 		return;
 	struct StagedMerc
 	{
