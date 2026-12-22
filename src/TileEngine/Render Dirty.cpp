@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: initialize application buffer clipping through its pointer-keyed rectangle.
 // Modified 2026-12-16 by the JA2 Native Port contributors: fix background and overlay allocation cleanup and print overlay text literally.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #include "builddefines.h"
@@ -273,7 +274,7 @@ INT32 RegisterBackgroundRect(UINT32 uiFlags, INT16 *pSaveArea, INT16 sLeft, INT1
 			}
 			BYTE* data = (BYTE*)gBackSaves[iBackIndex].pSaveArea;
 			SurfaceData::SetApplicationData(data);
-			g_SurfaceRectangle[SurfaceData::GetSurfaceID(data)].SetRect(sRight-sLeft,sBottom-sTop);
+			SurfaceData::GetClipRectangle(data)->SetRect(sRight-sLeft,sBottom-sTop);
 		}
 
 
@@ -294,7 +295,7 @@ INT32 RegisterBackgroundRect(UINT32 uiFlags, INT16 *pSaveArea, INT16 sLeft, INT1
 			gBackSaves[iBackIndex].fZBuffer=TRUE;
 			BYTE* data = (BYTE*)gBackSaves[iBackIndex].pZSaveArea;
 			SurfaceData::SetApplicationData(data);
-			g_SurfaceRectangle[SurfaceData::GetSurfaceID(data)].SetRect(sRight-sLeft,sBottom-sTop);
+			SurfaceData::GetClipRectangle(data)->SetRect(sRight-sLeft,sBottom-sTop);
 		}
 
 		gBackSaves[iBackIndex].fFreeMemory=TRUE;
@@ -1166,7 +1167,7 @@ void AllocateVideoOverlaysArea( )
 			}
 			BYTE* data = (BYTE*)gVideoOverlays[ uiCount ].pSaveArea;
 			SurfaceData::SetApplicationData(data);
-			g_SurfaceRectangle[SurfaceData::GetSurfaceID(data)].SetRect(
+			SurfaceData::GetClipRectangle(data)->SetRect(
 				gBackSaves[ iBackIndex ].sWidth,
 				gBackSaves[ iBackIndex ].sHeight);
 		}
@@ -1196,7 +1197,7 @@ void AllocateVideoOverlayArea( UINT32 uiCount )
 		}
 		BYTE* data = (BYTE*)gVideoOverlays[ uiCount ].pSaveArea;
 		SurfaceData::SetApplicationData(data);
-		g_SurfaceRectangle[SurfaceData::GetSurfaceID(data)].SetRect(
+		SurfaceData::GetClipRectangle(data)->SetRect(
 			gBackSaves[ iBackIndex ].sWidth,
 			gBackSaves[ iBackIndex ].sHeight);
 	}

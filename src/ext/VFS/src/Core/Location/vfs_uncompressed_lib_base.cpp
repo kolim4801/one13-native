@@ -24,16 +24,31 @@
  */
 
 #include <vfs/Core/Location/vfs_uncompressed_lib_base.h>
+#include <vfs/Core/File/vfs_lib_file.h>
+#include <list>
+#include <mutex>
+
+namespace {
+// Intentionally process-lifetime: libraries may be destroyed during static teardown.
+std::list<vfs::CUncompressedLibraryBase*>& idleLibraries()
+{
+	static auto* list = new std::list<vfs::CUncompressedLibraryBase*>;
+	return *list;
+}
+std::recursive_mutex& idleMutex()
+{
+	static auto* mutex = new std::recursive_mutex;
+	return *mutex;
+}
+}
 
 /********************************************************************************************/
 vfs::CUncompressedLibraryBase::SFileData& vfs::CUncompressedLibraryBase::_fileDataFromHandle(tFileType* handle)
 {
-	tFileData::iterator it = m_fileData.find(handle);
-	if(it != m_fileData.end())
-	{
-		return it->second;
-	}
-	VFS_THROW(L"Invalid file handle");
+	vfs::CLibFile* libFile = dynamic_cast<vfs::CLibFile*>(handle);
+	VFS_THROW_IFF(libFile && libFile->m_library == this, L"Invalid file handle");
+	VFS_THROW_IFF(libFile->m_uncompressedFileData, L"Invalid file handle");
+	return *static_cast<SFileData*>(libFile->m_uncompressedFileData);
 }
 /********************************************************************************************/
 /********************************************************************************************/
@@ -89,7 +104,7 @@ void vfs::CUncompressedLibraryBase::IterImpl::next()
 /************************************************************************/
 
 vfs::CUncompressedLibraryBase::CUncompressedLibraryBase(vfs::tReadableFile *libraryFile, vfs::Path const& mountPoint, bool ownFile) 
-: vfs::ILibrary(libraryFile,mountPoint,ownFile), m_numberOfOpenedFiles(0)
+: vfs::ILibrary(libraryFile,mountPoint,ownFile), m_numberOfOpenedFiles(0), m_lastLibPosValid(false), m_lastLibPos(0)
 {
 }
 
@@ -108,6 +123,16 @@ vfs::CUncompressedLibraryBase::~CUncompressedLibraryBase()
 	m_dirs.clear();
 }
 
+void vfs::CUncompressedLibraryBase::removeIdleAndClose()
+{
+	std::lock_guard<std::recursive_mutex> lock(idleMutex());
+	idleLibraries().remove(this);
+	m_lastLibPosValid = false;
+	m_lastLibPos = 0;
+	if(m_libraryFile && m_numberOfOpenedFiles == 0 && m_libraryFile->isOpenRead())
+		m_libraryFile->close();
+}
+
 void vfs::CUncompressedLibraryBase::closeLibrary()
 {
 	tFileData::iterator it = m_fileData.begin();
@@ -117,6 +142,7 @@ void vfs::CUncompressedLibraryBase::closeLibrary()
 		// in the end, these are not real files!
 		VFS_IGNOREEXCEPTION(it->first->close(), true);
 	}
+	removeIdleAndClose();
 }
 
 bool vfs::CUncompressedLibraryBase::fileExists(vfs::Path const& filename)
@@ -150,6 +176,7 @@ vfs::CUncompressedLibraryBase::tFileType* vfs::CUncompressedLibraryBase::getFile
 
 void vfs::CUncompressedLibraryBase::close(tFileType *fileHandle)
 {
+	std::lock_guard<std::recursive_mutex> lock(idleMutex());
 	try
 	{
 		SFileData& file = _fileDataFromHandle(fileHandle);
@@ -163,7 +190,13 @@ void vfs::CUncompressedLibraryBase::close(tFileType *fileHandle)
 			m_numberOfOpenedFiles--;
 			if(m_numberOfOpenedFiles == 0)
 			{
-				m_libraryFile->close();
+				idleLibraries().remove(this);
+				idleLibraries().push_back(this);
+				if(idleLibraries().size() > 32)
+				{
+					CUncompressedLibraryBase* oldest = idleLibraries().front();
+					oldest->removeIdleAndClose();
+				}
 			}
 		}
 	}
@@ -174,6 +207,7 @@ void vfs::CUncompressedLibraryBase::close(tFileType *fileHandle)
 }
 bool vfs::CUncompressedLibraryBase::openRead(tFileType *fileHandle)
 {
+	std::lock_guard<std::recursive_mutex> lock(idleMutex());
 	try
 	{
 		_fileDataFromHandle(fileHandle);
@@ -185,9 +219,12 @@ bool vfs::CUncompressedLibraryBase::openRead(tFileType *fileHandle)
 
 	if(m_numberOfOpenedFiles == 0)
 	{
-		if(!m_libraryFile->isOpenRead() && !m_libraryFile->openRead())
+		idleLibraries().remove(this);
+		if(!m_libraryFile->isOpenRead())
 		{
-			return false;
+			m_lastLibPosValid = false;
+			m_lastLibPos = 0;
+			if(!m_libraryFile->openRead()) return false;
 		}
 	}
 	m_numberOfOpenedFiles++;
@@ -197,11 +234,12 @@ bool vfs::CUncompressedLibraryBase::openRead(tFileType *fileHandle)
 
 vfs::size_t vfs::CUncompressedLibraryBase::read(tFileType *fileHandle, vfs::Byte* data, vfs::size_t bytesToRead)
 {
+	std::lock_guard<std::recursive_mutex> lock(idleMutex());
 	try
 	{
 		SFileData& file = _fileDataFromHandle(fileHandle);
 
-		if( (file._currentReadPosition + bytesToRead) > file._fileSize )
+		if( bytesToRead > file._fileSize - file._currentReadPosition )
 		{
 			bytesToRead = file._fileSize - file._currentReadPosition;
 		}
@@ -211,16 +249,21 @@ vfs::size_t vfs::CUncompressedLibraryBase::read(tFileType *fileHandle, vfs::Byte
 			return 0;
 		}
 		// set lib-file's read-location to match location of lib-file
-		m_libraryFile->setReadPosition(file._fileOffset + file._currentReadPosition, IBaseFile::SD_BEGIN);
+		const vfs::size_t targetOffset = file._fileOffset + file._currentReadPosition;
+		if(!m_lastLibPosValid || m_lastLibPos != targetOffset)
+			m_libraryFile->setReadPosition(targetOffset, IBaseFile::SD_BEGIN);
 
 		vfs::size_t bytesRead = m_libraryFile->read(data, bytesToRead);
 		VFS_THROW_IFF( bytesToRead == bytesRead, L"Number of bytes doesn't match" );
+		m_lastLibPos = targetOffset + bytesRead;
+		m_lastLibPosValid = true;
 		file._currentReadPosition += bytesRead;
 		return bytesRead;
 	}
-	catch(std::exception& ex)
+	catch(...)
 	{
-		VFS_RETHROW(L"", ex);
+		m_lastLibPosValid = false;
+		throw;
 	}
 }
 

@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists.
 // Modified 2026-11-19 by the JA2 Native Port contributors: use zero as the default subobject index.
 #ifndef ITEMS_H
 #define ITEMS_H
@@ -5,6 +6,7 @@
 #include "Overhead Types.h"
 #include "Weapons.h"
 
+#include <cassert>
 #include <map>		// added by Flugente
 
 //forward declarations of common classes to eliminate includes
@@ -145,18 +147,23 @@ UINT8 AddKeysToSlot( SOLDIERTYPE * pSoldier, INT8 bKeyRingPosition, OBJECTTYPE *
 //Chris, maybe you might find these useful, or add your own.	I don't really know what I'm doing yet,
 //so feel free to correct me...
 
+void RebuildItemLookupIndices(void);
+void InvalidateItemLookupIndices(void);
+bool GetItemAttachmentRows(UINT16 usItem, const UINT32** ppBegin, const UINT32** ppEnd);
+bool IsAmmoMatchingWeaponTypeFast(UINT16 usMagItem, UINT8 ubWeaponType);
+
 //Simple check to see if the item has any attachments
 BOOLEAN ItemHasAttachments( OBJECTTYPE *pItem, SOLDIERTYPE * pSoldier = NULL, UINT8 iter = 0 );
 
 //Determine if this item can receive this attachment.	This is different, in that it may
 //be possible to have this attachment on this item, but may already have an attachment on
 //it which doesn't work simultaneously with the new attachment (like a silencer and duckbill).
-BOOLEAN ValidItemAttachment( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAttemptingAttachment, BOOLEAN fDisplayMessage = TRUE, UINT8 subObject = 0, std::vector<UINT16> usAttachmentSlotIndexVector = std::vector<UINT16>());
+BOOLEAN ValidItemAttachment( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAttemptingAttachment, BOOLEAN fDisplayMessage = TRUE, UINT8 subObject = 0, const std::vector<UINT16>& usAttachmentSlotIndexVector = std::vector<UINT16>());
 //Return true if usAttachment would fit on an item with usItem, without considering possible other attachments on this gun. This may be inaccurate for NAS, because slots can change.
 BOOLEAN ValidAttachment( UINT16 usAttachment, UINT16 usItem, UINT8* ubAPCost = NULL );
 //This function does the same as the above, but is more accurate.
-BOOLEAN ValidAttachment( UINT16 usAttachment, OBJECTTYPE * pObj, UINT8* ubAPCost = NULL, UINT8 subObject = 0, std::vector<UINT16> usAttachmentSlotIndexVector = std::vector<UINT16>());
-BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAttemptingAttachment, BOOLEAN fDisplayMessage = TRUE, UINT8 subObject = 0, INT16 slotCount = -1, BOOLEAN fIgnoreAttachmentInSlot = FALSE, OBJECTTYPE ** ppAttachInSlot = NULL, std::vector<UINT16> usAttachmentSlotIndexVector = std::vector<UINT16>());
+BOOLEAN ValidAttachment( UINT16 usAttachment, OBJECTTYPE * pObj, UINT8* ubAPCost = NULL, UINT8 subObject = 0, const std::vector<UINT16>& usAttachmentSlotIndexVector = std::vector<UINT16>());
+BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAttemptingAttachment, BOOLEAN fDisplayMessage = TRUE, UINT8 subObject = 0, INT16 slotCount = -1, BOOLEAN fIgnoreAttachmentInSlot = FALSE, OBJECTTYPE ** ppAttachInSlot = NULL, const std::vector<UINT16>& usAttachmentSlotIndexVector = std::vector<UINT16>());
 
 // Determines if it is possible to merge an item with any item whose class 
 // is the same as the indicated item
@@ -172,7 +179,7 @@ BOOLEAN TwoHandedItem( UINT16 usItem );
 //them from the editor.
 
 UINT8 AttachmentAPCost( UINT16 usAttachment, UINT16 usItem, SOLDIERTYPE * pSoldier ); // SANDRO - added argument
-UINT8 AttachmentAPCost( UINT16 usAttachment, OBJECTTYPE * pObj, SOLDIERTYPE * pSoldier, UINT8 subObject = 0, std::vector<UINT16> usAttachmentSlotIndexVector = std::vector<UINT16>() );
+UINT8 AttachmentAPCost( UINT16 usAttachment, OBJECTTYPE * pObj, SOLDIERTYPE * pSoldier, UINT8 subObject = 0, const std::vector<UINT16>& usAttachmentSlotIndexVector = std::vector<UINT16>() );
 
 
 BOOLEAN ValidLaunchable( UINT16 usLaunchable, UINT16 usItem );
@@ -469,7 +476,16 @@ BOOLEAN UseTotalMedicalKitPoints( SOLDIERTYPE * pSoldier, UINT16 usPointsToConsu
 // Flugente
 FLOAT GetItemCooldownModificator( OBJECTTYPE * pObj );
 FLOAT GetItemCooldownFactor( OBJECTTYPE * pObj );
-void  GetScopeLists( OBJECTTYPE * pObj, std::map<INT8, OBJECTTYPE*>& arScopeMap );
+struct ScopeList
+{
+	static constexpr int MAX_SCOPE_MODES = 10;
+	static constexpr int kNumModes = MAX_SCOPE_MODES;
+	OBJECTTYPE* scopes[MAX_SCOPE_MODES] = {};
+	OBJECTTYPE* operator[](INT8 m) const { return m >= 0 && m < MAX_SCOPE_MODES ? scopes[m] : NULL; }
+	OBJECTTYPE*& at(INT8 m) { assert(m >= 0 && m < MAX_SCOPE_MODES); return scopes[m]; }
+};
+
+void  GetScopeLists( OBJECTTYPE * pObj, ScopeList& arScopeMap );
 
 // check if item belongs to a specific attachment class
 BOOLEAN IsAttachmentClass( UINT16 usItem, UINT32 aFlag );

@@ -6,6 +6,11 @@
 #include <atomic>
 #include <mutex>
 #include <vector>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include "include/ddraw.h"
 #include "ja2_ddraw.h"
 
@@ -70,6 +75,8 @@ void ja2_ddraw_set_cursor(void *surface, int w, int h, int hot_x, int hot_y, boo
 // visible; an offset scroll copy counts). Lock and colour fills count as writes. A Flip/Blt of a clean back buffer
 // is skipped, so the presenter sees no new frame.
 static bool g_back_dirty = true;
+static int g_back_diff_t = 0, g_back_diff_b = 0;
+static inline void back_diff_full() { g_back_diff_t = 0; g_back_diff_b = g_primary ? (int)g_primary->h : 0; }
 static inline bool is_back(JA2DDSurface *d) { return g_primary && d == g_primary->attached; }
 static inline void touched(JA2DDSurface *d, JA2DDSurface *src = nullptr) {
   if (!d) return;
@@ -99,7 +106,7 @@ HRESULT IDirectDraw2_CreateSurface(LPDIRECTDRAW2 dd, LPDDSURFACEDESC d, LPDIRECT
   if (primary && (d->dwFlags & DDSD_BACKBUFFERCOUNT) && d->dwBackBufferCount) {
     DDSURFACEDESC bd{}; bd.dwFlags = DDSD_WIDTH | DDSD_HEIGHT; bd.dwWidth = s->w; bd.dwHeight = s->h;
     LPDIRECTDRAWSURFACE b; IDirectDraw2_CreateSurface(dd, &bd, &b, nullptr); b->caps = DDSCAPS_BACKBUFFER; s->attached = b; }
-  if (primary) { std::lock_guard<std::recursive_mutex> l(g_primary_m); g_primary = s; ++g_gen; dirty_full(); }
+  if (primary) { std::lock_guard<std::recursive_mutex> l(g_primary_m); g_primary = s; back_diff_full(); ++g_gen; dirty_full(); }
   *out = s; return DD_OK; }
 HRESULT IDirectDraw2_CreatePalette(LPDIRECTDRAW2, DWORD, LPPALETTEENTRY e, LPDIRECTDRAWPALETTE *out, IUnknown *) {
   JA2DDPalette *p = new JA2DDPalette; if (e) memcpy(p->e, e, sizeof p->e); else memset(p->e, 0, sizeof p->e); *out = p; return DD_OK; }
@@ -126,23 +133,23 @@ ULONG IDirectDrawSurface2_Release(LPDIRECTDRAWSURFACE2 s) {
 HRESULT IDirectDrawSurface2_Lock(LPDIRECTDRAWSURFACE2 s, LPRECT r, LPDDSURFACEDESC d, DWORD, HANDLE) {
   // A Lock of the back buffer, primary or cursor snapshots it; Unlock marks a change only if the pixels changed
   // (RefreshScreen / the cursor code lock them every frame, mostly without changing anything).
-  if (is_back(s) || s == g_primary || s == g_cursor) { if (s->locks++ == 0) s->snap = s->px; } else touched(s);
+  if (is_back(s) || s == g_primary || s == g_cursor) { if (is_back(s) || s == g_primary) back_diff_full(); if (s->locks++ == 0) s->snap = s->px; } else touched(s);
   fill_desc(s, d); uint8_t *p = (uint8_t *)s->px.data(); if (r) p += r->top * s->pitch + r->left * 2; d->lpSurface = p; return DD_OK; }
 HRESULT IDirectDrawSurface2_Unlock(LPDIRECTDRAWSURFACE2 s, LPVOID) {
+  if (!s || s->locks <= 0 || --s->locks > 0) return DD_OK;
   std::lock_guard<std::recursive_mutex> l(g_primary_m);
-  if (s && s->locks > 0 && --s->locks == 0) {
-    bool ch = s->snap != s->px;
-    if (ch) {
-      ++g_dd_cause[0];
-      if (is_back(s)) g_back_dirty = true;
-      else {
-        ++g_gen;
-        if (s == g_primary && s->snap.size() == s->px.size()) { // changed rows -> dirty (B-D20)
-          int W = (int)s->w, H = (int)s->h, t = H, b = 0;
-          for (int y = 0; y < H; ++y) if (memcmp(&s->snap[(size_t)y * W], &s->px[(size_t)y * W], (size_t)W * 2)) { if (y < t) t = y; if (y + 1 > b) b = y + 1; }
-          if (b > t) dirty_union(0, t, W, b);
-        }
-      } } }
+  int W = (int)s->w, H = (int)s->h, t = 0, b = H;
+  bool comparable = s->snap.size() == s->px.size();
+  if (comparable) {
+    while (t < H && !memcmp(&s->snap[(size_t)t * W], &s->px[(size_t)t * W], (size_t)W * 2)) ++t;
+    if (t < H) while (b > t + 1 && !memcmp(&s->snap[(size_t)(b - 1) * W], &s->px[(size_t)(b - 1) * W], (size_t)W * 2)) --b;
+  }
+  if (!comparable || t < H) {
+    ++g_dd_cause[0];
+    if (is_back(s) || s == g_primary) back_diff_full();
+    if (is_back(s)) g_back_dirty = true;
+    else { ++g_gen; if (s == g_primary) { if (comparable) dirty_union(0, t, W, b); else dirty_full(); } }
+  }
   return DD_OK; }
 HRESULT IDirectDrawSurface2_Restore(LPDIRECTDRAWSURFACE2) { return DD_OK; }
 HRESULT IDirectDrawSurface2_GetSurfaceDesc(LPDIRECTDRAWSURFACE2 s, LPDDSURFACEDESC d) { fill_desc(s, d); return DD_OK; }
@@ -175,16 +182,36 @@ static bool copy_rect(JA2DDSurface *d, LONG dx, LONG dy, JA2DDSurface *s, RECT s
     uint16_t *dp = &d->px[(size_t)ddy * d->w + dx]; const uint16_t *sp = &s->px[(size_t)y * s->w + sr.left];
     LONG n = sr.right - sr.left;
     if (!keyed) {
-      if (((want_change && !ch) || chRect) && memcmp(dp, sp, n * 2)) { // keep the early-out when no bbox is needed
+      bool compare = (want_change && !ch) || chRect;
+      int differs = compare ? memcmp(dp, sp, (size_t)n * 2) : 1;
+      if (compare && !differs) continue;
+      if (compare && differs) { // keep the early-out when no bbox is needed
         if (want_change) ch = true;
         if (chRect) { LONG a = dx, b = dx + n; if (!any) { cl = a; cr = b; ct = ddy; cb = ddy + 1; any = true; } else { if (a < cl) cl = a; if (b > cr) cr = b; if (ddy < ct) ct = ddy; if (ddy + 1 > cb) cb = ddy + 1; } }
       }
-      memmove(dp, sp, n * 2);
+      if (same_buf) memmove(dp, sp, (size_t)n * 2); else memcpy(dp, sp, (size_t)n * 2);
     } else {
       LONG rl = -1, rr = -1;
-      for (LONG step = 0; step < n; ++step) {
+      LONG step = 0;
+      for (; step < n;) {
+        if (!rev_x && step + 8 <= n) {
+          bool all_key = false;
+#if defined(__aarch64__)
+          uint16x8_t eq = vceqq_u16(vld1q_u16(sp + step), vdupq_n_u16(key));
+          all_key = vminvq_u16(eq) == 0xFFFF;
+#elif defined(__SSE2__)
+          __m128i eq = _mm_cmpeq_epi16(_mm_loadu_si128((const __m128i *)(sp + step)), _mm_set1_epi16((short)key));
+          all_key = _mm_movemask_epi8(eq) == 0xFFFF;
+#endif
+          if (all_key) { step += 8; continue; }
+        }
+        if (!rev_x && step + 4 <= n) {
+          uint64_t v, keys = UINT64_C(0x0001000100010001) * key; memcpy(&v, sp + step, 8);
+          if (v == keys) { step += 4; continue; }
+        }
         LONG i = rev_x ? (n - 1 - step) : step;
         if (sp[i] != key) { if (dp[i] != sp[i]) { ch = true; if (rl < 0 || i < rl) rl = i; if (rr < 0 || i > rr) rr = i; } dp[i] = sp[i]; }
+        ++step;
       }
       if (chRect && rl >= 0) { LONG a = dx + rl, b = dx + rr + 1; if (!any) { cl = a; cr = b; ct = ddy; cb = ddy + 1; any = true; } else { if (a < cl) cl = a; if (b > cr) cr = b; if (ddy < ct) ct = ddy; if (ddy + 1 > cb) cb = ddy + 1; } }
     } }
@@ -207,7 +234,9 @@ static bool stretch_rect(JA2DDSurface *d, RECT D, JA2DDSurface *s, RECT S, bool 
   if (d == s) { self_copy = s->px; src_base = self_copy.data(); }
   uint16_t key = (uint16_t)s->key.dwColorSpaceLowValue;
   LONG span = dx1 - dx0;
-  std::vector<int> sx_map((size_t)span);
+  int sx_buf[2048]; std::vector<int> sx_heap;
+  if (span > 2048) sx_heap.resize((size_t)span);
+  int *sx_map = span <= 2048 ? sx_buf : sx_heap.data();
   for (LONG i = 0; i < span; ++i) {
     LONG sx = S.left + (LONG)(((int64_t)(dx0 + i - D.left) * sw) / dw);
     sx_map[(size_t)i] = (sx >= 0 && sx < (LONG)s->w) ? (int)sx : -1;
@@ -241,12 +270,21 @@ HRESULT IDirectDrawSurface2_BltFast(LPDIRECTDRAWSURFACE2 d, DWORD x, DWORD y, LP
   if (!d || !s) return DDERR_INVALIDPARAMS; RECT r = sr ? *sr : RECT{0, 0, (LONG)s->w, (LONG)s->h};
   bool keyed = (trans & DDBLTFAST_SRCCOLORKEY) && s->hasKey;
   if (is_back(d)) { // dirty only if pixels change, and not for the same-position primary -> back sync copy after a flip
-    if (copy_rect(d, (LONG)x, (LONG)y, s, r, keyed, true) && !(s == g_primary && r.left == (LONG)x && r.top == (LONG)y)) { g_back_dirty = true; ++g_dd_cause[2]; }
+    bool primary_sync = s == g_primary && !keyed && r.left == (LONG)x && r.top == (LONG)y;
+    LONG dx = (LONG)x, dy = (LONG)y;
+    if (primary_sync) {
+      if (g_back_diff_t >= g_back_diff_b) return DD_OK;
+      if (r.top < g_back_diff_t) { dy += g_back_diff_t - r.top; r.top = g_back_diff_t; }
+      if (r.bottom > g_back_diff_b) r.bottom = g_back_diff_b;
+    }
+    if (copy_rect(d, dx, dy, s, r, keyed, !primary_sync) && !primary_sync) { g_back_dirty = true; ++g_dd_cause[2]; }
+    if (!primary_sync) back_diff_full();
     return DD_OK; }
   if (d != g_primary && d != g_cursor) { touched(d, s); copy_rect(d, (LONG)x, (LONG)y, s, r, keyed); return DD_OK; } // other offscreen surface
   // Writing the primary or cursor: hold the presenter lock so the pixel copy and the dirty-rect/gen
   // publish are atomic against ja2_ddraw_present_primary (B-D20/P-7 #1: no lost updates under HISPEED).
   std::lock_guard<std::recursive_mutex> l(g_primary_m);
+  if (d == g_primary) back_diff_full();
   if (d == g_primary && is_back(s)) { // back -> primary sync blit (windowed present): capture its changed rows as dirty
     touched(d, s); RECT cr; copy_rect(d, (LONG)x, (LONG)y, s, r, keyed, false, &cr);
     dirty_union(cr.left, cr.top, cr.right, cr.bottom); return DD_OK; }
@@ -259,10 +297,20 @@ HRESULT IDirectDrawSurface2_Blt(LPDIRECTDRAWSURFACE2 d, LPRECT dr, LPDIRECTDRAWS
   bool prim = (d == g_primary || d == g_cursor); // primary/cursor writes serialise with the presenter (B-D20/P-7 #1)
   std::unique_lock<std::recursive_mutex> lk(g_primary_m, std::defer_lock); if (prim) lk.lock();
   if (flags & DDBLT_COLORFILL) {
+    if (d == g_primary || is_back(d)) back_diff_full();
     touched(d, nullptr); // colour fill: back buffer -> g_back_dirty, primary/cursor -> ++g_gen
     uint16_t c = fx ? (uint16_t)fx->dwFillColor : 0;
-    for (LONG y = (D.top < 0 ? 0 : D.top); y < D.bottom && y < (LONG)d->h; ++y)
-      for (LONG x = (D.left < 0 ? 0 : D.left); x < D.right && x < (LONG)d->w; ++x) d->px[(size_t)y * d->w + x] = c;
+    LONG x0 = std::max<LONG>(0, D.left), x1 = std::min<LONG>((LONG)d->w, D.right);
+    LONG y0 = std::max<LONG>(0, D.top), y1 = std::min<LONG>((LONG)d->h, D.bottom);
+    if (x0 < x1 && y0 < y1) for (LONG y = y0; y < y1; ++y) {
+      uint16_t *row = &d->px[(size_t)y * d->w + x0]; LONG n = x1 - x0;
+      if (!c) memset(row, 0, (size_t)n * 2);
+      else {
+        uint64_t fill = UINT64_C(0x0001000100010001) * c; LONG x = 0;
+        for (; x + 4 <= n; x += 4) memcpy(row + x, &fill, sizeof fill);
+        for (; x < n; ++x) row[x] = c;
+      }
+    }
     if (d == g_primary) dirty_union(D.left, D.top, D.right, D.bottom); // conservative: the whole filled rect
     return DD_OK; }
   if (!s) return DDERR_INVALIDPARAMS; RECT S = sr ? *sr : RECT{0, 0, (LONG)s->w, (LONG)s->h};
@@ -273,9 +321,17 @@ HRESULT IDirectDrawSurface2_Blt(LPDIRECTDRAWSURFACE2 d, LPRECT dr, LPDIRECTDRAWS
                    : copy_rect(d, D.left, D.top, s, S, keyed, want_ch, cr);
   };
   if (is_back(d)) {
-    if (do_copy(true, nullptr) && !(s == g_primary && !stretch && S.left == D.left && S.top == D.top)) { g_back_dirty = true; ++g_dd_cause[3]; }
+    bool primary_sync = s == g_primary && !stretch && !keyed && S.left == D.left && S.top == D.top;
+    if (primary_sync) {
+      if (g_back_diff_t >= g_back_diff_b) return DD_OK;
+      if (S.top < g_back_diff_t) { D.top += g_back_diff_t - S.top; S.top = g_back_diff_t; }
+      if (S.bottom > g_back_diff_b) S.bottom = g_back_diff_b;
+    }
+    if (do_copy(!primary_sync, nullptr) && !primary_sync) { g_back_dirty = true; ++g_dd_cause[3]; }
+    if (!primary_sync) back_diff_full();
     return DD_OK; }
   if (!prim) { touched(d, s); do_copy(false, nullptr); return DD_OK; } // other offscreen surface
+  if (d == g_primary) back_diff_full();
   if (d == g_primary && is_back(s)) { // back -> primary sync blit
     touched(d, s); RECT cr; do_copy(false, &cr);
     dirty_union(cr.left, cr.top, cr.right, cr.bottom); return DD_OK; }
@@ -288,10 +344,13 @@ HRESULT IDirectDrawSurface2_Flip(LPDIRECTDRAWSURFACE2 s, LPDIRECTDRAWSURFACE2, D
   if (s && s->attached && g_back_dirty) {
     JA2DDSurface *bk = s->attached; // becomes the new primary; its diff from the shown frame is the dirty rect (B-D20)
     if (s == g_primary && bk->px.size() == s->px.size() && s->w == bk->w) {
-      int W = (int)s->w, H = (int)s->h, t = H, b = 0;
-      for (int y = 0; y < H; ++y) if (memcmp(&s->px[(size_t)y * W], &bk->px[(size_t)y * W], (size_t)W * 2)) { if (y < t) t = y; if (y + 1 > b) b = y + 1; }
+      int W = (int)s->w, H = (int)s->h, t = 0, b = H;
+      while (t < H && !memcmp(&s->px[(size_t)t * W], &bk->px[(size_t)t * W], (size_t)W * 2)) ++t;
+      if (t < H) while (b > t + 1 && !memcmp(&s->px[(size_t)(b - 1) * W], &bk->px[(size_t)(b - 1) * W], (size_t)W * 2)) --b;
+      else b = t;
+      g_back_diff_t = t; g_back_diff_b = b;
       s->px.swap(bk->px); if (b > t) dirty_union(0, t, W, b);
-    } else { s->px.swap(bk->px); dirty_full(); }
+    } else { s->px.swap(bk->px); back_diff_full(); dirty_full(); }
     ++g_gen; ++g_dd_cause[7]; g_back_dirty = false; }
   return DD_OK; }
 HRESULT IDirectDrawSurface2_SetPalette(LPDIRECTDRAWSURFACE2 s, LPDIRECTDRAWPALETTE p) { s->pal = p; return DD_OK; }

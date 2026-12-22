@@ -31,10 +31,12 @@
 
 #include <sys/stat.h>
 #ifndef WIN32
+#include <unistd.h>
 #include <string>
 // src/platform/path_ci.cpp (D-022)
 std::string ja2_ci_path(const std::string &path);
 void ja2_ci_path_invalidate(const std::string &dir);
+void ja2_ci_path_invalidate_parent(const std::string &path);
 #endif
 
 #define ERROR_FILE(msg)		(_BS(L"[") << this->getPath() << L"] - " << (msg) << _BS::wget)
@@ -425,7 +427,7 @@ bool vfs::CFile::_internalOpenWrite(vfs::Path const& path, bool createWhenNotExi
 			fclose(m_file);
 		}
 		m_file = fopen(real.c_str(), "w");
-		ja2_ci_path_invalidate("");
+		ja2_ci_path_invalidate_parent(real);
 	}
 
 	return m_isOpen_write = (m_file != NULL);
@@ -604,23 +606,14 @@ vfs::size_t vfs::TFile<T>::getSize()
 	{
 		fflush(m_file);
 	}
-
-	// save current position 
-	long int current_position = ftell(m_file);
-
-	// move to end of the file
-	fseek(m_file, 0, SEEK_END);
-	long int file_size = ftell(m_file);
-
-	// move to old position
-	fseek(m_file, current_position, SEEK_SET);
-	VFS_THROW_IFF(current_position == ftell(m_file), ERROR_FILE(L"could not restore seek position"));
-
+	struct stat st;
+	int rc = fstat(fileno(m_file), &st);
 	if(closeAtExit)
 	{
 		this->close();
 	}
-	return (vfs::size_t)file_size;
+	VFS_THROW_IFF(rc == 0, ERROR_FILE(L"could not get file size"));
+	return (vfs::size_t)st.st_size;
 #endif
 }
 

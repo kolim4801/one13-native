@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: cache structure shape density.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifndef __STRUCTURE_INTERNAL_H
 #define __STRUCTURE_INTERNAL_H
@@ -187,7 +188,9 @@ typedef struct TAG_STRUCTURE
 	UINT8 ubVehicleHitLocation;
 	UINT8 ubStructureHeight;// if 0, then unset; otherwise stores height of structure when last calculated
 	UINT8 ubUnused;
-}STRUCTURE;// 36 bytes
+	UINT8 ubShapeDensity[4];
+	UINT8 ubShapeDensityValid;
+}STRUCTURE;
 
 typedef struct TAG_STRUCTURE_FILE_REF
 {

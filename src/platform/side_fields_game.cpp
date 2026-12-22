@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -85,18 +86,12 @@ struct FrameKey {
     int left = 0, right = 0, height = 0;
     bool map = false;
 
-    bool operator==(const FrameKey &other) const
-    {
-        return art == other.art && scene == other.scene && landmark == other.landmark
-            && material == other.material && lighting == other.lighting && exposure == other.exposure
-            && light == other.light && weather == other.weather
-            && left == other.left && right == other.right && height == other.height && map == other.map;
-    }
 };
 
 std::array<std::vector<uint16_t>, 2> panels;
 FrameKey previous;
 unsigned generation;
+uint64_t side_generation[2];
 struct ArtChoice {
     const Ja2HudArtPack *pack = nullptr;
     const char *token = nullptr, *selected = nullptr;
@@ -214,15 +209,34 @@ bool copy_surface(SideOverlay &overlay, unsigned side, int side_width, Ja2SideRe
     const auto *pixels = LockVideoSurface(overlay.surface, &pitch);
     if (!pixels)
         return false;
+    uint16_t stack_map[2048];
+    std::vector<uint16_t> heap_map;
+    if (rect.w > 2048)
+        heap_map.resize(rect.w);
+    uint16_t *sx_map = rect.w <= 2048 ? stack_map : heap_map.data();
+    for (int x = 0; x < rect.w; ++x)
+        sx_map[x] = static_cast<uint16_t>(static_cast<int64_t>(x) * overlay.width / rect.w);
+    int prev_sy = -1;
     for (int y = 0; y < rect.h; ++y) {
-        const auto *source = reinterpret_cast<const uint16_t *>(pixels + (y * overlay.height / rect.h) * pitch);
+        const int sy = static_cast<int>(static_cast<int64_t>(y) * overlay.height / rect.h);
         auto *target = panels[side].data() + static_cast<size_t>(rect.y + y) * side_width + rect.x;
-        for (int x = 0; x < rect.w; ++x)
-            target[x] = source[x * overlay.width / rect.w];
+        if (sy == prev_sy)
+            std::memcpy(target, target - side_width, static_cast<size_t>(rect.w) * sizeof(*target));
+        else {
+            const auto *source = reinterpret_cast<const uint16_t *>(pixels + static_cast<size_t>(sy) * pitch);
+            for (int x = 0; x < rect.w; ++x)
+                target[x] = source[sx_map[x]];
+        }
+        prev_sy = sy;
     }
     UnLockVideoSurface(overlay.surface);
     overlay.rect = rect;
     return true;
+}
+
+bool same_rect(Ja2SideRect a, Ja2SideRect b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
 
 void hide_overlays()
@@ -302,15 +316,23 @@ bool ja2_side_fields_frame(const Ja2SideLayout *layout, Ja2SideFrame *frame)
     }
     theme.landmark = choose_pair(landmark_choice, art, JA2_HUD_ART_LANDMARK, theme.landmark, seed);
     frame->generation = generation;
-    const FrameKey key{art,
-                       theme.landscape ? theme.landscape : "",
-                       theme.landmark ? theme.landmark : "", active_material(map), theme.night_mix,
-                       theme.exposure, theme.light, theme.weather, layout->left.w, layout->right.w, layout->game.h, map};
-    const bool backdrop_changed = !(key == previous);
-    if (backdrop_changed)
+    const char *scene = theme.landscape ? theme.landscape : "";
+    const char *landmark = theme.landmark ? theme.landmark : "";
+    const uint16_t material = active_material(map);
+    const bool backdrop_changed = art != previous.art || std::strcmp(scene, previous.scene.c_str()) != 0 ||
+        std::strcmp(landmark, previous.landmark.c_str()) != 0 || material != previous.material ||
+        theme.night_mix != previous.lighting || theme.exposure != previous.exposure ||
+        theme.light != previous.light || theme.weather != previous.weather || layout->left.w != previous.left ||
+        layout->right.w != previous.right || layout->game.h != previous.height || map != previous.map;
+    if (backdrop_changed) {
         ja2_hud_art_prepare_current(&theme);
+    }
     if (backdrop_changed && previous.map != map)
         hide_overlays();
+    if (backdrop_changed)
+        previous = FrameKey{art, scene, landmark, material, theme.night_mix, theme.exposure, theme.light,
+                            theme.weather, layout->left.w, layout->right.w, layout->game.h, map};
+    const FrameKey &key = previous;
 
     Ja2SideRect left = overlay_rect(key.left, key.height);
     Ja2SideRect right = overlay_rect(key.right, key.height, map ? 40 : 28);
@@ -335,11 +357,19 @@ bool ja2_side_fields_frame(const Ja2SideLayout *layout, Ja2SideFrame *frame)
         tactical_available ? ja2_tactical_sidebar_update(left_w, left_h) : 0;
     const bool redraw_left = backdrop_changed || left_revision != left_panel.revision;
     if (redraw_left) {
-        compose(panels[0], key.left, key.height, key, JA2_HUD_ART_LEFT, theme, tactical_available ? left.y : 0);
+        const bool overlay_only = !backdrop_changed && left_panel.visible &&
+            (strategy_available || tactical_available) && same_rect(left_panel.rect, left);
+        if (!overlay_only)
+            compose(panels[0], key.left, key.height, key, JA2_HUD_ART_LEFT, theme, tactical_available ? left.y : 0);
         left_panel.visible = (strategy_available || tactical_available) && prepare_surface(left_panel, left_w, left_h) &&
             (map ? ja2_strategy_field_render(left_panel.surface) : ja2_tactical_sidebar_render(left_panel.surface)) &&
             copy_surface(left_panel, 0, key.left, left);
         left_panel.revision = left_revision;
+        if (overlay_only && !left_panel.visible)
+            compose(panels[0], key.left, key.height, key, JA2_HUD_ART_LEFT, theme, tactical_available ? left.y : 0);
+        frame->dirty_y[0] = overlay_only && left_panel.visible ? left.y : 0;
+        frame->dirty_h[0] = overlay_only && left_panel.visible ? left.h : key.height;
+        ++side_generation[0];
     }
 
     const int right_h = static_cast<int>(static_cast<int64_t>(right.h) * layout->source.h / layout->game.h);
@@ -355,7 +385,9 @@ bool ja2_side_fields_frame(const Ja2SideLayout *layout, Ja2SideFrame *frame)
         (log_available && (log_revision != log_panel.revision ||
             right_w != log_panel.width || right_h != log_panel.height));
     if (redraw_right) {
-        compose(panels[1], key.right, key.height, key, JA2_HUD_ART_RIGHT, theme);
+        const bool overlay_only = !backdrop_changed && log_panel.visible && log_available && same_rect(log_panel.rect, right);
+        if (!overlay_only)
+            compose(panels[1], key.right, key.height, key, JA2_HUD_ART_RIGHT, theme);
         log_panel.visible = false;
         if (log_available && prepare_surface(log_panel, right_w, right_h)) {
             if (sector_height)
@@ -368,11 +400,17 @@ bool ja2_side_fields_frame(const Ja2SideLayout *layout, Ja2SideFrame *frame)
         log_panel.revision = ja2_hud_log_side_revision();
         sector_panel_revision = sector_revision;
         sector_panel_height = sector_height;
+        if (overlay_only && !log_panel.visible)
+            compose(panels[1], key.right, key.height, key, JA2_HUD_ART_RIGHT, theme);
+        frame->dirty_y[1] = overlay_only && log_panel.visible ? right.y : 0;
+        frame->dirty_h[1] = overlay_only && log_panel.visible ? right.h : key.height;
+        ++side_generation[1];
     }
     if (redraw_left || redraw_right) {
-        previous = key;
         frame->generation = ++generation;
     }
+    frame->side_generation[0] = side_generation[0];
+    frame->side_generation[1] = side_generation[1];
     frame->pixels[0] = panels[0].data();
     frame->pixels[1] = panels[1].data();
     frame->strategy_actions = map && left_panel.visible ? ja2_strategy_field_actions() : 0;

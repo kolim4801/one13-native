@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: declare fixed-buffer LBE slot lookup.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifndef ITEM_TYPES_H
 #define ITEM_TYPES_H
@@ -258,6 +259,7 @@ public:
 void	CreateLBE(OBJECTTYPE* pObj, UINT8 ubID, int numSubPockets);
 bool	DestroyLBEIfEmpty(OBJECTTYPE* pObj);
 void	DestroyLBE(OBJECTTYPE* pObj);
+INT8	GetLBESlotsFixed(UINT32 LBEType, INT8 out[NUM_INV_SLOTS]);
 void	GetLBESlots(UINT32 LBEType, std::vector<INT8>& LBESlots);
 void	MoveItemsInSlotsToLBE( SOLDIERTYPE *pSoldier, std::vector<INT8>& LBESlots, LBENODE* pLBE, OBJECTTYPE* pObj);
 

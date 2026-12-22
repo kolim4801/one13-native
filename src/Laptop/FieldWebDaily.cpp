@@ -23,6 +23,8 @@
 #include <iterator>
 #include <map>
 #include <tuple>
+#include <unordered_set>
+#include <unordered_map>
 #include <utility>
 
 namespace {
@@ -215,30 +217,46 @@ const LongCampaignDiscussion *long_campaign_by_content(uint16_t content)
 const ArchiveOrigin *dated_archive(uint16_t content)
 {
     if (content < archive_origins[0].dated_id) return nullptr;
-    for (const auto &origin : archive_origins)
-        if (origin.dated_id == content) return &origin;
-    return nullptr;
+    static const auto index = [] {
+        std::unordered_map<uint16_t, const ArchiveOrigin *> rows;
+        for (const auto &origin : archive_origins) rows.emplace(origin.dated_id, &origin);
+        return rows;
+    }();
+    const auto row = index.find(content);
+    return row == index.end() ? nullptr : row->second;
 }
 
 uint16_t dated_content(uint16_t id)
 {
-    for (const auto &origin : archive_origins)
-        if (origin.id == id) return origin.dated_id;
-    return id;
+    static const auto index = [] {
+        std::unordered_map<uint16_t, uint16_t> rows;
+        for (const auto &origin : archive_origins) rows.emplace(origin.id, origin.dated_id);
+        return rows;
+    }();
+    const auto row = index.find(id);
+    return row == index.end() ? id : row->second;
 }
 
 const RevivalContinuation *revival_continuation(uint16_t id)
 {
-    for (const auto &entry : revival_continuations)
-        if (entry.id == id) return &entry;
-    return nullptr;
+    static const auto index = [] {
+        std::unordered_map<uint16_t, const RevivalContinuation *> rows;
+        for (const auto &entry : revival_continuations) rows.emplace(entry.id, &entry);
+        return rows;
+    }();
+    const auto row = index.find(id);
+    return row == index.end() ? nullptr : row->second;
 }
 
 const ReactionText *reaction_to_phase(uint16_t content, unsigned phase)
 {
-    for (const auto &row : reaction_texts)
-        if (row.content == content && row.target_phase == phase) return &row;
-    return nullptr;
+    static const auto index = [] {
+        std::unordered_map<uint64_t, const ReactionText *> rows;
+        for (const auto &row : reaction_texts) rows.emplace((uint64_t(row.content) << 32) | row.target_phase, &row);
+        return rows;
+    }();
+    const auto row = index.find((uint64_t(content) << 32) | phase);
+    return row == index.end() ? nullptr : row->second;
 }
 
 const ReactionText *legacy_reaction(uint16_t content)
@@ -315,11 +333,16 @@ std::array<bool, NUM_PROFILES> roster_posters()
     return eligible;
 }
 
-bool ordinary_author_available(uint16_t speaker)
+bool ordinary_author_available(uint16_t speaker, const std::array<bool, NUM_PROFILES> &eligible)
 {
     if (speaker < roster_speaker) return true;
     const auto profile = static_cast<unsigned>(speaker - roster_speaker);
-    return profile < NUM_PROFILES && roster_posters()[profile] && can_post(static_cast<uint8_t>(profile));
+    return profile < NUM_PROFILES && eligible[profile] && can_post(static_cast<uint8_t>(profile));
+}
+
+bool ordinary_author_available(uint16_t speaker)
+{
+    return ordinary_author_available(speaker, roster_posters());
 }
 
 uint16_t thread_author(uint32_t thread, uint8_t step)
@@ -414,7 +437,11 @@ DailyPost next_followup(uint32_t minute, uint64_t seed, bool revive_dated_topic,
     uint16_t author = UINT16_MAX;
     bool moderator_candidate = false;
     unsigned ready_followups = 0;
+    std::unordered_set<uint32_t> seen_threads;
+    const auto eligible = roster_posters();
     for (auto it = newest; it != posts.rend() && it->minute >= oldest; ++it) {
+        const bool seen = seen_threads.count(it->thread) != 0;
+        if (!ja2n_field_web::is_reaction_step(it->step)) seen_threads.insert(it->thread);
         // After the active window only dormant opening posts can be revived.
         if (it->minute < oldest_active && it->step != 0) continue;
         const auto index = ordinary_index(it->content);
@@ -435,14 +462,12 @@ DailyPost next_followup(uint32_t minute, uint64_t seed, bool revive_dated_topic,
         if (pool == FollowupPool::LastChance && (dormant || expires >= next_slot)) continue;
         const bool check_urgency = pool == FollowupPool::FreshClosingSoon;
         if (check_urgency ? dormant : expires >= deadline) continue;
-        if (std::any_of(newest, it, [&](const DailyPost &post) {
-                return post.thread == it->thread && !ja2n_field_web::is_reaction_step(post.step);
-            })) continue;
+        if (seen) continue;
         const int return_step = returning_author_step(it->content, step);
         uint16_t next_author = UINT16_MAX;
         if (return_step >= 0) {
             next_author = thread_author(it->thread, static_cast<uint8_t>(return_step));
-            if (next_author == UINT16_MAX || !ordinary_author_available(next_author)) continue;
+            if (next_author == UINT16_MAX || !ordinary_author_available(next_author, eligible)) continue;
         }
         if (check_urgency) {
             ++ready_followups;
@@ -511,7 +536,8 @@ DailyPost next_post(uint32_t minute)
                                prefer_local && !ordinary_campaign(index));
     };
     auto best_rank = rank(choice);
-    for (size_t offset = 1; offset < available_topic_count; ++offset) {
+    for (size_t offset = 1; offset < available_topic_count &&
+         best_rank != std::make_tuple(false, false, 0u, false); ++offset) {
         const size_t candidate = available_topics[(start + offset) % available_topic_count];
         const auto candidate_rank = rank(candidate);
         if (candidate_rank < best_rank) {
@@ -579,6 +605,7 @@ DailyPost next_reaction(uint32_t minute)
     const uint32_t oldest = minute > reply_window ? minute - reply_window : 0;
     const auto first = std::lower_bound(pending_reactions.begin(), pending_reactions.end(), oldest,
         [](const PendingReaction &row, uint32_t cutoff) { return row.sent < cutoff; });
+    const auto eligible = roster_posters();
     for (auto next = first; next != pending_reactions.end() && next->sent <= minute; ++next) {
         const auto &pending = *next;
         if (minute - pending.sent < pending.delay) continue;
@@ -612,7 +639,7 @@ DailyPost next_reaction(uint32_t minute)
             speaker = static_cast<uint16_t>(contact_speaker + state->contact->profile);
         } else if (dated_archive(id) || (local && local->campaign)) {
             // The local anecdotes are written as replies from their original author.
-            if (!ordinary_author_available(speaker)) continue;
+            if (!ordinary_author_available(speaker, eligible)) continue;
         } else {
             speaker = resolve_speaker(forum_seed(minute), speaker, false);
         }

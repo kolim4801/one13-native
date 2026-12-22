@@ -1,4 +1,4 @@
-// Modified 2026-12-16 by the JA2 Native Port contributors: close empty audio files, evict least-used samples, and fix stream cleanup, sample-use tracking, sound IDs, memory limits, and volume caps.
+// Modified 2026-12-16, 2026-12-22 by the JA2 Native Port contributors: close empty audio files, evict least-used samples, and fix stream cleanup, sample-use tracking, sound IDs, memory limits, and volume caps.
 // Modified 2026-10-30, 2026-11-23 by the JA2 Native Port contributors: B-D3 sound-file callback HWFILE<->void* handles via uintptr_t; B-D3 EOSCallback default check at pointer width; guard NO_SAMPLE (-1) pSampleList bounds on 64-bit.
 /*********************************************************************************
 * SGP Digital Sound Module
@@ -296,9 +296,10 @@ UINT32 SoundPlay(STR pFilename, SOUNDPARMS *pParms)
 
 	if( fSoundSystemInit )
 	{
-		if( !SoundPlayStreamed(pFilename) )
+		uiSample=SoundGetCached(pFilename);
+		if( uiSample!=NO_SAMPLE || !SoundPlayStreamed(pFilename) )
 		{
-			if((uiSample=SoundLoadSample(pFilename))!=NO_SAMPLE)
+			if(uiSample!=NO_SAMPLE || (uiSample=SoundLoadSample(pFilename))!=NO_SAMPLE)
 			{
 				if((uiChannel=SoundGetFreeChannel())!=SOUND_ERROR)
 				{
@@ -1167,6 +1168,9 @@ UINT32 SoundLoadDisk(STR pFilename)
 HWFILE	hFile;
 UINT32	uiSize, uiSample;
 BOOLEAN fRemoved;
+
+	if((uiSample=SoundGetCached(pFilename))!=NO_SAMPLE)
+		return uiSample;
 
 	if((hFile=FileOpen(pFilename, FILE_ACCESS_READ, FALSE))!=0)
 	{

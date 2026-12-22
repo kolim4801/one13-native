@@ -172,11 +172,11 @@ bool follows_thread(const std::vector<DailyPost>& posts, const DailyPost& post)
     const auto root = find_minute(posts, post.thread);
     if (root == posts.end() || !matches_root(*root, post)) return false;
     const auto target = reaction_target_mask(post.step);
-    const auto last = std::find_if(posts.rbegin(), posts.rend(), [&](const DailyPost& row) {
-        return row.thread == post.thread && reaction_target_mask(row.step) == target;
-    });
-    if (target) return last == posts.rend();
-    return last != posts.rend() && last->step + 1 == post.step;
+    for (auto it = posts.rbegin(); it != posts.rend() && it->minute >= post.thread; ++it) {
+        if (it->thread == post.thread && reaction_target_mask(it->step) == target)
+            return !target && it->step + 1 == post.step;
+    }
+    return target != 0;
 }
 
 bool write_journal(const std::string& path, std::uint32_t start,

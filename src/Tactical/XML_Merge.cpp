@@ -11,6 +11,8 @@
 	#include "XML.h"
 #endif
 
+#include "Items.h"
+
 struct
 {
 	PARSE_STAGE	curElement;
@@ -151,6 +153,7 @@ mergeEndElementHandle(void *userData, const XML_Char *name)
 
 BOOLEAN ReadInMergeStats(STR fileName)
 {
+	InvalidateItemLookupIndices();
 	HWFILE		hFile;
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;

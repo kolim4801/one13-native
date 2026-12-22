@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: optimize XML character accumulation and tag dispatch.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -11,11 +12,14 @@
 	#include "XML.h"
 #endif
 
+#include "Items.h"
+
 struct
 {
 	PARSE_STAGE	curElement;
 
 	CHAR8		szCharData[MAX_CHAR_DATA_LENGTH+1];
+	size_t		charDataLen;
 
 	UINT16			curAttachment[4];
 	UINT32			maxArraySize;
@@ -32,13 +36,13 @@ attachmentStartElementHandle(void *userData, const XML_Char *name, const XML_Cha
 
 	if(pData->currentDepth <= pData->maxReadDepth) //are we reading this element?
 	{
-		if(strcmp(name, "ATTACHMENTLIST") == 0 && pData->curElement == ELEMENT_NONE)
+		if((name[0] == 'A' && strcmp(name, "ATTACHMENTLIST") == 0) && pData->curElement == ELEMENT_NONE)
 		{
 			pData->curElement = ELEMENT_LIST;
 
 			pData->maxReadDepth++; //we are not skipping this element
 		}
-		else if(strcmp(name, "ATTACHMENT") == 0 && pData->curElement == ELEMENT_LIST)
+		else if((name[0] == 'A' && strcmp(name, "ATTACHMENT") == 0) && pData->curElement == ELEMENT_LIST)
 		{
 			pData->curElement = ELEMENT;
 
@@ -50,10 +54,10 @@ attachmentStartElementHandle(void *userData, const XML_Char *name, const XML_Cha
 			pData->curIndex++;
 		}
 		else if(pData->curElement == ELEMENT &&
-				(strcmp(name, "attachmentIndex") == 0 ||
-				strcmp(name, "APCost") == 0 ||
-				strcmp(name, "NASOnly") == 0 ||
-				strcmp(name, "itemIndex") == 0 ))
+				((name[0] == 'a' && strcmp(name, "attachmentIndex") == 0) ||
+				(name[0] == 'A' && strcmp(name, "APCost") == 0) ||
+				(name[0] == 'N' && strcmp(name, "NASOnly") == 0) ||
+				(name[0] == 'i' && strcmp(name, "itemIndex") == 0) ))
 		{
 			pData->curElement = ELEMENT_PROPERTY;
 
@@ -61,6 +65,7 @@ attachmentStartElementHandle(void *userData, const XML_Char *name, const XML_Cha
 		}
 
 		pData->szCharData[0] = '\0';
+		pData->charDataLen = 0;
 	}
 
 	pData->currentDepth++;
@@ -73,9 +78,12 @@ attachmentCharacterDataHandle(void *userData, const XML_Char *str, int len)
 	attachmentParseData * pData = (attachmentParseData *)userData;
 
 	if( (pData->currentDepth <= pData->maxReadDepth) &&
-		(strlen(pData->szCharData) < MAX_CHAR_DATA_LENGTH)
+		(pData->charDataLen < MAX_CHAR_DATA_LENGTH)
 	){
-		strncat(pData->szCharData,str,__min((unsigned int)len,MAX_CHAR_DATA_LENGTH-strlen(pData->szCharData)));
+		size_t appendLen = __min((size_t)len, (size_t)MAX_CHAR_DATA_LENGTH - pData->charDataLen);
+		memcpy(pData->szCharData + pData->charDataLen, str, appendLen);
+		pData->charDataLen += appendLen;
+		pData->szCharData[pData->charDataLen] = '\0';
 	}
 }
 
@@ -87,11 +95,11 @@ attachmentEndElementHandle(void *userData, const XML_Char *name)
 
 	if(pData->currentDepth <= pData->maxReadDepth) //we're at the end of an element that we've been reading
 	{
-		if(strcmp(name, "ATTACHMENTLIST") == 0)
+		if((name[0] == 'A' && strcmp(name, "ATTACHMENTLIST") == 0))
 		{
 			pData->curElement = ELEMENT_NONE;
 		}
-		else if(strcmp(name, "ATTACHMENT") == 0)
+		else if((name[0] == 'A' && strcmp(name, "ATTACHMENT") == 0))
 		{
 			pData->curElement = ELEMENT_LIST;
 
@@ -104,23 +112,23 @@ attachmentEndElementHandle(void *userData, const XML_Char *name)
 				Attachment[pData->curIndex][3] = pData->curAttachment[3];
 			}
 		}
-		else if(strcmp(name, "attachmentIndex") == 0)
+		else if((name[0] == 'a' && strcmp(name, "attachmentIndex") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curAttachment[0] = (UINT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "itemIndex") == 0)
+		else if((name[0] == 'i' && strcmp(name, "itemIndex") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curAttachment[1] = (UINT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "APCost") == 0)
+		else if((name[0] == 'A' && strcmp(name, "APCost") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curAttachment[2] = (UINT16) atol(pData->szCharData);
 			pData->curAttachment[2] = (UINT16)DynamicAdjustAPConstants(pData->curAttachment[2], pData->curAttachment[2]);
 		}
-		else if(strcmp(name, "NASOnly") == 0)
+		else if((name[0] == 'N' && strcmp(name, "NASOnly") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curAttachment[3] = (UINT16) atol(pData->szCharData);
@@ -137,6 +145,7 @@ attachmentEndElementHandle(void *userData, const XML_Char *name)
 
 BOOLEAN ReadInAttachmentStats(STR fileName)
 {
+	InvalidateItemLookupIndices();
 	HWFILE		hFile;
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;

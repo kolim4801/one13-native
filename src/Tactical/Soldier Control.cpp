@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists.
 // Modified 2026-12-16 by the JA2 Native Port contributors: bound interrupt collection, clean up palette loading failures, advance Plus AI turn state, and guard mounted weapon seats and listening counters.
 // Modified 2026-12-15 by the JA2 Native Port contributors: guard Classic Arulco JOE against the JA2UB Oskar slot collision.
 // Modified 2026-12-11 by the JA2 Native Port contributors: report interrupted shots in the tactical log.
@@ -13807,15 +13808,13 @@ void SOLDIERTYPE::ReLoadSoldierAnimationDueToHandItemChange( UINT16 usOldItem, U
 			// Flugente: if we are using dual weapons, only allow iron sights (we can't look through two scopes simultaneously, can we?)
 			if ( (Item[inv[HANDPOS].usItem].usItemClass & IC_WEAPON) && (Item[inv[SECONDHANDPOS].usItem].usItemClass & IC_WEAPON) )
 			{
-				std::map<INT8, OBJECTTYPE*> ObjList;
+				ScopeList ObjList;
 				GetScopeLists( &inv[HANDPOS], ObjList );
-
-				std::map<INT8, OBJECTTYPE*>::iterator itend = ObjList.end( );
-				for ( std::map<INT8, OBJECTTYPE*>::iterator it = ObjList.begin( ); it != itend; ++it )
+				for ( INT8 i = USE_BEST_SCOPE; i < NUM_SCOPE_MODES; ++i )
 				{
-					if ( (*it).second != NULL )
+					if ( ObjList[i] != NULL )
 					{
-						bScopeMode = (*it).first;
+						bScopeMode = i;
 					}
 					else
 						break;

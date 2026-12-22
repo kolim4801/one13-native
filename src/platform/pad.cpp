@@ -31,6 +31,8 @@ void ja2n_coop_toast(int holder);
 #define JA2N_HAVE_FN(fn) (true)
 #endif
 #include "path_ci.h"
+
+void ja2_ci_path_invalidate_parent(const std::string &path);
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -44,6 +46,7 @@ void ja2n_coop_toast(int holder);
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <sys/stat.h>
 #include <vector>
 #include "win_types.h"
 
@@ -306,7 +309,86 @@ bool read_controls_file(const std::string &path, std::string &text) {
   fclose(f);
   return ok;
 }
+unsigned g_controls_revision = 0;
+template <typename Stat>
+void controls_mtime(const Stat &st, long long &seconds, long &nanoseconds) {
+#if defined(_WIN32)
+  seconds = st.st_mtime; nanoseconds = 0;
+#elif defined(__APPLE__)
+  seconds = st.st_mtimespec.tv_sec; nanoseconds = st.st_mtimespec.tv_nsec;
+#else
+  seconds = st.st_mtim.tv_sec; nanoseconds = st.st_mtim.tv_nsec;
+#endif
+}
+template <typename Stat>
+bool controls_same_stat(const Stat &a, const Stat &b) {
+  long long am, bm; long an, bn;
+  controls_mtime(a, am, an); controls_mtime(b, bm, bn);
+  if (a.st_dev != b.st_dev || a.st_ino != b.st_ino || a.st_size != b.st_size ||
+      am != bm || an != bn) return false;
+#if defined(_WIN32)
+  return a.st_ctime == b.st_ctime;
+#elif defined(__APPLE__)
+  return a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec;
+#else
+  return a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
+#endif
+}
+bool reload_controls_cached(const std::string &path, std::string &text, bool force = false) {
+#ifdef _WIN32
+  struct _stat64 before{}, after{};
+  const std::wstring wide = wide_path(path);
+  if (wide.empty()) return false;
+  wchar_t *absolute = _wfullpath(nullptr, wide.c_str(), 0);
+  std::wstring absolute_path = absolute ? absolute : L"";
+  free(absolute);
+  static std::wstring cached_path;
+  const bool have_before = _wstat64(wide.c_str(), &before) == 0;
+#else
+  struct stat before{}, after{};
+  std::string absolute_path;
+  char *absolute = realpath(path.c_str(), nullptr);
+  if (absolute) {
+    absolute_path = absolute;
+    free(absolute);
+  } else if (!path.empty() && path[0] != '/') {
+    char *cwd = getcwd(nullptr, 0);
+    if (cwd) {
+      absolute_path = std::string(cwd) + "/" + path;
+      free(cwd);
+    }
+  }
+  const bool have_before = stat(path.c_str(), &before) == 0;
+  static std::string cached_path;
+#endif
+  static std::string cached_text;
+  static bool valid = false;
+  static unsigned cached_revision = 0;
+#ifdef _WIN32
+  static struct _stat64 cached_stat{};
+#else
+  static struct stat cached_stat{};
+#endif
+  const bool unchanged = have_before && !absolute_path.empty() && valid && cached_revision == g_controls_revision &&
+                         absolute_path == cached_path && controls_same_stat(before, cached_stat);
+  if (!force && unchanged) { text = cached_text; return true; }
+  valid = false;
+  if (!read_controls_file(path, text)) return false;
+#ifdef _WIN32
+  const bool have_after = have_before && _wstat64(wide.c_str(), &after) == 0;
+#else
+  const bool have_after = have_before && stat(path.c_str(), &after) == 0;
+#endif
+  const bool stable = have_after && !absolute_path.empty() && controls_same_stat(before, after);
+  if (stable) {
+    cached_path = absolute_path; cached_text = text; cached_revision = g_controls_revision;
+    cached_stat = after;
+    valid = true;
+  }
+  return true;
+}
 int load_map_for(const char *guid, Map &map, int player = 0) {
+
   char key[JA2N_PAD_PROFILE_KEY_SIZE];
   const char *profile = player && ja2n_pad_profile_key(key, guid, player) ? key : nullptr;
   std::string err; int n = load_controls(g_controls_ini.c_str(), guid, &map, &err, profile);
@@ -332,6 +414,7 @@ struct Pad {
   int last_rumble_power = 0;
 };
 std::map<SDL_JoystickID, Pad> g_pads;
+std::atomic<unsigned> g_pad_count{0};
 struct RumbleRequest {
   int low_pct, high_pct;
   unsigned int duration_ms;
@@ -575,6 +658,7 @@ void close_virtual_pads() {
     if (it != g_pads.end()) {
       SDL_GameControllerClose(it->second.gc);
       g_pads.erase(it);
+      g_pad_count.store((unsigned)g_pads.size(), std::memory_order_release);
     }
     for (int i = 0; i < SDL_NumJoysticks(); ++i) {
       if (SDL_JoystickGetDeviceInstanceID(i) != id) continue;
@@ -626,6 +710,7 @@ void open_pad(int index) {
   const int player = g_coop ? g_arb.pad_added(id, guid) : 0;
   int n = load_map_for(guid, p.map, player);
   p.guid = guid; g_pads[id] = p;
+  g_pad_count.store((unsigned)g_pads.size(), std::memory_order_release);
   if (g_mapper.open) {
     if ((!g_coop || player) && (g_mapper.guid.empty() ||
         (player && g_mapper.player == player && !g_mapper.modified)))
@@ -737,7 +822,8 @@ void ja2n_pad_rumble(int low_pct, int high_pct, unsigned int duration_ms, int ta
   low_pct = std::min(std::max(low_pct, 0), 100);
   high_pct = std::min(std::max(high_pct, 0), 100);
   duration_ms = std::min(duration_ms, 450u);
-  if (!duration_ms || (!low_pct && !high_pct)) return;
+  if (!duration_ms || (!low_pct && !high_pct) ||
+      !g_pad_count.load(std::memory_order_acquire)) return;
   PadLock lock(g_pad_mtx);
   if (!g_pad_on || !g_pad_focused || g_pending_rumbles.size() >= kMaxPendingRumbles ||
       !ja2n_pad_rumble_enabled()) return;
@@ -780,7 +866,7 @@ void ja2n_pad_init() {
   PadLock lock(g_pad_mtx);
   if (g_pad_on) return;
   g_pad_thread = SDL_ThreadID();
-  if (!read_controls_file(ja2_ci_path("controls.ini"), g_controls_ini)) {
+  if (!reload_controls_cached(ja2_ci_path("controls.ini"), g_controls_ini)) {
     fprintf(stderr, "[ja2n] pad: read failed controls.ini\n");
     g_controls_ini.clear();
   }
@@ -825,7 +911,7 @@ const Map &live_map_for(const char *guid) {
   return g_map;
 }
 bool save_map_for(const char *guid, const Map &map) {
-  ja2_ci_path_invalidate("");
+  ja2_ci_path_invalidate_parent("controls.ini");
   std::string path = ja2_ci_path("controls.ini");
   // Keep the sibling lock file in place across atomic replacements.
   const std::string lock_path = path + ".lock";
@@ -866,7 +952,7 @@ bool save_map_for(const char *guid, const Map &map) {
   }
   std::string out = save_controls(current.c_str(), guid, map); // re-read to keep other sections
   if (!write_file_atomic(path, out)) { fprintf(stderr, "[ja2n] pad: write failed %s\n", path.c_str()); return false; }
-  g_controls_ini = out; ja2_ci_path_invalidate(""); // the new file may have just appeared in the dir listing
+  g_controls_ini = out; ++g_controls_revision; ja2_ci_path_invalidate_parent("controls.ini"); // the new file may have just appeared in the dir listing
   return true;
 }
 
@@ -1111,9 +1197,9 @@ void mapper_button(SDL_GameControllerButton button) {
     break;
   }
   case SDL_CONTROLLER_BUTTON_START: {
-    ja2_ci_path_invalidate("");
+    ja2_ci_path_invalidate_parent("controls.ini");
     std::string text;
-    if (read_controls_file(ja2_ci_path("controls.ini"), text)) {
+    if (reload_controls_cached(ja2_ci_path("controls.ini"), text, true)) {
       g_controls_ini = std::move(text);
       load_map_for(g_mapper.guid.c_str(), g_mapper.draft, g_mapper.player);
       mapper_apply();
@@ -1455,6 +1541,7 @@ bool ja2n_pad_event(const SDL_Event &e) {
       }
     }
     SDL_GameControllerClose(it->second.gc); g_pads.erase(it);
+    g_pad_count.store((unsigned)g_pads.size(), std::memory_order_release);
     if (g_pads.empty()) set_arrows(0);
     if (g_mapper.open) g_mapper.redraw = true;
     fprintf(stderr, "[ja2n] pad: disconnected\n"); return true; }

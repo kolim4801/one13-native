@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: track locked pixel pointers directly on surfaces.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifndef __VSURFACE_H
 #define __VSURFACE_H
@@ -95,6 +96,7 @@ typedef struct
 	UINT16					usHeight;							// Height of Video Surface
 	UINT16					usWidth;							// Width of Video Surface
 	UINT8						ubBitDepth;						// BPP ALWAYS 16!
+	BYTE* pLockedData; // Pixel pointer currently registered for clipping.
 	PTR							pSurfaceData;					// A void pointer, but for this implementation, is really a lpDirectDrawSurface;
 	PTR							pSurfaceData1;				// Direct Draw One Interface
 	PTR							pSavedSurfaceData1;		// A void pointer, but for this implementation, is really a lpDirectDrawSurface;
@@ -124,6 +126,8 @@ typedef struct
 
 } VSURFACE_DESC;
 
+class ClipRectangle;
+
 namespace SurfaceData
 {
 	typedef unsigned long tID;
@@ -131,6 +135,7 @@ namespace SurfaceData
 	void	ReleaseApplicationData(BYTE* data);
 
 	tID		GetSurfaceID(BYTE* data);
+	ClipRectangle* GetClipRectangle(BYTE* data);
 };
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////

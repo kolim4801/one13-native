@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: optimize XML character accumulation and tag dispatch.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 ///////////////////////////////////////////////////////////////////////////////
 // HEADROCK PROFEX: PROFile EXternalization
@@ -24,11 +25,13 @@
 		#include "Soldier Profile.h"
 //#define MAX_PROFILE_NAME_LENGTH 30
 
+namespace {
 struct
 {
 	PARSE_STAGE	curElement;
 
 	CHAR8		szCharData[MAX_CHAR_DATA_LENGTH+1];
+	size_t		charDataLen;
 
 	TEMPPROFILETYPE curProfile;
 	UINT32			maxArraySize;
@@ -40,6 +43,7 @@ struct
 	UINT32 matches;
 }
 typedef profileParseData;
+} // namespace
 
 TEMPPROFILETYPE tempProfiles[NUM_PROFILES+1];
 
@@ -52,13 +56,13 @@ profileStartElementHandle(void *userData, const XML_Char *name, const XML_Char *
 
 	if(pData->currentDepth <= pData->maxReadDepth) //are we reading this element?
 	{
-		if(strcmp(name, "MERCPROFILES") == 0 && pData->curElement == ELEMENT_NONE)
+		if((name[0] == 'M' && strcmp(name, "MERCPROFILES") == 0) && pData->curElement == ELEMENT_NONE)
 		{
 			pData->curElement = ELEMENT_LIST;
 
 			pData->maxReadDepth++; //we are not skipping this element
 		}
-		else if(strcmp(name, "PROFILE") == 0 && pData->curElement == ELEMENT_LIST)
+		else if((name[0] == 'P' && strcmp(name, "PROFILE") == 0) && pData->curElement == ELEMENT_LIST)
 		{
 			pData->curElement = ELEMENT;
 
@@ -73,120 +77,120 @@ profileStartElementHandle(void *userData, const XML_Char *name, const XML_Char *
 			//pData->curIndex++;
 		}
 		else if(pData->curElement == ELEMENT &&
-				(strcmp(name, "zName") == 0 ||
-				strcmp(name, "zNickname") == 0 ||
-				strcmp(name, "uiIndex") == 0 ||
-				strcmp(name, "ubFaceIndex") == 0 ||
-				strcmp(name, "usEyesX") == 0 ||
-				strcmp(name, "usEyesY") == 0 ||
-				strcmp(name, "usMouthX") == 0 ||
-				strcmp(name, "usMouthY") == 0 ||
-				strcmp(name, "uiEyeDelay") == 0 ||
-				strcmp(name, "uiMouthDelay") == 0 ||
-				strcmp(name, "uiBlinkFrequency") == 0 ||
-				strcmp(name, "uiExpressionFrequency") == 0 ||
-				strcmp(name, "PANTS") == 0 ||
-				strcmp(name, "VEST") == 0 ||
-				strcmp(name, "SKIN") == 0 ||
-				strcmp(name, "HAIR") == 0 ||
-				strcmp(name, "bSex") == 0 ||
-				strcmp(name, "ubBodyType") == 0 ||
-				strcmp(name, "uiBodyTypeSubFlags") == 0 ||
-				strcmp(name, "bAttitude") == 0 ||
-				strcmp(name, "bCharacterTrait") == 0 || // added by SANDRO
-				strcmp(name, "bDisability") == 0 ||
-				strcmp(name, "ubNeedForSleep") == 0 ||
-				strcmp(name, "bReputationTolerance") == 0 ||
-				strcmp(name, "bDeathRate") == 0 ||
-				strcmp(name, "bLifeMax") == 0 ||
-				strcmp(name, "bLife") == 0 ||
-				strcmp(name, "bStrength") == 0 ||
-				strcmp(name, "bAgility") == 0 ||
-				strcmp(name, "bDexterity") == 0 ||
-				strcmp(name, "bWisdom") == 0 ||
-				strcmp(name, "bMarksmanship") == 0 ||
-				strcmp(name, "bExplosive") == 0 ||
-				strcmp(name, "bLeadership") == 0 ||
-				strcmp(name, "bMedical") == 0 ||
-				strcmp(name, "bMechanical") == 0 ||
-				strcmp(name, "bExpLevel") == 0 ||
-				strcmp(name, "bEvolution") == 0 ||
+				((name[0] == 'z' && strcmp(name, "zName") == 0) ||
+				(name[0] == 'z' && strcmp(name, "zNickname") == 0) ||
+				(name[0] == 'u' && strcmp(name, "uiIndex") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubFaceIndex") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usEyesX") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usEyesY") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usMouthX") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usMouthY") == 0) ||
+				(name[0] == 'u' && strcmp(name, "uiEyeDelay") == 0) ||
+				(name[0] == 'u' && strcmp(name, "uiMouthDelay") == 0) ||
+				(name[0] == 'u' && strcmp(name, "uiBlinkFrequency") == 0) ||
+				(name[0] == 'u' && strcmp(name, "uiExpressionFrequency") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PANTS") == 0) ||
+				(name[0] == 'V' && strcmp(name, "VEST") == 0) ||
+				(name[0] == 'S' && strcmp(name, "SKIN") == 0) ||
+				(name[0] == 'H' && strcmp(name, "HAIR") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bSex") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubBodyType") == 0) ||
+				(name[0] == 'u' && strcmp(name, "uiBodyTypeSubFlags") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bAttitude") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bCharacterTrait") == 0) || // added by SANDRO
+				(name[0] == 'b' && strcmp(name, "bDisability") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubNeedForSleep") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bReputationTolerance") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bDeathRate") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bLifeMax") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bLife") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bStrength") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bAgility") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bDexterity") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bWisdom") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bMarksmanship") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bExplosive") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bLeadership") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bMedical") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bMechanical") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bExpLevel") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bEvolution") == 0) ||
 				// added by SANDRO
-				strcmp(name, "bOldSkillTrait") == 0 ||
-				strcmp(name, "bOldSkillTrait2") == 0 ||
-				strcmp(name, "bNewSkillTrait1") == 0 ||
-				strcmp(name, "bNewSkillTrait2") == 0 ||
-				strcmp(name, "bNewSkillTrait3") == 0 ||
-				strcmp(name, "bNewSkillTrait4") == 0 ||
-				strcmp(name, "bNewSkillTrait5") == 0 ||
-				strcmp(name, "bNewSkillTrait6") == 0 ||
-				strcmp(name, "bNewSkillTrait7") == 0 ||
-				strcmp(name, "bNewSkillTrait8") == 0 ||
-				strcmp(name, "bNewSkillTrait9") == 0 ||
-				strcmp(name, "bNewSkillTrait10") == 0 ||
-				strcmp(name, "bNewSkillTrait11") == 0 ||
-				strcmp(name, "bNewSkillTrait12") == 0 ||
-				strcmp(name, "bNewSkillTrait13") == 0 ||
-				strcmp(name, "bNewSkillTrait14") == 0 ||
-				strcmp(name, "bNewSkillTrait15") == 0 ||
-				strcmp(name, "bNewSkillTrait16") == 0 ||
-				strcmp(name, "bNewSkillTrait17") == 0 ||
-				strcmp(name, "bNewSkillTrait18") == 0 ||
-				strcmp(name, "bNewSkillTrait19") == 0 ||
-				strcmp(name, "bNewSkillTrait20") == 0 ||
-				strcmp(name, "bNewSkillTrait21") == 0 ||
-				strcmp(name, "bNewSkillTrait22") == 0 ||
-				strcmp(name, "bNewSkillTrait23") == 0 ||
-				strcmp(name, "bNewSkillTrait24") == 0 ||
-				strcmp(name, "bNewSkillTrait25") == 0 ||
-				strcmp(name, "bNewSkillTrait26") == 0 ||
-				strcmp(name, "bNewSkillTrait27") == 0 ||
-				strcmp(name, "bNewSkillTrait28") == 0 ||
-				strcmp(name, "bNewSkillTrait29") == 0 ||
-				strcmp(name, "bNewSkillTrait30") == 0 ||
+				(name[0] == 'b' && strcmp(name, "bOldSkillTrait") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bOldSkillTrait2") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait1") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait2") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait3") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait4") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait5") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait6") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait7") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait8") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait9") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait10") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait11") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait12") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait13") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait14") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait15") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait16") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait17") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait18") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait19") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait20") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait21") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait22") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait23") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait24") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait25") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait26") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait27") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait28") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait29") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNewSkillTrait30") == 0) ||
 
-				strcmp(name, "bBuddy1") == 0 ||
-				strcmp(name, "bBuddy2") == 0 ||
-				strcmp(name, "bBuddy3") == 0 ||
-				strcmp(name, "bBuddy4") == 0 ||
-				strcmp(name, "bBuddy5") == 0 ||
-				strcmp(name, "bLearnToLike") == 0 ||
-				strcmp(name, "bLearnToLikeTime") == 0 ||
-				strcmp(name, "bHated1") == 0 ||
-				strcmp(name, "bHatedTime1") == 0 ||
-				strcmp(name, "bHated2") == 0 ||
-				strcmp(name, "bHatedTime2") == 0 ||
-				strcmp(name, "bHated3") == 0 ||
-				strcmp(name, "bHatedTime3") == 0 ||
-				strcmp(name, "bHated4") == 0 ||
-				strcmp(name, "bHatedTime4") == 0 ||
-				strcmp(name, "bHated5") == 0 ||
-				strcmp(name, "bHatedTime5") == 0 ||
-				strcmp(name, "bLearnToHate") == 0 ||
-				strcmp(name, "bLearnToHateTime") == 0 ||
-				strcmp(name, "bRace") == 0 ||
-				strcmp(name, "bNationality") == 0 ||
-				strcmp(name, "bAppearance") == 0 ||
-				strcmp(name, "bAppearanceCareLevel") == 0 ||
-				strcmp(name, "bRefinement") == 0 ||
-				strcmp(name, "bRefinementCareLevel") == 0 ||
-				strcmp(name, "bHatedNationality") == 0 ||
-				strcmp(name, "bHatedNationalityCareLevel") == 0 ||
-				strcmp(name, "bRacist") == 0 ||
-				strcmp(name, "bSexist") == 0 ||
-				strcmp(name, "sSalary") == 0 ||
-				strcmp(name, "uiWeeklySalary") == 0 ||
-				strcmp(name, "uiBiWeeklySalary") == 0 ||
-				strcmp(name, "bMedicalDeposit") == 0 ||
-				strcmp(name, "sMedicalDepositAmount") == 0 ||
-				strcmp(name, "usOptionalGearCost") == 0 ||
-				strcmp(name, "bArmourAttractiveness") == 0 ||
-				strcmp(name, "bMainGunAttractiveness") == 0 ||
-				strcmp(name, "fGoodGuy") == 0 ||
-				strcmp(name, "usApproachFactorFriendly") == 0 ||
-				strcmp(name, "usApproachFactorDirect") == 0 ||
-				strcmp(name, "usApproachFactorThreaten") == 0 ||
-				strcmp(name, "usApproachFactorRecruit") == 0 ||
+				(name[0] == 'b' && strcmp(name, "bBuddy1") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bBuddy2") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bBuddy3") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bBuddy4") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bBuddy5") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bLearnToLike") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bLearnToLikeTime") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHated1") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHatedTime1") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHated2") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHatedTime2") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHated3") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHatedTime3") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHated4") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHatedTime4") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHated5") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHatedTime5") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bLearnToHate") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bLearnToHateTime") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bRace") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bNationality") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bAppearance") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bAppearanceCareLevel") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bRefinement") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bRefinementCareLevel") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHatedNationality") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bHatedNationalityCareLevel") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bRacist") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bSexist") == 0) ||
+				(name[0] == 's' && strcmp(name, "sSalary") == 0) ||
+				(name[0] == 'u' && strcmp(name, "uiWeeklySalary") == 0) ||
+				(name[0] == 'u' && strcmp(name, "uiBiWeeklySalary") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bMedicalDeposit") == 0) ||
+				(name[0] == 's' && strcmp(name, "sMedicalDepositAmount") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usOptionalGearCost") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bArmourAttractiveness") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bMainGunAttractiveness") == 0) ||
+				(name[0] == 'f' && strcmp(name, "fGoodGuy") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usApproachFactorFriendly") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usApproachFactorDirect") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usApproachFactorThreaten") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usApproachFactorRecruit") == 0) ||
 				
 				//new tag
 				strcmp(name, "Type")  == 0 ||				
@@ -206,6 +210,7 @@ profileStartElementHandle(void *userData, const XML_Char *name, const XML_Char *
 		}
 
 		pData->szCharData[0] = '\0';
+		pData->charDataLen = 0;
 	}
 
 	pData->currentDepth++;
@@ -218,9 +223,12 @@ profileCharacterDataHandle(void *userData, const XML_Char *str, int len)
 	profileParseData * pData = (profileParseData *)userData;
 
 	if( (pData->currentDepth <= pData->maxReadDepth) &&
-		(strlen(pData->szCharData) < MAX_CHAR_DATA_LENGTH)
+		(pData->charDataLen < MAX_CHAR_DATA_LENGTH)
 	){
-		strncat(pData->szCharData,str,__min((unsigned int)len,MAX_CHAR_DATA_LENGTH-strlen(pData->szCharData)));
+		size_t appendLen = __min((size_t)len, (size_t)MAX_CHAR_DATA_LENGTH - pData->charDataLen);
+		memcpy(pData->szCharData + pData->charDataLen, str, appendLen);
+		pData->charDataLen += appendLen;
+		pData->szCharData[pData->charDataLen] = '\0';
 	}
 }
 
@@ -232,11 +240,11 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 
 	if(pData->currentDepth <= pData->maxReadDepth) //we're at the end of an element that we've been reading
 	{
-		if(strcmp(name, "MERCPROFILES") == 0)
+		if((name[0] == 'M' && strcmp(name, "MERCPROFILES") == 0))
 		{
 			pData->curElement = ELEMENT_NONE;
 		}
-		else if(strcmp(name, "PROFILE") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PROFILE") == 0))
 		{
 			pData->curElement = ELEMENT_LIST;
 
@@ -382,7 +390,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			}
 		}
 
-		else if(strcmp(name, "zName") == 0)
+		else if((name[0] == 'z' && strcmp(name, "zName") == 0))
 		{
 			pData->curElement = ELEMENT;
 
@@ -390,7 +398,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			pData->curProfile.zName[sizeof(pData->curProfile.zName)/sizeof(pData->curProfile.zName[0]) - 1] = '\0';
 		}
 
-		else if(strcmp(name, "zNickname") == 0)
+		else if((name[0] == 'z' && strcmp(name, "zNickname") == 0))
 		{
 			pData->curElement = ELEMENT;
 
@@ -398,496 +406,496 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			pData->curProfile.zNickname[sizeof(pData->curProfile.zNickname)/sizeof(pData->curProfile.zNickname[0]) - 1] = '\0';
 		}
 
-		else if(strcmp(name, "ubFaceIndex") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubFaceIndex") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.ubFaceIndex = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "usEyesX") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usEyesX") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usEyesX = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "usEyesY") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usEyesY") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usEyesY = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "usMouthX") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usMouthX") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usMouthX = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "usMouthY") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usMouthY") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usMouthY = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "uiEyeDelay") == 0)
+		else if((name[0] == 'u' && strcmp(name, "uiEyeDelay") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.uiEyeDelay = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "uiMouthDelay") == 0)
+		else if((name[0] == 'u' && strcmp(name, "uiMouthDelay") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.uiMouthDelay = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "uiBlinkFrequency") == 0)
+		else if((name[0] == 'u' && strcmp(name, "uiBlinkFrequency") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.uiBlinkFrequency = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "uiExpressionFrequency") == 0)
+		else if((name[0] == 'u' && strcmp(name, "uiExpressionFrequency") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.uiExpressionFrequency = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "PANTS") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PANTS") == 0))
 		{
 			pData->curElement = ELEMENT;
 			strcpy(pData->curProfile.PANTS, pData->szCharData);
 		}
 
-		else if(strcmp(name, "VEST") == 0)
+		else if((name[0] == 'V' && strcmp(name, "VEST") == 0))
 		{
 			pData->curElement = ELEMENT;
 			strcpy(pData->curProfile.VEST, pData->szCharData);
 		}
 
-		else if(strcmp(name, "SKIN") == 0)
+		else if((name[0] == 'S' && strcmp(name, "SKIN") == 0))
 		{
 			pData->curElement = ELEMENT;
 			strcpy(pData->curProfile.SKIN, pData->szCharData);
 		}
 
-		else if(strcmp(name, "HAIR") == 0)
+		else if((name[0] == 'H' && strcmp(name, "HAIR") == 0))
 		{
 			pData->curElement = ELEMENT;
 			strcpy(pData->curProfile.HAIR, pData->szCharData);
 		}
 
-		else if(strcmp(name, "bSex") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bSex") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bSex = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "ubBodyType") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubBodyType") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.ubBodyType = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "uiBodyTypeSubFlags") == 0)
+		else if((name[0] == 'u' && strcmp(name, "uiBodyTypeSubFlags") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.uiBodyTypeSubFlags = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bAttitude") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bAttitude") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bAttitude = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		// SANDRO - added Character Trait
-		else if(strcmp(name, "bCharacterTrait") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bCharacterTrait") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bCharacterTrait = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bDisability") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bDisability") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bDisability = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "ubNeedForSleep") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubNeedForSleep") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.ubNeedForSleep = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bReputationTolerance") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bReputationTolerance") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bReputationTolerance = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bDeathRate") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bDeathRate") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bDeathRate = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bLifeMax") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bLifeMax") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bLifeMax = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bLife") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bLife") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bLife = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bStrength") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bStrength") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bStrength = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bAgility") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bAgility") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bAgility = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bDexterity") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bDexterity") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bDexterity = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bWisdom") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bWisdom") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bWisdom = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bMarksmanship") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bMarksmanship") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bMarksmanship = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bExplosive") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bExplosive") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bExplosive = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bLeadership") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bLeadership") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bLeadership = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bMedical") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bMedical") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bMedical = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bMechanical") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bMechanical") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bMechanical = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bExpLevel") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bExpLevel") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bExpLevel = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bEvolution") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bEvolution") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bEvolution = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		////////////////////////////////////////////////////////////////////////////
 		// SANDRO was here - messed this a bit
-		else if(strcmp(name, "bOldSkillTrait") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bOldSkillTrait") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bOldSkillTrait = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bOldSkillTrait2") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bOldSkillTrait2") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bOldSkillTrait2 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bNewSkillTrait1") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait1") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait1 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}		
-		else if(strcmp(name, "bNewSkillTrait2") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait2") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait2 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}		
-		else if(strcmp(name, "bNewSkillTrait3") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait3") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait3 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait4") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait4") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait4 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait5") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait5") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait5 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait6") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait6") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait6 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait7") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait7") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait7 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait8") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait8") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait8 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait9") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait9") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait9 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait10") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait10") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait10 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait11") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait11") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait11 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait12") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait12") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait12 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait13") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait13") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait13 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait14") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait14") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait14 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait15") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait15") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait15 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait16") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait16") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait16 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait17") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait17") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait17 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait18") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait18") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait18 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait19") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait19") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait19 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait20") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait20") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait20 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait21") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait21") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait21 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait22") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait22") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait22 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait23") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait23") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait23 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait24") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait24") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait24 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait25") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait25") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait25 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait26") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait26") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait26 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait27") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait27") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait27 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait28") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait28") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait28 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}									 
-		else if(strcmp(name, "bNewSkillTrait29") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait29") == 0))
 		{									 
 			pData->curElement = ELEMENT;	 
 			pData->curProfile.bNewSkillTrait29 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "bNewSkillTrait30") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNewSkillTrait30") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNewSkillTrait30 = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		////////////////////////////////////////////////////////////////////////////
 
-		else if(strcmp(name, "bBuddy1") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bBuddy1") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bBuddy[0] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bBuddy2") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bBuddy2") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bBuddy[1] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bBuddy3") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bBuddy3") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bBuddy[2] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bBuddy4") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bBuddy4") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bBuddy[3] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bBuddy5") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bBuddy5") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bBuddy[4] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bLearnToLike") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bLearnToLike") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bLearnToLike = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bLearnToLikeTime") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bLearnToLikeTime") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bLearnToLikeTime = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bHated1") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHated1") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHated[0] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bHatedTime1") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHatedTime1") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHatedTime[0] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bHated2") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHated2") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHated[1] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bHatedTime2") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHatedTime2") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHatedTime[1] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bHated3") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHated3") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHated[2] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bHatedTime3") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHatedTime3") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHatedTime[2] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bHated4") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHated4") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHated[3] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bHatedTime4") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHatedTime4") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHatedTime[3] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "bHated5") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHated5") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHated[4] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bHatedTime5") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHatedTime5") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHatedTime[4] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bLearnToHate") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bLearnToHate") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bLearnToHate = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bLearnToHateTime") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bLearnToHateTime") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bLearnToHateTime = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 				
-		else if(strcmp(name, "bRace") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bRace") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bRace = (INT8) strtoul(pData->szCharData, NULL, 0);
@@ -895,7 +903,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense values
 			pData->curProfile.bRace = max(0, min(NUM_RACES-1, pData->curProfile.bRace));
 		}
-		else if(strcmp(name, "bNationality") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bNationality") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bNationality = (INT8) strtoul(pData->szCharData, NULL, 0);
@@ -903,7 +911,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense values
 			pData->curProfile.bNationality = max(0, min(NUM_NATIONALITIES-1, pData->curProfile.bNationality));
 		}
-		else if(strcmp(name, "bAppearance") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bAppearance") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bAppearance = (INT8) strtoul(pData->szCharData, NULL, 0);
@@ -911,7 +919,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense values
 			pData->curProfile.bAppearance = max(0, min(NUM_APPEARANCES-1, pData->curProfile.bAppearance));
 		}
-		else if(strcmp(name, "bAppearanceCareLevel") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bAppearanceCareLevel") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bAppearanceCareLevel = (INT8) strtoul(pData->szCharData, NULL, 0);
@@ -919,7 +927,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense values
 			pData->curProfile.bAppearanceCareLevel = max(0, min(NUM_CARELEVELS-1, pData->curProfile.bAppearanceCareLevel));
 		}
-		else if(strcmp(name, "bRefinement") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bRefinement") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bRefinement = (INT8) strtoul(pData->szCharData, NULL, 0);
@@ -927,7 +935,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense values
 			pData->curProfile.bRefinement = max(0, min(NUM_REFINEMENT-1, pData->curProfile.bRefinement));
 		}
-		else if(strcmp(name, "bRefinementCareLevel") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bRefinementCareLevel") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bRefinementCareLevel = (INT8) strtoul(pData->szCharData, NULL, 0);
@@ -935,7 +943,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense values
 			pData->curProfile.bRefinementCareLevel = max(0, min(NUM_CARELEVELS-1, pData->curProfile.bRefinementCareLevel));
 		}
-		else if(strcmp(name, "bHatedNationality") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHatedNationality") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHatedNationality = (INT8) strtoul(pData->szCharData, NULL, 0);
@@ -943,7 +951,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense values
 			pData->curProfile.bHatedNationality = max(-1, min(NUM_NATIONALITIES-1, pData->curProfile.bHatedNationality));
 		}
-		else if(strcmp(name, "bHatedNationalityCareLevel") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bHatedNationalityCareLevel") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bHatedNationalityCareLevel = (INT8) strtoul(pData->szCharData, NULL, 0);
@@ -951,7 +959,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense values
 			pData->curProfile.bHatedNationalityCareLevel = max(0, min(NUM_CARELEVELS-1, pData->curProfile.bHatedNationalityCareLevel));
 		}
-		else if(strcmp(name, "bRacist") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bRacist") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bRacist = (INT8) strtoul(pData->szCharData, NULL, 0);
@@ -959,7 +967,7 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense values
 			pData->curProfile.bRacist = max(0, min(NUM_RACIST-1, pData->curProfile.bRacist));
 		}
-		else if(strcmp(name, "bSexist") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bSexist") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bSexist = (UINT8) strtoul(pData->szCharData, NULL, 0);
@@ -968,85 +976,85 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			pData->curProfile.bSexist = max(0, min(NUM_SEXIST-1, pData->curProfile.bSexist));
 		}
 
-		else if(strcmp(name, "sSalary") == 0)
+		else if((name[0] == 's' && strcmp(name, "sSalary") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.sSalary = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "uiWeeklySalary") == 0)
+		else if((name[0] == 'u' && strcmp(name, "uiWeeklySalary") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.uiWeeklySalary = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "uiBiWeeklySalary") == 0)
+		else if((name[0] == 'u' && strcmp(name, "uiBiWeeklySalary") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.uiBiWeeklySalary = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bMedicalDeposit") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bMedicalDeposit") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bMedicalDeposit = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "sMedicalDepositAmount") == 0)
+		else if((name[0] == 's' && strcmp(name, "sMedicalDepositAmount") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.sMedicalDepositAmount = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "usOptionalGearCost") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usOptionalGearCost") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usOptionalGearCost = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bArmourAttractiveness") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bArmourAttractiveness") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bArmourAttractiveness = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "bMainGunAttractiveness") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bMainGunAttractiveness") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bMainGunAttractiveness = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "fGoodGuy") == 0)
+		else if((name[0] == 'f' && strcmp(name, "fGoodGuy") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.fGoodGuy = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "usApproachFactorFriendly") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usApproachFactorFriendly") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usApproachFactor[0] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "usApproachFactorDirect") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usApproachFactorDirect") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usApproachFactor[1] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "usApproachFactorThreaten") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usApproachFactorThreaten") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usApproachFactor[2] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 
-		else if(strcmp(name, "usApproachFactorRecruit") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usApproachFactorRecruit") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usApproachFactor[3] = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "uiIndex") == 0)
+		else if((name[0] == 'u' && strcmp(name, "uiIndex") == 0))
 		{
 
 			pData->curElement = ELEMENT;
@@ -1055,45 +1063,45 @@ profileEndElementHandle(void *userData, const XML_Char *name)
 			pData->curIndex = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "Type") == 0)
+		else if((name[0] == 'T' && strcmp(name, "Type") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.Type = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		
-		else if(strcmp(name, "sSectorX") == 0)
+		else if((name[0] == 's' && strcmp(name, "sSectorX") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.sSectorX = (UINT16) atol(pData->szCharData);
 		}	
-		else if(strcmp(name, "sSectorY") == 0)
+		else if((name[0] == 's' && strcmp(name, "sSectorY") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.sSectorY = (UINT16) atol(pData->szCharData);
 		}			
-		else if(strcmp(name, "sSectorZ") == 0)
+		else if((name[0] == 's' && strcmp(name, "sSectorZ") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bSectorZ = (INT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ubCivilianGroup") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubCivilianGroup") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.ubCivilianGroup = (UINT8) atol(pData->szCharData);
 		}	
-		else if(strcmp(name, "bTown") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bTown") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bTown = (INT8) atol(pData->szCharData);
 		}
 
 		// Flugente: need to break the 'else if' structure here. Otherwise the compiler will complain about fatal error C1061: compiler limit : blocks nested too deeply
-		if(strcmp(name, "bTownAttachment") == 0)
+		if((name[0] == 'b' && strcmp(name, "bTownAttachment") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.bTownAttachment = (INT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "usBackground") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usBackground") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curProfile.usBackground = (UINT16) atol(pData->szCharData);

@@ -25,7 +25,7 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.6 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.7.0 --out "$t/cbin" || exit 1
 
 # A preload interposer must not depend on ASan, even when CC includes sanitizer flags.
 cc -std=c11 -O2 -Wall -Wextra -fPIC -shared "$here/rename_failure.c" -ldl \
@@ -234,7 +234,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.6.6" 'echo "$v" | grep -Fq "1.6.6"'
+check "ja2n-install --version prints 1.7.0" 'echo "$v" | grep -Fq "1.7.0"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -784,8 +784,8 @@ CRED_OUT=$("$t/cbin/ja2n-install" --credits --manifests "$t/manifests" 2>&1)
 check "--credits disclaimer mentions one13-native and Strategy First but not ja2-stracciatella" \
   'echo "$CRED_OUT" | grep -q "one13-native" && echo "$CRED_OUT" | grep -q "Strategy First" && ! echo "$CRED_OUT" | grep -q "ja2-stracciatella"'
 
-check "ja2n-campaign --version reports 1.6.6" \
-  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.6$"'
+check "ja2n-campaign --version reports 1.7.0" \
+  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.7\.0$"'
 
 MISS_BANNER_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
   --script "click:300,645;dump;click:766,516;click:826,584" 2>&1)

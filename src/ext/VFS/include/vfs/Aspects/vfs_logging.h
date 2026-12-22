@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: avoid formatting messages without a logger.
 /* 
  * bfVFS : vfs/Aspects/vfs_logging.h
  *  - Logging interface and macros that will be used to report errors/warnings to the using program
@@ -66,19 +67,19 @@ namespace vfs
 #if !defined VFS_DISABLE_LOGGING
 
 #	if !defined VFS_LOG_DEBUG
-#		define VFS_LOG_DEBUG(msg)		(vfs::Aspects::Debug(msg))
+#		define VFS_LOG_DEBUG(msg)		do { if (vfs::Aspects::getLogger(vfs::Aspects::LOG_DEBUG)) vfs::Aspects::Debug(msg); } while (0)
 #	endif
 
 #	if !defined VFS_LOG_INFO
-#		define VFS_LOG_INFO(msg)		(vfs::Aspects::Info(msg))
+#		define VFS_LOG_INFO(msg)		do { if (vfs::Aspects::getLogger(vfs::Aspects::LOG_INFO)) vfs::Aspects::Info(msg); } while (0)
 #	endif
 
 #	if !defined VFS_LOG_WARNING
-#		define VFS_LOG_WARNING(msg)		(vfs::Aspects::Warning(msg))
+#		define VFS_LOG_WARNING(msg)		do { if (vfs::Aspects::getLogger(vfs::Aspects::LOG_WARNING)) vfs::Aspects::Warning(msg); } while (0)
 #	endif
 
 #	if !defined VFS_LOG_ERROR
-#		define VFS_LOG_ERROR(msg)		(vfs::Aspects::Error(msg))
+#		define VFS_LOG_ERROR(msg)		do { if (vfs::Aspects::getLogger(vfs::Aspects::LOG_ERROR)) vfs::Aspects::Error(msg); } while (0)
 #	endif
 
 #else

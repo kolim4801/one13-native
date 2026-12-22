@@ -382,7 +382,12 @@ BOOLEAN InitializeVideoManager(HINSTANCE hInstance, UINT16 usCommandShow, void *
 	//
 	// Set the display mode
 	//
+/* JA2_NATIVE uses the mock DirectDraw layer (src/platform/ja2_ddraw.cpp), where SetDisplayMode
+   only records dd->width/height and returns DD_OK without changing the OS display mode; windowed
+   mode must call it so gpPrimarySurface matches SCREEN_WIDTH x SCREEN_HEIGHT. */
+#ifndef JA2_NATIVE
 	if( 0==iScreenMode ) /* Fullscreen mode */
+#endif
 	{
 		ReturnCode = IDirectDraw2_SetDisplayMode( gpDirectDrawObject, SCREEN_WIDTH, SCREEN_HEIGHT, gbPixelDepth, 0, 0 );
 		if (ReturnCode != DD_OK)
@@ -2056,6 +2061,10 @@ void RefreshScreen(void *DummyVariable)
 		Region.right = SCREEN_WIDTH;
 		Region.bottom = SCREEN_HEIGHT;
 
+#ifdef JA2_NATIVE
+		rcWindow = Region;
+#endif
+
 		do
 		{
 			ReturnCode = IDirectDrawSurface2_SGPBltFast(pTmpBuffer, 0, 0, gpPrimarySurface, &rcWindow, DDBLTFAST_NOCOLORKEY);
@@ -2439,6 +2448,12 @@ void RefreshScreen(void *DummyVariable)
 	//
 	// Step (1) - Flip pages
 	//
+#ifdef JA2_NATIVE
+	rcWindow.left = 0;
+	rcWindow.top = 0;
+	rcWindow.right = usScreenWidth;
+	rcWindow.bottom = usScreenHeight;
+#endif
 	Region.top = 0;
 	Region.left = 0;
 	Region.right = rcWindow.right - rcWindow.left;

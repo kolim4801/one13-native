@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: cache idle archive handles and stream positions.
 /* 
  * bfVFS : vfs/Core/Location/vfs_uncompressed_lib_base.h 
  *  - partially implements library interface for uncompressed archive files
@@ -28,6 +29,7 @@
 #include <vfs/Core/Interface/vfs_library_interface.h>
 #include <vfs/Core/Interface/vfs_directory_interface.h>
 #include <sstream>
+#include <vfs/Core/File/vfs_lib_file.h>
 
 namespace vfs
 {
@@ -43,7 +45,17 @@ namespace vfs
 			{};
 			vfs::size_t _fileSize, _fileOffset, _currentReadPosition;
 		};
-		typedef std::map<tFileType*, SFileData> tFileData;
+		class tFileData : public std::map<tFileType*, SFileData>
+		{
+			typedef std::map<tFileType*, SFileData> Base;
+		public:
+			std::pair<iterator, bool> insert(const value_type& value)
+			{
+				std::pair<iterator, bool> result = Base::insert(value);
+				static_cast<vfs::CLibFile*>(value.first)->m_uncompressedFileData = &result.first->second;
+				return result;
+			}
+		};
 		
 		class IterImpl;
 	public:
@@ -81,6 +93,9 @@ namespace vfs
 		vfs::UInt32			m_numberOfOpenedFiles;
 	private:
 		SFileData&			_fileDataFromHandle(tFileType* handle);
+		void removeIdleAndClose();
+		bool m_lastLibPosValid;
+		vfs::size_t m_lastLibPos;
 	};
 } // end namespace
 

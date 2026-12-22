@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists.
 // Modified 2026-12-16 by the JA2 Native Port contributors: fix XML loader resource cleanup and reject empty files.
 // Modified 2026-12-15 by the JA2 Native Port contributors: guard Classic Arulco JOE against the JA2UB Oskar slot collision.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log. Updated 2026-12-03 to track Plus AI attack flags in FireWeapon.
@@ -750,6 +751,7 @@ weaponEndElementHandle(void *userData, const XML_Char *name)
 
 BOOLEAN ReadInWeaponStats(STR fileName)
 {
+	InvalidateItemLookupIndices();
 	HWFILE		hFile;
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;
@@ -7290,7 +7292,7 @@ UINT32 CalcChanceToHitGun(SOLDIERTYPE *pSoldier, INT32 sGridNo, INT16 ubAimTime,
 	// Flugente: check for scope mode
 	if ( Item[(&(pSoldier->inv[pSoldier->ubAttackingHand]))->usItem].usItemClass == IC_GUN && !pSoldier->IsValidAlternativeFireMode( ubAimTime, sGridNo ) )
 	{
-		std::map<INT8, OBJECTTYPE*> ObjList;
+		ScopeList ObjList;
 		GetScopeLists((&(pSoldier->inv[pSoldier->ubAttackingHand])), ObjList);
 		
 		if ( ObjList[pSoldier->bScopeMode] != NULL )
@@ -11410,15 +11412,13 @@ void HandleTacticalEffectsOfEquipmentChange( SOLDIERTYPE *pSoldier, UINT32 uiInv
 	{
 		if ( (Item[ pSoldier->inv[ HANDPOS ].usItem ].usItemClass & IC_WEAPON) && (Item[ pSoldier->inv[ SECONDHANDPOS ].usItem ].usItemClass & IC_WEAPON) )
 		{
-			std::map<INT8, OBJECTTYPE*> ObjList;
+			ScopeList ObjList;
 			GetScopeLists(&pSoldier->inv[ HANDPOS ], ObjList);
-
-			std::map<INT8, OBJECTTYPE*>::iterator itend = ObjList.end();
-			for (std::map<INT8, OBJECTTYPE*>::iterator it = ObjList.begin(); it != itend; ++it)
+			for (INT8 i = USE_BEST_SCOPE; i < NUM_SCOPE_MODES; ++i)
 			{
-				if ( (*it).second != NULL )
+				if ( ObjList[i] != NULL )
 				{
-					pSoldier->bScopeMode = (*it).first;
+					pSoldier->bScopeMode = i;
 				}
 				else
 					break;
@@ -11938,7 +11938,7 @@ void ChangeScopeMode( SOLDIERTYPE * pSoldier, INT32 iTrgGridNo )
 	}
 	else
 	{
-		std::map<INT8, OBJECTTYPE*> ObjList;
+		ScopeList ObjList;
 		GetScopeLists(&pSoldier->inv[HANDPOS], ObjList);
 
 		do

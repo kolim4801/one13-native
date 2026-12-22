@@ -25,6 +25,25 @@ set(CMAKE_C_STANDARD 99)
 # called on FindAttachment...() == NULL; ~80 such checks). GCC/Clang assume this != NULL and delete them, which
 # crashed the first enemy shot (UseGun -> pAttachment->exists()). Keep them, as MSVC does.
 add_compile_options(-fno-delete-null-pointer-checks)
+option(JA2_LTO "Enable Link-Time Optimization for Release builds" ON)
+set(ja2_sanitizer_flags "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_C_FLAGS_RELEASE} ${CMAKE_CXX_FLAGS_RELEASE} ${CMAKE_EXE_LINKER_FLAGS_RELEASE}")
+string(FIND "${ja2_sanitizer_flags}" "-fsanitize=" ja2_sanitizer_pos)
+if(JA2_LTO AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT JA2_ASAN AND NOT JA2_UBSAN
+   AND ja2_sanitizer_pos EQUAL -1
+   AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT ja2_ipo_ok OUTPUT ja2_ipo_err)
+  if(ja2_ipo_ok)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    add_link_options(-fno-delete-null-pointer-checks)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND ((NOT WIN32 AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 10.1) OR (WIN32 AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11)))
+      add_link_options(-flto=auto)
+    endif()
+    message(STATUS "JA2_LTO: enabled IPO/LTO for Release builds")
+  else()
+    message(WARNING "JA2_LTO: IPO/LTO unsupported: ${ja2_ipo_err}")
+  endif()
+endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   # Clang marks member-function this as nonnull regardless of the flag, so upstream this==NULL checks may be removed
   message(WARNING "Clang build: upstream code relies on this==NULL checks; GCC is the supported compiler (P-1 review)")

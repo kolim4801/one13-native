@@ -3591,6 +3591,9 @@ void CalcFirstIndexForPage( STORE_INVENTORY *pInv, UINT32	uiItemClass )
 
 BOOLEAN IsAmmoMatchinWeaponType(UINT16 usItemIndex, UINT8 ubWeaponType)
 {
+	if (IsAmmoMatchingWeaponTypeFast(usItemIndex, ubWeaponType))
+		return TRUE;
+
 	BOOLEAN bRetValue = FALSE;
 	
 	for ( UINT32 i = 0; i < gMAXITEMS_READ; ++i )
@@ -4030,6 +4033,10 @@ void GetHelpTextForItemInLaptop( STR16 pzStr, UINT16 usItemNumber )
 			if (gGameExternalOptions.fBobbyRayTooltipsShowAttachments)
 			{
 				UINT16 iLoop = 0;
+				size_t len = 0;
+				const UINT32 *pBegin, *pEnd;
+				bool indexed = GetItemAttachmentRows(Item[usItemNumber].uiIndex, &pBegin, &pEnd);
+				bool pastIndexedRows = false;
 				// Check entire attachment list
 				while( 1 )
 				{
@@ -4043,42 +4050,47 @@ void GetHelpTextForItemInLaptop( STR16 pzStr, UINT16 usItemNumber )
 						// If the attachment is not hidden
 						if (usAttachment > 0 && !Item[ usAttachment ].hiddenaddon && !Item[ usAttachment ].hiddenattachment)
 						{
-							if (wcslen( attachStr3 ) + wcslen(Item[usAttachment].szItemName) > 3800)
+							if (len + wcslen(Item[usAttachment].szItemName) > 3800)
 							{
 								// End list early to avoid stack overflow
-								wcscat( attachStr3, u"\n..." );
+								wcscpy( attachStr3 + len, u"\n..." );
 								break;
 							}
 							else
 							{// Add the attachment's name to the list.
 								fAttachmentsFound = TRUE;
 								swprintf( attachStr2, u"\n%s", Item[ usAttachment ].szItemName );
-								wcscat( attachStr3, attachStr2);
+								wcscpy( attachStr3 + len, attachStr2 );
+							len += wcslen( attachStr2 );
 							}
 						}
 					}
 
 					// Is the weapon we're checking the same as the one we're tooltipping?
 					usAttachment = 0;
-					if (Attachment[iLoop][1] == Item[usItemNumber].uiIndex)
+					if (indexed && !Attachment[iLoop][0]) pastIndexedRows = true;
+					if ((!indexed || pastIndexedRows || (pBegin != pEnd && *pBegin == iLoop)) && Attachment[iLoop][1] == Item[usItemNumber].uiIndex)
 					{
 						usAttachment = Attachment[iLoop][0];
 					}
 
+					if (indexed && pBegin != pEnd && *pBegin == iLoop) ++pBegin;
+
 					// If the attachment is not hidden
 					if (usAttachment > 0 && !Item[ usAttachment ].hiddenaddon && !Item[ usAttachment ].hiddenattachment)
 					{
-						if (wcslen( attachStr3 ) + wcslen(Item[usAttachment].szItemName) > 3800)
+						if (len + wcslen(Item[usAttachment].szItemName) > 3800)
 						{
 							// End list early to avoid stack overflow
-							wcscat( attachStr3, u"\n..." );
+							wcscpy( attachStr3 + len, u"\n..." );
 							break;
 						}
 						else
 						{// Add the attachment's name to the list.
 							fAttachmentsFound = TRUE;
 							swprintf( attachStr2, u"\n%s", Item[ usAttachment ].szItemName );
-							wcscat( attachStr3, attachStr2);
+							wcscpy( attachStr3 + len, attachStr2 );
+								len += wcslen( attachStr2 );
 						}
 					}
 

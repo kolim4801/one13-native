@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: avoid redundant file path copies and map searches.
 /* 
  * bfVFS : vfs/Core/vfs_vloc.cpp
  *  - Virtual Location, stores Virtual Files
@@ -97,14 +98,12 @@ bool vfs::CVirtualLocation::getIsExclusive()
 
 void vfs::CVirtualLocation::addFile(vfs::IBaseFile* file, vfs::String const& profileName)
 {
-	vfs::CVirtualFile *pVFile = NULL;
-	tVFiles::iterator it = m_VFiles.find(file->getName());
-	if(it == m_VFiles.end())
+	tVFiles::iterator it = m_VFiles.lower_bound(file->getName());
+	if(it == m_VFiles.end() || m_VFiles.key_comp()(file->getName(), it->first))
 	{
-		vfs::Path fp = file->getPath();
 		vfs::CProfileStack& stack = *(getVFS()->getProfileStack());
-		pVFile = vfs::CVirtualFile::create(fp,stack);
-		it = m_VFiles.insert(m_VFiles.end(), std::pair<vfs::Path,vfs::CVirtualFile*>(file->getName(),pVFile));
+		vfs::CVirtualFile* pVFile = vfs::CVirtualFile::create(file->getPath(),stack);
+		it = m_VFiles.insert(it, std::pair<vfs::Path,vfs::CVirtualFile*>(file->getName(),pVFile));
 	}
 	it->second->add(file,profileName,true);
 }

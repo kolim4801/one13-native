@@ -44,6 +44,8 @@ typedef struct {
     const uint16_t *pixels[2]; /* Left, right. Contiguous native RGB565 rows. */
     unsigned generation;
     unsigned strategy_actions;
+    uint64_t side_generation[2];
+    int dirty_y[2], dirty_h[2];
 } Ja2SideFrame;
 
 /* Game-loop bridge. Call with the game lock held. The frame remains valid until the next call. */

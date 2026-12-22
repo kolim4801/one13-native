@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
 
 void ja2_hud_art_scale_atlas(const uint8_t *source, unsigned source_pitch, unsigned source_width,
                            unsigned source_grid_x, unsigned source_grid_y,
@@ -419,27 +422,59 @@ bool ja2_hud_art_tint_material(const Ja2HudArtSurface *source, const Ja2HudArtSu
     return true;
 }
 
-static unsigned reflected_coordinate(unsigned position, unsigned size)
-{
-    const unsigned offset = position % (size * 2);
-    return offset < size ? offset : size * 2 - 1 - offset;
-}
-
 void ja2_hud_art_shaded_backing(const Ja2HudArtSurface *source, const Ja2HudArtSurface *target)
 {
     if (!source || !target ||
         !valid_target(source, (Ja2HudArtRect){0, 0, (int)source->width, (int)source->height}) ||
         !valid_target(target, (Ja2HudArtRect){0, 0, (int)target->width, (int)target->height}))
         return;
+    unsigned sy = 0, prev_sy = 0;
+    int dy = 1;
     for (unsigned y = 0; y < target->height; ++y) {
-        const uint16_t *old = source->pixels + reflected_coordinate(y, source->height) * source->stride;
+        const uint16_t *old = source->pixels + (size_t)sy * source->stride;
         uint16_t *next = target->pixels + y * target->stride;
-        for (unsigned x = 0; x < target->width; ++x) {
-            const uint16_t pixel = old[reflected_coordinate(x, source->width)];
-            // Preserve the material's grain instead of losing dark shades to RGB565 rounding.
-            const unsigned r = pixel >> 11, g = (pixel >> 5) & 63, b = pixel & 31;
-            next[x] = ((r - r / 8) << 11) | ((g - g / 8) << 5) | (b - b / 8);
+        if (y && sy == prev_sy) {
+            memcpy(next, next - target->stride, (size_t)target->width * sizeof(*next));
+        } else {
+            unsigned sx = 0, x = 0;
+            int dx = 1;
+            while (x < target->width) {
+                uint16_t samples[8];
+                const unsigned count = target->width - x < 8 ? target->width - x : 8;
+                for (unsigned i = 0; i < count; ++i) {
+                    samples[i] = old[sx];
+                    if ((dx > 0 && sx + 1 == source->width) || (dx < 0 && sx == 0))
+                        dx = -dx;
+                    else
+                        sx = (unsigned)((int)sx + dx);
+                }
+                unsigned i = 0;
+#ifdef __aarch64__
+                if (count == 8) {
+                    uint16x8_t v = vld1q_u16(samples);
+                    v = vsubq_u16(v, vandq_u16(vshrq_n_u16(v, 3), vdupq_n_u16(0x18E3)));
+                    vst1q_u16(next + x, v);
+                    i = 8;
+                }
+#endif
+                for (; i + 4 <= count; i += 4) {
+                    uint64_t v;
+                    memcpy(&v, samples + i, sizeof(v));
+                    v -= (v >> 3) & UINT64_C(0x18E318E318E318E3);
+                    memcpy(next + x + i, &v, sizeof(v));
+                }
+                for (; i < count; ++i) {
+                    const uint16_t v = samples[i];
+                    next[x + i] = (uint16_t)(v - ((v >> 3) & 0x18E3));
+                }
+                x += count;
+            }
         }
+        prev_sy = sy;
+        if ((dy > 0 && sy + 1 == source->height) || (dy < 0 && sy == 0))
+            dy = -dy;
+        else
+            sy = (unsigned)((int)sy + dy);
     }
 }
 
@@ -498,9 +533,12 @@ static uint16_t sample_pixel(const ArtSample *sample, const uint16_t *row, unsig
 static uint16_t blend_color(uint16_t day, uint16_t night, unsigned mix)
 {
     const unsigned daylight = 255 - mix;
-    const unsigned r = ((day >> 11) * daylight + (night >> 11) * mix + 127) / 255;
-    const unsigned g = (((day >> 5) & 63) * daylight + ((night >> 5) & 63) * mix + 127) / 255;
-    const unsigned b = ((day & 31) * daylight + (night & 31) * mix + 127) / 255;
+    unsigned r = (day >> 11) * daylight + (night >> 11) * mix + 127;
+    unsigned g = ((day >> 5) & 63) * daylight + ((night >> 5) & 63) * mix + 127;
+    unsigned b = (day & 31) * daylight + (night & 31) * mix + 127;
+    r = (r + 1 + (r >> 8)) >> 8;
+    g = (g + 1 + (g >> 8)) >> 8;
+    b = (b + 1 + (b >> 8)) >> 8;
     return (uint16_t)((r << 11) | (g << 5) | b);
 }
 
@@ -536,12 +574,19 @@ bool ja2_hud_art_draw(const Ja2HudArtPack *pack, const Ja2HudTerrainTheme *theme
     const bool blend = night && !only_night;
     const ArtSample second = blend ?
         make_sample(night, dst_width, dst_height, &light, wet_night != NULL) : first;
+    unsigned previous_y1 = 0, previous_y2 = 0;
     for (unsigned y = 0; y < dst_height; ++y) {
         uint16_t *target = surface->pixels + ((size_t)rect.y + y) * surface->stride + rect.x;
         const unsigned y1 = sample_y(&first, y, dst_height);
+        const unsigned y2 = blend ? sample_y(&second, y, dst_height) : y1;
+        if (y && !first.wet && (!blend || !second.wet) && y1 == previous_y1 && y2 == previous_y2) {
+            memcpy(target, target - surface->stride, (size_t)dst_width * sizeof(*target));
+            continue;
+        }
+        previous_y1 = y1;
+        previous_y2 = y2;
         const uint16_t *row1 = first.image->pixels + (size_t)y1 * first.image->width + first.crop_x;
         if (blend) {
-            const unsigned y2 = sample_y(&second, y, dst_height);
             const uint16_t *row2 = second.image->pixels + (size_t)y2 * second.image->width + second.crop_x;
             for (unsigned x = 0, x1 = 0, x2 = 0; x < dst_width; ++x, x1 += first.step_x, x2 += second.step_x)
                 target[x] = blend_color(sample_pixel(&first, row1, x1 >> 16, y1),

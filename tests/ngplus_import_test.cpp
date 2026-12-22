@@ -38,8 +38,8 @@ constexpr INT16 gun_status = 81;
 constexpr INT16 attachment_status = 47;
 struct Gear { unsigned slot; UINT16 id; INT16 status; UINT8 count; };
 constexpr Gear carry_gear[] = {
-  {HANDPOS, 1, 73, 2},
-  {BIGPOCK1POS, 2, 64, 1},
+  {HANDPOS, 1, 73, 1},
+  {BIGPOCK1POS, 2, 64, 2},
   {SMALLPOCK1POS, 3, 55, 1},
   {SMALLPOCK2POS, last_item_id, 46, 1},
 };
@@ -64,7 +64,10 @@ int main(int argc, char **argv) {
 
   // The exporter derives the fixture's hash from the original table.
   gMAXITEMS_READ = last_item_id + 1;
-  for (const Gear &item : carry_gear) Item[item.id].usItemClass = IC_MISC;
+  for (const Gear &item : carry_gear) {
+    Item[item.id].usItemClass = IC_MISC;
+    Item[item.id].ubPerPocket = 4;
+  }
   set_item_name(1, u"Item1");
   set_item_name(2, u"Item2");
   set_item_name(3, u"Item3");
@@ -141,6 +144,7 @@ int main(int argc, char **argv) {
 
   CHECK(setenv("JA2N_NGPLUS_EXPORT", "carry.txt", 1) == 0);
   ja2n_ngplus_after_load(nullptr);
+  DeleteObj(&source.inv[HANDPOS]);
   source.bActive = FALSE;
 
   profile.initialize();
@@ -202,10 +206,9 @@ int main(int argc, char **argv) {
       CHECK(object[i] && object[i]->data.objectStatus == item.status);
   }
 
-  SOLDIERTYPE combat_merc;
-  combat_merc.ubProfile = combat_profile_id;
-  ja2n_ngplus_on_join(&combat_merc);
-  OBJECTTYPE &imported_gun = combat_merc.inv[HANDPOS];
+  SOLDIERTYPE *combat_merc = FindSoldierByProfileID(combat_profile_id, TRUE);
+  CHECK(combat_merc != nullptr);
+  OBJECTTYPE &imported_gun = combat_merc->inv[HANDPOS];
   CHECK(imported_gun.exists() && imported_gun.usItem == gun_id && imported_gun.ubNumberOfObjects == 1);
   CHECK(imported_gun[0] && imported_gun[0]->data.objectStatus == gun_status);
   const auto &ammo = imported_gun[0]->data.gun;
@@ -213,9 +216,9 @@ int main(int argc, char **argv) {
     CHECK(ammo.ubGunShotsLeft == 0 && ammo.usGunAmmoItem == NONE && ammo.ubGunAmmoType == 0);
     CHECK(!(ammo.ubGunState & GS_CARTRIDGE_IN_CHAMBER));
   } else {
-    CHECK(ammo.ubGunShotsLeft == source_ammo.ubGunShotsLeft);
-    CHECK(ammo.usGunAmmoItem == source_ammo.usGunAmmoItem);
-    CHECK(ammo.ubGunAmmoType == source_ammo.ubGunAmmoType);
+    CHECK(ammo.ubGunShotsLeft == carried_shots);
+    CHECK(ammo.usGunAmmoItem == carried_magazine_id);
+    CHECK(ammo.ubGunAmmoType == AMMO_AP);
   }
   auto &attachments = imported_gun[0]->attachments;
   CHECK(attachments.size() == (missing_attachment ? 0u : 1u));

@@ -75,6 +75,7 @@ template <> Logger::LogInstance& Logger::LogInstance::operator<< <_flush>(_flush
 SurfaceData::tID SurfaceData::GetSurfaceID(BYTE*) { return 0; }
 BYTE* SurfaceData::SetApplicationData(BYTE*) { return 0; }
 void SurfaceData::ReleaseApplicationData(BYTE*) {}
+ClipRectangle* SurfaceData::GetClipRectangle(BYTE*) { return nullptr; }
 #include "vfs/Core/vfs_string.h"
 std::wostream& operator<<(std::wostream& out, vfs::String const&) { return out; }
 std::wostream& operator<<(std::wostream& out, vfs::String::str_t const&) { return out; }

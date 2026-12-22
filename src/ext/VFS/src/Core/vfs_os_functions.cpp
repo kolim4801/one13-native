@@ -46,6 +46,7 @@
 // src/platform/path_ci.cpp: resolve Windows spellings against the case-sensitive disk (D-022)
 std::string ja2_ci_path(const std::string &path);
 void ja2_ci_path_invalidate(const std::string &dir);
+void ja2_ci_path_invalidate_parent(const std::string &path);
 static std::string ci(vfs::Path const& p) { return ja2_ci_path(p.to_string()); }
 
 static void freeDirectoryEntries(struct dirent **files, int count)
@@ -84,32 +85,28 @@ vfs::OS::CIterateDirectory::CIterateDirectory(vfs::Path const& sPath, vfs::Strin
 		vfs::String err = strerror(errno);
 		VFS_THROW(err);
 	}
-	try
+	DIR *d = NULL;
+	for(int i = 0; i < count; ++i)
 	{
-		if(directory.back() != '/')
+		struct dirent* entry = files[i];
+		if(entry->d_type == DT_UNKNOWN || entry->d_type == DT_LNK)
 		{
-			directory += '/';
-		}
-		// Resolve directory types while the scanned path is available.
-		for(int i = 0; i < count; ++i)
-		{
-			struct dirent* entry = files[i];
-			if(entry->d_type == DT_UNKNOWN || entry->d_type == DT_LNK)
+			if(!d)
 			{
-				struct stat st;
-				const std::string childPath = directory + entry->d_name;
-				if(stat(childPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+				d = opendir(directory.c_str());
+				if(!d)
 				{
-					entry->d_type = DT_DIR;
+					int error = errno;
+					freeDirectoryEntries(files, count);
+					VFS_THROW(vfs::String(strerror(error)));
 				}
 			}
+			struct stat st;
+			if(dirfd(d) >= 0 && fstatat(dirfd(d), entry->d_name, &st, 0) == 0 && S_ISDIR(st.st_mode))
+				entry->d_type = DT_DIR;
 		}
 	}
-	catch(...)
-	{
-		freeDirectoryEntries(files, count);
-		throw;
-	}
+	if(d) closedir(d);
 	current_pos = 0;
 #endif
 	fFirstRequest = true;
@@ -243,8 +240,9 @@ bool vfs::OS::createRealDirectory(vfs::Path const& sDir)
 	}
 	return true;
 #else
-	int result = mkdir(ci(sDir).c_str(), 0755);
-	ja2_ci_path_invalidate("");
+	std::string path = ci(sDir);
+	int result = mkdir(path.c_str(), 0755);
+	if(result == 0) ja2_ci_path_invalidate_parent(path);
 	if(result == -1 && errno != EEXIST)
 	{
 		vfs::String err = strerror(errno);
@@ -332,8 +330,13 @@ bool vfs::OS::deleteRealFile(vfs::Path const& sDir)
 	}
 	return (del != FALSE);
 #else
-	bool ok = (remove( ci(sDir).c_str() ) == 0);
-	ja2_ci_path_invalidate("");
+	std::string path = ci(sDir);
+	bool ok = (remove(path.c_str()) == 0);
+	if(ok)
+	{
+		ja2_ci_path_invalidate_parent(path);
+		ja2_ci_path_invalidate(path);
+	}
 	return ok;
 #endif
 }

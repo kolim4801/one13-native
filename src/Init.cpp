@@ -48,6 +48,7 @@
 	#include "video.h"
 	#include "mapscreen.h"
 	#include "Interface Items.h"
+	#include "Items.h"
 	#include "maputility.h"
 	#include "strategic.h"
 	#include "Dialogue Control.h"
@@ -610,6 +611,8 @@ BOOLEAN LoadExternalGameplayData(STR directoryName)
 			SGP_THROW_IFFALSE(ReadInAttachmentSlotsStats(fileName,TRUE), fileName);
 		}
 	#endif
+
+	RebuildItemLookupIndices();
 
 	// Flugente: created separate gun and item choices for different soldier classes - read in different xmls
 	strcpy(fileName, directoryName);

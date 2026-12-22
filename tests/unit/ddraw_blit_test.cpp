@@ -6,6 +6,7 @@
 #include <vector>
 #include "ddraw.h"
 #include "ja2_ddraw.h"
+extern unsigned g_dd_cause[8];
 
 namespace {
 struct PrimarySnapshot {
@@ -212,6 +213,73 @@ int main() {
       assert(ja2_ddraw_present_primary(capture_present, &post_snap) == 1);
       assert(post_snap.dw > 0 && post_snap.dh > 0);
     }
+  }
+
+  // Forward keyed rows: empty, all-key, and mixed rows, including unchanged pixels.
+  {
+    LPDIRECTDRAWSURFACE2 src = make_surface(dd, 40, 1);
+    LPDIRECTDRAWSURFACE2 back = nullptr;
+    DDSCAPS caps{}; caps.dwCaps = DDSCAPS_BACKBUFFER;
+    assert(IDirectDrawSurface2_GetAttachedSurface(prim, &caps, &back) == DD_OK);
+    DDCOLORKEY key{0xF81F, 0xF81F};
+    assert(IDirectDrawSurface2_SetColorKey(src, 0, &key) == DD_OK);
+    for (int n = 0; n <= 33; ++n) for (int mixed = 0; mixed < 2; ++mixed) {
+      fill_surface(src, 0xF81F);
+      fill_surface(prim, 0x1111);
+      if (mixed) for (int x = 0; x < n; ++x)
+        if (x % 5 == 1) set_px(src, x, 0, 0x2222);
+      PrimarySnapshot before{};
+      assert(ja2_ddraw_present_primary(capture_present, &before) == 1);
+      RECT row{0, 0, n, 1};
+      assert(IDirectDrawSurface2_BltFast(prim, 10, 10, src, &row, DDBLTFAST_SRCCOLORKEY) == DD_OK);
+      PrimarySnapshot after{};
+      int presented = ja2_ddraw_present_primary(capture_present, &after);
+      int first = mixed && n > 1 ? 1 : -1;
+      if (first < 0) assert(presented == 1 && after.dw == 0 && after.dh == 0);
+      else {
+        int last = 1 + ((n - 2) / 5) * 5;
+        assert(presented == 1 && after.dx == 10 + first && after.dy == 10 &&
+               after.dw == last - first + 1 && after.dh == 1);
+        for (int x = 0; x < n; ++x)
+          assert(after.px[10 * 160 + 10 + x] == (x % 5 == 1 ? 0x2222 : 0x1111));
+        assert(IDirectDrawSurface2_BltFast(prim, 10, 10, src, &row, DDBLTFAST_SRCCOLORKEY) == DD_OK);
+        assert(ja2_ddraw_present_primary(capture_present, &after) == 1 && after.dw == 0 && after.dh == 0);
+      }
+      fill_surface(prim, 0x1111);
+      fill_surface(back, 0x1111);
+      assert(IDirectDrawSurface2_Flip(prim, nullptr, 0) == DD_OK);
+      unsigned causes = g_dd_cause[2];
+      assert(IDirectDrawSurface2_BltFast(back, 10, 10, src, &row, DDBLTFAST_SRCCOLORKEY) == DD_OK);
+      assert(g_dd_cause[2] == causes + (first >= 0 ? 1u : 0u));
+      causes = g_dd_cause[2];
+      assert(IDirectDrawSurface2_BltFast(back, 10, 10, src, &row, DDBLTFAST_SRCCOLORKEY) == DD_OK);
+      assert(g_dd_cause[2] == causes);
+    }
+    IDirectDrawSurface2_Release(back);
+    IDirectDrawSurface2_Release(src);
+  }
+
+  // Flip, then sync only the intersection of the requested and changed rows.
+  {
+    LPDIRECTDRAWSURFACE2 back = nullptr;
+    DDSCAPS caps{}; caps.dwCaps = DDSCAPS_BACKBUFFER;
+    assert(IDirectDrawSurface2_GetAttachedSurface(prim, &caps, &back) == DD_OK);
+    fill_surface(prim, 0);
+    fill_surface(back, 0);
+    DDBLTFX fx{}; fx.dwFillColor = 0x3456;
+    RECT changed{2, 30, 11, 33};
+    assert(IDirectDrawSurface2_Blt(back, &changed, nullptr, nullptr, DDBLT_COLORFILL, &fx) == DD_OK);
+    assert(IDirectDrawSurface2_Flip(prim, nullptr, 0) == DD_OK);
+    RECT sync{0, 0, 20, 32};
+    assert(IDirectDrawSurface2_BltFast(back, 0, 0, prim, &sync, DDBLTFAST_NOCOLORKEY) == DD_OK);
+    assert(get_px(back, 2, 29) == 0 && get_px(back, 2, 30) == 0x3456 &&
+           get_px(back, 10, 31) == 0x3456 && get_px(back, 2, 32) == 0);
+    fx.dwFillColor = 0;
+    RECT clear{4, 30, 9, 31};
+    assert(IDirectDrawSurface2_Blt(back, &clear, nullptr, nullptr, DDBLT_COLORFILL, &fx) == DD_OK);
+    assert(get_px(back, 3, 30) == 0x3456 && get_px(back, 4, 30) == 0 &&
+           get_px(back, 8, 30) == 0 && get_px(back, 9, 30) == 0x3456);
+    IDirectDrawSurface2_Release(back);
   }
 
   IDirectDrawSurface2_Release(self);

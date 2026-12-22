@@ -37,6 +37,11 @@
 #include "tactical_actions_game.h"
 #include "side_fields.h"
 #include <atomic>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #if defined(__APPLE__)
 extern bool ja2_tactical_actions_pointer(Ja2TacticalPointer, int, int, Ja2TacticalPointerDevice, bool) __attribute__((weak_import));
 extern void ja2_tactical_actions_cancel_pointer() __attribute__((weak_import));
@@ -127,7 +132,7 @@ bool g_side_frame_ok = false;
 Ja2SideLayout g_side_frame_layout{};
 SDL_Texture *g_side_textures[2]{};
 bool g_side_sdl_uploaded = false;
-unsigned g_side_sdl_generation = 0;
+uint64_t g_side_sdl_generation[2]{};
 std::string g_side_sdl_readback;
 enum VisualMode { VisualLinear, VisualSharp, VisualInteger, VisualCrt, VisualXbr, VisualCount };
 int g_visual = VisualLinear;
@@ -135,7 +140,10 @@ int g_tex_w = 0, g_tex_h = 0, g_init_w = 640, g_init_h = 480;
 // Streaming texture format (B-D20 / P-7): RGB565 to upload the game's back buffer directly (no CPU
 // conversion) when the renderer supports it natively; otherwise a 32-bit format with a per-upload
 // RGB565 -> ARGB conversion of the dirty rows only. Chosen once at renderer creation.
-Uint32 g_tex_fmt = SDL_PIXELFORMAT_RGB565; bool g_tex_convert = false; std::vector<uint32_t> g_conv;
+Uint32 g_tex_fmt = SDL_PIXELFORMAT_RGB565; bool g_tex_convert = false;
+std::vector<SDL_Rect> g_crt_rects;
+int g_touch_ring_key = -1;
+int touch_ring_key() { int x = 0, y = 0; float p = 0; return ja2n_touch_ring(&x, &y, &p) ? 1 + (int)(p * 12) : 0; }
 std::thread::id g_main;
 POINT g_cursor = {0, 0};
 bool g_vk[256];
@@ -328,7 +336,7 @@ int SDLCALL drop_queued_touch_mouse(void *, SDL_Event *e) {
 
 // Upload only the dirty rect (B-D20). dw/dh == 0 means the picture did not change (cursor-only); the
 // texture is left as is and the caller just re-renders the overlay. On (re)create the whole frame is
-// uploaded. With g_tex_convert the dirty rows are converted RGB565 -> ARGB into a reused buffer. Returns
+// uploaded. With g_tex_convert the dirty rows are converted RGB565 -> ARGB directly into the locked texture. Returns
 // true on success; false if the texture could not be (re)created or SDL_UpdateTexture failed, so the
 // presenter keeps the dirty rect and retries (B-D20/P-7 #2). Runs under the ja2_ddraw presenter lock.
 // RGB565 -> opaque ARGB8888 via three small tables (P-1): no per-pixel divides in the converted texture
@@ -358,15 +366,41 @@ bool upload(const uint16_t *px, int w, int h, int dx, int dy, int dw, int dh, vo
   if (!g_tex_convert) {
     rc = SDL_UpdateTexture(g_tex, &r, px + (size_t)dy * w + dx, w * 2); // source pitch = full row stride
   } else {
-    g_conv.resize((size_t)dw * dh); // reused buffer: no per-frame allocation once sized
-    for (int y = 0; y < dh; ++y) {
-      const uint16_t *s = px + (size_t)(dy + y) * w + dx; uint32_t *d = &g_conv[(size_t)y * dw];
-      for (int x = 0; x < dw; ++x) d[x] = argb565(s[x]);
+    void *locked = nullptr; int pitch = 0;
+    rc = SDL_LockTexture(g_tex, &r, &locked, &pitch);
+    if (rc == 0) {
+      for (int y = 0; y < dh; ++y) {
+        const uint16_t *src = px + (size_t)(dy + y) * w + dx;
+        uint32_t *dst = (uint32_t *)((uint8_t *)locked + (size_t)y * pitch);
+        int x = 0;
+#if defined(__aarch64__)
+        for (; x + 8 <= dw; x += 8) {
+          uint16x8_t c = vld1q_u16(src + x);
+          uint16x8_t r5 = vshrq_n_u16(c, 11), g6 = vandq_u16(vshrq_n_u16(c, 5), vdupq_n_u16(63)), b5 = vandq_u16(c, vdupq_n_u16(31));
+          uint16x8_t r8 = vshrq_n_u16(vmulq_n_u16(r5, 1053), 7), b8 = vshrq_n_u16(vmulq_n_u16(b5, 1053), 7);
+          uint16x8_t g8 = vaddq_u16(vshlq_n_u16(g6, 2), vshrq_n_u16(vmulq_n_u16(g6, 49), 10));
+          uint32x4_t lo = vorrq_u32(vorrq_u32(vshlq_n_u32(vmovl_u16(vget_low_u16(r8)), 16), vshlq_n_u32(vmovl_u16(vget_low_u16(g8)), 8)), vorrq_u32(vmovl_u16(vget_low_u16(b8)), vdupq_n_u32(0xff000000u)));
+          uint32x4_t hi = vorrq_u32(vorrq_u32(vshlq_n_u32(vmovl_u16(vget_high_u16(r8)), 16), vshlq_n_u32(vmovl_u16(vget_high_u16(g8)), 8)), vorrq_u32(vmovl_u16(vget_high_u16(b8)), vdupq_n_u32(0xff000000u)));
+          vst1q_u32(dst + x, lo); vst1q_u32(dst + x + 4, hi);
+        }
+#elif defined(__SSE2__)
+        for (; x + 8 <= dw; x += 8) {
+          __m128i c = _mm_loadu_si128((const __m128i *)(src + x)), mask5 = _mm_set1_epi16(31), mask6 = _mm_set1_epi16(63);
+          __m128i r5 = _mm_srli_epi16(c, 11), g6 = _mm_and_si128(_mm_srli_epi16(c, 5), mask6), b5 = _mm_and_si128(c, mask5);
+          __m128i r8 = _mm_srli_epi16(_mm_mullo_epi16(r5, _mm_set1_epi16(1053)), 7), b8 = _mm_srli_epi16(_mm_mullo_epi16(b5, _mm_set1_epi16(1053)), 7);
+          __m128i g8 = _mm_add_epi16(_mm_slli_epi16(g6, 2), _mm_srli_epi16(_mm_mullo_epi16(g6, _mm_set1_epi16(49)), 10));
+          __m128i bg = _mm_or_si128(b8, _mm_slli_epi16(g8, 8)), ra = _mm_or_si128(r8, _mm_set1_epi16((short)0xff00));
+          _mm_storeu_si128((__m128i *)(dst + x), _mm_unpacklo_epi16(bg, ra));
+          _mm_storeu_si128((__m128i *)(dst + x + 4), _mm_unpackhi_epi16(bg, ra));
+        }
+#endif
+        for (; x < dw; ++x) dst[x] = argb565(src[x]);
+      }
+      SDL_UnlockTexture(g_tex);
     }
-    rc = SDL_UpdateTexture(g_tex, &r, g_conv.data(), dw * 4);
   }
   if (rc != 0) { // upload failed: drop the texture so the retry does a clean full re-upload, keep the dirty rect (P-7 #2)
-    static bool warned = false; if (!warned) { fprintf(stderr, "[ja2n] SDL_UpdateTexture failed: %s\n", SDL_GetError()); warned = true; }
+    static bool warned = false; if (!warned) { fprintf(stderr, "[ja2n] texture upload failed: %s\n", SDL_GetError()); warned = true; }
     SDL_DestroyTexture(g_tex); g_tex = nullptr; g_tex_w = g_tex_h = 0; return false;
   }
   return true;
@@ -633,22 +667,26 @@ void destroy_side_textures() {
 bool render_sdl_fields(const Ja2SideLayout &layout, const Ja2SideFrame *frame) {
   if (!frame) return false;
   const Ja2SideRect rect[2] = {layout.left, layout.right};
-  if (!g_side_sdl_uploaded || g_side_sdl_generation != frame->generation) {
-    for (unsigned i = 0; i < 2; ++i) {
-      int width = 0, height = 0;
-      if (g_side_textures[i]) SDL_QueryTexture(g_side_textures[i], nullptr, nullptr, &width, &height);
-      if (rect[i].w != width || rect[i].h != height) {
-        if (g_side_textures[i]) SDL_DestroyTexture(g_side_textures[i]);
-        g_side_textures[i] = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STATIC, rect[i].w, rect[i].h);
-      }
-      if (!g_side_textures[i] || SDL_UpdateTexture(g_side_textures[i], nullptr, frame->pixels[i], rect[i].w * 2) != 0) {
-        destroy_side_textures();
-        return false;
-      }
+  for (unsigned i = 0; i < 2; ++i) {
+    int width = 0, height = 0;
+    if (g_side_textures[i]) SDL_QueryTexture(g_side_textures[i], nullptr, nullptr, &width, &height);
+    bool full = !g_side_sdl_uploaded || rect[i].w != width || rect[i].h != height;
+    if (rect[i].w != width || rect[i].h != height) {
+      if (g_side_textures[i]) SDL_DestroyTexture(g_side_textures[i]);
+      g_side_textures[i] = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STATIC, rect[i].w, rect[i].h);
     }
-    g_side_sdl_generation = frame->generation;
-    g_side_sdl_uploaded = true;
+    if (full || g_side_sdl_generation[i] != frame->side_generation[i]) {
+      bool whole = full || frame->side_generation[i] - g_side_sdl_generation[i] != 1;
+      int y = whole ? 0 : frame->dirty_y[i], h = whole ? rect[i].h : frame->dirty_h[i];
+      if (y < 0 || h <= 0 || y > rect[i].h || h > rect[i].h - y) { y = 0; h = rect[i].h; }
+      SDL_Rect band{0, y, rect[i].w, h};
+      if (!g_side_textures[i] || SDL_UpdateTexture(g_side_textures[i], &band, frame->pixels[i] + (size_t)y * rect[i].w, rect[i].w * 2) != 0) {
+        destroy_side_textures(); return false;
+      }
+      g_side_sdl_generation[i] = frame->side_generation[i];
+    }
   }
+  g_side_sdl_uploaded = true;
   for (unsigned i = 0; i < 2; ++i) {
     const SDL_Rect box = sdl_rect(rect[i]);
     SDL_RenderCopy(g_ren, g_side_textures[i], nullptr, &box);
@@ -676,7 +714,7 @@ void apply_visual(bool filter_changed) {
 // the hand-over toast on top. Same layer as the badge: over the finished frame, game surface untouched.
 constexpr int kCoopMarks = 128;  // 25 mercs x 2 pips + 10 portraits x 2 trims + toast bevel (plenty of room)
 int coop_mark_rects(SDL_Rect *r, uint16_t *c, int max, const Ja2SideRect &bounds) {
-  if (g_toast_until && !toast_visible(SDL_GetTicks())) { g_toast_until = 0; g_present_pending = true; }  // expired: redraw without it
+  if (g_toast_until && !toast_visible(SDL_GetTicks())) { g_toast_until = 0; }  // the current render clears it
   ja2n::coop::Mark mk[kCoopMarks];
   int n = 0;
   { // the collector walks live game state (Menptr, render world), which a JA2N_HISPEED timer-thread game
@@ -719,6 +757,7 @@ void publish_side_visibility(bool visible, const Ja2SideFrame *frame) {
   if (!visible) show_side_cursor(false);
 }
 void render() {
+  g_touch_ring_key = touch_ring_key();
   if ((uses_side_layout() && JA2N_WEAK_REF(guiCurrentScreen)) || g_tactical_cancel_pending) {
     CRITICAL_SECTION *cs = ja2n_game_loop_cs();
     if (TryEnterCriticalSection(cs)) {
@@ -786,9 +825,15 @@ void render() {
   if (g_crt && g_tex) {
     SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 36);
-    for (int y = 1; y < lh; y += 2) {
-      SDL_Rect line = out_rect({0, y, lw, 1}); SDL_RenderFillRect(g_ren, &line);
+    static int clw = -1, clh = -1, cow = -1, coh = -1;
+    static bool stretch = false, explicit_cached = false;
+    static Ja2SideLayout cached{};
+    if (clw != lw || clh != lh || cow != ow || coh != oh || stretch != g_stretch || explicit_cached != explicit_view || memcmp(&cached, &placement, sizeof placement) != 0) {
+      clw = lw; clh = lh; cow = ow; coh = oh; stretch = g_stretch; explicit_cached = explicit_view; cached = placement;
+      g_crt_rects.clear();
+      for (int y = 1; y < lh; y += 2) g_crt_rects.push_back(out_rect({0, y, lw, 1}));
     }
+    if (!g_crt_rects.empty()) SDL_RenderFillRects(g_ren, g_crt_rects.data(), (int)g_crt_rects.size());
     SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
   }
@@ -873,10 +918,11 @@ void blip() {
   if (SDL_GetQueuedAudioSize(g_blip_dev) == 0) SDL_QueueAudio(g_blip_dev, wave, sizeof(wave));
 }
 // Mouse moved between frames: re-show the last frame with the cursor at the new position (no game loop run)
-void present_cursor() {
+bool present_cursor() {
   Uint32 now = SDL_GetTicks();
-  if (!have_frame() || !g_cur_visible || now - g_last_cursor_present < 8) return;
+  if (!have_frame() || !g_cur_visible || now - g_last_cursor_present < 8) return false;
   g_last_cursor_present = now; render();
+  return true;
 }
 struct Shot { const char *path; POINT cursor; };
 struct ShotCur { std::vector<uint16_t> *buf; int w, h; POINT cursor; };
@@ -1152,7 +1198,8 @@ void run_script(Uint32 t) {
   }
 }
 
-void present(bool force) {
+bool present(bool force) {
+  bool rendered = false;
   Uint32 now = SDL_GetTicks();
   unsigned gen = ja2_ddraw_frame_gen();
   if ((g_ren || g_gl) && (force || g_present_pending || gen != g_presented_gen)) {
@@ -1168,7 +1215,7 @@ void present(bool force) {
         g_presented_gen = gen; g_present_pending = false; ++g_stat_frames;
         if (r == 1 && (g_gl || g_tex)) {
           g_cur_visible = false; ja2_ddraw_read_cursor(upload_cursor, nullptr);
-          render(); g_last_cursor_present = now;
+          render(); rendered = true; g_last_cursor_present = now;
         }
         if (g_side_cancel_pending || g_tactical_cancel_pending) g_present_pending = true;
       }
@@ -1222,10 +1269,12 @@ void present(bool force) {
     }
   }
   if (g_exit_ms && now - g_t0 >= g_exit_ms) { g_exit_ms = 0; fprintf(stderr, "[ja2n] JA2N_EXIT_AFTER_MS reached\n"); PostQuitMessage(0); }
+  return rendered;
 }
 
 void pump() {
   if (!g_win || !on_main()) return;
+  bool force_present = false;
   // D-041: serialize decoder refills with the high-speed game loop.
   CRITICAL_SECTION *cs = ja2n_game_loop_cs();
   if (TryEnterCriticalSection(cs)) {
@@ -1329,7 +1378,7 @@ void pump() {
           apply_visual(true);
           static const char *modes[] = {"Linear", "Sharp Pixel", "Integer Sharp", "CRT Scanlines", "xBR Lv2 No Blend"};
           fprintf(stderr, "[ja2n] visual: %s\n", modes[g_visual]);
-          ja2n_pad_overlay_toast(modes[g_visual]); present(true); break;
+          ja2n_pad_overlay_toast(modes[g_visual]); force_present = true; break;
         }
         if (e.key.keysym.sym == SDLK_F11 && ctrl) {
           if (!g_stretch && g_side_fields) side_pointer(JA2_SIDE_CANCEL, {}, JA2_TACTICAL_POINTER_NONE, false);
@@ -1339,12 +1388,12 @@ void pump() {
           apply_visual(false);
           fprintf(stderr, "[ja2n] display: %s\n", g_stretch ? "Stretch Fill" : "Aspect Fit");
           ja2n_pad_overlay_toast(g_stretch ? "DISPLAY: STRETCH FILL" : "DISPLAY: ASPECT FIT");
-          present(true); break;
+          force_present = true; break;
         }
-        if (e.key.keysym.sym == SDLK_F12) { screenshot(); present(true); break; }
+        if (e.key.keysym.sym == SDLK_F12) { screenshot(); force_present = true; break; }
         if ((e.key.keysym.sym == SDLK_F11 && !shift && !ctrl) || (alt && (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER))) {
           Uint32 fs = (SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP;
-          SDL_SetWindowFullscreen(g_win, fs); present(true); break;
+          SDL_SetWindowFullscreen(g_win, fs); force_present = true; break;
         }
       }
       keyboard_event(e.key); break; }
@@ -1468,7 +1517,7 @@ void pump() {
         update_focus_mute();
         post(g_hwnd, WM_SETFOCUS, 0, 0);
         post(g_hwnd, WM_ACTIVATEAPP, 1, 0);
-        present(true);
+        force_present = true;
       } else if (e.window.event == SDL_WINDOWEVENT_MINIMIZED) {
         g_win_minimized = true;
         update_focus_mute();
@@ -1476,7 +1525,7 @@ void pump() {
         g_win_minimized = false;
         update_focus_mute();
       } else if (e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_RESIZED) {
-        present(true);
+        force_present = true;
       }
       break;
     case SDL_AUDIODEVICEADDED:
@@ -1496,7 +1545,7 @@ void pump() {
       if (g_cur_tex) { SDL_DestroyTexture(g_cur_tex); g_cur_tex = nullptr; g_cur_tex_w = g_cur_tex_h = 0; }
       reset_pad_overlay();
       destroy_side_textures();
-      present(true);
+      force_present = true;
       break;
     case SDL_FINGERDOWN: case SDL_FINGERMOTION: case SDL_FINGERUP: {
       if (mapped_view) {
@@ -1556,30 +1605,19 @@ void pump() {
     // I-4/G6: AFTER the poll loop - a FINGERUP queued before the deadline must beat the long-press timer;
     // cur_x/cur_y anchor the pan's relative pointer at the game cursor (pad-update pattern)
     ja2n_touch_update(ww, wh, lw, lh, isc, cursor.x, cursor.y, SDL_GetTicks(), g_stretch || explicit_pointer_view()); }
-  if (moved) present_cursor(); // cursor follows the mouse without waiting for a game frame
-  present(false);
-  if (g_badge_until && have_frame()) { // CO-10 badge blink: redraw on each phase change, once more to clear it
-    int ph = badge_phase(SDL_GetTicks());
-    if (ph != g_badge_phase) render();
-    if (ph < 0) g_badge_until = 0;
-  }
-  if (g_toast_until && !toast_visible(SDL_GetTicks()) && have_frame()) { // CO-10-Rest: the toast is steady,
-    g_toast_until = 0; render();  // but it must also vanish from an otherwise idle (unchanged) frame
-  }
-  { // I-4: the long-press ring grows while a finger is held - redraw when it appears/grows/leaves
-    static int s_key = -1; int rx = 0, ry = 0; float p = 0;
-    int key = ja2n_touch_ring(&rx, &ry, &p) ? 1 + (int)(p * 12) : 0;
-    if (key != s_key) { s_key = key; if (have_frame()) render(); }
-  }
   const unsigned toast_gen = ja2n_pad_overlay_generation();
   ja2n_pad_overlay_controller().tick_toast(SDL_GetTicks());
   if (ja2n_pad_overlay_generation() != toast_gen) g_present_pending = true;
   const bool overlay_visible = ja2n_pad_overlay_visible();
-  if (overlay_visible != g_ovl_last_vis ||
-      (overlay_visible && ja2n_pad_overlay_generation() != g_ovl_last_gen)) {
-    if (have_frame()) render();
-  }
+  const bool redraw = (g_badge_until && badge_phase(SDL_GetTicks()) != g_badge_phase) ||
+      (g_toast_until && !toast_visible(SDL_GetTicks())) || touch_ring_key() != g_touch_ring_key ||
+      overlay_visible != g_ovl_last_vis || (overlay_visible && ja2n_pad_overlay_generation() != g_ovl_last_gen);
+  bool rendered = present(force_present);
+  if (!rendered && redraw && have_frame()) { render(); rendered = true; }
+  if (!rendered && moved) rendered = present_cursor();
+  if (g_badge_until && badge_phase(SDL_GetTicks()) < 0) g_badge_until = 0;
   const Uint32 audio_now = SDL_GetTicks();
+  const bool needs_audio_probe = ja2n_audio_needs_device_probe();
   if (g_audio_reopen_pending && (Sint32)(audio_now - g_audio_reopen_at) >= 0) {
     g_audio_reopen_pending = false;
     close_blip_device();
@@ -1590,11 +1628,11 @@ void pump() {
       g_audio_reopen_at = SDL_GetTicks() + (500u << g_audio_reopen_retries);
       ++g_audio_reopen_retries;
       g_audio_reopen_pending = true;
-    } else if (ja2n_audio_needs_device_probe()) {
+    } else if (needs_audio_probe) {
       g_audio_probe_at = SDL_GetTicks() + 3000u;
       g_audio_probe_armed = true;
     }
-  } else if (!g_audio_reopen_pending && ja2n_audio_needs_device_probe()) {
+  } else if (!g_audio_reopen_pending && needs_audio_probe) {
     if (!g_audio_probe_armed) {
       g_audio_probe_at = audio_now + 3000u;
       g_audio_probe_armed = true;
@@ -1607,7 +1645,7 @@ void pump() {
         g_audio_probe_at = SDL_GetTicks() + 3000u;
       }
     }
-  } else if (!ja2n_audio_needs_device_probe()) {
+  } else if (!needs_audio_probe) {
     g_audio_probe_armed = false;
   }
 }

@@ -7,6 +7,21 @@
 int main()
 {
 	srand(1234); int fails = 0, cases = 0;
+	{
+		// Oversized opaque and transparent runs must not escape the row, and
+		// zero-valued literals in discarded runs must not end the row early.
+		const uint8_t enc[] = {5, 1, 2, 0, 4, 5, 2, 0, 7, 0,
+		                       0x85, 2, 0, 8, 0, 2, 9, 10, 0};
+		int out[3][3] = {};
+		ja2_etrle_walk_unclipped_runs(enc, 3, 3, [&](int32_t r, int32_t c, const uint8_t* src, int32_t n) {
+			if (r < 0 || r >= 3 || c < 0 || n < 0 || c + n > 3) { ++fails; return; }
+			for (int i = 0; i < n; ++i) out[r][c + i] = src[i];
+		});
+		if (out[0][0] != 1 || out[0][1] != 2 || out[0][2] != 0 ||
+		    out[1][0] != 0 || out[1][1] != 0 || out[1][2] != 0 ||
+		    out[2][0] != 9 || out[2][1] != 10 || out[2][2] != 0) ++fails;
+		++cases;
+	}
 	for (int img = 0; img < 300; ++img)
 	{
 		int w = 1 + rand() % 40, h = 1 + rand() % 12;

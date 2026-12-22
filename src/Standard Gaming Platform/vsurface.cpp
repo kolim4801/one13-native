@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: use a pointer hash table and full-width application buffer keys for surface clipping metadata.
 // Modified 2026-12-16 by the JA2 Native Port contributors: clip to exclusive surface bounds, unregister deleted surfaces, clean up failed from-file surface creation, and require two 16-bit surfaces for stretch blits.
 // Modified 2026-12-15 by the JA2 Native Port contributors: unlock destination surfaces when either shadow blitter fails.
 // Modified 2026-10-30 by the JA2 Native Port contributors: SurfaceData maps use a node pool on JA2_NATIVE (P-5 per-frame allocs); Modified 2026-11-23 for 64-bit Win64 uintptr_t cast
@@ -123,140 +124,146 @@ HVSURFACE   ghFrameBuffer = NULL;
 HVSURFACE   ghMouseBuffer = NULL;
 
 #include <map>
-#ifdef JA2_NATIVE
-#include "ja2n_node_pool.h"
-// P-5: Lock/Unlock insert and erase SurfaceData entries every frame; recycle the map nodes
-#define JA2N_SD_MAP(K, V) std::map<K, V, std::less<K>, ja2n::NodePool<std::pair<K const, V> > >
-#else
-#define JA2N_SD_MAP(K, V) std::map<K, V>
-#endif
+#include <vector>
 
 extern std::map<UINT32,ClipRectangle> g_SurfaceRectangle;
 
 namespace SurfaceData
 {
-	typedef void* tSurface;
-	std::map<tID,tSurface>		_surfaceID;
-	JA2N_SD_MAP(tSurface,BYTE*)	_surfaceData;
-	JA2N_SD_MAP(BYTE*,tID)			_surfaceOfData;
+	struct Entry
+	{
+		BYTE* data;
+		ClipRectangle* rect;
+		tID id;
+		unsigned char state; // 0 empty, 1 occupied, 2 tombstone
+		Entry() : data(NULL), rect(NULL), id(0), state(0) {}
+	};
+	static std::map<tID,HVSURFACE> surfaceIDs;
+	static std::map<BYTE*,ClipRectangle> applicationRectangles;
+	static std::vector<Entry> entries;
+	static size_t used = 0, tombstones = 0;
 
-	void RegisterSurface(tID surfaceID, HVSURFACE surface)
+	static size_t Hash(BYTE* data)
 	{
-		SurfaceData::_surfaceID[surfaceID] = surface;
-		g_SurfaceRectangle[surfaceID].SetRect(surface->usWidth, surface->usHeight);
+		uintptr_t x = (uintptr_t)data;
+		x ^= x >> 17;
+		x *= (uintptr_t)0xed5ad4bbU;
+		x ^= x >> 11;
+		return (size_t)x;
 	}
-	void UnRegisterSurface(tID surfaceID)
+	static Entry* Find(BYTE* data)
 	{
-		std::map<tID,tSurface>::iterator it = SurfaceData::_surfaceID.find(surfaceID);
-		if(it != SurfaceData::_surfaceID.end())
+		if (entries.empty()) return NULL;
+		size_t i = Hash(data) & (entries.size() - 1);
+		while (entries[i].state)
 		{
-			g_SurfaceRectangle.erase(it->first);
-			SurfaceData::_surfaceID.erase(it);
+			if (entries[i].state == 1 && entries[i].data == data) return &entries[i];
+			i = (i + 1) & (entries.size() - 1);
+		}
+		return NULL;
+	}
+	static void InsertRaw(const Entry& entry)
+	{
+		size_t i = Hash(entry.data) & (entries.size() - 1), deleted = entries.size();
+		while (entries[i].state)
+		{
+			if (entries[i].state == 1 && entries[i].data == entry.data)
+			{
+				entries[i] = entry;
+				return;
+			}
+			if (entries[i].state == 2 && deleted == entries.size()) deleted = i;
+			i = (i + 1) & (entries.size() - 1);
+		}
+		if (deleted != entries.size()) { i = deleted; --tombstones; }
+		entries[i] = entry;
+		++used;
+	}
+	static void Insert(BYTE* data, tID id, ClipRectangle* rect)
+	{
+		if (!data) return;
+		if (entries.empty() || (used + tombstones + 1) * 4 >= entries.size() * 3)
+		{
+			const size_t capacity = entries.empty() ? 32 : (used + 1) * 4 >= entries.size() * 3 ? entries.size() * 2 : entries.size();
+			std::vector<Entry> old;
+			old.swap(entries);
+			entries.resize(capacity);
+			used = tombstones = 0;
+			for (size_t i = 0; i < old.size(); ++i)
+				if (old[i].state == 1) InsertRaw(old[i]);
+		}
+		Entry entry;
+		entry.data = data; entry.id = id; entry.rect = rect; entry.state = 1;
+		InsertRaw(entry);
+	}
+	static void Erase(BYTE* data)
+	{
+		Entry* entry = Find(data);
+		if (entry) { entry->state = 2; entry->rect = NULL; --used; ++tombstones; }
+	}
+	void ReleaseSurfaceData(HVSURFACE surface)
+	{
+		if (surface->pLockedData) Erase(surface->pLockedData);
+		surface->pLockedData = NULL;
+	}
+	void RegisterSurface(tID id, HVSURFACE surface)
+	{
+		surface->pLockedData = NULL;
+		surfaceIDs[id] = surface;
+		g_SurfaceRectangle[id].SetRect(surface->usWidth, surface->usHeight);
+	}
+	void UnRegisterSurface(tID id)
+	{
+		std::map<tID,HVSURFACE>::iterator it = surfaceIDs.find(id);
+		if (it != surfaceIDs.end())
+		{
+			ReleaseSurfaceData(it->second);
+			g_SurfaceRectangle.erase((UINT32)id);
+			surfaceIDs.erase(it);
 		}
 	}
 	void UnRegisterSurface(HVSURFACE surface)
 	{
-		std::map<tID,tSurface>::iterator it = SurfaceData::_surfaceID.begin();
-		for(;it != SurfaceData::_surfaceID.end(); it++)
-		{
-			if(it->second == surface)
-			{
-				SurfaceData::_surfaceID.erase(it);
-				return;
-			}
-		}
+		for (std::map<tID,HVSURFACE>::iterator it = surfaceIDs.begin(); it != surfaceIDs.end(); ++it)
+			if (it->second == surface) { UnRegisterSurface(it->first); return; }
 	}
-
-	BYTE* SetSurfaceData(tID surfaceID, BYTE* data)
+	BYTE* SetSurfaceData(tID id, BYTE* data)
 	{
-		std::map<tID,tSurface>::iterator sit = SurfaceData::_surfaceID.find(surfaceID);
-		if(sit != SurfaceData::_surfaceID.end())
-		{
-			SurfaceData::_surfaceData[sit->second] = data;
-			SurfaceData::_surfaceOfData[data] = surfaceID;
-			return data;
-		}
-		SGP_THROW(u"Unregistered surface ID");
+		std::map<tID,HVSURFACE>::iterator it = surfaceIDs.find(id);
+		if (it == surfaceIDs.end()) { SGP_THROW(u"Unregistered surface ID"); }
+		ReleaseSurfaceData(it->second);
+		it->second->pLockedData = data;
+		Insert(data, id, &g_SurfaceRectangle[(UINT32)id]);
+		return data;
 	}
-	BYTE* SetSurfaceData(HVSURFACE surface, BYTE* data)
+	void ReleaseSurfaceData(tID id)
 	{
-		std::map<tID,tSurface>::iterator sit = SurfaceData::_surfaceID.begin();
-		for(;sit != SurfaceData::_surfaceID.end(); ++sit)
-		{
-			if(sit->second = surface)
-			{
-				SurfaceData::_surfaceData[sit->second] = data;
-				SurfaceData::_surfaceOfData[data] = sit->first;
-				return data;
-			}
-		}
-		SGP_THROW(u"Unregistered surface");
+		std::map<tID,HVSURFACE>::iterator it = surfaceIDs.find(id);
+		if (it != surfaceIDs.end()) ReleaseSurfaceData(it->second);
 	}
-	void ReleaseSurfaceData(tID surfaceID)
-	{
-		// does a surface with this ID exist
-		std::map<tID,tSurface>::iterator sit = SurfaceData::_surfaceID.find(surfaceID);
-		if(sit != SurfaceData::_surfaceID.end())
-		{
-			// get saved data of this surface
-			JA2N_SD_MAP(tSurface,BYTE*)::iterator dit = SurfaceData::_surfaceData.find(sit->second);
-			if(dit != SurfaceData::_surfaceData.end())
-			{
-				// as data pointer is going to be removed, release its connection to a surface ID
-				JA2N_SD_MAP(BYTE*,tID)::iterator it = SurfaceData::_surfaceOfData.find(dit->second);
-				if(it != SurfaceData::_surfaceOfData.end())
-				{
-					SurfaceData::_surfaceOfData.erase(it);
-				}
-				// finally remove data pointer
-				SurfaceData::_surfaceData.erase(dit);
-			}
-		}
-	}
-	void ReleaseSurfaceData(HVSURFACE surface)
-	{
-		// get saved data of this surface
-		JA2N_SD_MAP(tSurface,BYTE*)::iterator dit = SurfaceData::_surfaceData.find(surface);
-		if(dit != SurfaceData::_surfaceData.end())
-		{
-			// as data pointer is going to be removed, release its connection to a surface ID
-			JA2N_SD_MAP(BYTE*,tID)::iterator it = SurfaceData::_surfaceOfData.find(dit->second);
-			if(it != SurfaceData::_surfaceOfData.end())
-			{
-				_surfaceOfData.erase(it);
-			}
-			// finally remove data pointer
-			SurfaceData::_surfaceData.erase(dit);
-		}
-	}
-
 	BYTE* SetApplicationData(BYTE* data)
 	{
-		tID id = (tID)(uintptr_t)(data);
-		SurfaceData::_surfaceOfData[data] = id;
+		if (data) Insert(data, 0, &applicationRectangles[data]);
 		return data;
 	}
 	void ReleaseApplicationData(BYTE* data)
 	{
-		tID id = (tID)(uintptr_t)(data);
-		JA2N_SD_MAP(BYTE*,tID)::iterator it = SurfaceData::_surfaceOfData.find(data);
-		if(it != SurfaceData::_surfaceOfData.end())
+		Entry* entry = Find(data);
+		if (entry)
 		{
-			g_SurfaceRectangle.erase(it->second);
-			SurfaceData::_surfaceOfData.erase(it);
+			Erase(data);
+			applicationRectangles.erase(data);
 		}
-		return ReleaseSurfaceData(id);
 	}
-
 	tID GetSurfaceID(BYTE* data)
 	{
-		JA2N_SD_MAP(BYTE*,tID)::iterator it = SurfaceData::_surfaceOfData.find(data);
-		if(it != SurfaceData::_surfaceOfData.end())
-		{
-			return it->second;
-		}
-		//SGP_THROW(L"Pointer to surface invalid");
-		return 0;
+		Entry* entry = Find(data);
+		return entry ? entry->id : 0;
+	}
+	ClipRectangle* GetClipRectangle(BYTE* data)
+	{
+		Entry* entry = Find(data);
+		return entry ? entry->rect : NULL;
 	}
 };
 

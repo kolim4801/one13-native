@@ -1374,10 +1374,14 @@ INT16 DistanceVisible( SOLDIERTYPE *pSoldier, INT8 bFacingDir, INT8 bSubjectDir,
 			IS_MERC_BODY_TYPE(pSoldier) && (pSoldier->bTeam == ENEMY_TEAM || pSoldier->bTeam == MILITIA_TEAM || pSoldier->bTeam == gbPlayerNum) && 
 			gGameExternalOptions.ubMaxSuppressionShock > 0 && sDistVisible > 0 )
 		{
-			INT8 bTolerance = CalcSuppressionTolerance( pSoldier );
+			// The configured bounds fit INT8 during normal loading; retain the calculation for invalid bounds.
+			const BOOLEAN fValidBounds = gGameExternalOptions.ubSuppressionToleranceMin <= gGameExternalOptions.ubSuppressionToleranceMax &&
+				gGameExternalOptions.ubSuppressionToleranceMax <= 127;
 
 			// Make sure character is cowering.
-			if ( pSoldier->aiData.bShock >= bTolerance )
+			if ( (!fValidBounds || pSoldier->aiData.bShock >= gGameExternalOptions.ubSuppressionToleranceMin) &&
+				( (fValidBounds && pSoldier->aiData.bShock >= gGameExternalOptions.ubSuppressionToleranceMax) ||
+				  pSoldier->aiData.bShock >= CalcSuppressionTolerance( pSoldier ) ) )
 			{
 				sDistVisible = __max(1,(sDistVisible * (gGameExternalOptions.ubMaxSuppressionShock - pSoldier->aiData.bShock)) / gGameExternalOptions.ubMaxSuppressionShock);
 			}
@@ -1789,6 +1793,11 @@ void ManLooksForOtherTeams(SOLDIERTYPE *pSoldier)
 
 
 	// one soldier (pSoldier) looks for every soldier on another team (pOpponent)
+#ifndef TESTOPPLIST
+	const BOOLEAN fCanLook = pSoldier->bActive && pSoldier->bInSector && pSoldier->stats.bLife >= OKLIFE &&
+		!pSoldier->flags.fMercAsleep && pSoldier->ubBodyType != LARVAE_MONSTER &&
+		!(pSoldier->flags.uiStatusFlags & SOLDIER_VEHICLE && pSoldier->bTeam == OUR_TEAM);
+#endif
 
 
  for (uiLoop = 0; uiLoop < guiNumMercSlots; uiLoop++)
@@ -1804,7 +1813,13 @@ void ManLooksForOtherTeams(SOLDIERTYPE *pSoldier)
 
 			// use both sides actual x,y co-ordinates (neither side's moving)
 			// if he sees this opponent...
+			// Keep diagnostic calls in TESTOPPLIST builds.
+#ifdef TESTOPPLIST
 			ManLooksForMan(pSoldier,pOpponent,MANLOOKSFOROTHERTEAMS);
+#else
+			if (fCanLook)
+				ManLooksForMan(pSoldier,pOpponent,MANLOOKSFOROTHERTEAMS);
+#endif
 
 			// OK, We now want to , if in non-combat, set visiblity to 0 if not visible still....
 			// This allows us to walk away from buddy and have them disappear instantly

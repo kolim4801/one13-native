@@ -206,6 +206,13 @@ static void check_atlas_grid(void)
 
 int main(void)
 {
+    for (unsigned p = 0; p <= 0xffff; ++p) {
+        unsigned r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+        assert(p - ((p >> 3) & 0x18e3) ==
+               ((r - r / 8) << 11 | (g - g / 8) << 5 | (b - b / 8)));
+    }
+    for (unsigned num = 0; num <= 16192; ++num)
+        assert(((num + 1 + (num >> 8)) >> 8) == num / 255);
     check_atlas_grid();
     check_indexed_art();
     uint16_t material_pixels[] = {0, 0x07e0, 0xf800, 0xffff, 0x07e0, 0x0000, 0xf800, 0xffff};

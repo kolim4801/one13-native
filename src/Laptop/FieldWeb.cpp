@@ -60,6 +60,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -68,6 +69,8 @@
 #include <set>
 #include <sstream>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 BOOLEAN IsMapScreenWorldItemVisibleInMapInventory(WORLDITEM *item);
@@ -254,6 +257,22 @@ void write_forum_id(size_t offset, const UINT8 (&magic)[4], uint64_t id)
 uint64_t read_run_id() { return read_forum_id(0, run_magic); }
 void write_run_id(uint64_t id) { write_forum_id(0, run_magic, id); }
 
+struct RecordKey {
+    uint64_t campaign, run, key;
+    int kind;
+    bool operator==(const RecordKey &other) const {
+        return campaign == other.campaign && run == other.run && key == other.key && kind == other.kind;
+    }
+};
+struct RecordKeyHash {
+    size_t operator()(const RecordKey &value) const {
+        size_t hash = std::hash<uint64_t>{}(value.campaign);
+        for (const auto part : {value.run, value.key, static_cast<uint64_t>(value.kind)})
+            hash ^= std::hash<uint64_t>{}(part) + size_t(0x9e3779b9) + (hash << 6) + (hash >> 2);
+        return hash;
+    }
+};
+
 bool read_profile(std::vector<FieldWebRecord> &records)
 {
     records.clear();
@@ -262,14 +281,31 @@ bool read_profile(std::vector<FieldWebRecord> &records)
     if (!input) return !FileExistsNoDB(const_cast<char *>(path.c_str()));
     std::string header;
     if (!std::getline(input, header) || (header != "JA2 FIELD WEB 1" && header != "JA2 FIELD WEB 2")) return false;
-    std::set<std::tuple<uint64_t, uint64_t, uint64_t, int>> keys;
+    std::unordered_set<RecordKey, RecordKeyHash> keys;
     std::string row;
     while (std::getline(input, row)) {
         std::istringstream parser(row);
         FieldWebRecord record{};
         int kind;
-        if (!(parser >> std::hex >> record.campaign >> record.run >> record.key >>
-              std::dec >> kind >> record.value >> record.detail) ||
+        const char *cursor = row.c_str();
+        uint64_t *fields[] = {&record.campaign, &record.run, &record.key};
+        bool fast = true;
+        for (auto *field : fields) {
+            while (*cursor == ' ' || *cursor == '\t') ++cursor;
+            const char *start = cursor;
+            if (!((*start >= '0' && *start <= '9') || (*start >= 'a' && *start <= 'f') ||
+                  (*start >= 'A' && *start <= 'F'))) { fast = false; break; }
+            errno = 0;
+            char *end = nullptr;
+            const auto value = std::strtoull(start, &end, 16);
+            if (errno == ERANGE || end == start || (*end != ' ' && *end != '\t')) { fast = false; break; }
+            *field = value;
+            cursor = end;
+        }
+        if (fast) parser.str(std::string(cursor, static_cast<size_t>(row.data() + row.size() - cursor)));
+        if (!(fast ? bool(parser >> std::dec >> kind >> record.value >> record.detail) :
+              bool(parser >> std::hex >> record.campaign >> record.run >> record.key >>
+                   std::dec >> kind >> record.value >> record.detail)) ||
             !(parser >> std::ws).eof() || kind < FIELD_WEB_PROJECT || kind > FIELD_WEB_MINE_CANCELLED ||
             record.value < -128 ||
             (kind != FIELD_WEB_FORUM_REPLY_TIME && kind != FIELD_WEB_MINE_PENDING &&
@@ -300,7 +336,7 @@ bool read_profile(std::vector<FieldWebRecord> &records)
             ((record.kind == FIELD_WEB_RESERVATION || record.kind == FIELD_WEB_CREDITED) &&
              (record.value <= 0 || record.detail <= 0 || record.detail > FIELD_WEB_PROFILE_LIMIT * 4)))
             return false;
-        if (!keys.emplace(record.campaign, record.run, record.key, kind).second) return false;
+        if (!keys.insert({record.campaign, record.run, record.key, kind}).second) return false;
         records.push_back(record);
     }
     return !input.bad();
@@ -434,7 +470,7 @@ void refresh_forum_topics()
     forum_updates.clear();
     auto &topics = forum_topics;
     topics.clear();
-    std::map<uint32_t, size_t> by_root;
+    std::unordered_map<uint32_t, size_t> by_root;
     for (const int id : forum_post_ids)
         topics.push_back({0, id, 0, 0, 1, 0});
     const auto &feed = FieldWebDailyPosts();
@@ -459,7 +495,7 @@ void refresh_forum_topics()
             forum_updates.push_back({post.thread, post.content, post.speaker, post.minute, page, 0, -1, post.step});
     }
     struct ReplyActivity { size_t sequence; const FieldWebRecord *time; };
-    std::map<uint64_t, ReplyActivity> replies;
+    std::unordered_map<uint64_t, ReplyActivity> replies;
     for (const auto &row : profile) {
         if (row.campaign != campaign_key || row.run != run_key) continue;
         if (row.kind == FIELD_WEB_REPLY) replies[row.key].sequence = &row - profile.data() + 1;
@@ -742,19 +778,30 @@ void record_battles()
 {
     if (!profile_available) return;
     const size_t count = profile.size();
+    std::unordered_set<RecordKey, RecordKeyHash> outcomes;
+    for (const auto &row : profile)
+        if (row.campaign == campaign_key && (row.kind == FIELD_WEB_BATTLE || row.kind == FIELD_WEB_DEATH))
+            outcomes.insert({row.campaign, row.run, row.key, row.kind});
+    const auto add_outcome = [&](const FieldWebRecord &record) {
+        const RecordKey key{record.campaign, record.run, record.key, record.kind};
+        const RecordKey legacy{record.campaign, 0, record.key, record.kind};
+        if (outcomes.count(key) || ((record.run & FIELD_WEB_LEGACY_RUN_TAG) && outcomes.count(legacy))) return;
+        outcomes.insert(key);
+        profile.push_back(record);
+    };
     for (const auto &event : gCampaignStats.mIncidentVector) {
         if (event.usParticipants[CAMPAIGNHISTORY_SD_MERC] == 0) continue;
         const FieldWebRecord record{campaign_key, run_key, battle_key(event), FIELD_WEB_BATTLE,
             field_web_reputation_delta(event.usIncidentFlags & INCIDENT_WIN, 0), 0};
         if (profile.size() == FIELD_WEB_PROFILE_LIMIT) break;
-        if (!field_web_known_outcome(profile.data(), profile.size(), record)) profile.push_back(record);
+        add_outcome(record);
     }
     for (const int profile_id : LaptopSaveInfo.ubDeadCharactersList) {
         if (profile_id < 0 || profile_id >= NUM_PROFILES) continue;
         const FieldWebRecord record{campaign_key, run_key, static_cast<uint64_t>(profile_id),
             FIELD_WEB_DEATH, -12, 0};
         if (profile.size() == FIELD_WEB_PROFILE_LIMIT) break;
-        if (!field_web_known_outcome(profile.data(), profile.size(), record)) profile.push_back(record);
+        add_outcome(record);
     }
     if (profile.size() != count && !store_profile()) profile.resize(count);
 }

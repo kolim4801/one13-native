@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: initialize cached archive entry metadata.
 /* 
  * bfVFS : vfs/Core/File/vfs_lib_file.cpp
  *  - read/read-write files for usage in vfs locations (libraries)
@@ -62,7 +63,8 @@ vfs::CLibFile::CLibFile()
 : tBaseClass(L""), 
 	m_isOpen_read(false),
 	m_library(NULL),
-	m_location(NULL)
+	m_location(NULL),
+	m_uncompressedFileData(NULL)
 {
 };
 

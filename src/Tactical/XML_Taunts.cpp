@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: optimize XML character accumulation and tag dispatch.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 #else
@@ -6,6 +7,7 @@
 	#include "expat.h"
 	#include "XML.h"
 	#include "Interface.h"
+	#include "Quests.h"
 #endif
 
 struct
@@ -13,6 +15,7 @@ struct
 	PARSE_STAGE	curElement;
 
 	CHAR8		szCharData[MAX_CHAR_DATA_LENGTH+1];
+	size_t		charDataLen;
 	TAUNT_VALUES	curTaunt;
 	TAUNT_VALUES *	curArray;
 
@@ -35,7 +38,7 @@ tauntStartElementHandle(void *userData, const XML_Char *name, const XML_Char **a
 
 	if(pData->currentDepth <= pData->maxReadDepth) //are we reading this element?
 	{
-		if(strcmp(name, "TAUNTS") == 0 && pData->curElement == ELEMENT_NONE)
+		if((name[0] == 'T' && strcmp(name, "TAUNTS") == 0) && pData->curElement == ELEMENT_NONE)
 		{
 			pData->curElement = ELEMENT_LIST;
 
@@ -44,7 +47,7 @@ tauntStartElementHandle(void *userData, const XML_Char *name, const XML_Char **a
 
 			pData->maxReadDepth++; //we are not skipping this element
 		}
-		else if(strcmp(name, "TAUNT") == 0 && pData->curElement == ELEMENT_LIST)
+		else if((name[0] == 'T' && strcmp(name, "TAUNT") == 0) && pData->curElement == ELEMENT_LIST)
 		{
 			pData->curElement = ELEMENT;
 
@@ -54,141 +57,143 @@ tauntStartElementHandle(void *userData, const XML_Char *name, const XML_Char **a
 			pData->maxReadDepth++; //we are not skipping this element
 		}
 		else if(pData->curElement == ELEMENT &&
-			   (strcmp(name, "uiIndex") == 0 ||
-				strcmp(name, "szText") == 0 ||
-				strcmp(name, "szCensoredText") == 0 ||
+			   ((name[0] == 'u' && strcmp(name, "uiIndex") == 0) ||
+				(name[0] == 's' && strcmp(name, "szText") == 0) ||
+				(name[0] == 's' && strcmp(name, "szCensoredText") == 0) ||
 
-				strcmp(name, "aggressive") == 0 ||
-				strcmp(name, "defensive") == 0 ||
-				strcmp(name, "cunning") == 0 ||
-				strcmp(name, "cunning_aid") == 0 ||
-				strcmp(name, "cunning_solo") == 0 ||
-				strcmp(name, "brave") == 0 ||
-				strcmp(name, "brave_aid") == 0 ||
-				strcmp(name, "brave_solo") == 0 ||
+				(name[0] == 'a' && strcmp(name, "aggressive") == 0) ||
+				(name[0] == 'd' && strcmp(name, "defensive") == 0) ||
+				(name[0] == 'c' && strcmp(name, "cunning") == 0) ||
+				(name[0] == 'c' && strcmp(name, "cunning_aid") == 0) ||
+				(name[0] == 'c' && strcmp(name, "cunning_solo") == 0) ||
+				(name[0] == 'b' && strcmp(name, "brave") == 0) ||
+				(name[0] == 'b' && strcmp(name, "brave_aid") == 0) ||
+				(name[0] == 'b' && strcmp(name, "brave_solo") == 0) ||
 
-				strcmp(name, "attack") == 0 ||
-				strcmp(name, "fire_gun") == 0 ||
-				strcmp(name, "fire_launcher") == 0 ||
-				strcmp(name, "attack_blade") == 0 ||
-				strcmp(name, "attack_hth") == 0 ||
+				(name[0] == 'a' && strcmp(name, "attack") == 0) ||
+				(name[0] == 'f' && strcmp(name, "fire_gun") == 0) ||
+				(name[0] == 'f' && strcmp(name, "fire_launcher") == 0) ||
+				(name[0] == 'a' && strcmp(name, "attack_blade") == 0) ||
+				(name[0] == 'a' && strcmp(name, "attack_hth") == 0) ||
 
-				strcmp(name, "throw_knife") == 0 ||
-				strcmp(name, "throw_grenade") == 0 ||
+				(name[0] == 't' && strcmp(name, "throw_knife") == 0) ||
+				(name[0] == 't' && strcmp(name, "throw_grenade") == 0) ||
 
-				strcmp(name, "out_of_ammo") == 0 ||
-				strcmp(name, "reload") == 0 ||
+				(name[0] == 'o' && strcmp(name, "out_of_ammo") == 0) ||
+				(name[0] == 'r' && strcmp(name, "reload") == 0) ||
 
-				strcmp(name, "steal") == 0 ||
+				(name[0] == 's' && strcmp(name, "steal") == 0) ||
 
-				strcmp(name, "charge_blade") == 0 ||
-				strcmp(name, "charge_hth") == 0 ||		
-				strcmp(name, "run_away") == 0 ||
-				strcmp(name, "seek_noise") == 0 ||
-				strcmp(name, "alert") == 0 ||
-				strcmp(name, "suspicious") == 0 ||
-				strcmp(name, "noticed_unseen") == 0 ||
-				strcmp(name, "say_hi") == 0 ||
-				strcmp(name, "inform_about") == 0 ||
+				(name[0] == 'c' && strcmp(name, "charge_blade") == 0) ||
+				(name[0] == 'c' && strcmp(name, "charge_hth") == 0) ||
+				(name[0] == 'r' && strcmp(name, "run_away") == 0) ||
+				(name[0] == 's' && strcmp(name, "seek_noise") == 0) ||
+				(name[0] == 'a' && strcmp(name, "alert") == 0) ||
+				(name[0] == 's' && strcmp(name, "suspicious") == 0) ||
+				(name[0] == 'n' && strcmp(name, "noticed_unseen") == 0) ||
+				(name[0] == 's' && strcmp(name, "say_hi") == 0) ||
+				(name[0] == 'i' && strcmp(name, "inform_about") == 0) ||
 
-				strcmp(name, "got_hit") == 0 ||
-				strcmp(name, "got_hit_gunfire") == 0 ||
-				strcmp(name, "got_hit_blade") == 0 ||
-				strcmp(name, "got_hit_hth") == 0 ||
-				strcmp(name, "got_hit_fallroof") == 0 ||
-				strcmp(name, "got_hit_bloodloss") == 0 ||
-				strcmp(name, "got_hit_explosion") == 0 ||
-				strcmp(name, "got_hit_gas") == 0 ||
-				strcmp(name, "got_hit_tentacle") == 0 ||
-				strcmp(name, "got_hit_structure_explosion") == 0 ||
-				strcmp(name, "got_hit_object") == 0 ||
-				strcmp(name, "got_hit_throwing_knife") == 0 ||
+				(name[0] == 'g' && strcmp(name, "got_hit") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_gunfire") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_blade") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_hth") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_fallroof") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_bloodloss") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_explosion") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_gas") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_tentacle") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_structure_explosion") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_object") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_hit_throwing_knife") == 0) ||
 
-				strcmp(name, "got_deafened") == 0 ||
-				strcmp(name, "got_blinded") == 0 ||
+				(name[0] == 'g' && strcmp(name, "got_deafened") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_blinded") == 0) ||
 
-				strcmp(name, "got_robbed") == 0 ||
+				(name[0] == 'g' && strcmp(name, "got_robbed") == 0) ||
 
-				strcmp(name, "got_missed") == 0 ||
-				strcmp(name, "got_missed_gunfire") == 0 ||
-				strcmp(name, "got_missed_blade") == 0 ||
-				strcmp(name, "got_missed_hth") == 0 ||
-				strcmp(name, "got_missed_throwing_knife") == 0 ||
+				(name[0] == 'g' && strcmp(name, "got_missed") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_missed_gunfire") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_missed_blade") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_missed_hth") == 0) ||
+				(name[0] == 'g' && strcmp(name, "got_missed_throwing_knife") == 0) ||
 
-				strcmp(name, "hit") == 0 ||
-				strcmp(name, "hit_gunfire") == 0 ||
-				strcmp(name, "hit_blade") == 0 ||
-				strcmp(name, "hit_hth") == 0 ||
-				strcmp(name, "hit_throwing_knife") == 0 ||
+				(name[0] == 'h' && strcmp(name, "hit") == 0) ||
+				(name[0] == 'h' && strcmp(name, "hit_gunfire") == 0) ||
+				(name[0] == 'h' && strcmp(name, "hit_blade") == 0) ||
+				(name[0] == 'h' && strcmp(name, "hit_hth") == 0) ||
+				(name[0] == 'h' && strcmp(name, "hit_throwing_knife") == 0) ||
 
-				strcmp(name, "kill") == 0 ||
-				strcmp(name, "kill_gunfire") == 0 ||
-				strcmp(name, "kill_blade") == 0 ||
-				strcmp(name, "kill_hth") == 0 ||
-				strcmp(name, "kill_throwing_knife") == 0 ||
+				(name[0] == 'k' && strcmp(name, "kill") == 0) ||
+				(name[0] == 'k' && strcmp(name, "kill_gunfire") == 0) ||
+				(name[0] == 'k' && strcmp(name, "kill_blade") == 0) ||
+				(name[0] == 'k' && strcmp(name, "kill_hth") == 0) ||
+				(name[0] == 'k' && strcmp(name, "kill_throwing_knife") == 0) ||
 
-				strcmp(name, "head_pop") == 0 ||
+				(name[0] == 'h' && strcmp(name, "head_pop") == 0) ||
 
-				strcmp(name, "miss") == 0 ||
-				strcmp(name, "miss_gunfire") == 0 ||
-				strcmp(name, "miss_blade") == 0 ||
-				strcmp(name, "miss_hth") == 0 ||
-				strcmp(name, "miss_throwing_knife") == 0 ||
+				(name[0] == 'm' && strcmp(name, "miss") == 0) ||
+				(name[0] == 'm' && strcmp(name, "miss_gunfire") == 0) ||
+				(name[0] == 'm' && strcmp(name, "miss_blade") == 0) ||
+				(name[0] == 'm' && strcmp(name, "miss_hth") == 0) ||
+				(name[0] == 'm' && strcmp(name, "miss_throwing_knife") == 0) ||
 
-				strcmp(name, "riposte_quote") == 0 ||
+				(name[0] == 'r' && strcmp(name, "riposte_quote") == 0) ||
 
-				strcmp(name, "enemy") == 0 ||
-				strcmp(name, "admin") == 0 ||
-				strcmp(name, "army") == 0 ||
-				strcmp(name, "elite") == 0 ||
-				strcmp(name, "militia") == 0 ||
-				strcmp(name, "green") == 0 ||
-				strcmp(name, "regular") == 0 ||
-				strcmp(name, "veteran") == 0 ||
+				(name[0] == 'e' && strcmp(name, "enemy") == 0) ||
+				(name[0] == 'a' && strcmp(name, "admin") == 0) ||
+				(name[0] == 'a' && strcmp(name, "army") == 0) ||
+				(name[0] == 'e' && strcmp(name, "elite") == 0) ||
+				(name[0] == 'm' && strcmp(name, "militia") == 0) ||
+				(name[0] == 'g' && strcmp(name, "green") == 0) ||
+				(name[0] == 'r' && strcmp(name, "regular") == 0) ||
+				(name[0] == 'v' && strcmp(name, "veteran") == 0) ||
 
-				strcmp(name, "admin_profile") == 0 ||
-				strcmp(name, "army_profile") == 0 ||
-				strcmp(name, "elite_profile") == 0 ||
-				strcmp(name, "green_profile") == 0 ||
-				strcmp(name, "regular_profile") == 0 ||
-				strcmp(name, "veteran_profile") == 0 ||
+				(name[0] == 'a' && strcmp(name, "admin_profile") == 0) ||
+				(name[0] == 'a' && strcmp(name, "army_profile") == 0) ||
+				(name[0] == 'e' && strcmp(name, "elite_profile") == 0) ||
+				(name[0] == 'g' && strcmp(name, "green_profile") == 0) ||
+				(name[0] == 'r' && strcmp(name, "regular_profile") == 0) ||
+				(name[0] == 'v' && strcmp(name, "veteran_profile") == 0) ||
 
-				strcmp(name, "male") == 0 ||
-				strcmp(name, "female") == 0 ||
+				(name[0] == 'm' && strcmp(name, "male") == 0) ||
+				(name[0] == 'f' && strcmp(name, "female") == 0) ||
 
-				strcmp(name, "exp_level_gt") == 0 ||
-				strcmp(name, "exp_level_lt") == 0 ||
-				strcmp(name, "health_gt") == 0 ||
-				strcmp(name, "health_lt") == 0 ||
-				strcmp(name, "health_max_gt") == 0 ||
-				strcmp(name, "health_max_lt") == 0 ||
-				strcmp(name, "energy_gt") == 0 ||
-				strcmp(name, "energy_lt") == 0 ||
-				strcmp(name, "energy_max_gt") == 0 ||
-				strcmp(name, "energy_max_lt") == 0 ||
-				strcmp(name, "morale_gt") == 0 ||
-				strcmp(name, "morale_lt") == 0 ||
-				strcmp(name, "progress_gt") == 0 ||
-				strcmp(name, "progress_lt") == 0 ||
+				(name[0] == 'e' && strcmp(name, "exp_level_gt") == 0) ||
+				(name[0] == 'e' && strcmp(name, "exp_level_lt") == 0) ||
+				(name[0] == 'h' && strcmp(name, "health_gt") == 0) ||
+				(name[0] == 'h' && strcmp(name, "health_lt") == 0) ||
+				(name[0] == 'h' && strcmp(name, "health_max_gt") == 0) ||
+				(name[0] == 'h' && strcmp(name, "health_max_lt") == 0) ||
+				(name[0] == 'e' && strcmp(name, "energy_gt") == 0) ||
+				(name[0] == 'e' && strcmp(name, "energy_lt") == 0) ||
+				(name[0] == 'e' && strcmp(name, "energy_max_gt") == 0) ||
+				(name[0] == 'e' && strcmp(name, "energy_max_lt") == 0) ||
+				(name[0] == 'm' && strcmp(name, "morale_gt") == 0) ||
+				(name[0] == 'm' && strcmp(name, "morale_lt") == 0) ||
+				(name[0] == 'p' && strcmp(name, "progress_gt") == 0) ||
+				(name[0] == 'p' && strcmp(name, "progress_lt") == 0) ||
+				(name[0] == 'f' && strcmp(name, "fact_true") == 0) ||
+				(name[0] == 'f' && strcmp(name, "fact_false") == 0) ||
 
-				strcmp(name, "target_type") == 0 ||
-				strcmp(name, "target_male") == 0 ||
-				strcmp(name, "target_female") == 0 ||
-				strcmp(name, "target_exp_level_gt") == 0 ||
-				strcmp(name, "target_exp_level_lt") == 0 ||
-				strcmp(name, "target_health_gt") == 0 ||
-				strcmp(name, "target_health_lt") == 0 ||
-				strcmp(name, "target_health_max_gt") == 0 ||
-				strcmp(name, "target_health_max_lt") == 0 ||
-				strcmp(name, "target_energy_gt") == 0 ||
-				strcmp(name, "target_energy_lt") == 0 ||
-				strcmp(name, "target_energy_max_gt") == 0 ||
-				strcmp(name, "target_energy_max_lt") == 0 ||
-				strcmp(name, "target_morale_gt") == 0 ||
-				strcmp(name, "target_morale_lt") == 0 ||
-				strcmp(name, "target_appearance") == 0 ||
-				strcmp(name, "target_merc_profile") == 0 ) ||
-				strcmp(name, "target_zombie") == 0 )
+				(name[0] == 't' && strcmp(name, "target_type") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_male") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_female") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_exp_level_gt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_exp_level_lt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_health_gt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_health_lt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_health_max_gt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_health_max_lt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_energy_gt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_energy_lt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_energy_max_gt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_energy_max_lt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_morale_gt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_morale_lt") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_appearance") == 0) ||
+				(name[0] == 't' && strcmp(name, "target_merc_profile") == 0) ) ||
+				(name[0] == 't' && strcmp(name, "target_zombie") == 0) )
 		{
 			pData->curElement = ELEMENT_PROPERTY;
 
@@ -196,6 +201,7 @@ tauntStartElementHandle(void *userData, const XML_Char *name, const XML_Char **a
 		}
 
 		pData->szCharData[0] = '\0';
+		pData->charDataLen = 0;
 	}
 
 	pData->currentDepth++;
@@ -207,9 +213,12 @@ tauntCharacterDataHandle(void *userData, const XML_Char *str, int len)
 	tauntParseData * pData = (tauntParseData *)userData;
 
 	if( (pData->currentDepth <= pData->maxReadDepth) &&
-		(strlen(pData->szCharData) < MAX_CHAR_DATA_LENGTH)
+		(pData->charDataLen < MAX_CHAR_DATA_LENGTH)
 	){
-		strncat(pData->szCharData,str,__min((unsigned int)len,MAX_CHAR_DATA_LENGTH-strlen(pData->szCharData)));
+		size_t appendLen = __min((size_t)len, (size_t)MAX_CHAR_DATA_LENGTH - pData->charDataLen);
+		memcpy(pData->szCharData + pData->charDataLen, str, appendLen);
+		pData->charDataLen += appendLen;
+		pData->szCharData[pData->charDataLen] = '\0';
 	}
 }
 
@@ -220,11 +229,11 @@ tauntEndElementHandle(void *userData, const XML_Char *name)
 
 	if(pData->currentDepth <= pData->maxReadDepth) 
 	{
-		if(strcmp(name, "TAUNTS") == 0)
+		if((name[0] == 'T' && strcmp(name, "TAUNTS") == 0))
 		{
 			pData->curElement = ELEMENT_NONE;
 		}
-		else if(strcmp(name, "TAUNT") == 0)
+		else if((name[0] == 'T' && strcmp(name, "TAUNT") == 0))
 		{
 			pData->curElement = ELEMENT_LIST;	
 			
@@ -292,7 +301,7 @@ tauntEndElementHandle(void *userData, const XML_Char *name)
 			//num_found_taunt++;
 			//num_found_taunt = pData->curTaunt.uiIndex;
 		}
-		else if(strcmp(name, "uiIndex") == 0)
+		else if((name[0] == 'u' && strcmp(name, "uiIndex") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiIndex	= (UINT16) atol(pData->szCharData);
@@ -303,63 +312,63 @@ tauntEndElementHandle(void *userData, const XML_Char *name)
 			pData->curTaunt.uiFlags = 0;
 			pData->curTaunt.uiFlags2 = 0;
 		}
-		else if(strcmp(name, "szText") == 0 )
+		else if((name[0] == 's' && strcmp(name, "szText") == 0) )
 		{
 			pData->curElement = ELEMENT;
 			
 			MultiByteToWideChar( CP_UTF8, 0, pData->szCharData, -1, pData->curTaunt.szText, sizeof(pData->curTaunt.szText)/sizeof(pData->curTaunt.szText[0]) );
 			pData->curTaunt.szText[sizeof(pData->curTaunt.szText)/sizeof(pData->curTaunt.szText[0]) - 1] = '\0';
 		}
-		else if(strcmp(name, "szCensoredText") == 0 )
+		else if((name[0] == 's' && strcmp(name, "szCensoredText") == 0) )
 		{
 			pData->curElement = ELEMENT;
 			
 			MultiByteToWideChar( CP_UTF8, 0, pData->szCharData, -1, pData->curTaunt.szCensoredText, sizeof(pData->curTaunt.szCensoredText)/sizeof(pData->curTaunt.szCensoredText[0]) );
 			pData->curTaunt.szCensoredText[sizeof(pData->curTaunt.szCensoredText)/sizeof(pData->curTaunt.szCensoredText[0]) - 1] = '\0';
 		}
-		else if(strcmp(name, "aggressive") == 0)
+		else if((name[0] == 'a' && strcmp(name, "aggressive") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_AGGRESSIVE : 0;
 		}
-		else if(strcmp(name, "defensive") == 0)
+		else if((name[0] == 'd' && strcmp(name, "defensive") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_DEFENSIVE : 0;
 		}
-		else if(strcmp(name, "brave_aid") == 0)
+		else if((name[0] == 'b' && strcmp(name, "brave_aid") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_BRAVE_AID : 0;
 		}
-		else if(strcmp(name, "brave_solo") == 0)
+		else if((name[0] == 'b' && strcmp(name, "brave_solo") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_BRAVE_SOLO : 0;
 		}
-		else if(strcmp(name, "cunning_aid") == 0)
+		else if((name[0] == 'c' && strcmp(name, "cunning_aid") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_CUNNING_AID : 0;
 		}
-		else if(strcmp(name, "cunning_solo") == 0)
+		else if((name[0] == 'c' && strcmp(name, "cunning_solo") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_CUNNING_SOLO : 0;
 		}
-		else if(strcmp(name, "brave") == 0)
+		else if((name[0] == 'b' && strcmp(name, "brave") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_BRAVE_AID : 0;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_BRAVE_SOLO : 0;
 		}
-		else if(strcmp(name, "cunning") == 0)
+		else if((name[0] == 'c' && strcmp(name, "cunning") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_CUNNING_AID : 0;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_A_CUNNING_SOLO : 0;
 		}
-		else if(strcmp(name, "attack") == 0)
+		else if((name[0] == 'a' && strcmp(name, "attack") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_FIRE_GUN : 0;
@@ -367,101 +376,101 @@ tauntEndElementHandle(void *userData, const XML_Char *name)
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_ATTACK_BLADE : 0;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_ATTACK_HTH : 0;
 		}
-		else if(strcmp(name, "fire_gun") == 0)
+		else if((name[0] == 'f' && strcmp(name, "fire_gun") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_FIRE_GUN : 0;
 		}
-		else if(strcmp(name, "fire_launcher") == 0)
+		else if((name[0] == 'f' && strcmp(name, "fire_launcher") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_FIRE_LAUNCHER : 0;
 		}
-		else if(strcmp(name, "attack_blade") == 0)
+		else if((name[0] == 'a' && strcmp(name, "attack_blade") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_ATTACK_BLADE : 0;
 		}
-		else if(strcmp(name, "attack_hth") == 0)
+		else if((name[0] == 'a' && strcmp(name, "attack_hth") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_ATTACK_HTH : 0;
 		}
 
-		else if(strcmp(name, "throw_knife") == 0)
+		else if((name[0] == 't' && strcmp(name, "throw_knife") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_THROW_KNIFE : 0;
 		}
-		else if(strcmp(name, "throw_grenade") == 0)
+		else if((name[0] == 't' && strcmp(name, "throw_grenade") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_THROW_GRENADE: 0;
 		}
 
-		else if(strcmp(name, "out_of_ammo") == 0)
+		else if((name[0] == 'o' && strcmp(name, "out_of_ammo") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_OUT_OF_AMMO : 0;
 		}
-		else if(strcmp(name, "reload") == 0)
+		else if((name[0] == 'r' && strcmp(name, "reload") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_RELOAD: 0;
 		}
 
-		else if(strcmp(name, "charge_blade") == 0)
+		else if((name[0] == 'c' && strcmp(name, "charge_blade") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_CHARGE_BLADE : 0;
 		}
-		else if(strcmp(name, "charge_hth") == 0)
+		else if((name[0] == 'c' && strcmp(name, "charge_hth") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_CHARGE_HTH : 0;
 		}
-		else if(strcmp(name, "steal") == 0)
+		else if((name[0] == 's' && strcmp(name, "steal") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_STEAL : 0;
 		}
-		else if(strcmp(name, "run_away") == 0)
+		else if((name[0] == 'r' && strcmp(name, "run_away") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_RUN_AWAY : 0;
 		}
-		else if(strcmp(name, "seek_noise") == 0)
+		else if((name[0] == 's' && strcmp(name, "seek_noise") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_SEEK_NOISE : 0;
 		}
-		else if(strcmp(name, "alert") == 0)
+		else if((name[0] == 'a' && strcmp(name, "alert") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_ALERT : 0;
 		}
-		else if(strcmp(name, "suspicious") == 0)
+		else if((name[0] == 's' && strcmp(name, "suspicious") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_SUSPICIOUS : 0;
 		}
-		else if(strcmp(name, "noticed_unseen") == 0)
+		else if((name[0] == 'n' && strcmp(name, "noticed_unseen") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_NOTICED_UNSEEN : 0;
 		}
-		else if(strcmp(name, "say_hi") == 0)
+		else if((name[0] == 's' && strcmp(name, "say_hi") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_SAY_HI : 0;
 		}
-		else if(strcmp(name, "inform_about") == 0)
+		else if((name[0] == 'i' && strcmp(name, "inform_about") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_INFORM_ABOUT : 0;
 		}
 
-		else if(strcmp(name, "got_hit") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT: 0;
@@ -476,79 +485,79 @@ tauntEndElementHandle(void *userData, const XML_Char *name)
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_STRUCTURE_EXPLOSION: 0;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_THROWING_KNIFE: 0;
 		}
-		else if(strcmp(name, "got_hit_gunfire") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_gunfire") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_GUNFIRE: 0;
 		}
-		else if(strcmp(name, "got_hit_blade") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_blade") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_BLADE: 0;
 		}
-		else if(strcmp(name, "got_hit_hth") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_hth") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_HTH: 0;
 		}
-		else if(strcmp(name, "got_hit_fallroof") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_fallroof") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_FALLROOF: 0;
 		}
-		else if(strcmp(name, "got_hit_bloodloss") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_bloodloss") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_BLOODLOSS: 0;
 		}
-		else if(strcmp(name, "got_hit_explosion") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_explosion") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_EXPLOSION: 0;
 		}
-		else if(strcmp(name, "got_hit_gas") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_gas") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_GAS: 0;
 		}
-		else if(strcmp(name, "got_hit_tentacle") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_tentacle") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_TENTACLES: 0;
 		}
-		else if(strcmp(name, "got_hit_structure_explosion") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_structure_explosion") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_STRUCTURE_EXPLOSION: 0;
 		}
-		else if(strcmp(name, "got_hit_object") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_object") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_OBJECT: 0;
 		}
-		else if(strcmp(name, "got_hit_throwing_knife") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_hit_throwing_knife") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_HIT_THROWING_KNIFE: 0;
 		}
 
-		else if(strcmp(name, "got_deafened") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_deafened") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_DEAFENED: 0;
 		}
-		else if(strcmp(name, "got_blinded") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_blinded") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_BLINDED: 0;
 		}
-		else if(strcmp(name, "got_robbed") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_robbed") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_ROBBED: 0;
 		}
 
-		else if(strcmp(name, "got_missed") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_missed") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_MISSED: 0;
@@ -557,28 +566,28 @@ tauntEndElementHandle(void *userData, const XML_Char *name)
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_MISSED_HTH: 0;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_MISSED_THROWING_KNIFE: 0;
 		}
-		else if(strcmp(name, "got_missed_gunfire") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_missed_gunfire") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_MISSED_GUNFIRE: 0;
 		}
-		else if(strcmp(name, "got_missed_blade") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_missed_blade") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_MISSED_BLADE: 0;
 		}
-		else if(strcmp(name, "got_missed_hth") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_missed_hth") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_MISSED_HTH: 0;
 		}
-		else if(strcmp(name, "got_missed_throwing_knife") == 0)
+		else if((name[0] == 'g' && strcmp(name, "got_missed_throwing_knife") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_GOT_MISSED_THROWING_KNIFE: 0;
 		}
 
-		else if(strcmp(name, "hit") == 0)
+		else if((name[0] == 'h' && strcmp(name, "hit") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_HIT: 0;
@@ -587,28 +596,28 @@ tauntEndElementHandle(void *userData, const XML_Char *name)
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_HIT_HTH: 0;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_HIT_THROWING_KNIFE: 0;
 		}
-		else if(strcmp(name, "hit_gunfire") == 0)
+		else if((name[0] == 'h' && strcmp(name, "hit_gunfire") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_HIT_GUNFIRE: 0;
 		}
-		else if(strcmp(name, "hit_blade") == 0)
+		else if((name[0] == 'h' && strcmp(name, "hit_blade") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_HIT_BLADE: 0;
 		}
-		else if(strcmp(name, "hit_hth") == 0)
+		else if((name[0] == 'h' && strcmp(name, "hit_hth") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_HIT_HTH: 0;
 		}
-		else if(strcmp(name, "hit_throwing_knife") == 0)
+		else if((name[0] == 'h' && strcmp(name, "hit_throwing_knife") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_HIT_THROWING_KNIFE: 0;
 		}
 
-		else if(strcmp(name, "kill") == 0)
+		else if((name[0] == 'k' && strcmp(name, "kill") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_KILL : 0;
@@ -616,324 +625,326 @@ tauntEndElementHandle(void *userData, const XML_Char *name)
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_KILL_BLADE: 0;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_KILL_HTH: 0;
 		}
-		else if(strcmp(name, "kill_gunfire") == 0)
+		else if((name[0] == 'k' && strcmp(name, "kill_gunfire") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_KILL_GUNFIRE: 0;
 		}
-		else if(strcmp(name, "kill_blade") == 0)
+		else if((name[0] == 'k' && strcmp(name, "kill_blade") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_KILL_BLADE: 0;
 		}
-		else if(strcmp(name, "kill_hth") == 0)
+		else if((name[0] == 'k' && strcmp(name, "kill_hth") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_KILL_HTH: 0;
 		}
-		else if(strcmp(name, "kill_throwing_knife") == 0)
+		else if((name[0] == 'k' && strcmp(name, "kill_throwing_knife") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_KILL_THROWING_KNIFE: 0;
 		}
-		else if(strcmp(name, "head_pop") == 0)
+		else if((name[0] == 'h' && strcmp(name, "head_pop") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_HEAD_POP : 0;
 		}
 
-		else if(strcmp(name, "miss") == 0)
+		else if((name[0] == 'm' && strcmp(name, "miss") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_MISS: 0;
 		}
-		else if(strcmp(name, "miss_gunfire") == 0)
+		else if((name[0] == 'm' && strcmp(name, "miss_gunfire") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_MISS_GUNFIRE: 0;
 		}
-		else if(strcmp(name, "miss_blade") == 0)
+		else if((name[0] == 'm' && strcmp(name, "miss_blade") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_MISS_BLADE: 0;
 		}
-		else if(strcmp(name, "miss_hth") == 0)
+		else if((name[0] == 'm' && strcmp(name, "miss_hth") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_MISS_HTH: 0;
 		}
-		else if(strcmp(name, "miss_throwing_knife") == 0)
+		else if((name[0] == 'm' && strcmp(name, "miss_throwing_knife") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_S_MISS_THROWING_KNIFE: 0;
 		}
 
-		if(strcmp(name, "riposte_quote") == 0)
+		if((name[0] == 'r' && strcmp(name, "riposte_quote") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_RIPOSTE_QUOTE] = (INT16) atol(pData->szCharData);
 		}
 
-		if(strcmp(name, "enemy") == 0)
+		if((name[0] == 'e' && strcmp(name, "enemy") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_ADMIN: 0;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_ARMY: 0;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_ELITE: 0;
 		}
-		else if(strcmp(name, "admin") == 0)
+		else if((name[0] == 'a' && strcmp(name, "admin") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_ADMIN: 0;
 		}
-		else if(strcmp(name, "army") == 0)
+		else if((name[0] == 'a' && strcmp(name, "army") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_ARMY: 0;
 		}
-		else if(strcmp(name, "elite") == 0)
+		else if((name[0] == 'e' && strcmp(name, "elite") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_ELITE: 0;
 		}
-		else if(strcmp(name, "militia") == 0)
+		else if((name[0] == 'm' && strcmp(name, "militia") == 0))
 		{
 			pData->curElement = ELEMENT;
-			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_GREEN: 0;
-			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_REGULAR: 0;
-			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_VETERAN: 0;
+			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_GREEN: 0;
+			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_REGULAR: 0;
+			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_VETERAN: 0;
 		}
-		else if(strcmp(name, "green") == 0)
+		else if((name[0] == 'g' && strcmp(name, "green") == 0))
 		{
 			pData->curElement = ELEMENT;
-			pData->curTaunt.uiFlags	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_GREEN: 0;
+			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_GREEN: 0;
 		}
-		else if(strcmp(name, "regular") == 0)
+		else if((name[0] == 'r' && strcmp(name, "regular") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_REGULAR: 0;
 		}
-		else if(strcmp(name, "veteran") == 0)
+		else if((name[0] == 'v' && strcmp(name, "veteran") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_C_VETERAN: 0;
 		}
-		else if(strcmp(name, "admin_profile") == 0)
+		else if((name[0] == 'a' && strcmp(name, "admin_profile") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_PROFILE_ADMIN] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "army_profile") == 0)
+		else if((name[0] == 'a' && strcmp(name, "army_profile") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_PROFILE_ARMY] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "elite_profile") == 0)
+		else if((name[0] == 'e' && strcmp(name, "elite_profile") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_PROFILE_ELITE] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "green_profile") == 0)
+		else if((name[0] == 'g' && strcmp(name, "green_profile") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_PROFILE_GREEN] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "regular_profile") == 0)
+		else if((name[0] == 'r' && strcmp(name, "regular_profile") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_PROFILE_REGULAR] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "veteran_profile") == 0)
+		else if((name[0] == 'v' && strcmp(name, "veteran_profile") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_PROFILE_VETERAN] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "male") == 0)
+		else if((name[0] == 'm' && strcmp(name, "male") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_G_MALE: 0;
 		}
-		else if(strcmp(name, "female") == 0)
+		else if((name[0] == 'f' && strcmp(name, "female") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_G_FEMALE: 0;
 		}
-		else if(strcmp(name, "exp_level_gt") == 0)
+		else if((name[0] == 'e' && strcmp(name, "exp_level_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_EXP_LEVEL_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "exp_level_lt") == 0)
+		else if((name[0] == 'e' && strcmp(name, "exp_level_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_EXP_LEVEL_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "health_gt") == 0)
+		else if((name[0] == 'h' && strcmp(name, "health_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_HEALTH_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "health_lt") == 0)
+		else if((name[0] == 'h' && strcmp(name, "health_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_HEALTH_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "health_max_gt") == 0)
+		else if((name[0] == 'h' && strcmp(name, "health_max_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_HEALTH_MAX_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "health_max_lt") == 0)
+		else if((name[0] == 'h' && strcmp(name, "health_max_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_HEALTH_MAX_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "energy_gt") == 0)
+		else if((name[0] == 'e' && strcmp(name, "energy_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_ENERGY_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "energy_lt") == 0)
+		else if((name[0] == 'e' && strcmp(name, "energy_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_ENERGY_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "energy_max_gt") == 0)
+		else if((name[0] == 'e' && strcmp(name, "energy_max_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_ENERGY_MAX_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "energy_max_lt") == 0)
+		else if((name[0] == 'e' && strcmp(name, "energy_max_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_ENERGY_MAX_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "morale_gt") == 0)
+		else if((name[0] == 'm' && strcmp(name, "morale_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_MORALE_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "morale_lt") == 0)
+		else if((name[0] == 'm' && strcmp(name, "morale_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_MORALE_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "progress_gt") == 0)
+		else if((name[0] == 'p' && strcmp(name, "progress_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
-			pData->curTaunt.value[TAUNT_MORALE_GT] = (INT16) atol(pData->szCharData);
+			pData->curTaunt.value[TAUNT_PROGRESS_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "progress_lt") == 0)
+		else if((name[0] == 'p' && strcmp(name, "progress_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
-			pData->curTaunt.value[TAUNT_MORALE_LT] = (INT16) atol(pData->szCharData);
+			pData->curTaunt.value[TAUNT_PROGRESS_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "fact_true") == 0)
+		else if((name[0] == 'f' && strcmp(name, "fact_true") == 0))
 		{
 			pData->curElement = ELEMENT;
-			pData->curTaunt.value[TAUNT_FACT_TRUE] = (INT16) atol(pData->szCharData);
+			long val = atol(pData->szCharData);
+			pData->curTaunt.value[TAUNT_FACT_TRUE] = (val >= 0 && val < NUM_FACTS) ? (INT16)val : -1;
 		}
-		else if(strcmp(name, "fact_false") == 0)
+		else if((name[0] == 'f' && strcmp(name, "fact_false") == 0))
 		{
 			pData->curElement = ELEMENT;
-			pData->curTaunt.value[TAUNT_FACT_FALSE] = (INT16) atol(pData->szCharData);
+			long val = atol(pData->szCharData);
+			pData->curTaunt.value[TAUNT_FACT_FALSE] = (val >= 0 && val < NUM_FACTS) ? (INT16)val : -1;
 		}
-		else if(strcmp(name, "veteran_profile") == 0)
-		{
-			pData->curElement = ELEMENT;
-			pData->curTaunt.value[TAUNT_PROFILE_VETERAN] = (INT16) atol(pData->szCharData);
-		}
-		else if(strcmp(name, "veteran_profile") == 0)
+		else if((name[0] == 'v' && strcmp(name, "veteran_profile") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_PROFILE_VETERAN] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_type") == 0)
+		else if((name[0] == 'v' && strcmp(name, "veteran_profile") == 0))
+		{
+			pData->curElement = ELEMENT;
+			pData->curTaunt.value[TAUNT_PROFILE_VETERAN] = (INT16) atol(pData->szCharData);
+		}
+		else if((name[0] == 't' && strcmp(name, "target_type") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_TYPE] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_male") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_male") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_T_MALE: 0;
 		}
-		else if(strcmp(name, "target_female") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_female") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2	|= (UINT16) atol(pData->szCharData) ? TAUNT_T_FEMALE: 0;
 		}
-		else if(strcmp(name, "target_exp_level_gt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_exp_level_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_EXP_LEVEL_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_exp_level_lt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_exp_level_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_EXP_LEVEL_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_health_gt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_health_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_HEALTH_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_health_lt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_health_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_HEALTH_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_health_max_gt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_health_max_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_HEALTH_MAX_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_health_max_lt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_health_max_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_HEALTH_MAX_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_energy_gt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_energy_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_ENERGY_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_energy_lt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_energy_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_ENERGY_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_energy_max_gt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_energy_max_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_ENERGY_MAX_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_energy_max_lt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_energy_max_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_ENERGY_MAX_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_morale_gt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_morale_gt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_MORALE_GT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_morale_lt") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_morale_lt") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_MORALE_LT] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_appearance") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_appearance") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_APPEARANCE] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_merc_profile") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_merc_profile") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.value[TAUNT_TARGET_MERC_PROFILE] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "target_zombie") == 0)
+		else if((name[0] == 't' && strcmp(name, "target_zombie") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curTaunt.uiFlags2 |= (UINT16) atol(pData->szCharData) ? TAUNT_T_ZOMBIE: 0;

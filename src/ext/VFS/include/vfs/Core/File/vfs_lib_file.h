@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: cache uncompressed archive entry metadata.
 /* 
  * bfVFS : vfs/Core/File/vfs_lib_file.h
  *  - read/read-write files for usage in vfs locations (libraries)
@@ -69,6 +70,8 @@ namespace vfs
 		ILibrary*			m_library;
 		tLocation*			m_location;
 	private:
+		friend class CUncompressedLibraryBase;
+		void* m_uncompressedFileData;
 		static vfs::ObjBlockAllocator<CLibFile>*	_lfile_pool;
 	};
 

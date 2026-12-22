@@ -1697,17 +1697,17 @@ void StartEnemyTaunt( SOLDIERTYPE *pCiv, TAUNTTYPE iTauntType, SOLDIERTYPE *pTar
 		}
 		if( zTaunt[ i ].value[TAUNT_PROGRESS_LT] != -1 )
 		{
-			if( zTaunt[ i ].value[TAUNT_PROGRESS_GT] <= CurrentPlayerProgressPercentage() )
+			if( zTaunt[ i ].value[TAUNT_PROGRESS_LT] <= CurrentPlayerProgressPercentage() )
 				continue;
 		}
 
 		// facts
-		if( zTaunt[ i ].value[TAUNT_FACT_TRUE] != -1 )
+		if( zTaunt[ i ].value[TAUNT_FACT_TRUE] >= 0 && zTaunt[ i ].value[TAUNT_FACT_TRUE] < NUM_FACTS )
 		{
 			if( gubFact[ zTaunt[ i ].value[TAUNT_FACT_TRUE] ] != TRUE )
 				continue;
 		}
-		if( zTaunt[ i ].value[TAUNT_FACT_FALSE] != -1 )
+		if( zTaunt[ i ].value[TAUNT_FACT_FALSE] >= 0 && zTaunt[ i ].value[TAUNT_FACT_FALSE] < NUM_FACTS )
 		{
 			if( gubFact[ zTaunt[ i ].value[TAUNT_FACT_FALSE] ] != FALSE )
 				continue;

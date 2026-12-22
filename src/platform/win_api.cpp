@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstddef>
 #include <mutex>
+#include <shared_mutex>
 #include <vector>
 #include "win_types.h"
 #include "wstr16.h"
@@ -28,13 +29,21 @@ struct CsImpl {
 	std::atomic<int> refs{1};
 };
 
-static std::mutex &cs_table_mu() {
-	static auto *m = new std::mutex;
+static std::shared_timed_mutex &cs_table_mu() {
+	static auto *m = new std::shared_timed_mutex;
 	return *m;
 }
 
 static CsImpl *cs_acquire(CRITICAL_SECTION *cs) {
-	std::lock_guard<std::mutex> g(cs_table_mu());
+	{
+		std::shared_lock<std::shared_timed_mutex> g(cs_table_mu());
+		if (cs->impl) {
+			auto *p = static_cast<CsImpl *>(cs->impl);
+			p->refs.fetch_add(1, std::memory_order_relaxed);
+			return p;
+		}
+	}
+	std::unique_lock<std::shared_timed_mutex> g(cs_table_mu());
 	if (!cs->impl) {
 		cs->impl = new CsImpl;
 	}
@@ -93,7 +102,7 @@ static void cs_held_push(CRITICAL_SECTION *cs, CsImpl *p) {
 void InitializeCriticalSection(CRITICAL_SECTION *cs) {
 	if (!cs) return;
 	auto *p = new CsImpl;
-	std::lock_guard<std::mutex> g(cs_table_mu());
+	std::unique_lock<std::shared_timed_mutex> g(cs_table_mu());
 	cs->impl = p;
 }
 
@@ -101,7 +110,7 @@ void DeleteCriticalSection(CRITICAL_SECTION *cs) {
 	if (!cs) return;
 	CsImpl *p = nullptr;
 	{
-		std::lock_guard<std::mutex> g(cs_table_mu());
+		std::unique_lock<std::shared_timed_mutex> g(cs_table_mu());
 		p = static_cast<CsImpl *>(cs->impl);
 		cs->impl = nullptr;
 	}

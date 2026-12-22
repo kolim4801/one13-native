@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: cache structure shape density.
 // Modified 2026-12-16 by the JA2 Native Port contributors: clean up Z-strip allocations on allocation failure.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
@@ -1740,6 +1741,14 @@ BOOLEAN StructureDensity( STRUCTURE * pStructure, UINT8 * pubLevel0, UINT8 * pub
 	CHECKF( pubLevel1 );
 	CHECKF( pubLevel2 );
 	CHECKF( pubLevel3 );
+	if (pStructure->ubShapeDensityValid)
+	{
+		*pubLevel0 = pStructure->ubShapeDensity[0];
+		*pubLevel1 = pStructure->ubShapeDensity[1];
+		*pubLevel2 = pStructure->ubShapeDensity[2];
+		*pubLevel3 = pStructure->ubShapeDensity[3];
+		return TRUE;
+	}
 	*pubLevel0 = 0;
 	*pubLevel1 = 0;
 	*pubLevel2 = 0;
@@ -1776,6 +1785,11 @@ BOOLEAN StructureDensity( STRUCTURE * pStructure, UINT8 * pubLevel0, UINT8 * pub
 	*pubLevel1 *= 4;
 	*pubLevel2 *= 4;
 	*pubLevel3 *= 4;
+	pStructure->ubShapeDensity[0] = *pubLevel0;
+	pStructure->ubShapeDensity[1] = *pubLevel1;
+	pStructure->ubShapeDensity[2] = *pubLevel2;
+	pStructure->ubShapeDensity[3] = *pubLevel3;
+	pStructure->ubShapeDensityValid = TRUE;
 	return( TRUE );
 }
 

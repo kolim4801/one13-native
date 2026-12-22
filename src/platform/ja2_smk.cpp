@@ -16,6 +16,7 @@ extern "C" {
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -34,6 +35,10 @@ struct Ja2nSmk {
   unsigned char *dst = nullptr;
   unsigned dst_left = 0, dst_top = 0, dst_pitch = 0, dst_width = 0, dst_height = 0;
   unsigned dst_fmt = SMACKBUFFER565;
+  unsigned short pal_lut[256];
+  unsigned char last_pal[768];
+  bool pal_valid = false;
+  unsigned last_fmt = 0;
   // frame pacing
   unsigned long shown_ms = 0;
   bool timer_armed = false;          // shown_ms counts from the first Wait/DoFrame touch
@@ -205,7 +210,16 @@ u32 SmackDoFrame(Smack *sm) {
   const unsigned char *frame = smk_get_video(j->s);
   const unsigned char *pal = smk_get_palette(j->s);
   if (!frame || !pal) return 0;
-  const bool rgb565 = (j->dst_fmt == SMACKBUFFER565);
+  if (!j->pal_valid || j->last_fmt != j->dst_fmt || memcmp(j->last_pal, pal, 768) != 0) {
+    const bool rgb565 = (j->dst_fmt == SMACKBUFFER565);
+    for (unsigned i = 0; i < 256; ++i) {
+      const unsigned char *rgb = pal + i * 3;
+      j->pal_lut[i] = rgb565 ? to_565(rgb[0], rgb[1], rgb[2]) : to_555(rgb[0], rgb[1], rgb[2]);
+    }
+    memcpy(j->last_pal, pal, 768);
+    j->last_fmt = j->dst_fmt;
+    j->pal_valid = true;
+  }
   const u32 width = std::min({sm->Width, j->dst_width - j->dst_left,
                              j->dst_pitch / 2 - j->dst_left});
   const u32 height = std::min(sm->Height, j->dst_height - j->dst_top);
@@ -213,10 +227,7 @@ u32 SmackDoFrame(Smack *sm) {
     unsigned short *row =
         (unsigned short *)(j->dst + (size_t)(j->dst_top + y) * j->dst_pitch) + j->dst_left;
     const unsigned char *src = frame + (size_t)y * sm->Width;
-    for (u32 x = 0; x < width; x++) {
-      const unsigned char *rgb = pal + (size_t)src[x] * 3;
-      row[x] = rgb565 ? to_565(rgb[0], rgb[1], rgb[2]) : to_555(rgb[0], rgb[1], rgb[2]);
-    }
+    for (u32 x = 0; x < width; x++) row[x] = j->pal_lut[src[x]];
   }
   return 0;
 }

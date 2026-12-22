@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists.
 // Modified 2026-12-16 by the JA2 Native Port contributors: clear native tactical overlays and guard vehicle lookups, vehicle seats, and NCTH cursor calculations.
 // Modified 2026-12-12 by the JA2 Native Port contributors: draw turn messages as tactical overlays.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
@@ -6916,7 +6917,7 @@ void NCTHDrawScopeModeIcon( SOLDIERTYPE* pSoldier, INT16 sNewX, INT16 sNewY )
 			strcpy( VObjectDesc.ImageFile, "INTERFACE\\ItemInfoAdvancedIcons.STI" );
 			if ( AddVideoObject( &VObjectDesc, &uiItemInfoAdvancedIcon ) )
 			{
-				std::map<INT8, OBJECTTYPE*> ObjList;
+				ScopeList ObjList;
 				GetScopeLists(&pSoldier->inv[HANDPOS], ObjList);
 
 				if ( pSoldier->bScopeMode == USE_ALT_WEAPON_HOLD )

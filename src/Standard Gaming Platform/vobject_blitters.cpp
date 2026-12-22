@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: fast clip lookup and transparent-key skip loops.
 // Modified 2026-12-16 by the JA2 Native Port contributors: reverse row/pixel order on overlapping vertical/horizontal blits and guard zero dimensions in Blt16BPPTo16BPP/Trans/TransShadow and Blt8BPPTo8BPP, and clip 16-bit rectangle fills to the row pitch. Also correct RGB565 blending and coordinate handling for clipped and mirrored blits.
 // Modified 2026-11-16 by the JA2 Native Port contributors: portable C++ ports of x86 inline-asm blitters (D-016/D-017; the 8-bit transparent/z destination family incl. BlitZRect, differential gate tests/unit/blit_test.cpp).
 #if !defined(_WIN32) || defined(_WIN64)
@@ -30,6 +31,13 @@ static inline uint16_t ja2_rd16( uint8_t const *p ) { return (uint16_t)( p[0] | 
 #endif
 
 #include <map>
+#include <stdint.h>
+#include <string.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 std::map<UINT32,ClipRectangle> g_SurfaceRectangle;
 
 static UINT8 g_AlphaTimesValueCache[256][256];
@@ -2110,7 +2118,7 @@ UINT16 *pBuffer;
 		return(NULL);
 	BYTE* data = (BYTE*)pBuffer;
 	SurfaceData::SetApplicationData(data);
-	g_SurfaceRectangle[SurfaceData::GetSurfaceID(data)].SetRect(ClippingRect);
+	SurfaceData::GetClipRectangle(data)->SetRect(ClippingRect);
 
 	memset(pBuffer, 0, (uiPitch*uiHeight));
 	return(pBuffer);
@@ -7627,13 +7635,12 @@ UINT16 *pSrcPtr, *pDestPtr;
 
 	if (uiWidth == 0 || uiHeight == 0) return TRUE;
 
-	try
 	{
-		UINT32 surfID = SurfaceData::GetSurfaceID((BYTE*)pDest);
+		ClipRectangle* rect = SurfaceData::GetClipRectangle((BYTE*)pDest);
 		ClipRectangle::ClipType ct;
 		const INT32 oldDestX = iDestXPos;
 		const INT32 oldDestY = iDestYPos;
-		if (surfID && (ct = g_SurfaceRectangle[surfID].Clip(iDestXPos, iDestYPos, uiWidth, uiHeight)) != ClipRectangle::NoClip)
+		if (rect && (ct = rect->Clip(iDestXPos, iDestYPos, uiWidth, uiHeight)) != ClipRectangle::NoClip)
 		{
 #if _DEBUG
 			WriteMessageToFile(u"Trying to render to outside of destination surface");
@@ -7648,10 +7655,10 @@ UINT16 *pSrcPtr, *pDestPtr;
 				iSrcYPos += (iDestYPos - oldDestY);
 			}
 		}
-		surfID = SurfaceData::GetSurfaceID((BYTE*)pSrc);
+		rect = SurfaceData::GetClipRectangle((BYTE*)pSrc);
 		const INT32 oldSrcX = iSrcXPos;
 		const INT32 oldSrcY = iSrcYPos;
-		if( surfID && (ct=g_SurfaceRectangle[surfID].Clip(iSrcXPos, iSrcYPos,uiWidth, uiHeight)) != ClipRectangle::NoClip )
+		if( rect && (ct=rect->Clip(iSrcXPos, iSrcYPos,uiWidth, uiHeight)) != ClipRectangle::NoClip )
 		{
 #if _DEBUG
 			WriteMessageToFile(u"Trying to render from outside of surface surface");
@@ -7666,11 +7673,6 @@ UINT16 *pSrcPtr, *pDestPtr;
 				iDestYPos += (iSrcYPos - oldSrcY);
 			}
 		}
-	}
-	catch(std::exception& ex)
-	{
-		SGP_ERROR(ex.what());
-		return false;
 	}
 
 	if (uiWidth == 0 || uiHeight == 0 || iDestXPos < 0 || iDestYPos < 0 || iSrcXPos < 0 || iSrcYPos < 0) return TRUE;
@@ -7783,8 +7785,37 @@ BOOLEAN Blt16BPPTo16BPPTrans(UINT16 *pDest, UINT32 uiDestPitch, UINT16 *pSrc, UI
 		}
 		else
 		{
-			for (UINT32 c = 0; c < uiWidth; ++c)
-				if (sp[c] != usTrans) dp[c] = sp[c];
+			UINT32 c = 0;
+			// Vector reads are safe only when the current source and destination rows do not overlap.
+			if (!reverse_rows && (dp_addr >= sp_addr ? dp_addr - sp_addr : sp_addr - dp_addr) >= row_bytes)
+			{
+#if defined(__aarch64__)
+				const uint16x8_t key = vdupq_n_u16(usTrans);
+				for (; uiWidth - c >= 8; c += 8)
+				{
+					const uint16x8_t pixels = vld1q_u16(sp + c);
+					if (vminvq_u16(vceqq_u16(pixels, key)) == 0xffff) continue;
+					for (UINT32 j = 0; j < 8; ++j) if (sp[c+j] != usTrans) dp[c+j] = sp[c+j];
+				}
+#elif defined(__SSE2__)
+				const __m128i key = _mm_set1_epi16((short)usTrans);
+				for (; uiWidth - c >= 8; c += 8)
+				{
+					const __m128i pixels = _mm_loadu_si128((const __m128i *)(sp + c));
+					if (_mm_movemask_epi8(_mm_cmpeq_epi16(pixels, key)) == 0xffff) continue;
+					for (UINT32 j = 0; j < 8; ++j) if (sp[c+j] != usTrans) dp[c+j] = sp[c+j];
+				}
+#endif
+				const uint64_t key4 = (uint64_t)usTrans * UINT64_C(0x0001000100010001);
+				for (; uiWidth - c >= 4; c += 4)
+				{
+					uint64_t pixels;
+					memcpy(&pixels, sp + c, sizeof(pixels));
+					if (pixels == key4) continue;
+					for (UINT32 j = 0; j < 4; ++j) if (sp[c+j] != usTrans) dp[c+j] = sp[c+j];
+				}
+			}
+			for (; c < uiWidth; ++c) if (sp[c] != usTrans) dp[c] = sp[c];
 		}
 	}
 #else

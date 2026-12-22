@@ -206,6 +206,8 @@ struct Stream {
   unsigned char *vorbis_file = nullptr;                // file-mode ogg: whole compressed file
   unsigned vorbis_len = 0;
   bool is_vorbis = false;
+  WavInfo wav;
+  bool wav_valid = false;
   int loop_count = -1;                                 // FMOD default: loop forever (music)
 };
 
@@ -230,6 +232,8 @@ struct Voice {
 Stream g_streams[MAX_STREAMS];
 Voice g_voices[MAX_VOICES];
 SDL_mutex *g_lock = nullptr;
+std::atomic<int> g_active_voices{0};
+std::atomic<bool> g_blip_active{false};
 // Device lifecycle code takes this before the mixer lock. The callback only takes g_lock.
 std::mutex g_device_mtx;
 SDL_AudioDeviceID g_dev = 0;
@@ -328,6 +332,7 @@ unsigned voice_decode(Voice &v, short *stage, unsigned frames) {
       if (n < (int)(4 * w.channels)) { v.wav_pos = w.data_len; break; }
       v.wav_pos += (unsigned)n;
       v.ima_pcm.clear();
+      v.ima_pcm.reserve(w.channels == 1 ? 2u + 4u * (n - 4) : 2u + 16u * ((n - 8) / 8));
       if (w.channels == 1) {
         int pred = (int)(short)rd_u16(blk);
         int idx = iclamp((int)blk[2], 0, 88);
@@ -412,7 +417,8 @@ bool voice_open_source(Voice &v) {
     }
     v.src_rate = inf.sample_rate; v.src_ch = (unsigned)inf.channels;
   } else {
-    if (!wav_probe(v.r, v.wav)) { set_err(10); return false; }
+    if (s.wav_valid) v.wav = s.wav;
+    else if (!wav_probe(v.r, v.wav)) { set_err(10); return false; }
     if (!v.r.seek_set(v.wav.data_off)) return false;
     v.wav_pos = 0; v.ima_pos = 0; v.ima_frames = 0; v.ima_pcm.clear();
     v.src_rate = v.wav.rate; v.src_ch = v.wav.channels;
@@ -432,6 +438,8 @@ void voice_close_source(Voice &v) {
 
 void reset_all() {
   for (auto &v : g_voices) { voice_close_source(v); v = Voice(); }
+  g_active_voices.store(0, std::memory_order_release);
+  g_blip_active.store(false, std::memory_order_release);
   for (auto &s : g_streams) { delete[] s.vorbis_file; s = Stream(); }
   g_blip_pos = g_blip_len = 0;
 }
@@ -462,6 +470,8 @@ int mix_frames(short *out, int frames) {
   int32_t acc[MIX_MAX_FRAMES * 2];
   int contributors = 0;
   memset(out, 0, (size_t)frames * 2 * sizeof(short));
+  if (!g_active_voices.load(std::memory_order_acquire) &&
+      !g_blip_active.load(std::memory_order_acquire)) return 0;
   memset(acc, 0, (size_t)frames * 2 * sizeof(int32_t));
   lock();
   pan_table_init();
@@ -507,7 +517,8 @@ int mix_frames(short *out, int frames) {
       acc[i * 2 + 1] += s;
     }
     g_blip_pos += n;
-  }
+    if (g_blip_pos >= g_blip_len) g_blip_active.store(false, std::memory_order_release);
+  } else if (g_blip_pos >= g_blip_len) g_blip_active.store(false, std::memory_order_release);
   unlock();
   for (int i = 0; i < frames * 2; i++) {
     int32_t s = acc[i];
@@ -615,6 +626,7 @@ void start_playback_device(SDL_AudioDeviceID dev, int new_rate) {
     if (old_rate > 0 && g_blip_pos < g_blip_len) {
       g_blip_pos = (unsigned)((uint64_t)g_blip_pos * new_rate / old_rate);
       g_blip_len = (unsigned)((uint64_t)g_blip_len * new_rate / old_rate);
+      if (g_blip_pos >= g_blip_len) g_blip_active.store(false, std::memory_order_release);
     }
     g_out_rate = new_rate;
     for (Voice &v : g_voices) {
@@ -709,7 +721,8 @@ void FSOUND_File_SetCallbacks(FSOUND_OPENCALLBACK o, FSOUND_CLOSECALLBACK c, FSO
 }
 
 signed char FSOUND_IsPlaying(int channel) {
-  if (channel < 0 || channel >= MAX_VOICES) return 0;
+  if (channel < 0 || channel >= MAX_VOICES ||
+      !g_active_voices.load(std::memory_order_acquire)) return 0;
   lock(); bool p = g_voices[channel].active && !g_voices[channel].finished; unlock();
   return p ? 1 : 0;
 }
@@ -732,6 +745,7 @@ Ja2nPcmStream *ja2n_audio_pcm_open(unsigned long rate, int channels, int bits) {
     v.src_rate = rate;
     v.step = std::max(1u, (unsigned)(((uint64_t)rate << 16) / g_out_rate));
     v.active = true;
+    g_active_voices.fetch_add(1, std::memory_order_release);
     unlock();
     return stream;
   }
@@ -778,7 +792,7 @@ void ja2n_audio_pcm_close(Ja2nPcmStream *stream) {
   if (!stream) return;
   lock();
   Voice &v = g_voices[stream->channel];
-  if (v.pcm == stream) v = Voice();
+  if (v.pcm == stream) { v = Voice(); g_active_voices.fetch_sub(1, std::memory_order_release); }
   unlock();
   delete stream;
 }
@@ -830,6 +844,7 @@ FSOUND_STREAM *FSOUND_Stream_Open(const char *name_or_data, unsigned int mode, i
     bool ok = wav_probe(t, wi);
     if (!ok && !(n >= 4 && memcmp(p, "OggS", 4) == 0)) { s.in_use = false; set_err(10); return nullptr; }
     s.from_memory = true; s.mem = p; s.mem_len = n; s.is_vorbis = !ok;
+    if (ok) { s.wav = wi; s.wav_valid = true; }
   } else {
     if (!name_or_data || !g_file_open) { s.in_use = false; set_err(8); return nullptr; }
     snprintf(s.name, sizeof s.name, "%s", name_or_data);
@@ -837,12 +852,11 @@ FSOUND_STREAM *FSOUND_Stream_Open(const char *name_or_data, unsigned int mode, i
     if (!probe.open_file(s.name)) { s.in_use = false; set_err(8); return nullptr; }
     unsigned char magic[4];
     bool got4 = probe.read(magic, 4) == 4;
-    probe.close();
-    if (!got4) { s.in_use = false; set_err(8); return nullptr; }
+    if (!got4) { probe.close(); s.in_use = false; set_err(8); return nullptr; }
+    if (!probe.seek_set(0)) { probe.close(); s.in_use = false; set_err(8); return nullptr; }
     if (memcmp(magic, "OggS", 4) == 0) {
       // slurp the whole compressed file once; every voice shares this copy
-      Reader full;
-      if (!full.open_file(s.name)) { s.in_use = false; set_err(8); return nullptr; }
+      Reader &full = probe;
       static const unsigned GROW = 1u << 20;
       unsigned char *buf = nullptr; unsigned cap = 0, len = 0;
       bool oom = false;
@@ -869,7 +883,10 @@ FSOUND_STREAM *FSOUND_Stream_Open(const char *name_or_data, unsigned int mode, i
       if (inf.channels < 1 || inf.channels > 2) { delete[] buf; s.in_use = false; set_err(10); return nullptr; }
       s.is_vorbis = true; s.vorbis_file = buf; s.vorbis_len = len;
     }
-    // WAV: nothing more here; each voice opens and parses it itself
+    else {
+      s.wav_valid = wav_probe(probe, s.wav);
+      probe.close();
+    }
   }
   return (FSOUND_STREAM *)(uintptr_t)(slot + 1);
 }
@@ -896,11 +913,12 @@ int FSOUND_Stream_PlayEx(int channel, FSOUND_STREAM *strm, void *, signed char p
   if (channel < 0 || channel >= MAX_VOICES) { unlock(); return -1; }
   Voice &v = g_voices[channel];
   if (v.pcm) { unlock(); return -1; }
-  if (v.active) { voice_close_source(v); v = Voice(); } // replace whatever was on the channel
+  if (v.active) { voice_close_source(v); v = Voice(); g_active_voices.fetch_sub(1, std::memory_order_release); } // replace whatever was on the channel
   v.st = &s; v.loops_left = s.loop_count;
   v.volume = 255; v.pan = 128; v.paused = paused != 0;
   if (!voice_open_source(v)) { voice_close_source(v); v = Voice(); unlock(); return -1; }
   v.active = true;
+  g_active_voices.fetch_add(1, std::memory_order_release);
   unlock();
   return channel;
 }
@@ -910,7 +928,7 @@ signed char FSOUND_Stream_Stop(FSOUND_STREAM *strm) {
   int slot = (int)(uintptr_t)strm - 1;
   lock();
   for (auto &v : g_voices)
-    if (v.st == &g_streams[slot]) { voice_close_source(v); v = Voice(); }
+    if (v.st == &g_streams[slot]) { if (v.active) g_active_voices.fetch_sub(1, std::memory_order_release); voice_close_source(v); v = Voice(); }
   unlock();
   return 1;
 }
@@ -1065,6 +1083,7 @@ bool ja2n_audio_play_blip(void) {
   if (g_blip_pos >= g_blip_len) {
     g_blip_pos = 0;
     g_blip_len = (unsigned)(g_out_rate * 70 / 1000);
+    g_blip_active.store(true, std::memory_order_release);
   }
   unlock();
   return true;
@@ -1076,5 +1095,6 @@ void ja2n_audio_test_trigger_blip(void) {
   lock();
   g_blip_pos = 0;
   g_blip_len = (unsigned)(g_out_rate * 70 / 1000);
+  g_blip_active.store(true, std::memory_order_release);
   unlock();
 }

@@ -10,6 +10,8 @@
 	#include "XML.h"
 #endif
 
+#include "Items.h"
+
 struct
 {
 	PARSE_STAGE	curElement;
@@ -121,6 +123,7 @@ launchableEndElementHandle(void *userData, const XML_Char *name)
 
 BOOLEAN ReadInLaunchableStats(STR fileName)
 {
+	InvalidateItemLookupIndices();
 	HWFILE		hFile;
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;

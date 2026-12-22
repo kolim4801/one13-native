@@ -369,8 +369,8 @@ static void pathSplitLast(vfs::String::str_t const& path,
 	// use results from "GetFirstLastSeparator(..)"
 	if(sep_last != vfs::npos)
 	{
-		head.assign(path.substr(0,sep_last));
-		last.assign(path.substr(sep_last+1, path.length()-sep_last-1));
+		head.assign(path, 0, sep_last);
+		last.assign(path, sep_last+1, path.length()-sep_last-1);
 		return;
 	}
 #else
@@ -425,8 +425,8 @@ static void pathSplitFirst(vfs::String::str_t const& path,
 	// use results from "GetFirstLastSeparator(..)"
 	if(sep_first != vfs::npos)
 	{
-		first.assign(path.substr(0,sep_first));
-		tail.assign(path.substr(sep_first+1, path.length()-sep_first-1));
+		first.assign(path, 0, sep_first);
+		tail.assign(path, sep_first+1, path.length()-sep_first-1);
 		return;
 	}
 #else

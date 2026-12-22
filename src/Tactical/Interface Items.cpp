@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists.
 // Modified 2026-12-21 by the JA2 Native Port contributors: guard squad face indices.
 // Modified 2026-12-16 by the JA2 Native Port contributors: render item text with a literal format string.
 // Modified 2026-12-14 by the JA2 Native Port contributors: allow free-pickup held items to be dropped without AP.
@@ -2897,10 +2898,19 @@ void HandleAnyMercInSquadHasCompatibleStuff( UINT8 ubSquad, OBJECTTYPE *pObject,
 BOOLEAN IsMutuallyValidAttachmentOrLaunchable(UINT16 usAttItem, UINT16 usItem)//dnl ch76 091113
 {
 	UINT32 uiLoop = 0;
+	const UINT32 *pBegin, *pEnd, *pReverseBegin, *pReverseEnd;
+	bool indexed = GetItemAttachmentRows(usItem, &pBegin, &pEnd) &&
+		GetItemAttachmentRows(usAttItem, &pReverseBegin, &pReverseEnd);
+	bool pastIndexedRows = false;
 	while(Attachment[uiLoop][0] | Launchable[uiLoop][0])
 	{
-		if(Attachment[uiLoop][0] == usAttItem && Attachment[uiLoop][1] == usItem || Attachment[uiLoop][0] == usItem && Attachment[uiLoop][1] == usAttItem || Launchable[uiLoop][0] == usAttItem && Launchable[uiLoop][1] == usItem || Launchable[uiLoop][0] == usItem && Launchable[uiLoop][1] == usAttItem)
+		if (indexed && !Attachment[uiLoop][0]) pastIndexedRows = true;
+		if (((!indexed || pastIndexedRows || (pBegin != pEnd && *pBegin == uiLoop)) && Attachment[uiLoop][0] == usAttItem && Attachment[uiLoop][1] == usItem) ||
+			((!indexed || pastIndexedRows || (pReverseBegin != pReverseEnd && *pReverseBegin == uiLoop)) && Attachment[uiLoop][0] == usItem && Attachment[uiLoop][1] == usAttItem) ||
+			(Launchable[uiLoop][0] == usAttItem && Launchable[uiLoop][1] == usItem) || (Launchable[uiLoop][0] == usItem && Launchable[uiLoop][1] == usAttItem))
 			return(TRUE);
+		if (indexed && pBegin != pEnd && *pBegin == uiLoop) ++pBegin;
+		if (indexed && pReverseBegin != pReverseEnd && *pReverseBegin == uiLoop) ++pReverseBegin;
 		++uiLoop;
 	}
 	return(FALSE);
@@ -4062,7 +4072,7 @@ void INVRenderItem( UINT32 uiBuffer, SOLDIERTYPE * pSoldier, OBJECTTYPE  *pObjec
 					AddVideoObject( &VObjectDesc, &guiItemInfoAdvancedIcon);
 				}
 
-				std::map<INT8, OBJECTTYPE*> ObjList;
+				ScopeList ObjList;
 				GetScopeLists(&pSoldier->inv[HANDPOS], ObjList);
 				
 				if ( pSoldier->bScopeMode == USE_ALT_WEAPON_HOLD )
@@ -5729,6 +5739,10 @@ void UpdateAttachmentTooltips(OBJECTTYPE *pObject, UINT8 ubStatusIndex)
 				UINT16 usLoopSlotID = usAttachmentSlotIndexVector[slotCount];
 				attachList.clear();
 
+				const UINT32 *pBegin, *pEnd;
+				bool indexed = GetItemAttachmentRows(pObject->usItem, &pBegin, &pEnd);
+				bool pastIndexedRows = false;
+
 				//Print all attachments that fit on this item.
 				for(UINT16 usLoop = 0; usLoop < MAXATTACHMENTS; ++usLoop)
 				{	//We no longer find valid attachments from AttachmentSlots.xml so we need to work a bit harder to get our list
@@ -5753,7 +5767,10 @@ void UpdateAttachmentTooltips(OBJECTTYPE *pObject, UINT8 ubStatusIndex)
 						}
 					}
 					usAttachment = 0;
-					if(Attachment[usLoop][1] == pObject->usItem && AttachmentSlots[usLoopSlotID].nasAttachmentClass & Item[Attachment[usLoop][0]].nasAttachmentClass)
+					if (indexed && !Attachment[usLoop][0]) pastIndexedRows = true;
+					bool primaryAttachmentRow = !indexed || pastIndexedRows || (pBegin != pEnd && *pBegin == usLoop);
+					if (indexed && pBegin != pEnd && *pBegin == usLoop) ++pBegin;
+					if(primaryAttachmentRow && Attachment[usLoop][1] == pObject->usItem && AttachmentSlots[usLoopSlotID].nasAttachmentClass & Item[Attachment[usLoop][0]].nasAttachmentClass)
 					{	//search primary item attachments.xml
 						usAttachment = Attachment[usLoop][0];
 					}

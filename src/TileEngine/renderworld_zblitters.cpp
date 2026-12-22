@@ -7,10 +7,17 @@
 // pair steps by Z_SUBLAYERS). Upstream SFI-SCLA-licensed engine code (see
 // LICENSE); the D-016/D-017 C++ ports of the inline-asm blocks are unchanged. Declarations:
 // renderworld.h (seven blitters), worldman.h (IsTileRedundent).
+#if defined(_MSC_VER)
+#define JA2_RESTRICT __restrict
+#else
+#define JA2_RESTRICT __restrict__
+#endif
+
 #include "builddefines.h"
 #if !defined(_WIN32) || defined(_WIN64)
 #include "ja2_etrle.h"
 #include <vector>
+#include <cstring>
 #endif
 #include "renderworld.h"
 #include "vobject.h"
@@ -449,13 +456,26 @@ BlitDone:
 	// the column level; source 254 darkens through ShadeTable instead of the palette)
 	(void)Unblitted; (void)LSCount; (void)LineSkip; (void)usZLevel; (void)usZColsToGo; (void)usZIndex;
 	{
-		static std::vector<UINT16> zcol; if ( zcol.size() < (size_t)BlitLength ) zcol.resize( BlitLength );
-		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_SUBLAYERS, zcol.data() );
-		ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
-			[&]( INT32 r, INT32 c, UINT8 i ) { UINT16 *d = (UINT16 *)(DestPtr + r * uiDestPitchBYTES) + c, *z = (UINT16 *)(ZPtr + r * uiDestPitchBYTES) + c;
-				if ( *z >= zcol[ c ] && ( ( ( uiLineFlag + TopSkip + r ) & 1 ) ? ( (uintptr_t)d & 2 ) == 0 : ( (uintptr_t)d & 2 ) != 0 ) ) return;
-				*z = zcol[ c ];
-				*d = ( i == 254 ) ? ShadeTable[ *d ] : p16BPPPalette[ i ]; } );
+		UINT16 zcol_buf[512];
+		std::vector<UINT16> zcol_heap;
+		if ( BlitLength > 512 ) zcol_heap.resize( BlitLength );
+		UINT16 *zcol = BlitLength > 512 ? zcol_heap.data() : zcol_buf;
+		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_SUBLAYERS, zcol );
+		const UINT16 * JA2_RESTRICT zcol_ptr = zcol;
+		auto draw_run = [&]( INT32 r, INT32 col, const UINT8 *src, INT32 count ) {
+			UINT16 * JA2_RESTRICT drow = (UINT16 *)( DestPtr + r * uiDestPitchBYTES );
+			UINT16 * JA2_RESTRICT zrow = (UINT16 *)( ZPtr + r * uiDestPitchBYTES );
+			for ( INT32 j = 0; j < count; ++j ) {
+				INT32 c = col + j; UINT8 i = src[j];
+				if ( zrow[c] >= zcol_ptr[c] && ( ( ( uiLineFlag + TopSkip + r ) & 1 ) ? ( (uintptr_t)(drow + c) & 2 ) == 0 : ( (uintptr_t)(drow + c) & 2 ) != 0 ) ) continue;
+				zrow[c] = zcol_ptr[c];
+				drow[c] = ( i == 254 ) ? ShadeTable[drow[c]] : p16BPPPalette[i];
+			}
+		};
+		if ( TopSkip == 0 && LeftSkip == 0 && BlitLength == (INT32)usWidth )
+			ja2_etrle_walk_unclipped_runs( SrcPtr, BlitLength, BlitHeight, draw_run );
+		else
+			ja2_etrle_walk_runs( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight, draw_run );
 	}
 #endif
 
@@ -869,13 +889,26 @@ BlitDone:
 	// column level; source 254 darkens through ShadeTable instead of the palette)
 	(void)Unblitted; (void)LSCount; (void)LineSkip; (void)usZLevel; (void)usZColsToGo; (void)usZIndex;
 	{
-		static std::vector<UINT16> zcol; if ( zcol.size() < (size_t)BlitLength ) zcol.resize( BlitLength );
-		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_SUBLAYERS, zcol.data() );
-		ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
-			[&]( INT32 r, INT32 c, UINT8 i ) { UINT16 *d = (UINT16 *)(DestPtr + r * uiDestPitchBYTES) + c, *z = (UINT16 *)(ZPtr + r * uiDestPitchBYTES) + c;
-				if ( *z > zcol[ c ] ) return;
-				*z = zcol[ c ];
-				*d = ( i == 254 ) ? ShadeTable[ *d ] : p16BPPPalette[ i ]; } );
+		UINT16 zcol_buf[512];
+		std::vector<UINT16> zcol_heap;
+		if ( BlitLength > 512 ) zcol_heap.resize( BlitLength );
+		UINT16 *zcol = BlitLength > 512 ? zcol_heap.data() : zcol_buf;
+		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_SUBLAYERS, zcol );
+		const UINT16 * JA2_RESTRICT zcol_ptr = zcol;
+		auto draw_run = [&]( INT32 r, INT32 col, const UINT8 *src, INT32 count ) {
+			UINT16 * JA2_RESTRICT drow = (UINT16 *)( DestPtr + r * uiDestPitchBYTES );
+			UINT16 * JA2_RESTRICT zrow = (UINT16 *)( ZPtr + r * uiDestPitchBYTES );
+			for ( INT32 j = 0; j < count; ++j ) {
+				INT32 c = col + j; UINT8 i = src[j];
+				if ( zrow[c] > zcol_ptr[c] ) continue;
+				zrow[c] = zcol_ptr[c];
+				drow[c] = ( i == 254 ) ? ShadeTable[drow[c]] : p16BPPPalette[i];
+			}
+		};
+		if ( TopSkip == 0 && LeftSkip == 0 && BlitLength == (INT32)usWidth )
+			ja2_etrle_walk_unclipped_runs( SrcPtr, BlitLength, BlitHeight, draw_run );
+		else
+			ja2_etrle_walk_runs( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight, draw_run );
 	}
 #endif
 
@@ -1002,8 +1035,9 @@ BlitDone:
 	// D-016: C++ port of the asm above (writes 0 over every opaque pixel — erases through
 	// the sprite silhouette; transparent runs are skipped)
 	(void)LineSkip;
-	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
-		[&]( INT32 r, INT32 c, UINT8 ) { *(UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES + c * 2 ) = 0; } );
+	ja2_etrle_walk_unclipped_runs( SrcPtr, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 col, const UINT8 *, INT32 count ) { UINT16 *drow = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES );
+			memset( drow + col, 0, (size_t)count * 2 ); } );
 #endif
 
 	return(TRUE);
@@ -1119,9 +1153,11 @@ BlitDone:
 	// D-016: C++ port of the asm above (inverted z test: draws only where the z buffer
 	// exactly equals usZValue; the z write is commented out upstream)
 	(void)LineSkip;
-	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
-		[&]( INT32 r, INT32 c, UINT8 b ) { UINT16 *d = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + c, *z = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
-			if ( *z == usZValue ) *d = p16BPPPalette[ b ]; } );
+	ja2_etrle_walk_unclipped_runs( SrcPtr, (INT32)usWidth, (INT32)usHeight,
+		[&]( INT32 r, INT32 col, const UINT8 *src, INT32 count ) {
+			UINT16 *drow = (UINT16 *)( DestPtr + r * (INT32)uiDestPitchBYTES ) + col;
+			UINT16 *zrow = (UINT16 *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + col;
+			for ( INT32 j = 0; j < count; ++j ) if ( zrow[j] == usZValue ) drow[j] = p16BPPPalette[src[j]]; } );
 #endif
 
 	return(TRUE);
@@ -1229,11 +1265,24 @@ BlitDone:
 #else
 	// D-016: C++ port of the asm above (a tile stays redundant while every opaque pixel's
 	// z is at or above usZValue — the asm's jle compares signed, kept here; the asm exits
-	// at the first failing pixel, the port scans the whole sprite for the same verdict)
+	// at the first failing pixel)
 	(void)p16BPPPalette; (void)LineSkip;
-	ja2_etrle_walk( SrcPtr, 0, 0, (INT32)usWidth, (INT32)usHeight,
-		[&]( INT32 r, INT32 c, UINT8 ) { UINT16 const *z = (UINT16 const *)( ZPtr + r * (INT32)uiDestPitchBYTES ) + c;
-			if ( (INT16)usZValue > (INT16)*z ) fHidden = FALSE; } );
+	for ( UINT32 r = 0; r < usHeight; ++r )
+	{
+		UINT16 const *z = (UINT16 const *)( ZPtr + r * uiDestPitchBYTES );
+		UINT32 col = 0;
+		for (;;)
+		{
+			UINT8 c = *SrcPtr++;
+			if ( c == 0 ) break;
+			UINT32 run = c & 0x7f;
+			UINT32 budget = usWidth - col;
+			UINT32 count = budget > 0 ? (run < budget ? run : budget) : 0;
+			if ( c & 0x80 ) z += count;
+			else { for ( UINT32 j = 0; j < count; ++j ) if ( (INT16)usZValue > (INT16)*z++ ) return FALSE; SrcPtr += run; }
+			col += count;
+		}
+	}
 #endif
 
 	return(fHidden);
@@ -1638,11 +1687,24 @@ BlitDone:
 #else
 	// D-016: C++ port of the asm above (per-column z from the z-strip table, write pixel and z where the z-buffer is below the column level)
 	{
-		static std::vector<UINT16> zcol; if ( zcol.size() < (size_t)BlitLength ) zcol.resize( BlitLength );
-		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_STRIP_DELTA_Y, zcol.data() );
-		ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
-			[&]( INT32 r, INT32 c, UINT8 i ) { UINT16 *z = (UINT16 *)(ZPtr + r * uiDestPitchBYTES) + c;
-				if ( *z < zcol[ c ] ) { *z = zcol[ c ]; *((UINT16 *)(DestPtr + r * uiDestPitchBYTES) + c) = p16BPPPalette[ i ]; } } );
+		UINT16 zcol_buf[512];
+		std::vector<UINT16> zcol_heap;
+		if ( BlitLength > 512 ) zcol_heap.resize( BlitLength );
+		UINT16 *zcol = BlitLength > 512 ? zcol_heap.data() : zcol_buf;
+		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_STRIP_DELTA_Y, zcol );
+		const UINT16 * JA2_RESTRICT zcol_ptr = zcol;
+		auto draw_run = [&]( INT32 r, INT32 col, const UINT8 *src, INT32 count ) {
+			UINT16 * JA2_RESTRICT drow = (UINT16 *)( DestPtr + r * uiDestPitchBYTES );
+			UINT16 * JA2_RESTRICT zrow = (UINT16 *)( ZPtr + r * uiDestPitchBYTES );
+			for ( INT32 j = 0; j < count; ++j ) {
+				INT32 c = col + j; UINT8 i = src[j];
+				if ( zrow[c] < zcol_ptr[c] ) { zrow[c] = zcol_ptr[c]; drow[c] = p16BPPPalette[i]; }
+			}
+		};
+		if ( TopSkip == 0 && LeftSkip == 0 && BlitLength == (INT32)usWidth )
+			ja2_etrle_walk_unclipped_runs( SrcPtr, BlitLength, BlitHeight, draw_run );
+		else
+			ja2_etrle_walk_runs( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight, draw_run );
 	}
 #endif
 
@@ -2048,11 +2110,24 @@ BlitDone:
 #else
 	// D-016: C++ port of the asm above (per-column z from the z-strip table, write pixel and z where the z-buffer is below or equal to the column level)
 	{
-		static std::vector<UINT16> zcol; if ( zcol.size() < (size_t)BlitLength ) zcol.resize( BlitLength );
-		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_STRIP_DELTA_Y, zcol.data() );
-		ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
-			[&]( INT32 r, INT32 c, UINT8 i ) { UINT16 *z = (UINT16 *)(ZPtr + r * uiDestPitchBYTES) + c;
-				if ( *z <= zcol[ c ] ) { *z = zcol[ c ]; *((UINT16 *)(DestPtr + r * uiDestPitchBYTES) + c) = p16BPPPalette[ i ]; } } );
+		UINT16 zcol_buf[512];
+		std::vector<UINT16> zcol_heap;
+		if ( BlitLength > 512 ) zcol_heap.resize( BlitLength );
+		UINT16 *zcol = BlitLength > 512 ? zcol_heap.data() : zcol_buf;
+		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_STRIP_DELTA_Y, zcol );
+		const UINT16 * JA2_RESTRICT zcol_ptr = zcol;
+		auto draw_run = [&]( INT32 r, INT32 col, const UINT8 *src, INT32 count ) {
+			UINT16 * JA2_RESTRICT drow = (UINT16 *)( DestPtr + r * uiDestPitchBYTES );
+			UINT16 * JA2_RESTRICT zrow = (UINT16 *)( ZPtr + r * uiDestPitchBYTES );
+			for ( INT32 j = 0; j < count; ++j ) {
+				INT32 c = col + j; UINT8 i = src[j];
+				if ( zrow[c] <= zcol_ptr[c] ) { zrow[c] = zcol_ptr[c]; drow[c] = p16BPPPalette[i]; }
+			}
+		};
+		if ( TopSkip == 0 && LeftSkip == 0 && BlitLength == (INT32)usWidth )
+			ja2_etrle_walk_unclipped_runs( SrcPtr, BlitLength, BlitHeight, draw_run );
+		else
+			ja2_etrle_walk_runs( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight, draw_run );
 	}
 #endif
 
@@ -2484,11 +2559,24 @@ BlitDone:
 #else
 	// D-016: C++ port of the asm above (z-strip levels; pixels behind the z-buffer drawn as a checkerboard)
 	{
-		static std::vector<UINT16> zcol; if ( zcol.size() < (size_t)BlitLength ) zcol.resize( BlitLength );
-		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_STRIP_DELTA_Y, zcol.data() );
-		ja2_etrle_walk( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight,
-			[&]( INT32 r, INT32 c, UINT8 i ) { UINT16 *d = (UINT16 *)(DestPtr + r * uiDestPitchBYTES) + c, *z = (UINT16 *)(ZPtr + r * uiDestPitchBYTES) + c;
-				if ( *z < zcol[ c ] || ( ( ( uiLineFlag + TopSkip + r ) & 1 ) ? ( (uintptr_t)d & 2 ) != 0 : ( (uintptr_t)d & 2 ) == 0 ) ) { *z = zcol[ c ]; *d = p16BPPPalette[ i ]; } } );
+		UINT16 zcol_buf[512];
+		std::vector<UINT16> zcol_heap;
+		if ( BlitLength > 512 ) zcol_heap.resize( BlitLength );
+		UINT16 *zcol = BlitLength > 512 ? zcol_heap.data() : zcol_buf;
+		ja2_zstrip_cols( usZStartLevel, usZStartCols, usZStartIndex, pZArray, BlitLength, Z_STRIP_DELTA_Y, zcol );
+		const UINT16 * JA2_RESTRICT zcol_ptr = zcol;
+		auto draw_run = [&]( INT32 r, INT32 col, const UINT8 *src, INT32 count ) {
+			UINT16 * JA2_RESTRICT drow = (UINT16 *)( DestPtr + r * uiDestPitchBYTES );
+			UINT16 * JA2_RESTRICT zrow = (UINT16 *)( ZPtr + r * uiDestPitchBYTES );
+			for ( INT32 j = 0; j < count; ++j ) {
+				INT32 c = col + j; UINT8 i = src[j];
+				if ( zrow[c] < zcol_ptr[c] || ( ( ( uiLineFlag + TopSkip + r ) & 1 ) ? ( (uintptr_t)(drow + c) & 2 ) != 0 : ( (uintptr_t)(drow + c) & 2 ) == 0 ) ) { zrow[c] = zcol_ptr[c]; drow[c] = p16BPPPalette[i]; }
+			}
+		};
+		if ( TopSkip == 0 && LeftSkip == 0 && BlitLength == (INT32)usWidth )
+			ja2_etrle_walk_unclipped_runs( SrcPtr, BlitLength, BlitHeight, draw_run );
+		else
+			ja2_etrle_walk_runs( SrcPtr, TopSkip, LeftSkip, BlitLength, BlitHeight, draw_run );
 	}
 #endif
 

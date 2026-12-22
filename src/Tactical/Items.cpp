@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists.
 // Modified 2026-12-16 by the JA2 Native Port contributors: bound scope insertion and compact scope modes when iron sights are blocked.
 // Modified 2026-12-01: Validate mod item references, attachment slots, and ammo selection.
 // Modified 2026-12-10 by the JA2 Native Port contributors: apply tactical pocket accessibility to locksmith kit checks.
@@ -2108,7 +2109,147 @@ BOOLEAN ItemHasAttachments( OBJECTTYPE * pObj, SOLDIERTYPE * pSoldier, UINT8 ite
 	return FALSE;
 }
 
+// Lookup indices retain the first contiguous forward run and XML order for reverse rows.
+#include <algorithm>
+#include <vector>
+
+static bool gItemLookupIndicesBuilt = false;
+static UINT64 itemBaseSlotMask[MAXITEMS], pointBitToSlotMask[64];
+static std::vector<UINT32> gSlotClassRows[64];
+static UINT16 gMagClassToItem[MAXITEMS];
+static UINT32 gMagWeaponTypeMask[MAXITEMS];
+static std::vector<UINT16> gMagByCalibre[256];
+static UINT32 gMagFirstGap;
+static bool gSlotMasksValid = false;
+static UINT8 gSlotGunNut, gSlotGameStyle, gSlotInventory, gSlotAttachment;
+
+struct ItemRun { UINT32 begin, end; ItemRun() : begin(0), end(0) {} };
+struct AttachmentEntry { UINT16 item; UINT32 nas, old; };
+static ItemRun gAttachmentRuns[65536], gLaunchableRuns[65536], gFaceRuns[65536], gMergeRuns[65536];
+static INT32 gAttachmentInfoRows[65536];
+static std::vector<AttachmentEntry> gAttachmentEntries;
+static std::vector<UINT32> gAttachmentReverse, gLaunchableReverse, gIncompatibleRows;
+static UINT32 gAttachmentOffsets[65537], gLaunchableOffsets[65537], gIncompatibleOffsets[65537];
+
+static bool AttachmentEntryLess(const AttachmentEntry& a, const AttachmentEntry& b) { return a.item < b.item; }
+
+void InvalidateItemLookupIndices(void) { gItemLookupIndicesBuilt = false; gSlotMasksValid = false; }
+bool IsAmmoMatchingWeaponTypeFast(UINT16 item, UINT8 type) { return gItemLookupIndicesBuilt && item < MAXITEMS && type < 32 && (gMagWeaponTypeMask[item] & (UINT32(1) << type)) != 0; }
+
+static void BuildItemRuns(const UINT16* rows, UINT32 count, UINT32 stride, ItemRun* runs)
+{
+	for (UINT32 i = 0; i < 65536; ++i) runs[i] = ItemRun();
+	for (UINT32 i = 0; i < count && rows[i * stride]; )
+	{
+		UINT16 key = rows[i * stride];
+		UINT32 start = i++;
+		while (i < count && rows[i * stride] == key) ++i;
+		if (runs[key].end == 0) { runs[key].begin = start; runs[key].end = i; }
+	}
+}
+
+static void BuildItemReverse(const UINT16* rows, UINT32 count, UINT32 stride, UINT32 column,
+	UINT32* offsets, std::vector<UINT32>& indices, bool skipEmpty = false)
+{
+	std::fill(offsets, offsets + 65537, 0);
+	UINT32 n = 0;
+	for (UINT32 i = 0; i < count; ++i)
+	{
+		if (!rows[i * stride]) { if (skipEmpty) continue; break; }
+		++offsets[rows[i * stride + column] + 1];
+		++n;
+	}
+	for (UINT32 i = 1; i < 65537; ++i) offsets[i] += offsets[i - 1];
+	indices.resize(n);
+	std::vector<UINT32> next(offsets, offsets + 65536);
+	for (UINT32 i = 0; i < count; ++i)
+	{
+		if (!rows[i * stride]) { if (skipEmpty) continue; break; }
+		indices[next[rows[i * stride + column]]++] = i;
+	}
+}
+
+void RebuildItemLookupIndices(void)
+{
+	gItemLookupIndicesBuilt = false;
+	BuildItemRuns(&Attachment[0][0], MAXATTACHMENTS, 4, gAttachmentRuns);
+	BuildItemRuns(&Launchable[0][0], MAXITEMS + 1, 2, gLaunchableRuns);
+	BuildItemRuns(&CompatibleFaceItems[0][0], MAXITEMS + 1, 2, gFaceRuns);
+	BuildItemRuns(&Merge[0][0], MAXITEMS + 1, 6, gMergeRuns);
+	BuildItemReverse(&Attachment[0][0], MAXATTACHMENTS, 4, 1, gAttachmentOffsets, gAttachmentReverse);
+	BuildItemReverse(&Launchable[0][0], MAXITEMS + 1, 2, 1, gLaunchableOffsets, gLaunchableReverse);
+	// Match v1.6.6: NONE terminates the incompatible attachment rows.
+	BuildItemReverse(&IncompatibleAttachments[0][0], MAXATTACHMENTS, 2, 0, gIncompatibleOffsets, gIncompatibleRows, false);
+	std::fill(gAttachmentInfoRows, gAttachmentInfoRows + 65536, -1);
+	for (UINT32 i = 0; i < MAXITEMS + 1; ++i)
+	{
+		UINT16 key = AttachmentInfo[i].usItem;
+		if (gAttachmentInfoRows[key] < 0) gAttachmentInfoRows[key] = i;
+		if (i + 1 >= MAXITEMS + 1 || AttachmentInfo[i + 1].usItem == 0) break;
+	}
+	gAttachmentEntries.clear();
+	for (UINT32 key = 0; key < 65536; ++key)
+	{
+		ItemRun run = gAttachmentRuns[key];
+		UINT32 start = gAttachmentEntries.size();
+		for (UINT32 i = run.begin; i < run.end; ++i)
+		{
+			AttachmentEntry entry = { Attachment[i][1], i, Attachment[i][3] != 1 ? i : (UINT32)-1 };
+			gAttachmentEntries.push_back(entry);
+		}
+		std::stable_sort(gAttachmentEntries.begin() + start, gAttachmentEntries.end(), AttachmentEntryLess);
+		UINT32 out = start;
+		for (UINT32 i = start; i < gAttachmentEntries.size(); ++i)
+		{
+			if (out == start || gAttachmentEntries[out - 1].item != gAttachmentEntries[i].item)
+				gAttachmentEntries[out++] = gAttachmentEntries[i];
+			else if (gAttachmentEntries[out - 1].old == (UINT32)-1)
+				gAttachmentEntries[out - 1].old = gAttachmentEntries[i].old;
+		}
+		gAttachmentEntries.resize(out);
+		gAttachmentRuns[key].begin = start; gAttachmentRuns[key].end = out;
+	}
+	gSlotMasksValid = false;
+	for (UINT32 bit = 0; bit < 64; ++bit) gSlotClassRows[bit].clear();
+	for (UINT32 i = 1; i < gMAXITEMS_READ && AttachmentSlots[i].uiSlotIndex; ++i)
+		for (UINT32 bit = 0; bit < 64; ++bit)
+			if (AttachmentSlots[i].nasAttachmentClass & (UINT64(1) << bit)) gSlotClassRows[bit].push_back(i);
+	std::fill(gMagClassToItem, gMagClassToItem + MAXITEMS, (UINT16)NONE);
+	std::fill(gMagWeaponTypeMask, gMagWeaponTypeMask + MAXITEMS, 0);
+	for (UINT32 i = 0; i < 256; ++i) gMagByCalibre[i].clear();
+	for (UINT32 i = 0; i < gMAXITEMS_READ && i < MAXITEMS; ++i)
+		if (Item[i].usItemClass == IC_AMMO && Item[i].ubClassIndex < MAXITEMS && gMagClassToItem[Item[i].ubClassIndex] == NONE)
+			gMagClassToItem[Item[i].ubClassIndex] = i;
+	gMagFirstGap = MAXITEMS;
+	for (UINT32 i = 0; i < MAXITEMS; ++i)
+	{
+		if (Magazine[i].ubCalibre == NOAMMO) { if (gMagFirstGap == MAXITEMS) gMagFirstGap = i; continue; }
+		gMagByCalibre[Magazine[i].ubCalibre].push_back(i);
+	}
+	for (UINT32 i = 0; i < MAXITEMS; ++i)
+		if ((Item[i].usItemClass & IC_AMMO) && Item[i].ubClassIndex < MAXITEMS)
+			for (UINT32 w = 0; w < gMAXITEMS_READ && w < MAXITEMS; ++w)
+				if ((Item[w].usItemClass == IC_GUN) && Weapon[w].ubWeaponType < 32 &&
+					Weapon[w].ubCalibre == Magazine[Item[i].ubClassIndex].ubCalibre &&
+					(Magazine[Item[i].ubClassIndex].ubMagType >= AMMO_BOX || Weapon[w].ubMagSize == Magazine[Item[i].ubClassIndex].ubMagSize))
+					gMagWeaponTypeMask[i] |= UINT32(1) << Weapon[w].ubWeaponType;
+
+	gItemLookupIndicesBuilt = true;
+}
+
+bool GetItemAttachmentRows(UINT16 usItem, const UINT32** ppBegin, const UINT32** ppEnd)
+{
+	if (!gItemLookupIndicesBuilt || !ppBegin || !ppEnd) return false;
+	// Keep empty ranges valid even when the entire table is empty.
+	static const UINT32 empty = 0;
+	const UINT32* base = gAttachmentReverse.empty() ? &empty : &gAttachmentReverse[0];
+	*ppBegin = base + gAttachmentOffsets[usItem];
+	*ppEnd = base + gAttachmentOffsets[usItem + 1];
+	return true;
+}
+
 // Determine if it is possible to add this attachment to the CLASS of this item
+
 // (i.e. to any item in the class)
 BOOLEAN ValidAttachmentClass( UINT16 usAttachment, UINT16 usItem )
 {
@@ -2138,6 +2279,7 @@ BOOLEAN ValidAttachmentClass( UINT16 usAttachment, UINT16 usItem )
 
 INT8 GetAttachmentInfoIndex( UINT16 usItem )
 {
+	if (gItemLookupIndicesBuilt) return (INT8)gAttachmentInfoRows[usItem];
 	INT32 iLoop = 0;
 
 	while( 1 )
@@ -2175,8 +2317,20 @@ BOOLEAN ValidAttachment( UINT16 usAttachment, UINT16 usItem, UINT8 * pubAPCost )
 			*pubAPCost = Item[usAttachment].ubAttachToPointAPCost;
 		return TRUE;
 	}
+	if (gItemLookupIndicesBuilt && usAttachment != 0)
+	{
+		ItemRun run = gAttachmentRuns[usAttachment];
+		AttachmentEntry needle = { usItem, 0, 0 };
+		std::vector<AttachmentEntry>::const_iterator it = std::lower_bound(gAttachmentEntries.begin() + run.begin, gAttachmentEntries.begin() + run.end, needle, AttachmentEntryLess);
+		if (it == gAttachmentEntries.begin() + run.end || it->item != usItem) return FALSE;
+		UINT32 row = UsingNewAttachmentSystem() ? it->nas : it->old;
+		if (row == (UINT32)-1) return FALSE;
+		if (pubAPCost) *pubAPCost = (UINT8)Attachment[row][2];
+		return TRUE;
+	}
 	// look for the section of the array pertaining to this attachment...
 	while( 1 )
+
 	{
 		if (Attachment[iLoop][0] == usAttachment)
 		{
@@ -2211,7 +2365,7 @@ BOOLEAN ValidAttachment( UINT16 usAttachment, UINT16 usItem, UINT8 * pubAPCost )
 	return( TRUE );
 }
 
-BOOLEAN ValidAttachment( UINT16 usAttachment, OBJECTTYPE * pObj, UINT8 * pubAPCost, UINT8 subObject, std::vector<UINT16> usAttachmentSlotIndexVector)
+BOOLEAN ValidAttachment( UINT16 usAttachment, OBJECTTYPE * pObj, UINT8 * pubAPCost, UINT8 subObject, const std::vector<UINT16>& usAttachmentSlotIndexVector)
 {
 	if ( !pObj->exists() )
 		return FALSE;
@@ -2219,11 +2373,12 @@ BOOLEAN ValidAttachment( UINT16 usAttachment, OBJECTTYPE * pObj, UINT8 * pubAPCo
 	if( UsingNewAttachmentSystem() )
 	{
 		//It's possible we've entered this function without being passed the usAttachmentSlotIndexVector parameter
-		if(usAttachmentSlotIndexVector.empty())
-			usAttachmentSlotIndexVector = GetItemSlots(pObj);
+		std::vector<UINT16> computedSlots;
+		if (usAttachmentSlotIndexVector.empty()) computedSlots = GetItemSlots(pObj);
+		const std::vector<UINT16>& slots = usAttachmentSlotIndexVector.empty() ? computedSlots : usAttachmentSlotIndexVector;
 
 		//Still no slots means nothing will ever be valid
-		if(usAttachmentSlotIndexVector.empty())
+		if(slots.empty())
 			return FALSE;
 		
 		//Madd: Common Attachment Framework
@@ -2275,7 +2430,7 @@ UINT8 AttachmentAPCost( UINT16 usAttachment, UINT16 usItem, SOLDIERTYPE * pSoldi
 }
 
 //Also need one with pObj, for the one with usItem is not always correct.
-UINT8 AttachmentAPCost( UINT16 usAttachment, OBJECTTYPE * pObj, SOLDIERTYPE * pSoldier, UINT8 subObject, std::vector<UINT16> usAttachmentSlotIndexVector )
+UINT8 AttachmentAPCost( UINT16 usAttachment, OBJECTTYPE * pObj, SOLDIERTYPE * pSoldier, UINT8 subObject, const std::vector<UINT16>& usAttachmentSlotIndexVector )
 {
 	UINT8 ubAPCost;
 
@@ -2296,7 +2451,7 @@ UINT8 AttachmentAPCost( UINT16 usAttachment, OBJECTTYPE * pObj, SOLDIERTYPE * pS
 //Determine if this slot can receive this attachment.  This is different, in that it may
 //be possible to have this attachment on this item, but may already have an attachment
 //in the slot we're trying to attach to.
-BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAttemptingAttachment, BOOLEAN fDisplayMessage, UINT8 subObject, INT16 slotCount, BOOLEAN fIgnoreAttachmentInSlot, OBJECTTYPE ** ppAttachInSlot, std::vector<UINT16> usAttachmentSlotIndexVector)
+BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAttemptingAttachment, BOOLEAN fDisplayMessage, UINT8 subObject, INT16 slotCount, BOOLEAN fIgnoreAttachmentInSlot, OBJECTTYPE ** ppAttachInSlot, const std::vector<UINT16>& usAttachmentSlotIndexVector)
 {
 	BOOLEAN		fSimilarItems = FALSE, fSameItem = FALSE, fNoSpace = FALSE;
 	UINT16		usSimilarItem = NOTHING;
@@ -2312,11 +2467,12 @@ BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN
 	}
 
 	//It's possible we could get here without being sent the usAttachmentSlotIndexVector parameter
-	if(usAttachmentSlotIndexVector.empty())
-		usAttachmentSlotIndexVector = GetItemSlots(pObj, subObject);
+	std::vector<UINT16> computedSlots;
+	if (usAttachmentSlotIndexVector.empty()) computedSlots = GetItemSlots(pObj, subObject);
+	const std::vector<UINT16>& slots = usAttachmentSlotIndexVector.empty() ? computedSlots : usAttachmentSlotIndexVector;
 
 	//No slots means nothing will ever be valid, also a slotCount outside this vector will never be valid either.
-	if(usAttachmentSlotIndexVector.empty() || slotCount < 0 || (size_t)slotCount >= usAttachmentSlotIndexVector.size())
+	if(slots.empty() || slotCount < 0 || (size_t)slotCount >= slots.size())
 		return FALSE;
 
 	//Search for incompatible attachments
@@ -2329,9 +2485,21 @@ BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN
 	}
 	if ( !fSameItem )
 	{
-		for(int i = 0;i<MAXATTACHMENTS;i++)
+		const bool hasSameAttachment = FindAttachment(pObj, usAttachment, subObject) != 0;
+		if (gItemLookupIndicesBuilt)
 		{
-			if ( FindAttachment(pObj, usAttachment, subObject) != 0 && !IsAttachmentClass(usAttachment, (AC_GRENADE|AC_ROCKET|AC_MODPOUCH) ) )
+			if (hasSameAttachment && !IsAttachmentClass(usAttachment, (AC_GRENADE|AC_ROCKET|AC_MODPOUCH) )) fSameItem = TRUE;
+			else for (UINT32 j = gIncompatibleOffsets[usAttachment]; j < gIncompatibleOffsets[usAttachment + 1]; ++j)
+			{
+				UINT32 row = gIncompatibleRows[j];
+				if (FindAttachment(pObj, IncompatibleAttachments[row][1], subObject) != 0)
+				{ fSimilarItems = TRUE; usSimilarItem = IncompatibleAttachments[row][1]; break; }
+			}
+		}
+		else
+		for (int i = 0; i < MAXATTACHMENTS; ++i)
+		{
+			if ( hasSameAttachment && !IsAttachmentClass(usAttachment, (AC_GRENADE|AC_ROCKET|AC_MODPOUCH) ) )
 			{//Search for identical attachments unless we're dealing with rifle grenades
 			//DBrot: or pouches
 				fSameItem = TRUE;
@@ -2358,14 +2526,14 @@ BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN
 	//Do we want to check all attachment slots or just the one in slotcount?
 	if(slotCount == -1){
 		//Loop through slots
-		UINT32 uiSlots = min((*pObj)[subObject]->attachments.size(), usAttachmentSlotIndexVector.size());//dnl ch76 091113 ugly fix as AK74 after attach/remove GL will have more attachments then usAttachmentSlotIndexVector which lead to CTD
+		UINT32 uiSlots = min((*pObj)[subObject]->attachments.size(), slots.size());//dnl ch76 091113 ugly fix as AK74 after attach/remove GL will have more attachments then slots which lead to CTD
 		for(UINT8 curSlot = 0; curSlot < uiSlots && !foundValidAttachment; curSlot++){
 			//Any attachment that is already in this slot will go here.
 			OBJECTTYPE * pAttachment;
 
 			//Get the current attachment in the slot we're looking at.
 			pAttachment = (*pObj)[subObject]->GetAttachmentAtIndex(curSlot);
-			ubSlotIndex = usAttachmentSlotIndexVector[curSlot];
+			ubSlotIndex = slots[curSlot];
 
 			//WarmSteel - does this particular slot already hold an item?
 			if(ppAttachInSlot && pAttachment->exists() )
@@ -2375,7 +2543,7 @@ BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN
 			//CHRISL: Valid attachments are determined by the old "ValidItemAttachment" function and comparing the attachment class of the item and slot
 			//Madd: gun on tripwire always allowed
 			if((AttachmentSlots[ubSlotIndex].nasAttachmentClass & Item[usAttachment].nasAttachmentClass || (Item[usAttachment].usItemClass & IC_GUN && Item[pObj->usItem].tripwire)) &&
-				(ValidItemAttachment(pObj,usAttachment,fAttemptingAttachment,fDisplayMessage,subObject,usAttachmentSlotIndexVector) ||
+				(ValidItemAttachment(pObj,usAttachment,fAttemptingAttachment,fDisplayMessage,subObject,slots) ||
 				ValidLaunchable(usAttachment, GetAttachedGrenadeLauncher(pObj)) ||
 				ValidLaunchable(usAttachment, pObj->usItem)))
 			{
@@ -2388,7 +2556,7 @@ BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN
 
 		pAttachment = (*pObj)[subObject]->GetAttachmentAtIndex((UINT8)slotCount);
 
-		ubSlotIndex = usAttachmentSlotIndexVector[slotCount];
+		ubSlotIndex = slots[slotCount];
 
 		//WarmSteel - does this particular slot already hold an item? :( If we have a pAttachInSlot we're trying to switch, so then it doesn't matter.
 		if(!fIgnoreAttachmentInSlot && pAttachment->exists() && fAttemptingAttachment && (!ppAttachInSlot || Item[pAttachment->usItem].inseparable == 1)){
@@ -2408,7 +2576,7 @@ BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN
 			//CHRISL: Valid attachments are determined by the old "ValidItemAttachment" function and comparing the attachment class of the item and slot
 			//Madd: gun on tripwire always allowed
 			if((AttachmentSlots[ubSlotIndex].nasAttachmentClass & Item[usAttachment].nasAttachmentClass || (Item[usAttachment].usItemClass & IC_GUN && Item[pObj->usItem].tripwire)) &&
-				(ValidItemAttachment(pObj,usAttachment,FALSE,FALSE,subObject,usAttachmentSlotIndexVector) ||
+				(ValidItemAttachment(pObj,usAttachment,FALSE,FALSE,subObject,slots) ||
 				ValidLaunchable(usAttachment, GetAttachedGrenadeLauncher(pObj)) ||
 				ValidLaunchable(usAttachment, pObj->usItem)))
 			{
@@ -2450,7 +2618,7 @@ BOOLEAN ValidItemAttachmentSlot( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN
 //Determine if this item can receive this attachment.  This is different, in that it may
 //be possible to have this attachment on this item, but may already have an attachment on
 //it which doesn't work simultaneously with the new attachment (like a silencer and duckbill).
-BOOLEAN ValidItemAttachment( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAttemptingAttachment, BOOLEAN fDisplayMessage, UINT8 subObject, std::vector<UINT16> usAttachmentSlotIndexVector)
+BOOLEAN ValidItemAttachment( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAttemptingAttachment, BOOLEAN fDisplayMessage, UINT8 subObject, const std::vector<UINT16>& usAttachmentSlotIndexVector)
 {
 	BOOLEAN		fSameItem = FALSE, fSimilarItems = FALSE;
 	UINT16		usSimilarItem = NOTHING;
@@ -2513,9 +2681,21 @@ BOOLEAN ValidItemAttachment( OBJECTTYPE * pObj, UINT16 usAttachment, BOOLEAN fAt
 
 	if ( !fSameItem )
 	{
-		for(int i = 0;i<MAXATTACHMENTS;i++)
+		const bool hasSameAttachment = FindAttachment(pObj, usAttachment, subObject) != 0;
+		if (gItemLookupIndicesBuilt)
 		{
-			if ( FindAttachment(pObj, usAttachment, subObject) != 0 )
+			if (hasSameAttachment) fSameItem = TRUE;
+			else for (UINT32 j = gIncompatibleOffsets[usAttachment]; j < gIncompatibleOffsets[usAttachment + 1]; ++j)
+			{
+				UINT32 row = gIncompatibleRows[j];
+				if (FindAttachment(pObj, IncompatibleAttachments[row][1], subObject) != 0)
+				{ fSimilarItems = TRUE; usSimilarItem = IncompatibleAttachments[row][1]; break; }
+			}
+		}
+		else
+		for (int i = 0; i < MAXATTACHMENTS; ++i)
+		{
+			if ( hasSameAttachment )
 			{
 				fSameItem = TRUE;
 				break;
@@ -2659,6 +2839,7 @@ BOOLEAN CompatibleFaceItem( UINT16 usItem1, UINT16 usItem2 )
 	if ( usItem1 == NONE || usItem2 == NONE )
 		return TRUE;
 
+	if (gItemLookupIndicesBuilt) { ItemRun r = gFaceRuns[usItem1]; for (UINT32 i = r.begin; i < r.end; ++i) if (CompatibleFaceItems[i][1] == usItem2) return TRUE; return FALSE; }
 	// look for the section of the array pertaining to this attachment...
 	while( 1 )
 	{
@@ -2711,6 +2892,7 @@ BOOLEAN ValidLaunchable( UINT16 usLaunchable, UINT16 usItem )
 	if ( IsAttachmentPointAvailable(usItem, usLaunchable) )
 		return TRUE;
 
+	if (gItemLookupIndicesBuilt) { ItemRun r = gLaunchableRuns[usLaunchable]; for (UINT32 i = r.begin; i < r.end; ++i) if (Launchable[i][1] == usItem) return TRUE; return FALSE; }
 	//DebugMsg(TOPIC_JA2, DBG_LEVEL_3, String("ValidLaunchable: launchable=%d, item=%d",usLaunchable,usItem));
 	// look for the section of the array pertaining to this launchable item...
 	while( 1 )
@@ -2767,6 +2949,7 @@ BOOLEAN ValidItemLaunchable( OBJECTTYPE * pObj, UINT16 usAttachment )
 
 UINT16 GetLauncherFromLaunchable( UINT16 usLaunchable )
 {
+	if (gItemLookupIndicesBuilt && usLaunchable != 0) { ItemRun r = gLaunchableRuns[usLaunchable]; return r.end ? Launchable[r.begin][1] : NOTHING; }
 	INT32 iLoop = 0;
 	// look for the section of the array pertaining to this launchable item...
 	while( 1 )
@@ -2801,6 +2984,13 @@ BOOLEAN EvaluateValidMerge( UINT16 usMerge, UINT16 usItem, UINT16 * pusResult, U
 		*pubType = COMBINE_POINTS;
 		return( TRUE );
 	}
+	if (gItemLookupIndicesBuilt && usMerge != 0)
+	{
+		ItemRun r = gMergeRuns[usMerge];
+		for (iLoop = r.begin; (UINT32)iLoop < r.end && Merge[iLoop][1] != usItem; ++iLoop) {}
+		if ((UINT32)iLoop == r.end) return FALSE;
+		goto merge_found;
+	}
 	// look for the section of the array pertaining to this Merge...
 	while( 1 )
 	{
@@ -2830,6 +3020,7 @@ BOOLEAN EvaluateValidMerge( UINT16 usMerge, UINT16 usItem, UINT16 * pusResult, U
 		}
 	}
 
+merge_found:
 	// Flugente: for random items, we have to do the resolution here
 	UINT16 result1 = Merge[iLoop][2];
 	UINT16 rdresult1 = 0;
@@ -5458,6 +5649,35 @@ UINT64 SetAttachmentSlotsFlag(OBJECTTYPE* pObj){
 
 	//Madd: Common Attachment Framework
 	UINT64 point = GetAvailableAttachmentPoint(pObj, 0);
+	if (gItemLookupIndicesBuilt && pObj->usItem < MAXITEMS)
+	{
+		UINT8 gunNut = gGameOptions.fGunNut, style = gGameOptions.ubGameStyle;
+		UINT8 inventory = UsingNewInventorySystem(), attachment = UsingNewAttachmentSystem();
+		if (!gSlotMasksValid || gunNut != gSlotGunNut || style != gSlotGameStyle || inventory != gSlotInventory || attachment != gSlotAttachment)
+		{
+			std::fill(itemBaseSlotMask, itemBaseSlotMask + MAXITEMS, UINT64(0));
+			std::fill(pointBitToSlotMask, pointBitToSlotMask + 64, UINT64(0));
+			for (UINT32 i = 1; i < MAXITEMS && i < gMAXITEMS_READ; ++i)
+				if (Item[i].usItemClass && IsAttachmentPointAvailable(~UINT64(0), i, TRUE) && ItemIsLegal(i, TRUE))
+					for (UINT32 bit = 0; bit < 64; ++bit)
+						if (Item[i].ulAttachmentPoint & (UINT64(1) << bit)) pointBitToSlotMask[bit] |= Item[i].nasAttachmentClass;
+			for (UINT32 i = 0; i < MAXATTACHMENTS; ++i)
+			{
+				UINT16 a = Attachment[i][0];
+				if (a && a < MAXITEMS && Attachment[i][1] < MAXITEMS && ItemIsLegal(a, TRUE)) itemBaseSlotMask[Attachment[i][1]] |= Item[a].nasAttachmentClass;
+			}
+			for (UINT32 i = 0; i < sizeof(Launchable) / sizeof(Launchable[0]); ++i)
+			{
+				UINT16 l = Launchable[i][0];
+				if (l && l < MAXITEMS && Launchable[i][1] < MAXITEMS && ItemIsLegal(l, TRUE)) itemBaseSlotMask[Launchable[i][1]] |= Item[l].nasAttachmentClass;
+			}
+			gSlotGunNut = gunNut; gSlotGameStyle = style; gSlotInventory = inventory; gSlotAttachment = attachment; gSlotMasksValid = true;
+		}
+		uiSlotFlag = itemBaseSlotMask[pObj->usItem];
+		for (UINT32 bit = 0; bit < 64; ++bit) if (point & (UINT64(1) << bit)) uiSlotFlag |= pointBitToSlotMask[bit];
+		return uiSlotFlag;
+	}
+
 
 	while(1)
 	{
@@ -5529,16 +5749,16 @@ std::vector<UINT16> GetItemSlots(OBJECTTYPE* pObj, UINT8 subObject, BOOLEAN fAtt
 		for(UINT8 sClass = 0; sClass < 64; ++sClass)
 		{	
 			//go through each attachment class and find the slots the item should have
-			UINT64 uiClass = (UINT64)pow((double)2, (int)sClass);
+			UINT64 uiClass = UINT64(1) << sClass;
 			UINT32 slotSize = tempItemSlots.size();
 
 			if(fItemSlots & uiClass)
 			{
 				//don't bother with this slot if it's not a valid class
-				for ( UINT32 sCount = 1; sCount < gMAXITEMS_READ; ++sCount )
+				for ( UINT32 slotPos = 0; gItemLookupIndicesBuilt ? slotPos < gSlotClassRows[sClass].size() : slotPos + 1 < gMAXITEMS_READ; ++slotPos )
 				{
-					if( !AttachmentSlots[sCount].uiSlotIndex )
-						break;
+					UINT32 sCount = gItemLookupIndicesBuilt ? gSlotClassRows[sClass][slotPos] : slotPos + 1;
+					if (!AttachmentSlots[sCount].uiSlotIndex) break;
 
 					if(AttachmentSlots[sCount].nasAttachmentClass & uiClass && AttachmentSlots[sCount].nasLayoutClass & fItemLayout)	//found a slot
 					{
@@ -5567,10 +5787,10 @@ std::vector<UINT16> GetItemSlots(OBJECTTYPE* pObj, UINT8 subObject, BOOLEAN fAtt
 				if( slotSize == tempItemSlots.size() )
 				{	
 					//we didn't find a layout specific slot so try to find a default layout slot
-					for ( UINT32 sCount = 1; sCount < gMAXITEMS_READ; ++sCount )
+					for ( UINT32 slotPos = 0; gItemLookupIndicesBuilt ? slotPos < gSlotClassRows[sClass].size() : slotPos + 1 < gMAXITEMS_READ; ++slotPos )
 					{
-						if( !AttachmentSlots[sCount].uiSlotIndex )
-							break;
+						UINT32 sCount = gItemLookupIndicesBuilt ? gSlotClassRows[sClass][slotPos] : slotPos + 1;
+						if (!AttachmentSlots[sCount].uiSlotIndex) break;
 
 						if ( AttachmentSlots[sCount].nasAttachmentClass & uiClass && AttachmentSlots[sCount].nasLayoutClass == 1 )
 						{	
@@ -7555,6 +7775,7 @@ UINT16 MagazineClassIndexToItemType(UINT16 usMagIndex)
 	// this function will have to be rewritten to scan the item table for an item
 	// with item class ammo, which has class index usMagIndex
 	DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "MagazineClassIndexToItemType" ) );
+	if (gItemLookupIndicesBuilt && usMagIndex < MAXITEMS) return gMagClassToItem[usMagIndex];
 	
 	// WANNE: Now ammo can be inserted anywhere in Items.xml (before only on index > 70 [FIRST_AMMO] (fix by Realist)
 	//for (usLoop = FIRST_AMMO; usLoop < MAXITEMS; usLoop++)
@@ -7585,8 +7806,9 @@ UINT16 DefaultMagazine( UINT16 usItem )
 
 	pWeapon = &(Weapon[usItem]);
 	// XML_Magazine.cpp zeroes Magazine[] on <MAGAZINELIST>, so NOAMMO marks empty slots in this sparse table.
-	for ( usLoop = 0; usLoop < MAXITEMS; ++usLoop )
+	for ( UINT32 magPos = 0; gItemLookupIndicesBuilt ? magPos < gMagByCalibre[pWeapon->ubCalibre].size() : magPos < MAXITEMS; ++magPos )
 	{
+		usLoop = gItemLookupIndicesBuilt ? gMagByCalibre[pWeapon->ubCalibre][magPos] : magPos;
 		if ( Magazine[usLoop].ubCalibre == NOAMMO ) continue;
 
 		if (Magazine[usLoop].ubCalibre == pWeapon->ubCalibre &&
@@ -7623,8 +7845,9 @@ UINT16 FindReplacementMagazine( UINT8 ubCalibre, UINT16 ubMagSize, UINT8 ubAmmoT
 	DebugMsg(TOPIC_JA2,DBG_LEVEL_3,String("FindReplacementMagazine: calibre = %d, Mag size = %d, ammo type = %d",ubCalibre,ubMagSize,ubAmmoType));
 
 	// XML_Magazine.cpp zeroes Magazine[] on <MAGAZINELIST>, so NOAMMO marks empty slots in this sparse table.
-	for ( usLoop = 0; usLoop < MAXITEMS; ++usLoop )
+	for ( UINT32 magPos = 0; gItemLookupIndicesBuilt ? magPos < gMagByCalibre[ubCalibre].size() : magPos < MAXITEMS; ++magPos )
 	{
+		usLoop = gItemLookupIndicesBuilt ? gMagByCalibre[ubCalibre][magPos] : magPos;
 		if ( Magazine[usLoop].ubCalibre == NOAMMO ) continue;
 
 		if (Magazine[usLoop].ubCalibre == ubCalibre &&
@@ -7696,8 +7919,10 @@ UINT16 RandomMagazine( UINT16 usItem, UINT8 ubPercentStandard, UINT8 maxCoolness
 
 	// find & store all possible mag types that fit this gun
 	usLoop = 0;
-	while ( Magazine[ usLoop ].ubCalibre != NOAMMO )
+	UINT32 magPos = 0;
+	while (gItemLookupIndicesBuilt ? (magPos < gMagByCalibre[pWeapon->ubCalibre].size() && gMagByCalibre[pWeapon->ubCalibre][magPos] < gMagFirstGap) : Magazine[usLoop].ubCalibre != NOAMMO)
 	{
+		if (gItemLookupIndicesBuilt) usLoop = gMagByCalibre[pWeapon->ubCalibre][magPos++];
 		loopItem = MagazineClassIndexToItemType(usLoop);
 
 		if (Magazine[usLoop].ubCalibre == pWeapon->ubCalibre &&
@@ -7787,8 +8012,10 @@ UINT16 RandomMagazine( OBJECTTYPE * pGun, UINT8 ubPercentStandard, UINT8 maxCool
 
 	// find & store all possible mag types that fit this gun
 	usLoop = 0;
-	while ( Magazine[ usLoop ].ubCalibre != NOAMMO )
+	UINT32 magPos = 0;
+	while (gItemLookupIndicesBuilt ? (magPos < gMagByCalibre[pWeapon->ubCalibre].size() && gMagByCalibre[pWeapon->ubCalibre][magPos] < gMagFirstGap) : Magazine[usLoop].ubCalibre != NOAMMO)
 	{
+		if (gItemLookupIndicesBuilt) usLoop = gMagByCalibre[pWeapon->ubCalibre][magPos++];
 		loopItem = MagazineClassIndexToItemType(usLoop);
 
 		if (Magazine[usLoop].ubCalibre == pWeapon->ubCalibre &&
@@ -10136,7 +10363,7 @@ INT16 GetAimBonus( SOLDIERTYPE * pSoldier, OBJECTTYPE * pObj, INT32 iRange, INT1
 		// Flugente: check for scope mode
 		if ( gGameExternalOptions.fScopeModes && pSoldier && Item[pObj->usItem].usItemClass == IC_GUN )
 		{
-			std::map<INT8, OBJECTTYPE*> ObjList;
+			ScopeList ObjList;
 			GetScopeLists(pObj, ObjList);
 		
 			// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -10430,7 +10657,7 @@ INT32 GetObjectModifier( SOLDIERTYPE* pSoldier, OBJECTTYPE *pObj, UINT8 ubStance
 			// only apply boni if we are not hip-firing
 			if ( pSoldier->bScopeMode != USE_ALT_WEAPON_HOLD )
 			{
-				std::map<INT8, OBJECTTYPE*> ObjList;
+				ScopeList ObjList;
 				GetScopeLists(pObj, ObjList);
 
 				// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -10768,7 +10995,7 @@ INT16 GetPercentAPReduction( SOLDIERTYPE * pSoldier, OBJECTTYPE * pObj )
 			// Flugente: check for scope mode
 			if ( Item[pObj->usItem].usItemClass == IC_GUN )
 			{
-				std::map<INT8, OBJECTTYPE*> ObjList;
+				ScopeList ObjList;
 				GetScopeLists(pObj, ObjList);
 
 				// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -11017,7 +11244,7 @@ INT16 GetVisionRangeBonus( SOLDIERTYPE * pSoldier )
 				// Flugente: check for scope mode
 				if ( Item[pObj->usItem].usItemClass == IC_GUN )
 				{
-					std::map<INT8, OBJECTTYPE*> ObjList;
+					ScopeList ObjList;
 					GetScopeLists(pObj, ObjList);
 		
 					// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -11125,7 +11352,7 @@ INT16 GetNightVisionRangeBonus( SOLDIERTYPE * pSoldier, UINT8 bLightLevel )
 				// Flugente: check for scope mode
 				if ( Item[pObj->usItem].usItemClass == IC_GUN )
 				{
-					std::map<INT8, OBJECTTYPE*> ObjList;
+					ScopeList ObjList;
 					GetScopeLists(pObj, ObjList);
 		
 					// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -11224,7 +11451,7 @@ INT16 GetCaveVisionRangeBonus( SOLDIERTYPE * pSoldier, UINT8 bLightLevel )
 				// Flugente: check for scope mode
 				if ( Item[pObj->usItem].usItemClass == IC_GUN )
 				{
-					std::map<INT8, OBJECTTYPE*> ObjList;
+					ScopeList ObjList;
 					GetScopeLists(pObj, ObjList);
 		
 					// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -11336,7 +11563,7 @@ INT16 GetDayVisionRangeBonus( SOLDIERTYPE * pSoldier, UINT8 bLightLevel )
 				// Flugente: check for scope mode
 				if ( Item[pObj->usItem].usItemClass == IC_GUN )
 				{
-					std::map<INT8, OBJECTTYPE*> ObjList;
+					ScopeList ObjList;
 					GetScopeLists(pObj, ObjList);
 		
 					// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -11437,7 +11664,7 @@ INT16 GetBrightLightVisionRangeBonus( SOLDIERTYPE * pSoldier, UINT8 bLightLevel 
 				// Flugente: check for scope mode
 				if ( Item[pObj->usItem].usItemClass == IC_GUN )
 				{
-					std::map<INT8, OBJECTTYPE*> ObjList;
+					ScopeList ObjList;
 					GetScopeLists(pObj, ObjList);
 		
 					// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -11587,7 +11814,7 @@ UINT8 GetPercentTunnelVision( SOLDIERTYPE * pSoldier )
 				// Flugente: check for scope mode
 				if ( Item[pObj->usItem].usItemClass == IC_GUN )
 				{
-					std::map<INT8, OBJECTTYPE*> ObjList;
+					ScopeList ObjList;
 					GetScopeLists(pObj, ObjList);
 		
 					// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -12878,7 +13105,7 @@ INT16 GetMinRangeForAimBonus( SOLDIERTYPE* pSoldier, OBJECTTYPE * pObj )
 		// Flugente: check for scope mode
 		if ( gGameExternalOptions.fScopeModes && pSoldier && pSoldier->bTeam == gbPlayerNum && Item[pObj->usItem].usItemClass == IC_GUN )
 		{
-			std::map<INT8, OBJECTTYPE*> ObjList;
+			ScopeList ObjList;
 			GetScopeLists(pObj, ObjList);
 		
 			// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -12914,7 +13141,7 @@ FLOAT GetScopeMagnificationFactor( SOLDIERTYPE *pSoldier, OBJECTTYPE * pObj, FLO
 	if ( gGameExternalOptions.fScopeModes && pSoldier && pObj->exists() == true && Item[pObj->usItem].usItemClass == IC_GUN)
 	{
 		// Flugente: check for scope mode
-		std::map<INT8, OBJECTTYPE*> ObjList;
+		ScopeList ObjList;
 		GetScopeLists(pObj, ObjList);
 		
 		// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -12967,7 +13194,7 @@ FLOAT GetBestScopeMagnificationFactor( SOLDIERTYPE *pSoldier, OBJECTTYPE * pObj,
 	if ( gGameExternalOptions.fScopeModes && pSoldier && pObjUsed->exists() == true && Item[pObjUsed->usItem].usItemClass == IC_GUN )
 	{
 		// Flugente: check for scope mode
-		std::map<INT8, OBJECTTYPE*> ObjList;
+		ScopeList ObjList;
 		GetScopeLists(pObjUsed, ObjList);
 		
 		// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -13096,7 +13323,7 @@ FLOAT GetScopeModeProjectionFactor( SOLDIERTYPE *pSoldier, OBJECTTYPE * pObj )
 		return GetProjectionFactor(pObj);
 
 	// Flugente: check for scope mode
-	std::map<INT8, OBJECTTYPE*> ObjList;
+	ScopeList ObjList;
 	GetScopeLists(pObj, ObjList);
 
 	FLOAT BestFactor = 1.0;
@@ -13423,7 +13650,7 @@ UINT8 AllowedAimingLevels(SOLDIERTYPE * pSoldier, INT32 sGridNo)
 					if ( gGameExternalOptions.fScopeModes && pSoldier && (&pSoldier->inv[pSoldier->ubAttackingHand])->exists() == true && Item[(&pSoldier->inv[pSoldier->ubAttackingHand])->usItem].usItemClass == IC_GUN)
 					{
 						// Flugente: check for scope mode
-						std::map<INT8, OBJECTTYPE*> ObjList;
+						ScopeList ObjList;
 						GetScopeLists(&pSoldier->inv[pSoldier->ubAttackingHand], ObjList);
 			
 						// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -13498,7 +13725,7 @@ UINT8 AllowedAimingLevels(SOLDIERTYPE * pSoldier, INT32 sGridNo)
 					if ( gGameExternalOptions.fScopeModes && pSoldier && pAttackingWeapon->exists() == true && Item[pAttackingWeapon->usItem].usItemClass == IC_GUN)
 					{
 						// Flugente: check for scope mode
-						std::map<INT8, OBJECTTYPE*> ObjList;
+						ScopeList ObjList;
 						GetScopeLists(pAttackingWeapon, ObjList);
 			
 						// only use scope mode if gun is in hand, otherwise an error might occur!
@@ -14354,14 +14581,16 @@ FLOAT GetItemCooldownFactor( OBJECTTYPE * pObj )
 	return cooldownfactor;
 }
 
-void  GetScopeLists( OBJECTTYPE * pObj, std::map<INT8, OBJECTTYPE*>& arScopeMap )
+static_assert(ScopeList::kNumModes == NUM_SCOPE_MODES, "ScopeList size mismatch");
+
+void  GetScopeLists( OBJECTTYPE * pObj, ScopeList& arScopeMap )
 {
 	// build a list of all available scopes and sights ( we always have at least one: our weapon's iron sights)
-	arScopeMap[USE_BEST_SCOPE] = pObj;
+	arScopeMap.at(USE_BEST_SCOPE) = pObj;
 	
 	for (INT8 i = USE_SCOPE_2; i < NUM_SCOPE_MODES; ++i)
 	{
-		arScopeMap[i] = NULL;
+		arScopeMap.at(i) = NULL;
 	}
 
 	// certain attachments prohibit the use of an iron sight once they are installed (flip-up built-in sights)
@@ -14392,10 +14621,10 @@ void  GetScopeLists( OBJECTTYPE * pObj, std::map<INT8, OBJECTTYPE*>& arScopeMap 
 						// fit scope into existing list: move other entries down
 						for (INT8 j = NUM_SCOPE_MODES - 1; j > i; --j)
 						{
-							arScopeMap[j] = arScopeMap[j-1];
+							arScopeMap.at(j) = arScopeMap[j-1];
 						}
 
-						arScopeMap[i]   = &(*iter);
+						arScopeMap.at(i)   = &(*iter);
 						isplaced		= true;
 
 						break;
@@ -14410,7 +14639,7 @@ void  GetScopeLists( OBJECTTYPE * pObj, std::map<INT8, OBJECTTYPE*>& arScopeMap 
 					{
 						if ( !arScopeMap[i] )
 						{
-							arScopeMap[i] = &(*iter);
+							arScopeMap.at(i) = &(*iter);
 
 							break;
 						}
@@ -14433,9 +14662,9 @@ void  GetScopeLists( OBJECTTYPE * pObj, std::map<INT8, OBJECTTYPE*>& arScopeMap 
 				{
 					for (INT8 j = i; j < NUM_SCOPE_MODES - 1; ++j)
 					{
-						arScopeMap[j] = arScopeMap[j + 1];
+						arScopeMap.at(j) = arScopeMap[j + 1];
 					}
-					arScopeMap[NUM_SCOPE_MODES - 1] = NULL;
+					arScopeMap.at(NUM_SCOPE_MODES - 1) = NULL;
 
 					break;
 				}

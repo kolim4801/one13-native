@@ -34,7 +34,9 @@
 #include <vfs/Core/File/vfs_lib_file.h>
 #include <vfs/Core/vfs_file_raii.h>
 
+#include <algorithm>
 #include <cstring>
+#include <vector>
 
 namespace slf
 {
@@ -119,6 +121,7 @@ bool vfs::CSLFLibrary::init()
 	}
 	try
 	{
+		closeLibrary();
 		vfs::COpenReadFile rfile(m_libraryFile);
 
 		slf::LIBHEADER LibFileHeader;
@@ -162,20 +165,30 @@ bool vfs::CSLFLibrary::init()
 		VFS_THROW_IFF(fileSize >= sizeof(LibFileHeader) && LibFileHeader.iEntries >= 0 &&
 			static_cast<vfs::size_t>(LibFileHeader.iEntries) <= (fileSize - sizeof(LibFileHeader)) / entrySize,
 			L"Invalid SLF directory size");
-		m_libraryFile->setReadPosition(fileSize - LibFileHeader.iEntries * entrySize);
+		const vfs::size_t tableBytes = static_cast<vfs::size_t>(LibFileHeader.iEntries) * entrySize;
+		m_libraryFile->setReadPosition(fileSize - tableBytes);
+		const vfs::size_t chunkEntries = 256;
+		std::vector<vfs::Byte> table(std::min(static_cast<vfs::size_t>(LibFileHeader.iEntries), chunkEntries) * entrySize);
 
 		//loop through the library and determine the number of files that are FILE_OK
 		//ie.  so we dont load the old or deleted files
 		slf::DIRENTRY_V2 DirEntryBuf; // v2 layout is a superset; entry size picked by archive version (H-14-Vis-F1)
 		slf::DIRENTRY const& DirEntry = DirEntryBuf;
 		vfs::Path oDir, oFile;
-		vfs::Path oDirPath;
+		vfs::Path oDirPath, lastDir;
+		vfs::TDirectory<ILibrary::tWriteType>* lastDirObj = NULL;
 		for(vfs::UInt32 uiLoop=0; uiLoop < (vfs::UInt32)LibFileHeader.iEntries; uiLoop++ )
 		{
-			//read in the file header
-			//memset(&DirEntry,0,sizeof(DirEntry));
-			bytesRead = m_libraryFile->read((Byte*)&DirEntryBuf, entrySize);
-			VFS_THROW_IFF(bytesRead == entrySize, L"");
+			const vfs::size_t chunkOffset = static_cast<vfs::size_t>(uiLoop) % chunkEntries;
+			if(chunkOffset == 0)
+			{
+				const vfs::size_t remaining = static_cast<vfs::size_t>(LibFileHeader.iEntries) - uiLoop;
+				const vfs::size_t chunkBytes = std::min(remaining, chunkEntries) * entrySize;
+				bytesRead = m_libraryFile->read(&table[0], chunkBytes);
+				VFS_THROW_IFF(bytesRead == chunkBytes, L"");
+			}
+			std::memset(&DirEntryBuf, 0, sizeof(DirEntryBuf));
+			std::memcpy(&DirEntryBuf, &table[chunkOffset * entrySize], entrySize);
 
 			if( DirEntry.ubState == slf::FILE_OK )
 			{
@@ -192,15 +205,19 @@ bool vfs::CSLFLibrary::init()
 
 				// get or create according directory object
 				vfs::TDirectory<ILibrary::tWriteType>* pLD = NULL;
-				tDirCatalogue::iterator it = m_dirs.find(oDirPath);
-				if(it != m_dirs.end())
-				{
-					pLD = it->second;
-				}
+				if(lastDirObj && lastDir == oDirPath)
+					pLD = lastDirObj;
 				else
 				{
-					pLD = new vfs::CLibDirectory(oDirPath,oDirPath);
-					m_dirs.insert(std::make_pair(oDirPath,pLD));
+					tDirCatalogue::iterator it = m_dirs.find(oDirPath);
+					if(it != m_dirs.end()) pLD = it->second;
+					else
+					{
+						pLD = new vfs::CLibDirectory(oDirPath,oDirPath);
+						m_dirs.insert(std::make_pair(oDirPath,pLD));
+					}
+					lastDir = oDirPath;
+					lastDirObj = pLD;
 				}
 				// create file
 				vfs::CLibFile *pFile = vfs::CLibFile::create(oFile,pLD,this);

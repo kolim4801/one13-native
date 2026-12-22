@@ -49,14 +49,16 @@
 #endif
 
 // ---------------------------------------------------------------- handles
+void ja2_ci_path_invalidate_parent(const std::string &path);
 namespace {
 enum HKind { HK_FILE = 1, HK_FIND, HK_EVENT, HK_THREAD };
 struct HBase { int kind; explicit HBase(int k) : kind(k) {} virtual ~HBase() {} };
 struct HFile : HBase { int fd; explicit HFile(int f) : HBase(HK_FILE), fd(f) {} };
 struct HFind : HBase { std::string dir, pat; DIR *d = nullptr; HFind() : HBase(HK_FIND) {} };
-std::mutex g_event_m; // shared by single waits and atomic wait-all checks
+static std::mutex &event_mutex() { static std::mutex *m = new std::mutex(); return *m; }
+static std::condition_variable &event_cv() { static std::condition_variable *cv = new std::condition_variable(); return *cv; }
 struct HEvent : HBase {
-  std::condition_variable cv; bool manual, set;
+  bool manual, set;
   HEvent(bool man, bool init) : HBase(HK_EVENT), manual(man), set(init) {}
 };
 struct HThread : HBase {
@@ -70,7 +72,6 @@ template <class T> T *as(HANDLE h, int k) {
 }
 // Win32 paths use '\\' and Windows spellings; resolve both against the disk (D-022, path_ci.cpp).
 std::string px(LPCSTR p) { return ja2_ci_path(p ? p : ""); }
-void px_changed() { ja2_ci_path_invalidate(""); }
 void unix_to_filetime(time_t t, FILETIME *ft) {
   uint64_t v = ((uint64_t)t + 11644473600ull) * 10000000ull;
   ft->dwLowDateTime = (DWORD)v; ft->dwHighDateTime = (DWORD)(v >> 32);
@@ -148,8 +149,9 @@ HANDLE CreateFileA(LPCSTR name, DWORD access, DWORD, LPSECURITY_ATTRIBUTES, DWOR
     case TRUNCATE_EXISTING: fl |= O_TRUNC; break;
     default: break;
   }
-  int fd = open(px(name).c_str(), fl, 0644);
-  if (fd >= 0 && (fl & O_CREAT)) px_changed();
+  std::string p = px(name);
+  int fd = open(p.c_str(), fl, 0644);
+  if (fd >= 0 && (fl & O_CREAT)) ja2_ci_path_invalidate_parent(p);
   return fd < 0 ? INVALID_HANDLE_VALUE : (HANDLE) new HFile(fd);
 }
 BOOL ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD rd, LPOVERLAPPED) {
@@ -230,18 +232,18 @@ BOOL SetFileAttributesA(LPCSTR name, DWORD attr) {
   mode_t m = st.st_mode & 07777; m = (attr & FILE_ATTRIBUTE_READONLY) ? (m & ~0222) : (m | S_IWUSR);
   return chmod(p.c_str(), m) == 0;
 }
-BOOL DeleteFileA(LPCSTR name) { return unlink(px(name).c_str()) == 0; }
+BOOL DeleteFileA(LPCSTR name) { std::string p = px(name); bool ok = unlink(p.c_str()) == 0; if (ok) ja2_ci_path_invalidate_parent(p); return ok; }
 BOOL CopyFileA(LPCSTR from, LPCSTR to, BOOL failIfExists) {
   std::string t = px(to); struct stat st;
   if (failIfExists && stat(t.c_str(), &st) == 0) { errno = EEXIST; return FALSE; }
   FILE *in = fopen(px(from).c_str(), "rb"); if (!in) return FALSE;
   FILE *out = fopen(t.c_str(), "wb"); if (!out) { fclose(in); return FALSE; }
-  px_changed();
+  ja2_ci_path_invalidate_parent(t);
   char buf[65536]; size_t n; bool ok = true;
   while ((n = fread(buf, 1, sizeof buf, in)) > 0) if (fwrite(buf, 1, n, out) != n) { ok = false; break; }
   fclose(in); if (fclose(out) != 0) ok = false; return ok;
 }
-BOOL MoveFileA(LPCSTR from, LPCSTR to) { bool ok = rename(px(from).c_str(), px(to).c_str()) == 0; px_changed(); return ok; }
+BOOL MoveFileA(LPCSTR from, LPCSTR to) { std::string a = px(from), b = px(to); bool ok = rename(a.c_str(), b.c_str()) == 0; if (ok) { ja2_ci_path_invalidate_parent(a); ja2_ci_path_invalidate_parent(b); } return ok; }
 BOOL CreateDirectoryA(LPCSTR name, LPSECURITY_ATTRIBUTES) {
   std::string p = px(name);
 #ifdef _WIN32
@@ -249,10 +251,10 @@ BOOL CreateDirectoryA(LPCSTR name, LPSECURITY_ATTRIBUTES) {
 #else
   bool ok = mkdir(p.c_str(), 0755) == 0;
 #endif
-  px_changed(); return ok;
+  if (ok) ja2_ci_path_invalidate_parent(p); return ok;
 }
-BOOL RemoveDirectoryA(LPCSTR name) { return rmdir(px(name).c_str()) == 0; }
-BOOL SetCurrentDirectoryA(LPCSTR name) { bool ok = chdir(px(name).c_str()) == 0; px_changed(); return ok; }
+BOOL RemoveDirectoryA(LPCSTR name) { std::string p = px(name); bool ok = rmdir(p.c_str()) == 0; if (ok) { ja2_ci_path_invalidate_parent(p); ja2_ci_path_invalidate(p); } return ok; }
+BOOL SetCurrentDirectoryA(LPCSTR name) { bool ok = chdir(px(name).c_str()) == 0; if (ok) ja2_ci_path_invalidate(""); return ok; }
 DWORD GetCurrentDirectoryA(DWORD n, LPSTR buf) {
   char tmp[4096]; if (!getcwd(tmp, sizeof tmp)) return 0;
   DWORD len = (DWORD)strlen(tmp); if (!buf || n <= len) return len + 1;
@@ -437,6 +439,14 @@ uint32_t decode_utf8(const unsigned char *&s, const unsigned char *end) {
 template <class W> int mb2w(UINT cp, LPCSTR src, int srcLen, W *dst, int dstLen) {
   if (!src) return 0;
   size_t n = srcLen < 0 ? strlen(src) + 1 : (size_t)srcLen;
+  size_t ascii = 0;
+  while (ascii < n && (unsigned char)src[ascii] < 0x80) ++ascii;
+  if (ascii == n) {
+    if (!dst || dstLen == 0) return (int)n;
+    if ((int)n > dstLen) return 0;
+    for (size_t i = 0; i < n; ++i) dst[i] = (W)(unsigned char)src[i];
+    return (int)n;
+  }
   std::vector<uint32_t> cps; const unsigned char *s = (const unsigned char *)src, *e = s + n;
   while (s < e) {
     uint32_t c = cp == CP_UTF8 ? decode_utf8(s, e) : *s++;
@@ -451,6 +461,14 @@ template <class W> int mb2w(UINT cp, LPCSTR src, int srcLen, W *dst, int dstLen)
 template <class W> int w2mb(UINT cp, const W *src, int srcLen, LPSTR dst, int dstLen) {
   if (!src) return 0;
   size_t n = 0; if (srcLen < 0) { while (src[n]) ++n; ++n; } else n = (size_t)srcLen;
+  size_t ascii = 0;
+  while (ascii < n && (uint32_t)src[ascii] < 0x80) ++ascii;
+  if (ascii == n) {
+    if (!dst || dstLen == 0) return (int)n;
+    if ((int)n > dstLen) return 0;
+    for (size_t i = 0; i < n; ++i) dst[i] = (char)src[i];
+    return (int)n;
+  }
   std::string out;
   for (size_t i = 0; i < n; ++i) {
     uint32_t c = (uint32_t)src[i];
@@ -577,19 +595,19 @@ BOOL GetVersionExA(OSVERSIONINFOA *vi) {
 // ---------------------------------------------------------------- threads, events, timers
 HANDLE CreateThread(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHREAD_START_ROUTINE fn, LPVOID arg, DWORD, LPDWORD id) {
   HThread *t = new HThread;
-  t->t = std::thread([done = t->done, fn, arg] { fn(arg); done->store(true); });
+  t->t = std::thread([done = t->done, fn, arg] { fn(arg); { std::lock_guard<std::mutex> l(event_mutex()); done->store(true); } event_cv().notify_all(); });
   if (id) *id = (DWORD)std::hash<std::thread::id>()(t->t.get_id());
   return (HANDLE)t;
 }
 DWORD GetCurrentThreadId(void) { return (DWORD)std::hash<std::thread::id>()(std::this_thread::get_id()); }
 DWORD GetCurrentProcessId(void) { return (DWORD)getpid(); }
 HANDLE CreateEventA(LPSECURITY_ATTRIBUTES, BOOL manual, BOOL initial, LPCSTR) { return (HANDLE) new HEvent(manual != 0, initial != 0); }
-BOOL SetEvent(HANDLE h) { HEvent *e = as<HEvent>(h, HK_EVENT); if (!e) return FALSE; { std::lock_guard<std::mutex> l(g_event_m); e->set = true; } e->cv.notify_all(); return TRUE; }
-BOOL ResetEvent(HANDLE h) { HEvent *e = as<HEvent>(h, HK_EVENT); if (!e) return FALSE; std::lock_guard<std::mutex> l(g_event_m); e->set = false; return TRUE; }
+BOOL SetEvent(HANDLE h) { HEvent *e = as<HEvent>(h, HK_EVENT); if (!e) return FALSE; { std::lock_guard<std::mutex> l(event_mutex()); e->set = true; } event_cv().notify_all(); return TRUE; }
+BOOL ResetEvent(HANDLE h) { HEvent *e = as<HEvent>(h, HK_EVENT); if (!e) return FALSE; std::lock_guard<std::mutex> l(event_mutex()); e->set = false; return TRUE; }
 DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
   if (HEvent *e = as<HEvent>(h, HK_EVENT)) {
-    std::unique_lock<std::mutex> l(g_event_m);
-    bool ok = ms == INFINITE ? (e->cv.wait(l, [e] { return e->set; }), true) : e->cv.wait_for(l, std::chrono::milliseconds(ms), [e] { return e->set; });
+    std::unique_lock<std::mutex> l(event_mutex());
+    bool ok = ms == INFINITE ? (event_cv().wait(l, [e] { return e->set; }), true) : event_cv().wait_for(l, std::chrono::milliseconds(ms), [e] { return e->set; });
     if (!ok) return WAIT_TIMEOUT; if (!e->manual) e->set = false; return WAIT_OBJECT_0;
   }
   if (HThread *t = as<HThread>(h, HK_THREAD)) {
@@ -618,9 +636,9 @@ DWORD WaitForMultipleObjectsEx(DWORD n, const HANDLE *hs, BOOL all, DWORD ms, BO
       if (!as<HEvent>(hs[i], HK_EVENT) && !as<HThread>(hs[i], HK_THREAD)) return WAIT_FAILED;
   }
   auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms == INFINITE ? 0 : ms);
+  std::unique_lock<std::mutex> l(event_mutex());
   for (;;) {
     if (all) {
-      std::lock_guard<std::mutex> l(g_event_m);
       bool ready = true;
       for (DWORD i = 0; i < n; ++i) {
         if (HEvent *e = as<HEvent>(hs[i], HK_EVENT)) ready &= e->set;
@@ -635,11 +653,17 @@ DWORD WaitForMultipleObjectsEx(DWORD n, const HANDLE *hs, BOOL all, DWORD ms, BO
         return WAIT_OBJECT_0;
       }
     } else {
-      for (DWORD i = 0; i < n; ++i)
-        if (WaitForSingleObject(hs[i], 0) == WAIT_OBJECT_0) return WAIT_OBJECT_0 + i;
+      for (DWORD i = 0; i < n; ++i) {
+        if (HEvent *e = as<HEvent>(hs[i], HK_EVENT)) {
+          if (e->set) { if (!e->manual) e->set = false; return WAIT_OBJECT_0 + i; }
+        } else if (HThread *t = as<HThread>(hs[i], HK_THREAD)) {
+          if (t->done->load()) return WAIT_OBJECT_0 + i;
+        }
+      }
     }
     if (ms != INFINITE && std::chrono::steady_clock::now() >= end) return WAIT_TIMEOUT;
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (ms == INFINITE) event_cv().wait(l);
+    else event_cv().wait_until(l, end);
   }
 }
 DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms) { return WaitForMultipleObjectsEx(n, hs, all, ms, FALSE); }

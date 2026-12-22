@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists and reuse shot visibility and cover traces.
 // Modified 2026-12-16 by the JA2 Native Port contributors: Initialize throw room IDs and compare them only for indoor tiles.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
 // Modified 2026-12-15 by the JA2 Native Port contributors: Reset tentacle attack results, widen attack grid numbers, and guard adjacent spread targets. Fix opponent sniper priority.
@@ -43,6 +44,22 @@
 
 // anv: for enemy taunts
 #include "Civ Quotes.h"
+
+static bool ShotTraceMayUseRNG(SOLDIERTYPE *pSoldier)
+{
+	if (!pSoldier || !gpSpreadPattern || giSpreadPatternCount < 1)
+		return false;
+	const UINT16 usWeapon = pSoldier->usAttackingWeapon;
+	if (usWeapon >= MAXITEMS)
+		return false;
+	if (!(Item[usWeapon].usItemClass == IC_GUN || Item[usWeapon].usItemClass == IC_THROWING_KNIFE || Item[usWeapon].rocketlauncher))
+		return false;
+	OBJECTTYPE *pObjHand = pSoldier->GetUsedWeapon(&pSoldier->inv[HANDPOS]);
+	if (!pObjHand || !pObjHand->exists() || pObjHand->usItem != usWeapon || !(*pObjHand)[0])
+		return false;
+	return AmmoTypes[(*pObjHand)[0]->data.gun.ubGunAmmoType].numberOfBullets > 1;
+}
+
 
 extern INT16 DirIncrementer[8];
 
@@ -204,7 +221,7 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 	pSoldier->usAttackingWeapon = pSoldier->inv[HANDPOS].usItem;
 	pSoldier->bWeaponMode = WM_NORMAL;
 
-	std::map<INT8, OBJECTTYPE*> ObjList;
+	ScopeList ObjList;
 	GetScopeLists(&pSoldier->inv[HANDPOS], ObjList);
 	pSoldier->bScopeMode = USE_BEST_SCOPE;
 	pSoldier->bDoBurst = 0;
@@ -284,10 +301,14 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 			continue;	// next opponent
 		}
 
+		const bool fLOSUnready = bPersonalKnowledge != SEEN_CURRENTLY &&
+			(bPublicKnowledge != SEEN_CURRENTLY || (Item[pSoldier->usAttackingWeapon].usItemClass & IC_THROWING_KNIFE)) &&
+			LOS_Soldier(pSoldier, pOpponent, LOS_UNREADY, CALC_FROM_ALL_DIRS);
+
 		// sevenfm: determine if we shoot at unseen target for suppression		
 		if( bPersonalKnowledge != SEEN_CURRENTLY &&
 			bPublicKnowledge != SEEN_CURRENTLY &&
-			!LOS_Soldier(pSoldier, pOpponent, LOS_UNREADY, CALC_FROM_ALL_DIRS))
+			!fLOSUnready)
 		{
 			//DebugShot(pSoldier, String("nobody sees target, use suppression"));
 			fSuppression = TRUE;
@@ -313,7 +334,7 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 		// no fire on unseen opponents with throwing knives
 		if ((Item[pSoldier->usAttackingWeapon].usItemClass & IC_THROWING_KNIFE) &&
 			bPersonalKnowledge != SEEN_CURRENTLY &&
-			!LOS_Soldier(pSoldier, pOpponent, LOS_UNREADY, CALC_FROM_ALL_DIRS))
+			!fLOSUnready)
 		{
 			//DebugShot(pSoldier, String("cannot attack personally unseen opponent with knife"));
 			continue;
@@ -355,7 +376,7 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 		// shoot through wall check
 		if( bPersonalKnowledge != SEEN_CURRENTLY && 
 			bPublicKnowledge != SEEN_CURRENTLY &&
-			!LOS_Soldier(pSoldier, pOpponent, LOS_UNREADY, CALC_FROM_ALL_DIRS) &&
+			!fLOSUnready &&
 			!LOS_Location(pSoldier->sGridNo, pSoldier->pathing.bLevel, sTarget, bLevel, NO_DISTANCE_LIMIT) &&
 			!fReturnFire &&
 			!(InARoom(pSoldier->sGridNo, NULL) && InARoom(sTarget, NULL) && pSoldier->pathing.bLevel != bLevel && PythSpacesAway(pSoldier->sGridNo, sTarget) < 2 * SoldierDifficultyLevel(pSoldier)) &&
@@ -437,6 +458,43 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 
 		//DebugShot(pSoldier, String("find best hit rate"));
 
+		// Each stance can retain the original animation or use its transition's final state.
+		// Cache traces for this opponent by the animation actually used to fire.
+		struct ShotTrace
+		{
+			UINT16 usAnimState;
+			INT16 sChanceToGetThrough;
+			UINT8 ubFriendlyFireChance;
+		};
+		ShotTrace shotTraces[4];
+		int iShotTraceCount = 0;
+		const auto getShotTrace = [&]()
+		{
+			const bool fShotTraceMayUseRNG = ShotTraceMayUseRNG(pSoldier);
+			const UINT16 usAnimState = pSoldier->usAnimState;
+			for (int i = 0; !fShotTraceMayUseRNG && i < iShotTraceCount; ++i)
+			{
+				if (shotTraces[i].usAnimState == usAnimState)
+				{
+					sChanceToGetThrough = shotTraces[i].sChanceToGetThrough;
+					ubFriendlyFireChance = shotTraces[i].ubFriendlyFireChance;
+					return;
+				}
+			}
+
+			gUnderFire.Clear();
+			gUnderFire.Enable();
+			if (fSuppression)
+				sChanceToGetThrough = SoldierToLocationChanceToGetThrough(pSoldier, sTarget, bLevel, 3, NOBODY);
+			else
+				sChanceToGetThrough = SoldierToSoldierChanceToGetThrough(pSoldier, pOpponent);
+			ubFriendlyFireChance = gUnderFire.Chance(pSoldier->bTeam, pSoldier->bSide, TRUE);
+			gUnderFire.Disable();
+
+			if (!fShotTraceMayUseRNG && iShotTraceCount < 4)
+				shotTraces[iShotTraceCount++] = {usAnimState, sChanceToGetThrough, ubFriendlyFireChance};
+		};
+
 		//dnl ch69 130913 Hoping to optimize
 		// consider alternate holding mode and different scopes
 		// sevenfm: alt weapon holding scope mode is used only when ubAllowAlternativeWeaponHolding == 3
@@ -510,15 +568,7 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 						ubMaxPossibleAimTime = CalcAimingLevelsAvailableWithAP(pSoldier, sTarget, pSoldier->bActionPoints - ubMinAPcost);
 						//DebugShot(pSoldier, String("max aim %d", ubMaxPossibleAimTime));
 
-						// sevenfm: check CTGT and friendly fire chance for every stance
-						gUnderFire.Clear();
-						gUnderFire.Enable();
-						if (fSuppression)
-							sChanceToGetThrough = SoldierToLocationChanceToGetThrough(pSoldier, sTarget, bLevel, 3, NOBODY);
-						else
-							sChanceToGetThrough = SoldierToSoldierChanceToGetThrough(pSoldier, pOpponent);
-						ubFriendlyFireChance = gUnderFire.Chance(pSoldier->bTeam, pSoldier->bSide, TRUE);
-						gUnderFire.Disable();
+						getShotTrace();
 
 						// sevenfm: only use this stance if we can hit target and cannot hit friends
 						if (sChanceToGetThrough > 0 && ubFriendlyFireChance <= MIN_CHANCE_TO_ACCIDENTALLY_HIT_SOMEONE)
@@ -622,15 +672,7 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 					{
 						ubMaxPossibleAimTime = CalcAimingLevelsAvailableWithAP(pSoldier, sTarget, pSoldier->bActionPoints - ubMinAPcost);
 
-						// sevenfm: check CTGT and friendly fire chance for every stance
-						gUnderFire.Clear();
-						gUnderFire.Enable();
-						if (fSuppression)
-							sChanceToGetThrough = SoldierToLocationChanceToGetThrough(pSoldier, sTarget, bLevel, 3, NOBODY);
-						else
-							sChanceToGetThrough = SoldierToSoldierChanceToGetThrough(pSoldier, pOpponent);
-						ubFriendlyFireChance = gUnderFire.Chance(pSoldier->bTeam, pSoldier->bSide, TRUE);
-						gUnderFire.Disable();
+						getShotTrace();
 
 						// sevenfm: only use this stance if we can hit target and cannot hit friends
 						if (sChanceToGetThrough > 0 && ubFriendlyFireChance <= MIN_CHANCE_TO_ACCIDENTALLY_HIT_SOMEONE)
@@ -723,15 +765,7 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot)
 					{
 						ubMaxPossibleAimTime = CalcAimingLevelsAvailableWithAP(pSoldier, sTarget, pSoldier->bActionPoints - ubMinAPcost);
 
-						// sevenfm: check CTGT and friendly fire chance for every stance
-						gUnderFire.Clear();
-						gUnderFire.Enable();
-						if (fSuppression)
-							sChanceToGetThrough = SoldierToLocationChanceToGetThrough(pSoldier, sTarget, bLevel, 3, NOBODY);
-						else
-							sChanceToGetThrough = SoldierToSoldierChanceToGetThrough(pSoldier, pOpponent);
-						ubFriendlyFireChance = gUnderFire.Chance(pSoldier->bTeam, pSoldier->bSide, TRUE);
-						gUnderFire.Disable();
+						getShotTrace();
 
 						// sevenfm: only use this stance if we can hit target and cannot hit friends
 						if (sChanceToGetThrough > 0 && ubFriendlyFireChance <= MIN_CHANCE_TO_ACCIDENTALLY_HIT_SOMEONE)

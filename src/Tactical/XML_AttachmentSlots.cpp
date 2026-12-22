@@ -10,6 +10,8 @@
 	#include "XML.h"
 #endif
 
+#include "Items.h"
+
 UINT16 LAST_SLOT_INDEX = 0;
 
 struct
@@ -182,6 +184,7 @@ attachmentslotEndElementHandle(void *userData, const XML_Char *name)
 
 BOOLEAN ReadInAttachmentSlotsStats(STR fileName, BOOLEAN localizedVersion)
 {
+	InvalidateItemLookupIndices();
 	HWFILE		hFile;
 	UINT32		uiBytesRead;
 	UINT32		uiFSize;

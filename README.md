@@ -14,17 +14,19 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 
 **100% free and non-commercial**: no paid builds, no paywalls, no ads (SFI-SCLA, see `LICENSE` and `LEGAL.md`).
 
-## Official Links (`v1.6.6`)
+## Official Links (`v1.7.0`)
 
-- **Website, Guides & Downloads (`v1.6.6`)**: https://goodoldgames.dev/page/jagged-alliance-2 *(Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64` packages)*
+- **Website, Guides & Downloads (`v1.7.0`)** for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`. [Good Old Games Dev](https://goodoldgames.dev/page/jagged-alliance-2)
 - **Good Old Games Dev Portal**: https://goodoldgames.dev
 - **`v1.5.2` Devlog**: https://goodoldgames.dev/post/devlog-ja2-v152-c11-launcher-display-modes-27-campaigns
 - **Video Showcase & Short**: [YouTube Release Showcase](https://youtu.be/_lCEqh4F81Q) · [9:16 YouTube Short](https://youtube.com/shorts/urdxbVgszVg)
 - **Bug Reports & Community Forum**: [Bug Forum (`#bugreport`)](https://goodoldgames.dev/en/social/hashtag/bugreport?content_type=thread) · [Port Forum Hub](https://goodoldgames.dev/en/social)
 - **Public Source Repository**: [kolim4801/one13-native](https://github.com/kolim4801/one13-native)
 
-## Key Features (`v1.6.6`)
+## Key Features (`v1.7.0`)
 
+- **Performance and Windowed Rendering (`v1.7.0`)**
+  Seven optimization batches preserve shotgun RNG and pixel conversion parity. HUD border backing is 2.70× faster, and active walking and scrolling in Omerta A9 used 9.5% less CPU under Xvfb. Windowed mode now sizes the primary surface correctly at higher resolutions. [Release notes](CHANGELOG.md#v170-2026-12-22)
 - **Pure-C11 SDL2 Setup Wizard & Launcher (`~135 KiB` Online Wizard + Light / Full Offline Packs)**
   Both graphical tools (`ja2-setup-gui`, `ja2-campaign-gui`) and CLIs (`ja2n-install`, `ja2n-campaign`) run in strict C11 with only `libc` + `SDL2` on Linux (`KERNEL32`/`msvcrt` + `SDL2.dll` on Windows; standalone Apple Silicon `.app` on macOS) — zero Python, 7-Zip, or C++ runtime overhead. Includes clear missing-original alerts, per-game Base `[B]` path setup (**Classic JA2**, **Unfinished Business**, **Local Mods**), automatic temp extraction cleanup, and a **first-run-only launcher lifecycle** (later starts boot your startup campaign directly; run `ja2-launcher` in the same folder anytime to change settings).
 - **Live Display Modes (`CRT Scanlines` Default) & Aspect-Correct Grunty `06.STI` Preview**
@@ -47,10 +49,10 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
   Campaign Support Funds offer mine pledges and monthly payout reports; the mail reader supports original reply exchanges. The Mercenary Forum includes over **5,000 unique daily posts per campaign**, contextual reactions, and story-NPC threads across all 27 campaigns.
 - **Experimental 1–6 Player Local Co-op**
   Play together on one shared screen with per-player merc ownership (`P1`–`P6` boot pips, `2 px` portrait trims, compact turn hand-over pill via `Guide` / `RB+Start`), per-player mapping slots, and a controller hotplug reconnect dialog. Multiple physical controllers remain experimental.
-- **Hardening & Verification (`v1.6.6`)**
+- **Hardening & Verification (`v1.7.0`)**
   Builds on prior bug-hunt rounds, sanitizer checks, `27/27` E2E campaign boots, and MSI Claw / Khadas VIM1S verification. Includes the IoV Revised arsenal integration with Classic aiming and jamming, zero duplicates, and themed drops across all 27 campaigns, plus Round 21 and five IoV audit/fix rounds (see [CHANGELOG.md](CHANGELOG.md)).
   - Tactical Chopper Extraction works outside combat by checking `INCOMBAT` in place of `INCOMBAT | TURNBASED` in `src/Tactical/Merc Entering.cpp`.
-  - All 27 campaigns passed 60-minute UBSan playtests with zero crashes, hangs, or unresolved UBSan errors. Full Offline installers bundle all 28 components, including IoV Revised Arsenal. This release adds unified-pool binary object sanitization and hardens the engine and installer.
+  - In v1.6.6, all 27 campaigns passed 60-minute UBSan playtests with zero crashes, hangs, or unresolved UBSan errors. Full Offline installers bundle all 28 components, including IoV Revised Arsenal. That release added unified-pool binary object sanitization and hardened the engine and installer.
 
 ## What you need
 
@@ -65,8 +67,8 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 One-click Light or Full Offline `.run` on Linux (or `.zip` / `-setup.exe` on Windows, `.dmg` on macOS from https://goodoldgames.dev/page/jagged-alliance-2):
 
 ```sh
-chmod +x ja2-native-port-1.6.6-linux-x86_64-light.run
-./ja2-native-port-1.6.6-linux-x86_64-light.run
+chmod +x ja2-native-port-1.7.0-linux-x86_64-light.run
+./ja2-native-port-1.7.0-linux-x86_64-light.run
 # Or headless CLI:
 ./ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire
 ./ja2n-install --credits    # list license disclaimer & all mod author credits
@@ -105,7 +107,7 @@ Adult content note: `--adult-content on` (uncensored German brothel scenes, San 
   - **Tactical Chopper Extraction** (`Options → Chopper` inside an outdoor tactical sector) scales automatically to your active `SQUAD_SIZE` (`6` mercs by default at `640×480`, or up to **`8`** at `>= 800×600` and **`10`** at `>= 1024×768` in `src/Tactical/Merc Entering.cpp`).
   - **Strategic Map Extraction** (`Options → Chopper` from the Strategic Map) and **Victory / `--ngplus-export` Carry-Over** transfer **all active player mercs** (up to your configured `MAX_NUMBER_PLAYER_MERCS`, hard cap `32`).
 
-## Hardware and Platform Verification (`v1.6.6`)
+## Hardware and Platform Verification (`v1.7.0`)
 
 | Target Platform | Hardware / Environment | Verification & Status |
 | :--- | :--- | :--- |

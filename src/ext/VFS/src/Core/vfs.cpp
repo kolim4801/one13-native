@@ -399,6 +399,8 @@ bool vfs::CVirtualFileSystem::addLocation(vfs::IBaseLocation* pLocation, vfs::CV
 		this->getVirtualLocation(*sd_cit, true);
 	}
 
+	vfs::Path lastDir;
+	CVirtualLocation* lastLoc = NULL;
 	vfs::IBaseLocation::Iterator it = pLocation->begin();
 	for(; !it.end(); it.next())
 	{
@@ -407,8 +409,12 @@ bool vfs::CVirtualFileSystem::addLocation(vfs::IBaseLocation* pLocation, vfs::CV
 		vfs::Path dir,file;
 		sPath.splitLast(dir,file);
 		
-		CVirtualLocation* pLoc = this->getVirtualLocation(dir,true);
-		pLoc->addFile(pFile, pProfile->cName);
+		if (!lastLoc || lastDir.c_wcs() != dir.c_wcs())
+		{
+			lastLoc = this->getVirtualLocation(dir,true);
+			lastDir = dir;
+		}
+		lastLoc->addFile(pFile, pProfile->cName);
 	}
 	return true;
 }
@@ -422,6 +428,12 @@ static std::wstring decodeLegacyPath(vfs::Path const& path)
 		0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
 	};
 	const std::wstring& original = path.c_wcs();
+	bool ascii = true;
+	for (wchar_t ch : original)
+	{
+		if (ch < 0 || ch >= 0x80) { ascii = false; break; }
+	}
+	if (ascii) return std::wstring();
 	const std::string bytes = vfs::String::as_utf8(original);
 	std::wstring decoded;
 	decoded.reserve(bytes.size());

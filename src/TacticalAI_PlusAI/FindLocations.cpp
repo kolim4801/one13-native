@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: Cache cover evaluation inputs and skip unused LOS and attack estimates.
 // Modified 2026-12-21 by the JA2 Native Port contributors: Avoid overflow in cover evaluation.
 // Modified 2026-12-16 by the JA2 Native Port contributors: Correct cover evaluation, candidate tile distances, boxing destination checks, and clear both recent locations.
 // Modified 2026-12-15 by the JA2 Native Port contributors: check nearby tiles from the soldier's original grid and level, and restore position after each evaluation.
@@ -46,6 +47,24 @@
 //           were changed to GetAPsCrouch() and GetAPsProne()					 
 //		  - also all "APBPConstants[AP_PICKUP_ITEM]" were replaced by GetBasicAPsToPickupItem()
 ////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+static bool ShotTraceMayUseRNG(SOLDIERTYPE *pSoldier)
+{
+	if (!pSoldier || !gpSpreadPattern || giSpreadPatternCount < 1)
+		return false;
+	if (pSoldier->ubAttackingHand >= pSoldier->inv.size())
+		return false;
+	OBJECTTYPE *pObjAttHand = pSoldier->GetUsedWeapon(&pSoldier->inv[pSoldier->ubAttackingHand]);
+	if (!pObjAttHand || !pObjAttHand->exists() || !(*pObjAttHand)[0])
+		return false;
+	const UINT16 usItem = pObjAttHand->usItem;
+	if (usItem >= MAXITEMS)
+		return false;
+	if (Item[usItem].usItemClass != IC_GUN)
+		return true; // avoid reading non-gun union data as ammo; conservatively skip optimization
+	return AmmoTypes[(*pObjAttHand)[0]->data.gun.ubGunAmmoType].numberOfBullets > 1;
+}
+
 
 INT16 * gsCoverValue = NULL;
 #ifdef _DEBUG
@@ -366,8 +385,85 @@ INT8 CalcBestCTGT( SOLDIERTYPE *pSoldier, UINT8 ubOppID, INT32 sOppGridNo, INT8 
 }
 
 
-INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 iMyAPsLeft,
-	UINT32 uiThreatIndex, INT32 iRange, INT32 *iTotalScale)
+struct CoverThreatCache
+{
+	UINT8 ubHisChance;
+	BOOLEAN fMyCurrentCover;
+};
+
+struct CoverAttackWeights
+{
+	UINT8 ubWeight[MAXMERCS];
+	UINT8 ubTotalWeight;
+	BOOLEAN fReady = FALSE;
+};
+
+// Keep the traversal and UINT8 arithmetic in sync with AIEstimateAttackWeight.
+static void CalcCoverAttackWeights(SOLDIERTYPE *pAttacker, INT32 sAttackerSpot, CoverAttackWeights &Weights)
+{
+	// Unmatched targets retain AIEstimateAttackWeight's default weight.
+	for (UINT32 uiID = 0; uiID < MAXMERCS; uiID++)
+		Weights.ubWeight[uiID] = 100;
+	Weights.ubTotalWeight = 0;
+
+	const INT32 sCloseDistance = TACTICAL_RANGE / 4;
+	const BOOLEAN fHasGun = AICheckHasGun(pAttacker);
+	for (UINT8 ubTeamLoop = 0; ubTeamLoop < MAXTEAMS; ubTeamLoop++)
+	{
+		if (!gTacticalStatus.Team[ubTeamLoop].bTeamActive ||
+			gTacticalStatus.Team[ubTeamLoop].bSide == pAttacker->bSide)
+		{
+			continue;
+		}
+
+		for (UINT8 ubIDLoop = gTacticalStatus.Team[ubTeamLoop].bFirstID;
+			ubIDLoop <= gTacticalStatus.Team[ubTeamLoop].bLastID; ubIDLoop++)
+		{
+			SOLDIERTYPE *pTarget = MercPtrs[ubIDLoop];
+			if (!pTarget || !pTarget->bActive || !ValidOpponent(pAttacker, pTarget) ||
+				Knowledge(pAttacker, pTarget->ubID) == NOT_HEARD_OR_SEEN)
+			{
+				continue;
+			}
+
+			INT32 sTargetSpot = KnownLocation(pAttacker, pTarget->ubID);
+			if (TileIsOutOfBounds(sTargetSpot))
+				sTargetSpot = pTarget->sGridNo;
+			const INT8 bTargetLevel = KnownLevel(pAttacker, pTarget->ubID);
+			const INT16 sDistance = __max(PythSpacesAway(sAttackerSpot, sTargetSpot), sCloseDistance);
+			UINT8 ubWeight;
+
+			if (fHasGun)
+			{
+				ubWeight = AIEstimateCTH(pAttacker, pTarget, sAttackerSpot, sTargetSpot, FALSE);
+				if (PersonalKnowledge(pAttacker, pTarget->ubID) != SEEN_CURRENTLY &&
+					PersonalKnowledge(pAttacker, pTarget->ubID) != SEEN_THIS_TURN &&
+					PersonalKnowledge(pAttacker, pTarget->ubID) != SEEN_LAST_TURN)
+				{
+					ubWeight = ubWeight / 2;
+				}
+				if (AnyCoverFromSpot(sTargetSpot, bTargetLevel, sAttackerSpot, pAttacker->pathing.bLevel))
+				{
+					ubWeight -= ubWeight * 25 * __min(TACTICAL_RANGE, PythSpacesAway(sAttackerSpot, sTargetSpot)) / (TACTICAL_RANGE * 100);
+				}
+				if (pTarget->IsCowering() || pTarget->IsUnconscious())
+					ubWeight = ubWeight / 2;
+			}
+			else
+			{
+				ubWeight = sCloseDistance / sDistance;
+			}
+
+			Weights.ubWeight[pTarget->ubID] = ubWeight;
+			Weights.ubTotalWeight += ubWeight;
+		}
+	}
+	Weights.fReady = TRUE;
+}
+
+static INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 iMyAPsLeft,
+	UINT32 uiThreatIndex, INT32 iRange, INT32 *iTotalScale,
+	const CoverThreatCache &ThreatValues, CoverAttackWeights &AttackWeights)
 {
 	//DebugCover(pMe, String("\nCalcCoverValue [%d] vs [%d] sMyGridNo %d iMyThreat %d iMyAPsLeft %d uiThreatIndex %d iRange %d", pMe->ubID, Threat[uiThreatIndex].pOpponent->ubID, sMyGridNo, iMyThreat, iMyAPsLeft, uiThreatIndex, iRange));
 
@@ -380,32 +476,31 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 	INT32	sHisRealGridNo = NOWHERE;
 	INT16	sTempX, sTempY;
 	FLOAT	dMyX, dMyY, dHisX, dHisY;
-	INT8	bHisBestCTGT, bHisActualCTGT, bHisCTGT, bMyCTGT, bMyCTGT1, bMyCTGT2, bMyCTGT3;
+	INT8	bHisCTGT = 0, bMyCTGT = 0;
 	INT32	iRangeChange, iRangeFactor, iRCD;
 	SOLDIERTYPE *pHim = Threat[uiThreatIndex].pOpponent;
 	INT8	bHisLevel = Threat[uiThreatIndex].bLevel;
 	INT8	bMyLevel = pMe->pathing.bLevel;
 
 	// sevenfm
-	UINT8 ubMyCTH, ubHisCTH;
+	UINT8 ubMyCTH = 100, ubHisCTH = 100;
 	//INT32 iAggressionBonus;
 	INT32 sNewDistance = PythSpacesAway(sMyGridNo, sHisGridNo);
 	UINT8 ubFriendlyFireChance = 0;
 	UINT8 ubShootingChance;
 	BOOLEAN fMyCover = FALSE;		// cover at new spot
 	BOOLEAN fEnemyCover = FALSE;
-	BOOLEAN fMyCurrentCover = FALSE;	// cover at current spot	
 	UINT8 ubCoverBonus;
 	UINT16 usMyGunRange = AIGunRange(pMe);
 	UINT16 usHisGunRange = AIGunRange(pHim);
 
 	BOOLEAN fMySight = FALSE;			// sight to prone enemy at new spot
 	BOOLEAN fHisSight = FALSE;		// sight to prone enemy at new spot
-	BOOLEAN fMyCurrentSight = FALSE;	// sight to prone enemy at current spot
-	BOOLEAN fHisCurrentSight = FALSE;		// sight to prone enemy at new spot
 	//INT16	sHisSightRange = CALC_FROM_ALL_DIRS;
 	BOOLEAN fMyGun = AICheckHasGun(pMe);
 	BOOLEAN fHisGun = AICheckHasGun(pHim);
+	const BOOLEAN fMyRanged = !pMe->IsZombie() && fMyGun;
+	const BOOLEAN fHisRanged = !pHim->IsZombie() && fHisGun;
 
 	BOOLEAN fForceRaise = TRUE;
 	BOOLEAN fMyAttack = FALSE;
@@ -448,32 +543,19 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 		pHim->dYPos = (FLOAT) sTempY;
 	}
 
-	if( DeepWater(sHisGridNo, bHisLevel) || InGas(pHim,sHisGridNo) )
+	if (fHisRanged || ShotTraceMayUseRNG(pHim))
 	{
-		bHisActualCTGT = 0;
-	}
-	else
-	{
-		// optimistically assume we'll be behind the best cover available at this spot
-		//bHisActualCTGT = CalcWorstCTGTForPosition( pHim, pMe->ubID, sMyGridNo, bMyLevel, iMyAPsLeft );
-		bHisActualCTGT = CalcCTGTForPosition(pHim, pMe->ubID, sMyGridNo, bMyLevel, iMyAPsLeft);
-	}
-
-	// normally, that will be the cover I'll use, unless worst case over-rides it
-	bHisCTGT = bHisActualCTGT;
-
-	// only calculate his best case CTGT if there is room for improvement!
-	if (bHisActualCTGT < 100)
-	{
-		// calculate where my cover is worst if opponent moves just 1 tile over
-		//bHisBestCTGT = CalcBestCTGT(pHim, pMe->ubID, sMyGridNo, bMyLevel, iMyAPsLeft);
-		bHisBestCTGT = CalcCTGTForPositionNearby(pHim, pMe->ubID, sMyGridNo, bMyLevel, iMyAPsLeft);
-
-		// if he can actually improve his CTGT by moving to a nearby gridno
-		if (bHisBestCTGT > bHisActualCTGT)
+		if (!DeepWater(sHisGridNo, bHisLevel) && !InGas(pHim, sHisGridNo))
 		{
-			// he may not take advantage of his best case, so take only 2/3 of best
-			bHisCTGT = ((2 * bHisBestCTGT) + bHisActualCTGT) / 3;
+			bHisCTGT = CalcCTGTForPosition(pHim, pMe->ubID, sMyGridNo, bMyLevel, iMyAPsLeft);
+		}
+
+		// Check whether the opponent could get a better shot from an adjacent tile.
+		if (bHisCTGT < 100)
+		{
+			const INT8 bHisBestCTGT = CalcCTGTForPositionNearby(pHim, pMe->ubID, sMyGridNo, bMyLevel, iMyAPsLeft);
+			if (bHisBestCTGT > bHisCTGT)
+				bHisCTGT = (2 * bHisBestCTGT + bHisCTGT) / 3;
 		}
 	}
 
@@ -502,26 +584,25 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 		// sevenfm: take into account friendly fire chance
 		gUnderFire.Clear();
 		gUnderFire.Enable();
-		bMyCTGT1 = AISoldierToLocationChanceToGetThrough(pMe, sHisGridNo, bHisLevel, 1);		
+		const INT8 bMyCTGT1 = AISoldierToLocationChanceToGetThrough(pMe, sHisGridNo, bHisLevel, 1);
 		gUnderFire.Disable();
 		ubFriendlyFireChance = gUnderFire.Chance(pMe->bTeam, pMe->bSide, TRUE);
 
-		// sevenfm: assume if we have ground CTGT = 100, all higher will be 100
-		if (bMyCTGT1 < 100)
-			bMyCTGT2 = AISoldierToLocationChanceToGetThrough(pMe, sHisGridNo, bHisLevel, 2);
-		else
-			bMyCTGT2 = 100;
+		if (fMyRanged || ShotTraceMayUseRNG(pMe))
+		{
+			// Assume higher stances also have 100 CTGT once a lower stance does.
+			INT8 bMyCTGT2 = 100;
+			INT8 bMyCTGT3 = 100;
+			if (bMyCTGT1 < 100)
+				bMyCTGT2 = AISoldierToLocationChanceToGetThrough(pMe, sHisGridNo, bHisLevel, 2);
+			if (bMyCTGT2 < 100)
+				bMyCTGT3 = AISoldierToLocationChanceToGetThrough(pMe, sHisGridNo, bHisLevel, 3);
 
-		if (bMyCTGT2 < 100)
-			bMyCTGT3 = AISoldierToLocationChanceToGetThrough(pMe, sHisGridNo, bHisLevel, 3);
-		else
-			bMyCTGT3 = 100;
-
-		// ground value is most important
-		bMyCTGT = (3 * bMyCTGT1 + 2 * bMyCTGT2 + bMyCTGT3) / 6;
-
-		if (ubFriendlyFireChance > MIN_CHANCE_TO_ACCIDENTALLY_HIT_SOMEONE)
-			bMyCTGT = 1;
+			// Ground value is most important.
+			bMyCTGT = (3 * bMyCTGT1 + 2 * bMyCTGT2 + bMyCTGT3) / 6;
+			if (ubFriendlyFireChance > MIN_CHANCE_TO_ACCIDENTALLY_HIT_SOMEONE)
+				bMyCTGT = 1;
+		}
 	}
 
 	// sevenfm: estimate CTH
@@ -529,8 +610,10 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 	if (pMe->aiData.bUnderFire || pMe->usSoldierFlagMask2 & SOLDIER_ATTACKED_THIS_TURN)
 		fMovementPenalty = TRUE;
 
-	ubHisCTH = AIEstimateCTH(pHim, pMe, sHisGridNo, sMyGridNo, fMovementPenalty);
-	ubMyCTH = AIEstimateCTH(pMe, pHim, sMyGridNo, sHisGridNo, FALSE);
+	if (fHisRanged)
+		ubHisCTH = AIEstimateCTH(pHim, pMe, sHisGridNo, sMyGridNo, fMovementPenalty);
+	if (fMyRanged)
+		ubMyCTH = AIEstimateCTH(pMe, pHim, sMyGridNo, sHisGridNo, FALSE);
 
 	ubShootingChance = 100;
 	if (ubFriendlyFireChance > 0)
@@ -571,26 +654,8 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 		pHim->dYPos = dHisY;				// and the 'y'
 	}
 
-	// find sight at current spot
-	usTrueState = pMe->usAnimState;
-	pMe->usAnimState = STANDING;
-	if (LOS_Soldier(pMe, pHim, LOS_READY, CALC_FROM_ALL_DIRS))
-	{
-		fMyCurrentSight = TRUE;
-	}
-	pMe->usAnimState = usTrueState;
-
-	usTrueState = pHim->usAnimState;
-	pHim->usAnimState = STANDING;
-	//if (LOS_Soldier(pHim, pMe, LOS_READY, sHisSightRange))
-	if (LOS_Soldier(pHim, pMe, LOS_UNREADY, CALC_FROM_ALL_DIRS))
-	{
-		fHisCurrentSight = TRUE;
-	}
-	pHim->usAnimState = usTrueState;
-
 	// sevenfm: special calculations for zombies: zombie is very dangerous at close range
-	if( pHim->IsZombie() || !fHisGun )
+	if (!fHisRanged)
 	{
 		if( sNewDistance < TACTICAL_RANGE / 2 )
 		{
@@ -602,11 +667,10 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 			// 25 - 0
 			bHisCTGT = 100 * TACTICAL_RANGE * TACTICAL_RANGE / (16 * sNewDistance * sNewDistance);
 		}
-		ubHisCTH = 100;
 	}
 
 	// sevenfm: if soldier has no gun, use different calculation
-	if( pMe->IsZombie() || !fMyGun )
+	if (!fMyRanged)
 	{
 		if (sNewDistance < TACTICAL_RANGE / 2)
 		{
@@ -616,7 +680,6 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 		{
 			bMyCTGT = 100 * TACTICAL_RANGE * TACTICAL_RANGE / (16 * sNewDistance * sNewDistance);
 		}
-		ubMyCTH = 100;
 	}
 
 	// these values should be < 1 million each
@@ -642,8 +705,9 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 		iMyPosValue += 10 * iMyPosValue * __min(200, iRange) / (200 * 100);
 	}
 
-	fMyCover = AnyCoverFromSpot(sMyGridNo, bMyLevel, sHisGridNo, bHisLevel);
-	fMyCurrentCover = AnyCoverFromSpot(sMyRealGridNo, bMyLevel, sHisGridNo, bHisLevel);	
+	fMyCover = sMyGridNo == sMyRealGridNo ? ThreatValues.fMyCurrentCover :
+		AnyCoverFromSpot(sMyGridNo, bMyLevel, sHisGridNo, bHisLevel);
+	const BOOLEAN fMyCurrentCover = ThreatValues.fMyCurrentCover;
 	fEnemyCover = AnyCoverFromSpot(sHisGridNo, bHisLevel, sMyGridNo, bMyLevel);
 
 	// add penalty to enemy position, bonus to my position if soldier has cover at spot
@@ -724,12 +788,16 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 
 	// instead of dividing by number of seen enemies, use weight function based on distance and estimated CTH
 	// find chance that I will attack this enemy
-	UINT8 ubMyChance = AIEstimateAttackWeight(pMe, sMyGridNo, pHim, sHisGridNo);
+	if (!AttackWeights.fReady)
+		CalcCoverAttackWeights(pMe, sMyGridNo, AttackWeights);
+	UINT8 ubMyChance = 100;
+	if (AttackWeights.ubTotalWeight > 0)
+		ubMyChance = __max(1, 100 * AttackWeights.ubWeight[pHim->ubID] / AttackWeights.ubTotalWeight);
 	iMyPosValue = iMyPosValue * ubMyChance / 100;
 
 	// find chance that this enemy will attack me
-	UINT8 ubHisChance = AIEstimateAttackWeight(pHim, sHisGridNo, pMe, sMyGridNo);
-	iHisPosValue = iHisPosValue * ubHisChance / 100;
+	// AIEstimateAttackWeight ignores its sMySpot arg (uses KnownLocation/pMe->sGridNo when OOB, and pMe->sGridNo is restored to sMyRealGridNo before it runs).
+	iHisPosValue = iHisPosValue * ThreatValues.ubHisChance / 100;
 
 	// if my positional value is worth something at all here
 	if (iMyPosValue > 0)
@@ -945,10 +1013,7 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 	UINT8	ubNearbyFriends;
 	BOOLEAN fProneCover;
 	BOOLEAN fSightCover;
-	BOOLEAN fCanSeeEnemy;
-	BOOLEAN fCanSeeThisEnemy;
 	BOOLEAN fAnyCover;
-	BOOLEAN fCanAttack;
 	UINT8	ubDiff = SoldierDifficultyLevel( pSoldier );
 	INT32	iRCD = RangeChangeDesire(pSoldier);
 
@@ -1078,16 +1143,20 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 		return(sBestCover);
 	}
 
-	// log threats
+	CoverThreatCache ThreatValues[MAXMERCS];
 	for (uiLoop = 0; uiLoop < guiThreatCnt; uiLoop++)
 	{
-		//DebugCover(pSoldier, String("[%d] Spot %d Level %d AP %d Certainty %d Value %d Personal %d Public %d", Threat[uiLoop].pOpponent->ubID, Threat[uiLoop].sGridNo, Threat[uiLoop].bLevel, Threat[uiLoop].iAPs, Threat[uiLoop].iCertainty, Threat[uiLoop].iValue, Threat[uiLoop].bPersonalKnowledge, Threat[uiLoop].bPublicKnowledge));
+		const THREATTYPE &Opponent = Threat[uiLoop];
+		// AIEstimateAttackWeight ignores its sMySpot arg (uses KnownLocation/pMe->sGridNo when OOB, and pMe->sGridNo is restored to sMyRealGridNo before it runs).
+		ThreatValues[uiLoop].ubHisChance = AIEstimateAttackWeight(Opponent.pOpponent, Opponent.sGridNo, pSoldier, pSoldier->sGridNo);
+		ThreatValues[uiLoop].fMyCurrentCover = AnyCoverFromSpot(pSoldier->sGridNo, pSoldier->pathing.bLevel, Opponent.sGridNo, Opponent.bLevel);
 	}
 
 	// calculate our current cover value in the place we are now, since the
 	// cover we are searching for must be better than what we have now!
 	iCurrentCoverValue = 0;
 	iCurrentScale = 0;
+	CoverAttackWeights CurrentAttackWeights;
 
 	// for every opponent that threatens, consider this spot's cover vs. him
 	for (uiLoop = 0; uiLoop < guiThreatCnt; uiLoop++)
@@ -1096,9 +1165,17 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 		if (Threat[uiLoop].iOrigRange <= MAX_THREAT_RANGE)
 		{
 			// add this opponent's cover value to our current total cover value
-			iCurrentCoverValue += CalcCoverValue(pSoldier,pSoldier->sGridNo,iMyThreatValue,pSoldier->bActionPoints,uiLoop,Threat[uiLoop].iOrigRange,&iCurrentScale);
+			iCurrentCoverValue += CalcCoverValue(pSoldier, pSoldier->sGridNo, iMyThreatValue, pSoldier->bActionPoints,
+				uiLoop, Threat[uiLoop].iOrigRange, &iCurrentScale, ThreatValues[uiLoop], CurrentAttackWeights);
 		}
 	}
+
+	const BOOLEAN fOriginalDeepWater = DeepWater(pSoldier->sGridNo, pSoldier->pathing.bLevel);
+	const BOOLEAN fOriginalWater = Water(pSoldier->sGridNo, pSoldier->pathing.bLevel);
+	const BOOLEAN fOriginalNearExplosive = FindNearbyExplosiveStructure(pSoldier->sGridNo, pSoldier->pathing.bLevel);
+	const UINT8 ubOriginalCorpseWarning = CorpseWarning(pSoldier, pSoldier->sGridNo, pSoldier->pathing.bLevel);
+	const BOOLEAN fOriginalInLightAtNight = InLightAtNight(pSoldier->sGridNo, pSoldier->pathing.bLevel);
+	const UINT8 ubOriginalRedSmokeDanger = RedSmokeDanger(pSoldier->sGridNo, pSoldier->pathing.bLevel);
 
 	// check sight cover
 	fProneCover = SightCoverAtSpot(pSoldier, pSoldier->sGridNo, ANIM_PRONE, FALSE);
@@ -1140,7 +1217,7 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 
 	// sevenfm: penalize locations with fresh corpses
 	//if(GetNearestRottingCorpseAIWarning( pSoldier->sGridNo ) > 0)
-	if( CorpseWarning(pSoldier, pSoldier->sGridNo, pSoldier->pathing.bLevel) )
+	if (ubOriginalCorpseWarning)
 	{
 		iCurrentCoverValue -= abs(iCurrentCoverValue) / (8-ubDiff);
 	}
@@ -1148,7 +1225,7 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 	// bonus to location if no one attacked it
 	if (pSoldier->aiData.bUnderFire &&
 		fAnyCover &&
-		!CorpseWarning(pSoldier, pSoldier->sGridNo, pSoldier->pathing.bLevel) &&
+		!ubOriginalCorpseWarning &&
 		//!AICheckUnderAttack(pSoldier, pSoldier->sGridNo, FALSE) &&
 		!AICheckSpotUnderAttack(pSoldier, pSoldier->sGridNo, FALSE))
 	{
@@ -1169,7 +1246,7 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 	}
 
 	// sevenfm: penalize locations near red smoke
-	iCurrentCoverValue -= abs(iCurrentCoverValue) * RedSmokeDanger(pSoldier->sGridNo, pSoldier->pathing.bLevel) / 100;
+	iCurrentCoverValue -= abs(iCurrentCoverValue) * ubOriginalRedSmokeDanger / 100;
 
 	// sevenfm: for DEFENSIVE, bonus 25% in buildings
 	if( pSoldier->aiData.bAttitude == DEFENSIVE &&
@@ -1186,13 +1263,13 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 	}
 
 	// sevenfm: penalize water
-	if( Water(pSoldier->sGridNo, pSoldier->pathing.bLevel) )
+	if (fOriginalWater)
 	{
 		iCurrentCoverValue -= abs(iCurrentCoverValue) / 2;
 	}
 
 	// penalty near explosive structures
-	if (FindNearbyExplosiveStructure(pSoldier->sGridNo, pSoldier->pathing.bLevel))
+	if (fOriginalNearExplosive)
 	{
 		iCurrentCoverValue -= 4 * abs(iCurrentCoverValue) / (8 - ubDiff);
 	}
@@ -1290,6 +1367,9 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 	// so we don't consider it
 	gpWorldLevelData[pSoldier->sGridNo].uiFlags &= ~(MAPELEMENT_REACHABLE);
 
+	const BOOLEAN fHasGun = AICheckHasGun(pSoldier);
+	const INT32 iGunRange = fAttack && fHasGun ? AIGunRange(pSoldier) : 0;
+
 	// SET UP DOUBLE-LOOP TO STEP THROUGH POTENTIAL GRID #s
 	for (sYOffset = -sMaxUp; sYOffset <= sMaxDown; sYOffset++)
 	{
@@ -1350,16 +1430,14 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 			}
 
 			// sevenfm: avoid deep water if not in deep water already
-			if (DeepWater(sGridNo, pSoldier->pathing.bLevel) &&
-				!DeepWater(pSoldier->sGridNo, pSoldier->pathing.bLevel))
+			if (!fOriginalDeepWater && DeepWater(sGridNo, pSoldier->pathing.bLevel))
 			{
 				//DebugCover(pSoldier, String("deep water"));
 				continue;
 			}
 
 			// sevenfm: avoid water if not in water already
-			if (Water(sGridNo, pSoldier->pathing.bLevel) &&
-				!Water(pSoldier->sGridNo, pSoldier->pathing.bLevel) )
+			if (!fOriginalWater && Water(sGridNo, pSoldier->pathing.bLevel))
 			{
 				//DebugCover(pSoldier, String("water"));
 				continue;
@@ -1373,7 +1451,7 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 			}
 
 			// avoid taking cover near explosive structures
-			if (FindNearbyExplosiveStructure(sGridNo, pSoldier->pathing.bLevel) && !FindNearbyExplosiveStructure(pSoldier->sGridNo, pSoldier->pathing.bLevel))
+			if (!fOriginalNearExplosive && FindNearbyExplosiveStructure(sGridNo, pSoldier->pathing.bLevel))
 			{
 				continue;
 			}
@@ -1436,7 +1514,7 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 
 			// sevenfm: in RED/BLACK state, skip location if no prone cover and not enough APs for attack
 			if (pSoldier->aiData.bAlertStatus >= STATUS_RED &&
-				AICheckHasGun(pSoldier) &&
+				fHasGun &&
 				!fRushAttack &&
 				!fAggressiveAI &&
 				!fProneCover &&
@@ -1458,7 +1536,7 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 				pSoldier->aiData.bUnderFire &&
 				!TileIsOutOfBounds(sClosestOpponent) &&
 				PythSpacesAway(sGridNo, sClosestOpponent) > AIGunRange(pSoldier) + DAY_VISION_RANGE / 2 &&
-				!CountFriendsBlack(pSoldier, sClosestOpponent) )
+				!fFriendsBlack )
 			{
 				//DebugCover(pSoldier, String("in RED state, no unlimited sight cover (has original sight cover) and enemy is beyond weapon range"));
 				continue;
@@ -1468,14 +1546,14 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 			if (pSoldier->aiData.bAlertStatus == STATUS_RED &&
 				!fRushAttack &&
 				!fAggressiveAI &&
+				!ubOriginalCorpseWarning &&
 				!InSmoke(sGridNo, pSoldier->pathing.bLevel, FALSE) &&
 				CorpseWarning(pSoldier, sGridNo, pSoldier->pathing.bLevel) &&
-				!CorpseWarning(pSoldier, pSoldier->sGridNo, pSoldier->pathing.bLevel) &&
 				(fOriginalProneCover || fOriginalAnyCover || InARoom(pSoldier->sGridNo, NULL) && pSoldier->pathing.bLevel == 0) &&
 				!pSoldier->aiData.bUnderFire &&
 				!TileIsOutOfBounds(sClosestOpponent) &&
-				!CountFriendsBlack(pSoldier, sClosestOpponent) &&
-				!AICheckSuccessfulAttack(pSoldier, TRUE))
+				!fFriendsBlack &&
+				!fSuccessfulAttack)
 			{
 				//DebugCover(pSoldier, String("in RED state, skip locations with fresh corpses"));
 				continue;
@@ -1484,13 +1562,13 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 			// sevenfm: in RED state, skip light at night
 			if (pSoldier->aiData.bAlertStatus == STATUS_RED &&
 				!fRushAttack &&
+				!fOriginalInLightAtNight &&
 				!InSmoke(sGridNo, pSoldier->pathing.bLevel, FALSE) &&
 				InLightAtNight(sGridNo, pSoldier->pathing.bLevel) &&
-				!InLightAtNight(pSoldier->sGridNo, pSoldier->pathing.bLevel) &&
 				(fOriginalProneCover || fOriginalAnyCover || InARoom(pSoldier->sGridNo, NULL) && pSoldier->pathing.bLevel == 0) &&
 				!pSoldier->aiData.bUnderFire &&
 				!TileIsOutOfBounds(sClosestOpponent) &&
-				!CountFriendsBlack(pSoldier, sClosestOpponent))
+				!fFriendsBlack)
 			{
 				//DebugCover(pSoldier, String("in RED state, skip locations with fresh corpses"));
 				continue;
@@ -1504,7 +1582,7 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 			}
 
 			// avoid moving into red smoke
-			if (RedSmokeDanger(sGridNo, pSoldier->pathing.bLevel) && !RedSmokeDanger(pSoldier->sGridNo, pSoldier->pathing.bLevel))
+			if (!ubOriginalRedSmokeDanger && RedSmokeDanger(sGridNo, pSoldier->pathing.bLevel))
 			{
 				//DebugCover(pSoldier, String("moving into red smoke, skip"));
 				continue;
@@ -1515,36 +1593,37 @@ INT32 FindBestNearbyCover(SOLDIERTYPE *pSoldier, INT32 *piPercentBetter, INT8 bR
 			iCoverValue = 0;
 			iCoverScale = 0;
 
-			// sevenfm: check sight cover
-			fCanSeeEnemy = FALSE;
-			fCanAttack = FALSE;
+			CoverAttackWeights AttackWeights;
+			BOOLEAN fCanAttack = FALSE;
 
 			//StartCachingLOS();
 			// for every opponent that threatens, consider this spot's cover vs. him
 			for (uiLoop = 0; uiLoop < guiThreatCnt; uiLoop++)
 			{
+				const THREATTYPE &Opponent = Threat[uiLoop];
 				// calculate the range we would be at from this opponent
-				iThreatRange = GetRangeInCellCoordsFromGridNoDiff( sGridNo, Threat[uiLoop].sGridNo );
+				iThreatRange = GetRangeInCellCoordsFromGridNoDiff(sGridNo, Opponent.sGridNo);
 
 				// if this threat would be within 20 tiles, count it
 				if (iThreatRange <= MAX_THREAT_RANGE)
 				{
-					iCoverValue += CalcCoverValue( pSoldier, sGridNo, iMyThreatValue, pSoldier->bActionPoints - iPathCost, uiLoop, iThreatRange, &iCoverScale);
+					iCoverValue += CalcCoverValue(pSoldier, sGridNo, iMyThreatValue, pSoldier->bActionPoints - iPathCost,
+						uiLoop, iThreatRange, &iCoverScale, ThreatValues[uiLoop], AttackWeights);
 				}
 
-				fCanSeeThisEnemy = FALSE;
-				// check if soldier will be able to see any recently seen/heard opponent at new spot
-				if( (Threat[uiLoop].bPersonalKnowledge == SEEN_CURRENTLY ||	Threat[uiLoop].bPersonalKnowledge == SEEN_THIS_TURN || Threat[uiLoop].bPersonalKnowledge == HEARD_THIS_TURN || Threat[uiLoop].bPublicKnowledge == SEEN_CURRENTLY ||
-					(Threat[uiLoop].bPersonalKnowledge == SEEN_LAST_TURN || Threat[uiLoop].bPersonalKnowledge == HEARD_LAST_TURN) && Threat[uiLoop].sGridNo == Threat[uiLoop].pOpponent->sGridNo && Threat[uiLoop].bLevel == Threat[uiLoop].pOpponent->pathing.bLevel || Threat[uiLoop].pOpponent->ubID == pSoldier->ubPreviousAttackerID) &&
-					LOS_SoldierPos(pSoldier, sGridNo, pSoldier->pathing.bLevel, ANIM_STAND, Threat[uiLoop].pOpponent, Threat[uiLoop].sGridNo, Threat[uiLoop].bLevel, Threat[uiLoop].pOpponent->AnimEndHeight(), LOS_NORMAL, CALC_FROM_ALL_DIRS))
-				{
-					fCanSeeThisEnemy = TRUE;
-					fCanSeeEnemy = TRUE;
-				}
-
-				if( AICheckHasGun(pSoldier) &&
-					PythSpacesAway(Threat[uiLoop].sGridNo, sGridNo) <= AIGunRange(pSoldier) * 3 / 2 &&
-					fCanSeeThisEnemy )
+				// Check if this tile offers a shot at a recently seen or heard opponent.
+				if (fAttack && !fCanAttack && fHasGun &&
+					PythSpacesAway(Opponent.sGridNo, sGridNo) <= iGunRange * 3 / 2 &&
+					(Opponent.bPersonalKnowledge == SEEN_CURRENTLY ||
+						Opponent.bPersonalKnowledge == SEEN_THIS_TURN ||
+						Opponent.bPersonalKnowledge == HEARD_THIS_TURN ||
+						Opponent.bPublicKnowledge == SEEN_CURRENTLY ||
+						((Opponent.bPersonalKnowledge == SEEN_LAST_TURN || Opponent.bPersonalKnowledge == HEARD_LAST_TURN) &&
+							Opponent.sGridNo == Opponent.pOpponent->sGridNo &&
+							Opponent.bLevel == Opponent.pOpponent->pathing.bLevel) ||
+						Opponent.pOpponent->ubID == pSoldier->ubPreviousAttackerID) &&
+					LOS_SoldierPos(pSoldier, sGridNo, pSoldier->pathing.bLevel, ANIM_STAND,
+						Opponent.pOpponent, Opponent.sGridNo, Opponent.bLevel, Opponent.pOpponent->AnimEndHeight(), LOS_NORMAL, CALC_FROM_ALL_DIRS))
 				{
 					fCanAttack = TRUE;
 				}

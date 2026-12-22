@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: optimize XML character accumulation and tag dispatch.
 // Modified 2026-12-14 by the JA2 Native Port contributors: handle item XML allocation failure before reading.
 // Modified 2026-12-13 by the JA2 Native Port contributors: support Legion 2's separate localized item names.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
@@ -54,6 +55,7 @@ struct
 	PARSE_STAGE	curElement;
 
 	CHAR8		szCharData[MAX_CHAR_DATA_LENGTH+1];
+	size_t		charDataLen;
 	INVTYPE		curItem;
 	INVTYPE *	curArray;
 	UINT32			maxArraySize;
@@ -97,7 +99,7 @@ itemStartElementHandle(void *userData, const XML_Char *name, const XML_Char **at
 
 			pData->maxReadDepth++; //we are not skipping this element
 		}
-		else if(strcmp(name, "ITEM") == 0 && pData->curElement == ELEMENT_LIST)
+		else if((name[0] == 'I' && strcmp(name, "ITEM") == 0) && pData->curElement == ELEMENT_LIST)
 		{
 			pData->curElement = ELEMENT;
 
@@ -131,191 +133,191 @@ itemStartElementHandle(void *userData, const XML_Char *name, const XML_Char **at
 		}
 		else if (pData->curElement == ELEMENT && pData->namedItemsBegin)
 		{
-			if (strcmp(name, "ItemIndex") == 0 || strcmp(name, "uiIndex") == 0 ||
-			    strcmp(name, "szItemName") == 0 ||
-			    strcmp(name, "szLongItemName") == 0 || strcmp(name, "szItemDesc") == 0 ||
-			    strcmp(name, "szBRName") == 0 || strcmp(name, "szBRDesc") == 0)
+			if ((name[0] == 'I' && strcmp(name, "ItemIndex") == 0) || (name[0] == 'u' && strcmp(name, "uiIndex") == 0) ||
+			    (name[0] == 's' && strcmp(name, "szItemName") == 0) ||
+			    (name[0] == 's' && strcmp(name, "szLongItemName") == 0) || (name[0] == 's' && strcmp(name, "szItemDesc") == 0) ||
+			    (name[0] == 's' && strcmp(name, "szBRName") == 0) || (name[0] == 's' && strcmp(name, "szBRDesc") == 0))
 			{
 				pData->curElement = ELEMENT_PROPERTY;
 				++pData->maxReadDepth;
 			}
 		}
 		else if(pData->curElement == ELEMENT &&
-				(strcmp(name, "uiIndex") == 0 ||
-				strcmp(name, "szItemName") == 0 ||
-				strcmp(name, "szLongItemName") == 0 ||
-				strcmp(name, "szItemDesc") == 0 ||
-				strcmp(name, "szBRName") == 0 ||
-				strcmp(name, "szBRDesc") == 0 ||
-				strcmp(name, "usItemClass") == 0 ||
-				strcmp(name, "nasAttachmentClass") == 0 ||
-				strcmp(name, "nasLayoutClass") == 0 ||
-				strcmp(name, "AvailableAttachmentPoint") == 0 ||
-				strcmp(name, "AttachmentPoint") == 0 ||
-				strcmp(name, "AttachToPointAPCost") == 0 ||
-				strcmp(name, "ubClassIndex") == 0 ||
-				strcmp(name, "ubCursor") == 0 ||
-				strcmp(name, "bSoundType") == 0 ||
-				strcmp(name, "ubGraphicType") == 0 ||
-				strcmp(name, "ubGraphicNum") == 0 ||
-				strcmp(name, "ubWeight") == 0 ||
-				strcmp(name, "ubPerPocket") == 0 ||
-				strcmp(name, "ItemSize") == 0 ||
-				strcmp(name, "usPrice") == 0 ||
-				strcmp(name, "ubCoolness") == 0 ||
-				strcmp(name, "bReliability") == 0 ||
-				strcmp(name, "bRepairEase") == 0 ||
-				strcmp(name, "Damageable") == 0 ||
-				strcmp(name, "Repairable") == 0 ||
-				strcmp(name, "WaterDamages") == 0 ||
-				strcmp(name, "Metal") == 0 ||
-				strcmp(name, "Sinks") == 0 ||
-				strcmp(name, "ShowStatus") == 0 ||
-				strcmp(name, "HiddenAddon") == 0 ||
-				strcmp(name, "TwoHanded") == 0 ||
-				strcmp(name, "NotBuyable") == 0 ||
-				strcmp(name, "Attachment") == 0 ||
-				strcmp(name, "HiddenAttachment") == 0 ||
-				strcmp(name, "BigGunList") == 0 ||
-				strcmp(name, "NotInEditor") == 0 ||
-				strcmp(name, "DefaultUndroppable") == 0 ||
-				strcmp(name, "Unaerodynamic") == 0 ||
-				strcmp(name, "Electronic") == 0 ||
-				strcmp(name, "Inseparable") == 0 ||
-				strcmp(name, "BR_NewInventory") == 0 ||
-				strcmp(name, "BR_UsedInventory") == 0 ||
-				strcmp(name, "BR_ROF") == 0 ||
-				strcmp(name, "PercentNoiseReduction") == 0 ||
-				strcmp(name, "Bipod") == 0 ||
-				strcmp(name, "BestLaserRange") == 0 ||
-				strcmp(name, "ToHitBonus") == 0 ||
-				strcmp(name, "RangeBonus") == 0 ||
-				strcmp(name, "PercentRangeBonus") == 0 ||
-				strcmp(name, "AimBonus") == 0 ||
-				strcmp(name, "MinRangeForAimBonus") == 0 ||
-				strcmp(name, "PercentAPReduction") == 0 ||
-				strcmp(name, "PercentStatusDrainReduction") == 0 ||
-				strcmp(name, "GrenadeLauncher") == 0 ||
-				strcmp(name, "Duckbill") == 0 ||
-				strcmp(name, "Detonator") == 0 ||
-				strcmp(name, "RemoteDetonator") == 0 ||
-				strcmp(name, "HideMuzzleFlash") == 0 ||
-				strcmp(name, "Alcohol") == 0 ||
-				strcmp(name, "GasMask") == 0 ||
-				strcmp(name, "Hardware") == 0 ||
-				strcmp(name, "Medical") == 0 ||
-				strcmp(name, "DamageBonus") == 0 ||
-				strcmp(name, "MeleeDamageBonus") == 0 ||
-				strcmp(name, "Mortar") == 0 ||
-				strcmp(name, "RocketLauncher") == 0 ||
-				strcmp(name, "SingleShotRocketLauncher") == 0 ||
-				strcmp(name, "DiscardedLauncherItem") == 0 ||
-				strcmp(name, "BrassKnuckles") == 0 ||
-				strcmp(name, "BloodiedItem") == 0 ||
-				strcmp(name, "Crowbar") == 0 ||
-				strcmp(name, "GLGrenade") == 0 ||
-				strcmp(name, "FlakJacket") == 0 ||
-				strcmp(name, "HearingRangeBonus") == 0 ||
-				strcmp(name, "VisionRangeBonus") == 0 ||
-				strcmp(name, "NightVisionRangeBonus") == 0 ||
-				strcmp(name, "DayVisionRangeBonus") == 0 ||
-				strcmp(name, "CaveVisionRangeBonus") == 0 ||
-				strcmp(name, "BrightLightVisionRangeBonus") == 0 ||
-				strcmp(name, "ItemSizeBonus") == 0 ||
-				strcmp(name, "LeatherJacket") == 0 ||
-				strcmp(name, "NeedsBatteries") == 0 ||
-				strcmp(name, "Batteries") == 0 ||
-				strcmp(name, "XRay") == 0 ||
-				strcmp(name, "WireCutters") == 0 ||
-				strcmp(name, "Toolkit") == 0 ||
-				strcmp(name, "Canteen") == 0 ||
-				strcmp(name, "Jar") == 0 ||
-				strcmp(name, "CanAndString") == 0 ||
-				strcmp(name, "Marbles") == 0 ||
-				strcmp(name, "Walkman") == 0 ||
-				strcmp(name, "RemoteTrigger") == 0 ||
-				strcmp(name, "RobotRemoteControl") == 0 ||
-				strcmp(name, "CamouflageKit") == 0 ||
-				strcmp(name, "LocksmithKit") == 0 ||
-				strcmp(name, "Mine") == 0 ||
-				strcmp(name, "GasCan") == 0 ||
-				strcmp(name, "ContainsLiquid") == 0 ||
-				strcmp(name, "Rock") == 0 ||
-				strcmp(name, "LockBomb") == 0 ||
-				strcmp(name, "Flare") == 0 ||
-				strcmp(name, "MetalDetector") == 0 ||
-				strcmp(name, "FingerPrintID") == 0 ||
-				strcmp(name, "Cannon") == 0 ||
-				strcmp(name, "RocketRifle") == 0 ||
-				strcmp(name, "MedicalKit") == 0 ||
-				strcmp(name, "FirstAidKit") == 0 ||
-				strcmp(name, "MagSizeBonus") == 0 ||
-				strcmp(name, "PercentAutofireAPReduction") == 0 ||
-				strcmp(name, "PercentBurstFireAPReduction") == 0 ||
-				strcmp(name, "AutoFireToHitBonus") == 0 ||
-				strcmp(name, "APBonus") == 0 ||
-				strcmp(name, "RateOfFireBonus") == 0 ||
-				strcmp(name, "BurstSizeBonus") == 0 ||
-				strcmp(name, "PercentReadyTimeAPReduction") == 0 ||
-				strcmp(name, "PercentReloadTimeAPReduction") == 0 ||
-				strcmp(name, "BulletSpeedBonus") == 0 ||
-				strcmp(name, "BurstToHitBonus") == 0 ||
-				strcmp(name, "ThermalOptics") == 0 ||
-				strcmp(name, "PercentTunnelVision") == 0 ||
-				strcmp(name, "DefaultAttachment") == 0 ||
-				strcmp(name, "CamoBonus") == 0 ||
-				strcmp(name, "UrbanCamoBonus") == 0 ||
-				strcmp(name, "DesertCamoBonus") == 0 ||
-				strcmp(name, "SnowCamoBonus") == 0 ||
-				strcmp(name, "StealthBonus") == 0 ||
-				strcmp(name, "SciFi") == 0 ||
-				strcmp(name, "NewInv") == 0 ||
-				strcmp(name, "AttachmentSystem") == 0 ||
+				((name[0] == 'u' && strcmp(name, "uiIndex") == 0) ||
+				(name[0] == 's' && strcmp(name, "szItemName") == 0) ||
+				(name[0] == 's' && strcmp(name, "szLongItemName") == 0) ||
+				(name[0] == 's' && strcmp(name, "szItemDesc") == 0) ||
+				(name[0] == 's' && strcmp(name, "szBRName") == 0) ||
+				(name[0] == 's' && strcmp(name, "szBRDesc") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usItemClass") == 0) ||
+				(name[0] == 'n' && strcmp(name, "nasAttachmentClass") == 0) ||
+				(name[0] == 'n' && strcmp(name, "nasLayoutClass") == 0) ||
+				(name[0] == 'A' && strcmp(name, "AvailableAttachmentPoint") == 0) ||
+				(name[0] == 'A' && strcmp(name, "AttachmentPoint") == 0) ||
+				(name[0] == 'A' && strcmp(name, "AttachToPointAPCost") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubClassIndex") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubCursor") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bSoundType") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubGraphicType") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubGraphicNum") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubWeight") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubPerPocket") == 0) ||
+				(name[0] == 'I' && strcmp(name, "ItemSize") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usPrice") == 0) ||
+				(name[0] == 'u' && strcmp(name, "ubCoolness") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bReliability") == 0) ||
+				(name[0] == 'b' && strcmp(name, "bRepairEase") == 0) ||
+				(name[0] == 'D' && strcmp(name, "Damageable") == 0) ||
+				(name[0] == 'R' && strcmp(name, "Repairable") == 0) ||
+				(name[0] == 'W' && strcmp(name, "WaterDamages") == 0) ||
+				(name[0] == 'M' && strcmp(name, "Metal") == 0) ||
+				(name[0] == 'S' && strcmp(name, "Sinks") == 0) ||
+				(name[0] == 'S' && strcmp(name, "ShowStatus") == 0) ||
+				(name[0] == 'H' && strcmp(name, "HiddenAddon") == 0) ||
+				(name[0] == 'T' && strcmp(name, "TwoHanded") == 0) ||
+				(name[0] == 'N' && strcmp(name, "NotBuyable") == 0) ||
+				(name[0] == 'A' && strcmp(name, "Attachment") == 0) ||
+				(name[0] == 'H' && strcmp(name, "HiddenAttachment") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BigGunList") == 0) ||
+				(name[0] == 'N' && strcmp(name, "NotInEditor") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DefaultUndroppable") == 0) ||
+				(name[0] == 'U' && strcmp(name, "Unaerodynamic") == 0) ||
+				(name[0] == 'E' && strcmp(name, "Electronic") == 0) ||
+				(name[0] == 'I' && strcmp(name, "Inseparable") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BR_NewInventory") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BR_UsedInventory") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BR_ROF") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentNoiseReduction") == 0) ||
+				(name[0] == 'B' && strcmp(name, "Bipod") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BestLaserRange") == 0) ||
+				(name[0] == 'T' && strcmp(name, "ToHitBonus") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RangeBonus") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentRangeBonus") == 0) ||
+				(name[0] == 'A' && strcmp(name, "AimBonus") == 0) ||
+				(name[0] == 'M' && strcmp(name, "MinRangeForAimBonus") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentAPReduction") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentStatusDrainReduction") == 0) ||
+				(name[0] == 'G' && strcmp(name, "GrenadeLauncher") == 0) ||
+				(name[0] == 'D' && strcmp(name, "Duckbill") == 0) ||
+				(name[0] == 'D' && strcmp(name, "Detonator") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RemoteDetonator") == 0) ||
+				(name[0] == 'H' && strcmp(name, "HideMuzzleFlash") == 0) ||
+				(name[0] == 'A' && strcmp(name, "Alcohol") == 0) ||
+				(name[0] == 'G' && strcmp(name, "GasMask") == 0) ||
+				(name[0] == 'H' && strcmp(name, "Hardware") == 0) ||
+				(name[0] == 'M' && strcmp(name, "Medical") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DamageBonus") == 0) ||
+				(name[0] == 'M' && strcmp(name, "MeleeDamageBonus") == 0) ||
+				(name[0] == 'M' && strcmp(name, "Mortar") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RocketLauncher") == 0) ||
+				(name[0] == 'S' && strcmp(name, "SingleShotRocketLauncher") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DiscardedLauncherItem") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BrassKnuckles") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BloodiedItem") == 0) ||
+				(name[0] == 'C' && strcmp(name, "Crowbar") == 0) ||
+				(name[0] == 'G' && strcmp(name, "GLGrenade") == 0) ||
+				(name[0] == 'F' && strcmp(name, "FlakJacket") == 0) ||
+				(name[0] == 'H' && strcmp(name, "HearingRangeBonus") == 0) ||
+				(name[0] == 'V' && strcmp(name, "VisionRangeBonus") == 0) ||
+				(name[0] == 'N' && strcmp(name, "NightVisionRangeBonus") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DayVisionRangeBonus") == 0) ||
+				(name[0] == 'C' && strcmp(name, "CaveVisionRangeBonus") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BrightLightVisionRangeBonus") == 0) ||
+				(name[0] == 'I' && strcmp(name, "ItemSizeBonus") == 0) ||
+				(name[0] == 'L' && strcmp(name, "LeatherJacket") == 0) ||
+				(name[0] == 'N' && strcmp(name, "NeedsBatteries") == 0) ||
+				(name[0] == 'B' && strcmp(name, "Batteries") == 0) ||
+				(name[0] == 'X' && strcmp(name, "XRay") == 0) ||
+				(name[0] == 'W' && strcmp(name, "WireCutters") == 0) ||
+				(name[0] == 'T' && strcmp(name, "Toolkit") == 0) ||
+				(name[0] == 'C' && strcmp(name, "Canteen") == 0) ||
+				(name[0] == 'J' && strcmp(name, "Jar") == 0) ||
+				(name[0] == 'C' && strcmp(name, "CanAndString") == 0) ||
+				(name[0] == 'M' && strcmp(name, "Marbles") == 0) ||
+				(name[0] == 'W' && strcmp(name, "Walkman") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RemoteTrigger") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RobotRemoteControl") == 0) ||
+				(name[0] == 'C' && strcmp(name, "CamouflageKit") == 0) ||
+				(name[0] == 'L' && strcmp(name, "LocksmithKit") == 0) ||
+				(name[0] == 'M' && strcmp(name, "Mine") == 0) ||
+				(name[0] == 'G' && strcmp(name, "GasCan") == 0) ||
+				(name[0] == 'C' && strcmp(name, "ContainsLiquid") == 0) ||
+				(name[0] == 'R' && strcmp(name, "Rock") == 0) ||
+				(name[0] == 'L' && strcmp(name, "LockBomb") == 0) ||
+				(name[0] == 'F' && strcmp(name, "Flare") == 0) ||
+				(name[0] == 'M' && strcmp(name, "MetalDetector") == 0) ||
+				(name[0] == 'F' && strcmp(name, "FingerPrintID") == 0) ||
+				(name[0] == 'C' && strcmp(name, "Cannon") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RocketRifle") == 0) ||
+				(name[0] == 'M' && strcmp(name, "MedicalKit") == 0) ||
+				(name[0] == 'F' && strcmp(name, "FirstAidKit") == 0) ||
+				(name[0] == 'M' && strcmp(name, "MagSizeBonus") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentAutofireAPReduction") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentBurstFireAPReduction") == 0) ||
+				(name[0] == 'A' && strcmp(name, "AutoFireToHitBonus") == 0) ||
+				(name[0] == 'A' && strcmp(name, "APBonus") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RateOfFireBonus") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BurstSizeBonus") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentReadyTimeAPReduction") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentReloadTimeAPReduction") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BulletSpeedBonus") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BurstToHitBonus") == 0) ||
+				(name[0] == 'T' && strcmp(name, "ThermalOptics") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentTunnelVision") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DefaultAttachment") == 0) ||
+				(name[0] == 'C' && strcmp(name, "CamoBonus") == 0) ||
+				(name[0] == 'U' && strcmp(name, "UrbanCamoBonus") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DesertCamoBonus") == 0) ||
+				(name[0] == 'S' && strcmp(name, "SnowCamoBonus") == 0) ||
+				(name[0] == 'S' && strcmp(name, "StealthBonus") == 0) ||
+				(name[0] == 'S' && strcmp(name, "SciFi") == 0) ||
+				(name[0] == 'N' && strcmp(name, "NewInv") == 0) ||
+				(name[0] == 'A' && strcmp(name, "AttachmentSystem") == 0) ||
 				//zilpin: pellet spread patterns externalized in XML
-				strcmp(name, "spreadPattern") == 0 ||
+				(name[0] == 's' && strcmp(name, "spreadPattern") == 0) ||
 				// HEADROCK HAM 4: new NCTH variables.
-				strcmp(name, "ScopeMagFactor") == 0 ||
-				strcmp(name, "ProjectionFactor") == 0 ||
-				strcmp(name, "PercentAccuracyModifier") == 0 ||
-				strcmp(name, "RecoilModifierX") == 0 ||
-				strcmp(name, "RecoilModifierY") == 0 ||
-				strcmp(name, "PercentRecoilModifier") == 0 ||
-				strcmp(name, "barrel") == 0 ||
-				strcmp(name, "usOverheatingCooldownFactor") == 0 ||
-				strcmp(name, "overheatTemperatureModificator") == 0 ||
-				strcmp(name, "overheatCooldownModificator") == 0 ||
-				strcmp(name, "overheatJamThresholdModificator") == 0 ||
-				strcmp(name, "overheatDamageThresholdModificator") == 0 ||
-				strcmp(name, "AttachmentClass") == 0 ||
-				strcmp(name, "TripWireActivation") == 0 ||
-				strcmp(name, "TripWire") == 0 ||
-				strcmp(name, "Directional") == 0 ||
-				strcmp(name, "DrugType") == 0 ||
-				strcmp(name, "BlockIronSight") == 0 ||
-				strcmp(name, "PoisonPercentage") == 0 ||
-				strcmp(name, "ItemFlag") == 0 ||
-				strcmp(name, "FoodType") == 0 ||
-				strcmp(name, "DamageChance") == 0 ||
-				strcmp(name, "DirtIncreaseFactor") == 0 ||
+				(name[0] == 'S' && strcmp(name, "ScopeMagFactor") == 0) ||
+				(name[0] == 'P' && strcmp(name, "ProjectionFactor") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentAccuracyModifier") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RecoilModifierX") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RecoilModifierY") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentRecoilModifier") == 0) ||
+				(name[0] == 'b' && strcmp(name, "barrel") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usOverheatingCooldownFactor") == 0) ||
+				(name[0] == 'o' && strcmp(name, "overheatTemperatureModificator") == 0) ||
+				(name[0] == 'o' && strcmp(name, "overheatCooldownModificator") == 0) ||
+				(name[0] == 'o' && strcmp(name, "overheatJamThresholdModificator") == 0) ||
+				(name[0] == 'o' && strcmp(name, "overheatDamageThresholdModificator") == 0) ||
+				(name[0] == 'A' && strcmp(name, "AttachmentClass") == 0) ||
+				(name[0] == 'T' && strcmp(name, "TripWireActivation") == 0) ||
+				(name[0] == 'T' && strcmp(name, "TripWire") == 0) ||
+				(name[0] == 'D' && strcmp(name, "Directional") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DrugType") == 0) ||
+				(name[0] == 'B' && strcmp(name, "BlockIronSight") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PoisonPercentage") == 0) ||
+				(name[0] == 'I' && strcmp(name, "ItemFlag") == 0) ||
+				(name[0] == 'F' && strcmp(name, "FoodType") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DamageChance") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DirtIncreaseFactor") == 0) ||
 
-				strcmp(name, "fFlags") == 0 ||
+				(name[0] == 'f' && strcmp(name, "fFlags") == 0) ||
 				//JMich_SkillModifiers: Adding new flags
-				strcmp(name, "LockPickModifier") == 0 ||
-				strcmp(name, "CrowbarModifier") == 0 ||
-				strcmp(name, "DisarmModifier") == 0 ||
-				strcmp(name, "RepairModifier") == 0 ||
+				(name[0] == 'L' && strcmp(name, "LockPickModifier") == 0) ||
+				(name[0] == 'C' && strcmp(name, "CrowbarModifier") == 0) ||
+				(name[0] == 'D' && strcmp(name, "DisarmModifier") == 0) ||
+				(name[0] == 'R' && strcmp(name, "RepairModifier") == 0) ||
 				
-				strcmp(name, "usActionItemFlag") == 0 ||
-				strcmp(name, "clothestype") == 0 ||
-				strcmp(name, "randomitem") == 0 ||
-				strcmp(name, "randomitemcoolnessmodificator") == 0 ||
-				strcmp(name, "FlashLightRange") == 0 ||
-				strcmp(name, "ItemChoiceTimeSetting") == 0 ||
-				strcmp(name, "buddyitem") == 0 ||
-				strcmp(name, "SleepModifier") == 0 ||
-				strcmp(name, "usSpotting") == 0 ||
-				strcmp(name, "sBackpackWeightModifier") == 0 ||
-				strcmp(name, "fAllowClimbing") == 0 ||
+				(name[0] == 'u' && strcmp(name, "usActionItemFlag") == 0) ||
+				(name[0] == 'c' && strcmp(name, "clothestype") == 0) ||
+				(name[0] == 'r' && strcmp(name, "randomitem") == 0) ||
+				(name[0] == 'r' && strcmp(name, "randomitemcoolnessmodificator") == 0) ||
+				(name[0] == 'F' && strcmp(name, "FlashLightRange") == 0) ||
+				(name[0] == 'I' && strcmp(name, "ItemChoiceTimeSetting") == 0) ||
+				(name[0] == 'b' && strcmp(name, "buddyitem") == 0) ||
+				(name[0] == 'S' && strcmp(name, "SleepModifier") == 0) ||
+				(name[0] == 'u' && strcmp(name, "usSpotting") == 0) ||
+				(name[0] == 's' && strcmp(name, "sBackpackWeightModifier") == 0) ||
+				(name[0] == 'f' && strcmp(name, "fAllowClimbing") == 0) ||
 				strcmp(name, "diseaseprotectionface" ) == 0 ||
 				strcmp(name, "diseaseprotectionhand" ) == 0))
 		{
@@ -326,18 +328,18 @@ itemStartElementHandle(void *userData, const XML_Char *name, const XML_Char **at
 		}
 		// HEADROCK HAM 4: New depth: Stance-based variables
 		else if(pData->curElement == ELEMENT &&
-				(strcmp(name, "STAND_MODIFIERS") == 0 ||
-				strcmp(name, "CROUCH_MODIFIERS") == 0 ||
-				strcmp(name, "PRONE_MODIFIERS") == 0))
+				((name[0] == 'S' && strcmp(name, "STAND_MODIFIERS") == 0) ||
+				(name[0] == 'C' && strcmp(name, "CROUCH_MODIFIERS") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PRONE_MODIFIERS") == 0)))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 
 			// Set current stance.
-			if (strcmp(name, "STAND_MODIFIERS") == 0)
+			if ((name[0] == 'S' && strcmp(name, "STAND_MODIFIERS") == 0))
 			{
 				pData->curStance = 0;
 			}
-			else if (strcmp(name, "CROUCH_MODIFIERS") == 0)
+			else if ((name[0] == 'C' && strcmp(name, "CROUCH_MODIFIERS") == 0))
 			{
 				pData->curStance = 1;
 			}
@@ -351,18 +353,18 @@ itemStartElementHandle(void *userData, const XML_Char *name, const XML_Char **at
 		
 		// HEADROCK HAM 4: Read stance-based variables
 		else if(pData->curElement == ELEMENT_SUBLIST &&
-				(strcmp(name, "FlatBase") == 0 ||
-				strcmp(name, "PercentBase") == 0 ||
-				strcmp(name, "FlatAim") == 0 ||
-				strcmp(name, "PercentAim") == 0 ||
-				strcmp(name, "PercentCap") == 0 ||
-				strcmp(name, "PercentHandling") == 0 ||
-				strcmp(name, "PercentTargetTrackingSpeed") == 0 ||
-				strcmp(name, "PercentDropCompensation") == 0 ||
-				strcmp(name, "PercentMaxCounterForce") == 0 ||
-				strcmp(name, "PercentCounterForceAccuracy") == 0 ||
-				strcmp(name, "PercentCounterForceFrequency") == 0 ||
-				strcmp(name, "AimLevels") == 0))
+				((name[0] == 'F' && strcmp(name, "FlatBase") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentBase") == 0) ||
+				(name[0] == 'F' && strcmp(name, "FlatAim") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentAim") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentCap") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentHandling") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentTargetTrackingSpeed") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentDropCompensation") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentMaxCounterForce") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentCounterForceAccuracy") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PercentCounterForceFrequency") == 0) ||
+				(name[0] == 'A' && strcmp(name, "AimLevels") == 0)))
 		{
 			pData->curElement = ELEMENT_SUBLIST_PROPERTY;
 
@@ -370,6 +372,7 @@ itemStartElementHandle(void *userData, const XML_Char *name, const XML_Char **at
 		}
 
 		pData->szCharData[0] = '\0';
+		pData->charDataLen = 0;
 	}
 
 	pData->currentDepth++;
@@ -382,9 +385,12 @@ itemCharacterDataHandle(void *userData, const XML_Char *str, int len)
 	itemParseData * pData = (itemParseData *)userData;
 
 	if( (pData->currentDepth <= pData->maxReadDepth) && 
-		(strlen(pData->szCharData) < MAX_CHAR_DATA_LENGTH)
+		(pData->charDataLen < MAX_CHAR_DATA_LENGTH)
 	  ){
-		strncat(pData->szCharData,str,__min((unsigned int)len,MAX_CHAR_DATA_LENGTH-strlen(pData->szCharData)));
+		size_t appendLen = __min((size_t)len, (size_t)MAX_CHAR_DATA_LENGTH - pData->charDataLen);
+		memcpy(pData->szCharData + pData->charDataLen, str, appendLen);
+		pData->charDataLen += appendLen;
+		pData->szCharData[pData->charDataLen] = '\0';
 	  }
 }
 
@@ -403,7 +409,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 		{
 			pData->curElement = ELEMENT_NONE;
 		}
-		else if(strcmp(name, "ITEM") == 0)
+		else if((name[0] == 'I' && strcmp(name, "ITEM") == 0))
 		{
 			pData->curElement = ELEMENT_LIST;
 
@@ -443,7 +449,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 				}
 			}
 		}
-		else if(pData->namedItemsBegin && strcmp(name, "uiIndex") == 0)
+		else if(pData->namedItemsBegin && (name[0] == 'u' && strcmp(name, "uiIndex") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->namedItemOrdinal = std::strtoul(pData->szCharData, nullptr, 10);
@@ -453,7 +459,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curElement = ELEMENT;
 			pData->curItem.uiIndex = atol(pData->szCharData);
 		}
-		else if(strcmp(name, "szItemName") == 0)
+		else if((name[0] == 's' && strcmp(name, "szItemName") == 0))
 		{
 			//DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"itemEndElementHandle: itemname");
 			pData->curElement = ELEMENT;
@@ -486,7 +492,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curItem.szItemName[sizeof(pData->curItem.szItemName)/sizeof(pData->curItem.szItemName[0]) - 1] = '\0';
 #endif
 		}
-		else if(strcmp(name, "szLongItemName") == 0)
+		else if((name[0] == 's' && strcmp(name, "szLongItemName") == 0))
 		{
 			//DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"itemEndElementHandle: longitemname");
 			pData->curElement = ELEMENT;
@@ -522,7 +528,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curItem.szLongItemName[sizeof(pData->curItem.szLongItemName)/sizeof(pData->curItem.szLongItemName[0]) - 1] = '\0';
 #endif
 		}
-		else if(strcmp(name, "szItemDesc") == 0)
+		else if((name[0] == 's' && strcmp(name, "szItemDesc") == 0))
 		{
 			//DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"itemEndElementHandle: itemdesc");
 			pData->curElement = ELEMENT;
@@ -547,7 +553,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curItem.szItemDesc[sizeof(pData->curItem.szItemDesc)/sizeof(pData->curItem.szItemDesc[0]) - 1] = '\0';
 #endif
 		}
-		else if(strcmp(name, "szBRName") == 0)
+		else if((name[0] == 's' && strcmp(name, "szBRName") == 0))
 		{
 			//DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"itemEndElementHandle: brname");
 			pData->curElement = ELEMENT;
@@ -572,7 +578,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curItem.szBRName[sizeof(pData->curItem.szBRName)/sizeof(pData->curItem.szBRName[0]) - 1] = '\0';
 #endif
 		}
-		else if(strcmp(name, "szBRDesc") == 0)
+		else if((name[0] == 's' && strcmp(name, "szBRDesc") == 0))
 		{
 			//DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"itemEndElementHandle: brdesc");
 			pData->curElement = ELEMENT;
@@ -597,92 +603,92 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curItem.szBRDesc[sizeof(pData->curItem.szBRDesc)/sizeof(pData->curItem.szBRDesc[0]) - 1] = '\0';
 #endif
 		}
-		else if(strcmp(name, "usItemClass") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usItemClass") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.usItemClass = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "nasAttachmentClass") == 0)
+		else if((name[0] == 'n' && strcmp(name, "nasAttachmentClass") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.nasAttachmentClass = (UINT64) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "nasLayoutClass") == 0)
+		else if((name[0] == 'n' && strcmp(name, "nasLayoutClass") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.nasLayoutClass = (UINT64) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "AvailableAttachmentPoint") == 0)
+		else if((name[0] == 'A' && strcmp(name, "AvailableAttachmentPoint") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ulAvailableAttachmentPoint |= (UINT64) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "AttachmentPoint") == 0)
+		else if((name[0] == 'A' && strcmp(name, "AttachmentPoint") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ulAttachmentPoint = (UINT64) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "AttachToPointAPCost") == 0)
+		else if((name[0] == 'A' && strcmp(name, "AttachToPointAPCost") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ubAttachToPointAPCost = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ubClassIndex") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubClassIndex") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ubClassIndex = (UINT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ubCursor") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubCursor") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ubCursor = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "bSoundType") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bSoundType") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.bSoundType = (INT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ubGraphicType") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubGraphicType") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ubGraphicType = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ubGraphicNum") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubGraphicNum") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ubGraphicNum = (UINT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ubWeight") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubWeight") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ubWeight = (UINT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ubPerPocket") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubPerPocket") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ubPerPocket = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ItemSize") == 0)
+		else if((name[0] == 'I' && strcmp(name, "ItemSize") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ItemSize = (UINT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "usPrice") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usPrice") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.usPrice = (UINT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ubCoolness") == 0)
+		else if((name[0] == 'u' && strcmp(name, "ubCoolness") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ubCoolness = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "bReliability") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bReliability") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.bReliability = (INT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "bRepairEase") == 0)
+		else if((name[0] == 'b' && strcmp(name, "bRepairEase") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.bRepairEase = (INT8) atol(pData->szCharData);
@@ -1236,7 +1242,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curItem.bestlaserrange    = (INT16) atol(pData->szCharData);
 		}
 		//zilpin: pellet spread patterns externalized in XML
-		if(strcmp(name, "spreadPattern") == 0)
+		if((name[0] == 's' && strcmp(name, "spreadPattern") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.spreadPattern = FindSpreadPatternIndex( pData->szCharData );
@@ -1269,7 +1275,7 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curElement = ELEMENT;
 			pData->curItem.RecoilModifierY  = (FLOAT) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentRecoilModifier") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentRecoilModifier") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.PercentRecoilModifier = (INT16) atol(pData->szCharData);
@@ -1278,62 +1284,62 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 
 		//////////////////////////////////////////////////////////////////
 		// HEADROCK HAM 4: Read stance-based variables and put them into the right place.
-		else if(strcmp(name, "FlatBase") == 0)
+		else if((name[0] == 'F' && strcmp(name, "FlatBase") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.flatbasemodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentBase") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentBase") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.percentbasemodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "FlatAim") == 0)
+		else if((name[0] == 'F' && strcmp(name, "FlatAim") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.flataimmodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentAim") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentAim") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.percentaimmodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentCap") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentCap") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.percentcapmodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentHandling") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentHandling") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.percenthandlingmodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentTargetTrackingSpeed") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentTargetTrackingSpeed") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.targettrackingmodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentDropCompensation") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentDropCompensation") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.percentdropcompensationmodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentMaxCounterForce") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentMaxCounterForce") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.maxcounterforcemodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentCounterForceAccuracy") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentCounterForceAccuracy") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.counterforceaccuracymodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PercentCounterForceFrequency") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PercentCounterForceFrequency") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.counterforcefrequencymodifier[pData->curStance] = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "AimLevels") == 0)
+		else if((name[0] == 'A' && strcmp(name, "AimLevels") == 0))
 		{
 			pData->curElement = ELEMENT_SUBLIST;
 			pData->curItem.aimlevelsmodifier[pData->curStance] = (INT16) atol(pData->szCharData);
@@ -1341,9 +1347,9 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 
 		//////////////////////////////////////////////////////////////////
 		// HEADROCK HAM 4: Close opened Stance Tags.
-		else if(strcmp(name, "STAND_MODIFIERS") == 0 ||
-				strcmp(name, "CROUCH_MODIFIERS") == 0 ||
-				strcmp(name, "PRONE_MODIFIERS") == 0)
+		else if((name[0] == 'S' && strcmp(name, "STAND_MODIFIERS") == 0) ||
+				(name[0] == 'C' && strcmp(name, "CROUCH_MODIFIERS") == 0) ||
+				(name[0] == 'P' && strcmp(name, "PRONE_MODIFIERS") == 0))
 		{
 			pData->curElement = ELEMENT;
 		}
@@ -1354,27 +1360,27 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curElement = ELEMENT;
 			pData->curItem.barrel    = (BOOLEAN) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "usOverheatingCooldownFactor") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usOverheatingCooldownFactor") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.usOverheatingCooldownFactor  = (FLOAT) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "overheatTemperatureModificator") == 0)
+		else if((name[0] == 'o' && strcmp(name, "overheatTemperatureModificator") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.overheatTemperatureModificator  = (FLOAT) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "overheatCooldownModificator") == 0)
+		else if((name[0] == 'o' && strcmp(name, "overheatCooldownModificator") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.overheatCooldownModificator  = (FLOAT) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "overheatJamThresholdModificator") == 0)
+		else if((name[0] == 'o' && strcmp(name, "overheatJamThresholdModificator") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.overheatJamThresholdModificator  = (FLOAT) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "overheatDamageThresholdModificator") == 0)
+		else if((name[0] == 'o' && strcmp(name, "overheatDamageThresholdModificator") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.overheatDamageThresholdModificator  = (FLOAT) atof(pData->szCharData);
@@ -1409,68 +1415,68 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			pData->curElement = ELEMENT;
 			pData->curItem.blockironsight   = (BOOLEAN) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "PoisonPercentage") == 0)
+		else if((name[0] == 'P' && strcmp(name, "PoisonPercentage") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.bPoisonPercentage = (INT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ItemFlag") == 0)
+		else if((name[0] == 'I' && strcmp(name, "ItemFlag") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.usItemFlag = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "FoodType") == 0)
+		else if((name[0] == 'F' && strcmp(name, "FoodType") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.foodtype = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
 		//JMich_SkillsModifiers: Parse new values
-		else if(strcmp(name, "LockPickModifier") == 0)
+		else if((name[0] == 'L' && strcmp(name, "LockPickModifier") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.LockPickModifier = (INT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "CrowbarModifier") == 0)
+		else if((name[0] == 'C' && strcmp(name, "CrowbarModifier") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.CrowbarModifier = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "DisarmModifier") == 0)
+		else if((name[0] == 'D' && strcmp(name, "DisarmModifier") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.DisarmModifier = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "RepairModifier") == 0)
+		else if((name[0] == 'R' && strcmp(name, "RepairModifier") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.RepairModifier = (INT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "DamageChance") == 0)
+		else if((name[0] == 'D' && strcmp(name, "DamageChance") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.usDamageChance = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "DirtIncreaseFactor") == 0)
+		else if((name[0] == 'D' && strcmp(name, "DirtIncreaseFactor") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.dirtIncreaseFactor = (FLOAT) atof(pData->szCharData);
 		}
-		else if(strcmp(name, "usActionItemFlag") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usActionItemFlag") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.usActionItemFlag = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "clothestype") == 0)
+		else if((name[0] == 'c' && strcmp(name, "clothestype") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.clothestype = (UINT32) strtoul(pData->szCharData, NULL, 0);
 		}
-		else if(strcmp(name, "randomitem") == 0)
+		else if((name[0] == 'r' && strcmp(name, "randomitem") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.randomitem = (UINT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "randomitemcoolnessmodificator") == 0)
+		else if((name[0] == 'r' && strcmp(name, "randomitemcoolnessmodificator") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.randomitemcoolnessmodificator = (INT8) atol(pData->szCharData);
@@ -1478,39 +1484,39 @@ itemEndElementHandle(void *userData, const XML_Char *name)
 			// no nonsense, only values between -20 and + 20
 			pData->curItem.randomitemcoolnessmodificator = min(20, max(-20, pData->curItem.randomitemcoolnessmodificator) );
 		}
-		else if(strcmp(name, "FlashLightRange") == 0)
+		else if((name[0] == 'F' && strcmp(name, "FlashLightRange") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.usFlashLightRange = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "ItemChoiceTimeSetting") == 0)
+		else if((name[0] == 'I' && strcmp(name, "ItemChoiceTimeSetting") == 0))
 		{
 			pData->curElement = ELEMENT;
 			// no nonsense, only values between 0 and + 2
 			pData->curItem.usItemChoiceTimeSetting = min(2, max(0, (UINT8) atol(pData->szCharData) ) );
 		}
-		else if(strcmp(name, "buddyitem") == 0)
+		else if((name[0] == 'b' && strcmp(name, "buddyitem") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.usBuddyItem = (UINT16) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "SleepModifier") == 0)
+		else if((name[0] == 'S' && strcmp(name, "SleepModifier") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.ubSleepModifier = (UINT8) atol(pData->szCharData);
 		}
-		else if(strcmp(name, "usSpotting") == 0)
+		else if((name[0] == 'u' && strcmp(name, "usSpotting") == 0))
 		{
 			pData->curElement = ELEMENT;
 			// values between 0 and 100 only
 			pData->curItem.usSpotting = min(100, max(0, (INT16) atol(pData->szCharData) ) );
 		}
-		else if (strcmp(name, "sBackpackWeightModifier") == 0)
+		else if ((name[0] == 's' && strcmp(name, "sBackpackWeightModifier") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.sBackpackWeightModifier = (INT16)atol(pData->szCharData);
 		}
-		else if (strcmp(name, "fAllowClimbing") == 0)
+		else if ((name[0] == 'f' && strcmp(name, "fAllowClimbing") == 0))
 		{
 			pData->curElement = ELEMENT;
 			pData->curItem.fAllowClimbing = (BOOLEAN)atol(pData->szCharData);
@@ -1628,6 +1634,7 @@ static BOOLEAN ReadItemFile(STR fileName, BOOLEAN localizedVersion, const UINT16
 
 BOOLEAN ReadInItemStats(STR fileName, BOOLEAN localizedVersion)
 {
+	InvalidateItemLookupIndices();
 	return ReadItemFile(fileName, localizedVersion, nullptr, nullptr, nullptr);
 }
 

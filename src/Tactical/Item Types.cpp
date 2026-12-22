@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: share LBE slot lookup with allocation-free callers.
 // Modified 2026-12-01: Validate legacy item, stack, attachment, and ordnance records.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 
@@ -256,67 +257,75 @@ BOOLEAN MoveItemsToActivePockets( SOLDIERTYPE *pSoldier, std::vector<INT8>& LBES
 	return(TRUE);
 }
 
-void GetLBESlots(UINT32 LBEType, std::vector<INT8>& LBESlots)
+INT8 GetLBESlotsFixed(UINT32 LBEType, INT8 out[NUM_INV_SLOTS])
 {
+	INT8 bCount = 0;
 	switch (LBEType)
 	{
 		case VESTPOCKPOS:
-			LBESlots.push_back(SMALLPOCK1POS);
-			LBESlots.push_back(SMALLPOCK2POS);
-			LBESlots.push_back(SMALLPOCK3POS);
-			LBESlots.push_back(SMALLPOCK4POS);
-			LBESlots.push_back(SMALLPOCK5POS);
-			LBESlots.push_back(SMALLPOCK6POS);
-			LBESlots.push_back(SMALLPOCK7POS);
-			LBESlots.push_back(SMALLPOCK8POS);
-			LBESlots.push_back(SMALLPOCK9POS);
-			LBESlots.push_back(SMALLPOCK10POS);
-			LBESlots.push_back(MEDPOCK1POS);
-			LBESlots.push_back(MEDPOCK2POS);
+			out[bCount++] = SMALLPOCK1POS;
+			out[bCount++] = SMALLPOCK2POS;
+			out[bCount++] = SMALLPOCK3POS;
+			out[bCount++] = SMALLPOCK4POS;
+			out[bCount++] = SMALLPOCK5POS;
+			out[bCount++] = SMALLPOCK6POS;
+			out[bCount++] = SMALLPOCK7POS;
+			out[bCount++] = SMALLPOCK8POS;
+			out[bCount++] = SMALLPOCK9POS;
+			out[bCount++] = SMALLPOCK10POS;
+			out[bCount++] = MEDPOCK1POS;
+			out[bCount++] = MEDPOCK2POS;
 			break;
 		case LTHIGHPOCKPOS:
-			LBESlots.push_back(SMALLPOCK11POS);
-			LBESlots.push_back(SMALLPOCK12POS);
-			LBESlots.push_back(SMALLPOCK13POS);
-			LBESlots.push_back(SMALLPOCK14POS);
-			LBESlots.push_back(MEDPOCK3POS);
+			out[bCount++] = SMALLPOCK11POS;
+			out[bCount++] = SMALLPOCK12POS;
+			out[bCount++] = SMALLPOCK13POS;
+			out[bCount++] = SMALLPOCK14POS;
+			out[bCount++] = MEDPOCK3POS;
 			break;
 		case RTHIGHPOCKPOS:
-			LBESlots.push_back(SMALLPOCK15POS);
-			LBESlots.push_back(SMALLPOCK16POS);
-			LBESlots.push_back(SMALLPOCK17POS);
-			LBESlots.push_back(SMALLPOCK18POS);
-			LBESlots.push_back(MEDPOCK4POS);
+			out[bCount++] = SMALLPOCK15POS;
+			out[bCount++] = SMALLPOCK16POS;
+			out[bCount++] = SMALLPOCK17POS;
+			out[bCount++] = SMALLPOCK18POS;
+			out[bCount++] = MEDPOCK4POS;
 			break;
 		case CPACKPOCKPOS:
-			LBESlots.push_back(SMALLPOCK19POS);
-			LBESlots.push_back(SMALLPOCK20POS);
-			LBESlots.push_back(SMALLPOCK21POS);
-			LBESlots.push_back(SMALLPOCK22POS);
-			LBESlots.push_back(BIGPOCK1POS);
-			LBESlots.push_back(BIGPOCK2POS);
-			LBESlots.push_back(BIGPOCK3POS);
+			out[bCount++] = SMALLPOCK19POS;
+			out[bCount++] = SMALLPOCK20POS;
+			out[bCount++] = SMALLPOCK21POS;
+			out[bCount++] = SMALLPOCK22POS;
+			out[bCount++] = BIGPOCK1POS;
+			out[bCount++] = BIGPOCK2POS;
+			out[bCount++] = BIGPOCK3POS;
 			break;
 		case BPACKPOCKPOS:
-			LBESlots.push_back(SMALLPOCK23POS);
-			LBESlots.push_back(SMALLPOCK24POS);
-			LBESlots.push_back(SMALLPOCK25POS);
-			LBESlots.push_back(SMALLPOCK26POS);
-			LBESlots.push_back(SMALLPOCK27POS);
-			LBESlots.push_back(SMALLPOCK28POS);
-			LBESlots.push_back(SMALLPOCK29POS);
-			LBESlots.push_back(SMALLPOCK30POS);
-			LBESlots.push_back(BIGPOCK4POS);
-			LBESlots.push_back(BIGPOCK5POS);
-			LBESlots.push_back(BIGPOCK6POS);
-			LBESlots.push_back(BIGPOCK7POS);
+			out[bCount++] = SMALLPOCK23POS;
+			out[bCount++] = SMALLPOCK24POS;
+			out[bCount++] = SMALLPOCK25POS;
+			out[bCount++] = SMALLPOCK26POS;
+			out[bCount++] = SMALLPOCK27POS;
+			out[bCount++] = SMALLPOCK28POS;
+			out[bCount++] = SMALLPOCK29POS;
+			out[bCount++] = SMALLPOCK30POS;
+			out[bCount++] = BIGPOCK4POS;
+			out[bCount++] = BIGPOCK5POS;
+			out[bCount++] = BIGPOCK6POS;
+			out[bCount++] = BIGPOCK7POS;
 			break;
 		default:
 			//CHRISL: Technically, this should never occur but we don't want the program to crash.
 			Assert(0);
 			//DebugBreak();
 	}
-	return;
+	return bCount;
+}
+
+void GetLBESlots(UINT32 LBEType, std::vector<INT8>& LBESlots)
+{
+	INT8 slots[NUM_INV_SLOTS];
+	const INT8 bCount = GetLBESlotsFixed(LBEType, slots);
+	LBESlots.insert(LBESlots.end(), slots, slots + bCount);
 }
 
 

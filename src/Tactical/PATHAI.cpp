@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: reduce pathfinding loop overhead.
 // Modified 2026-12-16 by the JA2 Native Port contributors: keep reachability flag writes within the world grid.
 // Modified 2026-12-14 by the JA2 Native Port contributors: validate tactical aid-path actors before dereferencing them.
 // Modified 2026-12-13 by the JA2 Native Port contributors: clear map-bound path previews when path storage is released.
@@ -176,8 +177,8 @@ static INT32	iSkipListLevelLimit[ABSMAX_SKIPLIST_LEVEL] = { 0, 4, 16, 64, 256, 1
 }
 
 static TRAILCELLTYPE * trailCost;
-static UINT8 * trailCostUsed;
-static UINT8 gubGlobalPathCount = 0;
+static UINT16 * trailCostUsed;
+static UINT16 gusGlobalPathCount = 0;
 static trail_t * trailTree;
 
 static INT32 trailTreeNdx = 0;//dnl ch50 071009
@@ -2468,13 +2469,13 @@ BOOLEAN InitPathAI(void)
 	guiPlottedPath = (UINT32*)MemAlloc(MAX_PATH_DATA_LENGTH * sizeof(UINT32));
 	pathQ = (path_t*)MemAlloc(ABSMAX_PATHQ * sizeof(path_t));
 	trailCost = (UINT16*)MemAlloc(WORLD_MAX * sizeof(TRAILCELLTYPE));
-	trailCostUsed = (UINT8*)MemAlloc(WORLD_MAX);
+	trailCostUsed = (UINT16*)MemAlloc(WORLD_MAX * sizeof(UINT16));
 	trailTree = (trail_t*)MemAlloc(ABSMAX_TRAIL_TREE * sizeof(trail_t));
 	if(!guiPlottedPath || !guiPathingData || !pathQ || !trailCost || !trailCostUsed || !trailTree)
 		return(FALSE);
 	pQueueHead = &pathQ[QHEADNDX];
 	pClosedHead = &pathQ[QPOOLNDX];
-	memset(trailCostUsed, 0, WORLD_MAX);
+	memset(trailCostUsed, 0, WORLD_MAX * sizeof(UINT16));
 	RestorePathAIToDefaults();
 	return(TRUE);
 }
@@ -2715,15 +2716,15 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 
 	gubNPCPathCount++;
 
-	if (gubGlobalPathCount == 255)
+	if (gusGlobalPathCount == 65535)
 	{
 		// reset arrays!
-		memset( trailCostUsed, 0, WORLD_MAX );
-		gubGlobalPathCount = 1;
+		memset( trailCostUsed, 0, WORLD_MAX * sizeof(UINT16) );
+		gusGlobalPathCount = 1;
 	}
 	else
 	{
-		gubGlobalPathCount++;
+		gusGlobalPathCount++;
 	}
 
 	// only allow nowhere destination if distance limit set	
@@ -2844,8 +2845,10 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 	queRequests = 2;
 
 	//initialize the path data structures
-	memset( pathQ, 0, iMaxPathQ * sizeof( path_t ) );
-	memset( trailTree, 0, iMaxTrailTree * sizeof( trail_t ) );
+	memset( &pathQ[QHEADNDX], 0, sizeof( path_t ) );
+	memset( &pathQ[1], 0, sizeof( path_t ) );
+	memset( &pathQ[QPOOLNDX], 0, sizeof( path_t ) );
+	memset( &trailTree[0], 0, sizeof( trail_t ) );
 
 #if defined( PATHAI_VISIBLE_DEBUG )
 	if (gfDisplayCoverValues && gfDrawPathPoints)
@@ -2921,6 +2924,29 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 	trailTreeNdx++;
 
 
+		const INT8 bBackpackSlot = UsingNewInventorySystem() == true ? FindBackpackOnSoldier( s ) : ITEM_NOT_FOUND;
+		const BOOLEAN fHasBackpack = bBackpackSlot != ITEM_NOT_FOUND;
+		UINT16 usBPPenalty = 0;
+		if ( fHasBackpack && gGameExternalOptions.fBackPackWeightLowersAP )
+		{
+			usBPPenalty = APBPConstants[AP_MODIFIER_PACK];
+			if ( bBackpackSlot == BPACKPOCKPOS )
+			{
+				UINT16 usBackPackWeight = CalculateObjectWeight( &( s->inv[BPACKPOCKPOS] ) );
+				INT8 bLBESlots[NUM_INV_SLOTS];
+				const INT8 bSlotCount = GetLBESlotsFixed( BPACKPOCKPOS, bLBESlots );
+				for ( INT8 i = 0; i < bSlotCount; ++i )
+					usBackPackWeight += CalculateObjectWeight( &( s->inv[bLBESlots[i]] ) );
+				usBPPenalty = min( ( usBackPackWeight / 50 ), usBPPenalty );
+			}
+		}
+		const BOOLEAN fHasAthletics = gGameOptions.fNewTraitSystem && HAS_SKILL_TRAIT( s, ATHLETICS_NT );
+		const BOOLEAN fHasScubaFins = s->inv[LEGPOS].exists() && HasItemFlag( s->inv[LEGPOS].usItem, SCUBA_FINS );
+		const INT32 iSwimmingBg = s->GetBackgroundValue(BG_SWIMMING);
+		const INT16 sCrouchAP = GetAPsCrouch( s, TRUE );
+		const INT16 sDoorAP = GetAPsToOpenDoor( s );
+		const INT16 sFenceAP = GetAPsToJumpFence( s, fHasBackpack );
+
 	do
 	{
 		//remove the first and best path so far from the que
@@ -2984,7 +3010,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 
 		DELQUENODE( pCurrPtr );
 
-		if ( trailCostUsed[curLoc] == gubGlobalPathCount && trailCost[curLoc] < curCost)
+		if ( trailCostUsed[curLoc] == gusGlobalPathCount && trailCost[curLoc] < curCost)
 			goto NEXTDIR;
 
 		//DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String( "PATHAI %d", curLoc ) );
@@ -3119,7 +3145,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 				goto NEXTDIR;
 			}
 
-			if ( fVisitSpotsOnlyOnce && trailCostUsed[newLoc] == gubGlobalPathCount )
+			if ( fVisitSpotsOnlyOnce && trailCostUsed[newLoc] == gusGlobalPathCount )
 			{
 				// on a "reachable" test, never revisit locations!
 				goto NEXTDIR;
@@ -3520,10 +3546,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 
 					case TRAVELCOST_FENCE		: 
 						// SANDRO - slightly changed
-						if((UsingNewInventorySystem() == true) && FindBackpackOnSoldier( s ) != ITEM_NOT_FOUND )
-							ubAPCost = GetAPsToJumpFence( s, TRUE ); 
-						else
-							ubAPCost = GetAPsToJumpFence( s, FALSE );
+						ubAPCost = sFenceAP;
 			
 /*
 			if ( sSwitchValue == TRAVELCOST_FENCE )
@@ -3628,13 +3651,13 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 
 				///////////////////////////////////////////////////////////////////////////////////////////////
 				// SANDRO - STOMP traits - Athletics trait decreases movement cost
-				if ( gGameOptions.fNewTraitSystem && HAS_SKILL_TRAIT( s, ATHLETICS_NT ))
+				if ( fHasAthletics )
 				{
 					ubAPCost = max(1, (INT16)((ubAPCost * (100 - gSkillTraitValues.ubATAPsMovementReduction) / 100) + 0.5));
 				}
 
 				// Moa: scuba fins and swimming background
-				if ( s->inv[LEGPOS].exists() && HasItemFlag( s->inv[LEGPOS].usItem, SCUBA_FINS ) )
+				if ( fHasScubaFins )
 				{
 					if ( TERRAIN_IS_HIGH_WATER( gpWorldLevelData[ newLoc ].ubTerrainID) )
 					{
@@ -3646,7 +3669,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 					}
 				}
 				if ( TERRAIN_IS_HIGH_WATER( gpWorldLevelData[ newLoc ].ubTerrainID ) )
-					ubAPCost = (ubAPCost * (100 + s->GetBackgroundValue(BG_SWIMMING))) / 100;
+					ubAPCost = (ubAPCost * (100 + iSwimmingBg)) / 100;
 
 				// SANDRO - moved backpack check to here
 				// Moa: backpack penalty
@@ -3654,35 +3677,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 				//{
 				//	ubAPCost += APBPConstants[AP_MODIFIER_PACK];
 				//}
-				if ( UsingNewInventorySystem() == true && gGameExternalOptions.fBackPackWeightLowersAP )
-				{
-					INT8 bSlot= FindBackpackOnSoldier( s );
-					if ( bSlot != ITEM_NOT_FOUND )
-					{
-						UINT16 usBPPenalty = APBPConstants[AP_MODIFIER_PACK];
-						if ( bSlot == BPACKPOCKPOS ) //Backpack caried on back
-						{
-							OBJECTTYPE * pObj = &( s->inv[ BPACKPOCKPOS ] );
-							UINT16 usBackPackWeight = CalculateObjectWeight( pObj );
-							// CalculateObjectWeight checks for active LBE gear. Unfortunatly our backpack is not active since we are carying it.
-							// Sounds not intuitive at all, active means the LBE caries items (marked with blue *), but when put on the LBE adittional slots of our soldier
-							// are activated where something can be carried. So we have to add the weights of those slots as well.
-							std::vector<INT8> vbLBESlots;
-							GetLBESlots( BPACKPOCKPOS, vbLBESlots );
-							for ( UINT8 i = 0; i < vbLBESlots.size() ; i++ )
-							{
-								pObj = &( s->inv[ vbLBESlots[ i ] ] );
-								usBackPackWeight += CalculateObjectWeight( pObj );
-							}
-							usBPPenalty = min( ( usBackPackWeight / 50 ), usBPPenalty ); //1 AP penalty for each 5kg of weight up to the penalty defined by AP_MODIFIER_PACK (default = 4)
-						}
-						else //Backpack caried not on back (maybe somewhere inside another LBE or in Hand?)
-						{
-							//apply full penalty
-						}
-						ubAPCost += usBPPenalty;
-					}
-				}
+				ubAPCost += usBPPenalty;
 
 				if (nextCost == TRAVELCOST_FENCE)
 				{
@@ -3694,13 +3689,13 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 						case WALKING_DUAL_RDY:
 						case WALKING_ALTERNATIVE_RDY :
 							// Here pessimistically assume the path will continue after hopping the fence
-							ubAPCost += GetAPsCrouch( s, TRUE );
+							ubAPCost += sCrouchAP;
 							break;
 
 						case SWATTING:
 
 							// Add cost to stand once there BEFORE jumping....
-							ubAPCost += GetAPsCrouch( s, TRUE );
+							ubAPCost += sCrouchAP;
 							break;
 
 						case CRAWLING:
@@ -3719,7 +3714,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 						case WALKING_DUAL_RDY:
 						case WALKING_ALTERNATIVE_RDY :
 							// charge crouch APs for ducking head!
-							ubAPCost += GetAPsCrouch( s, TRUE );
+							ubAPCost += sCrouchAP;
 							break;
 
 						default:
@@ -3728,7 +3723,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 				}
 				else if (fGoingThroughDoor)
 				{
-					ubAPCost += GetAPsToOpenDoor( s );
+					ubAPCost += sDoorAP;
 					fGoingThroughDoor = FALSE;
 				}
 
@@ -3842,7 +3837,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 
 			// have we found a path to the current location that
 			// costs less than the best so far to the same location?
-			if (trailCostUsed[newLoc] != gubGlobalPathCount || newTotCost < trailCost[newLoc])
+			if (trailCostUsed[newLoc] != gusGlobalPathCount || newTotCost < trailCost[newLoc])
 			{
 
 				#if defined( PATHAI_VISIBLE_DEBUG )
@@ -3929,7 +3924,6 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 				iLocX = newLoc % WORLD_COLS;
 				SETLOC( *pNewPtr, newLoc );
 				pNewPtr->usCostSoFar		= (UINT16) newTotCost;
-				pNewPtr->usCostToGo			= (UINT16) REMAININGCOST(pNewPtr);
 				if ( fCopyReachable )
 				{
 					pNewPtr->usCostToGo			= 100;
@@ -3957,7 +3951,7 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 
 				//update the trail map to reflect the newer shorter path
 				trailCost[newLoc] = (UINT16) newTotCost;
-				trailCostUsed[newLoc] = gubGlobalPathCount;
+				trailCostUsed[newLoc] = gusGlobalPathCount;
 
 				//do a sorted que insert of the new path
 				// COMMENTED OUT TO DO BOUNDS CHECKER CC JAN 18 99
@@ -3966,7 +3960,6 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 				{
 					pCurr = pQueueHead;
 					uiCost = TOTALCOST( pNewPtr );
-					memset( pUpdate, 0, MAX_SKIPLIST_LEVEL * sizeof( path_t *) );
 					AssertMsg((bSkipListLevel <= MAX_SKIPLIST_LEVEL), String("bSkipListLevel=%d but must be less then %d", bSkipListLevel, MAX_SKIPLIST_LEVEL));//dnl ch50 071009
 					for (iCurrLevel = bSkipListLevel - 1; iCurrLevel >= 0; iCurrLevel--)
 					{
@@ -3986,12 +3979,8 @@ if(!GridNoOnVisibleWorldTile(iDestination))
 						pUpdate[iCurrLevel] = pCurr;
 					}
 					pCurr = pCurr->pNext[0];
-					for (iCurrLevel = 0; iCurrLevel < pNewPtr->bLevel; iCurrLevel++)
+					for (iCurrLevel = 0; iCurrLevel < min((INT32)pNewPtr->bLevel, (INT32)bSkipListLevel); iCurrLevel++)
 					{
-						if (!(pUpdate[iCurrLevel]))
-						{
-							break;
-						}
 						pNewPtr->pNext[iCurrLevel] = pUpdate[iCurrLevel]->pNext[iCurrLevel];
 						pUpdate[iCurrLevel]->pNext[iCurrLevel] = pNewPtr;
 					}
@@ -4539,6 +4528,28 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 		}
 
 
+		const INT8 bBackpackSlot = UsingNewInventorySystem() == true ? FindBackpackOnSoldier( pSold ) : ITEM_NOT_FOUND;
+		const BOOLEAN fHasBackpack = bBackpackSlot != ITEM_NOT_FOUND;
+		UINT16 usBPPenalty = 0;
+		if ( fHasBackpack && gGameExternalOptions.fBackPackWeightLowersAP )
+		{
+			usBPPenalty = APBPConstants[AP_MODIFIER_PACK];
+			if ( bBackpackSlot == BPACKPOCKPOS )
+			{
+				UINT16 usBackPackWeight = CalculateObjectWeight( &( pSold->inv[BPACKPOCKPOS] ) );
+				INT8 bLBESlots[NUM_INV_SLOTS];
+				const INT8 bSlotCount = GetLBESlotsFixed( BPACKPOCKPOS, bLBESlots );
+				for ( INT8 i = 0; i < bSlotCount; ++i )
+					usBackPackWeight += CalculateObjectWeight( &( pSold->inv[bLBESlots[i]] ) );
+				usBPPenalty = min( ( usBackPackWeight / 50 ), usBPPenalty );
+			}
+		}
+		const BOOLEAN fHasAthletics = gGameOptions.fNewTraitSystem && HAS_SKILL_TRAIT( pSold, ATHLETICS_NT );
+		const BOOLEAN fHasScubaFins = pSold->inv[LEGPOS].exists() && HasItemFlag( pSold->inv[LEGPOS].usItem, SCUBA_FINS );
+		const INT32 iSwimmingBg = pSold->GetBackgroundValue(BG_SWIMMING);
+		const INT16 sCrouchAP = GetAPsCrouch( pSold, TRUE );
+		const INT16 sDoorAP = GetAPsToOpenDoor( pSold );
+
 		for ( iCnt=0; iCnt < iLastGrid; iCnt++ )
 		{
 			sExtraCostStand = 0;
@@ -4599,7 +4610,7 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 						// Since it's AFTER.. make sure we will be moving after jump...
 						if ( ( iCnt + 2 ) < iLastGrid )
 						{
-							sExtraCostStand += GetAPsCrouch(pSold, TRUE);
+							sExtraCostStand += sCrouchAP;
 
 				// ATE: if running, charge extra point to srart again
 				if ( usMovementModeToUseForAPs== RUNNING )
@@ -4614,7 +4625,7 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 					case SWATTING:
 
 						// Add cost to stand once there BEFORE....
-						sExtraCostSwat += GetAPsCrouch(pSold, TRUE);
+						sExtraCostSwat += sCrouchAP;
 						sPoints = sPoints + sExtraCostSwat;              
 						break;
 
@@ -4639,7 +4650,7 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 						case WALKING_DUAL_RDY:
 						case WALKING_ALTERNATIVE_RDY :
 							// charge crouch APs for ducking head!
-							sExtraCostStand += GetAPsCrouch(pSold, TRUE);
+							sExtraCostStand += sCrouchAP;
 							break;
 
 						default:
@@ -4690,13 +4701,13 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 					sMovementAPsCost += APBPConstants[AP_REVERSE_MODIFIER];
 
 				// STOMP traits - Athletics trait decreases movement cost
-				if ( gGameOptions.fNewTraitSystem && HAS_SKILL_TRAIT( pSold, ATHLETICS_NT ))
+				if ( fHasAthletics )
 				{
 					sMovementAPsCost = max(1, (INT16)((sMovementAPsCost * (100 - gSkillTraitValues.ubATAPsMovementReduction) / 100) + 0.5));
 				}
 
 				// Moa: scuba fins and swimming background
-				if ( pSold->inv[LEGPOS].exists() && HasItemFlag( pSold->inv[LEGPOS].usItem, SCUBA_FINS ) )
+				if ( fHasScubaFins )
 				{
 					if ( TERRAIN_IS_HIGH_WATER( ubTerrainID) )
 						sMovementAPsCost /= 2;
@@ -4704,12 +4715,12 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 						sMovementAPsCost *= 2;
 				}
 				if ( TERRAIN_IS_HIGH_WATER( ubTerrainID) )
-					sMovementAPsCost = (sMovementAPsCost * (100 + pSold->GetBackgroundValue(BG_SWIMMING))) / 100;
+					sMovementAPsCost = (sMovementAPsCost * (100 + iSwimmingBg)) / 100;
 
 				// Check if doors if not player's merc (they have to open them manually)
 				if ( sSwitchValue == TRAVELCOST_DOOR && pSold->bTeam != gbPlayerNum )
 				{
-					sMovementAPsCost += GetAPsToOpenDoor( pSold ) + GetAPsToOpenDoor( pSold ); // Include open and close costs!
+					sMovementAPsCost += sDoorAP + sDoorAP; // Include open and close costs!
 				}
 				// Check for stealth mode
 				if ( pSold->bStealthMode || bStealth )
@@ -4727,35 +4738,7 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 				// Check for backpack
 				//if((UsingNewInventorySystem() == true) && FindBackpackOnSoldier( pSold ) != ITEM_NOT_FOUND )
 				//	sMovementAPsCost += APBPConstants[AP_MODIFIER_PACK];
-				if ( UsingNewInventorySystem() == true && gGameExternalOptions.fBackPackWeightLowersAP )
-				{
-					INT8 bSlot= FindBackpackOnSoldier( pSold );
-					if ( bSlot != ITEM_NOT_FOUND )
-					{
-						UINT16 usBPPenalty = APBPConstants[AP_MODIFIER_PACK];
-						if ( bSlot == BPACKPOCKPOS ) //Backpack caried on back
-						{
-							OBJECTTYPE * pObj = &( pSold->inv[ BPACKPOCKPOS ] );
-							UINT16 usBackPackWeight = CalculateObjectWeight( pObj );
-							// CalculateObjectWeight checks for active LBE gear. Unfortunatly our backpack is not active since we are carying it.
-							// Sounds not intuitive at all, active means the LBE caries items (marked with blue *), but when put on the LBE adittional slots of our soldier
-							// are activated where something can be carried. So we have to add the weights of those slots as well.
-							std::vector<INT8> vbLBESlots;
-							GetLBESlots( BPACKPOCKPOS, vbLBESlots );
-							for ( UINT8 i = 0; i < vbLBESlots.size() ; i++ )
-							{
-								pObj = &( pSold->inv[ vbLBESlots[ i ] ] );
-								usBackPackWeight += CalculateObjectWeight( pObj );
-							}
-							usBPPenalty = min( ( usBackPackWeight / 50 ), usBPPenalty ); //1 AP penalty for each 5kg of weight up to the penalty defined by AP_MODIFIER_PACK (default = 4)
-						}
-						else //Backpack caried not on back (maybe somewhere inside another LBE or in Hand?)
-						{
-							//apply full penalty
-						}
-						sMovementAPsCost += usBPPenalty;
-					}
-				}
+				sMovementAPsCost += usBPPenalty;
 
 				sPoints += sMovementAPsCost + sExtraCostStand;
 				///////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -4778,7 +4761,7 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 					sMovementAPsCost += APBPConstants[AP_REVERSE_MODIFIER];
 				}
 				// STOMP traits - Athletics trait decreases movement cost
-				if ( gGameOptions.fNewTraitSystem && HAS_SKILL_TRAIT( pSold, ATHLETICS_NT ))
+				if ( fHasAthletics )
 				{
 					sPointsWalk += max(1, (INT16)(((sMovementAPsCost + APBPConstants[AP_MODIFIER_WALK]) * (100 - gSkillTraitValues.ubATAPsMovementReduction) / 100) + 0.5));
 					sPointsCrawl += max(1, (INT16)(((sMovementAPsCost + APBPConstants[AP_MODIFIER_CRAWL]) * (100 - gSkillTraitValues.ubATAPsMovementReduction) / 100) + 0.5));
@@ -4795,7 +4778,7 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 				}
 
 				// Moa: scuba fins and swimming background
-				if ( pSold->inv[LEGPOS].exists() && HasItemFlag( pSold->inv[LEGPOS].usItem, SCUBA_FINS ) )
+				if ( fHasScubaFins )
 				{
 					if ( TERRAIN_IS_HIGH_WATER( ubTerrainID) )
 					{
@@ -4814,10 +4797,10 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 				}
 				if ( TERRAIN_IS_HIGH_WATER( ubTerrainID) )
 				{
-					sPointsWalk = (sPointsWalk * (100 + pSold->GetBackgroundValue(BG_SWIMMING))) / 100;
-					sPointsCrawl = (sPointsCrawl * (100 + pSold->GetBackgroundValue(BG_SWIMMING))) / 100;
-					sPointsSwat = (sPointsSwat * (100 + pSold->GetBackgroundValue(BG_SWIMMING))) / 100;
-					sPointsRun = (sPointsRun * (100 + pSold->GetBackgroundValue(BG_SWIMMING))) / 100;
+					sPointsWalk = (sPointsWalk * (100 + iSwimmingBg)) / 100;
+					sPointsCrawl = (sPointsCrawl * (100 + iSwimmingBg)) / 100;
+					sPointsSwat = (sPointsSwat * (100 + iSwimmingBg)) / 100;
+					sPointsRun = (sPointsRun * (100 + iSwimmingBg)) / 100;
 				}
 				// walking with weapon raised?
 				if (!(pSold->MercInWater()) && ( (gAnimControl[ pSold->usAnimState ].uiFlags & ANIM_FIREREADY ) || (gAnimControl[ pSold->usAnimState ].uiFlags & ANIM_FIRE ) ))
@@ -4852,38 +4835,10 @@ INT32 PlotPath( SOLDIERTYPE *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPl
 				//	sPointsRun += APBPConstants[AP_MODIFIER_PACK];
 				//}
 				// Moa: apply penalty for heavily packed backpack (wobble penalty)
-				if ( UsingNewInventorySystem() == true && gGameExternalOptions.fBackPackWeightLowersAP )
-				{
-					INT8 bSlot= FindBackpackOnSoldier( pSold );
-					if ( bSlot != ITEM_NOT_FOUND )
-					{
-						UINT16 usBPPenalty = APBPConstants[AP_MODIFIER_PACK];
-						if ( bSlot == BPACKPOCKPOS ) //Backpack caried on back
-						{
-							OBJECTTYPE * pObj = &( pSold->inv[ BPACKPOCKPOS ] );
-							UINT16 usBackPackWeight = CalculateObjectWeight( pObj );
-							// CalculateObjectWeight checks for active LBE gear. Unfortunatly our backpack is not active since we are carying it.
-							// Sounds not intuitive at all, active means the LBE caries items (marked with blue *), but when put on the LBE adittional slots of our soldier
-							// are activated where something can be carried. So we have to add the weights of those slots as well.
-							std::vector<INT8> vbLBESlots;
-							GetLBESlots( BPACKPOCKPOS, vbLBESlots );
-							for ( UINT8 i = 0; i < vbLBESlots.size() ; i++ )
-							{
-								pObj = &( pSold->inv[ vbLBESlots[ i ] ] );
-								usBackPackWeight += CalculateObjectWeight( pObj );
-							}
-							usBPPenalty = min( ( usBackPackWeight / 50 ), usBPPenalty ); //1 AP penalty for each 5kg of weight up to the penalty defined by AP_MODIFIER_PACK (default = 4)
-						}
-						else //Backpack caried not on back (maybe somewhere inside another LBE or in Hand?)
-						{
-							//apply full penalty
-						}
-						sPointsWalk += usBPPenalty;
-						sPointsCrawl += usBPPenalty;
-						sPointsSwat += usBPPenalty;
-						sPointsRun += usBPPenalty;
-					}
-				}
+				sPointsWalk += usBPPenalty;
+				sPointsCrawl += usBPPenalty;
+				sPointsSwat += usBPPenalty;
+				sPointsRun += usBPPenalty;
 				if ( sExtraCostStand )
 				{
 					sPointsWalk += sExtraCostStand;

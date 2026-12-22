@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists.
 // Modified 2026-12-16 by the JA2 Native Port contributors: initialize shot aim time and use zero for minimum attack AP.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 // Modified 2026-12-15 by the JA2 Native Port contributors: Reset tentacle attack results, widen attack grid numbers, and guard adjacent spread targets.
@@ -181,7 +182,7 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot, BOOLEAN shootUns
 	pSoldier->usAttackingWeapon = pSoldier->inv[HANDPOS].usItem;
 	pSoldier->bWeaponMode = WM_NORMAL;
 #ifdef dnlCALCBESTSHOT//dnl ch69 130913 rather setup available scopes here then in later inside loop
-	std::map<INT8, OBJECTTYPE*> ObjList;
+	ScopeList ObjList;
 	GetScopeLists(&pSoldier->inv[HANDPOS], ObjList);
 	pSoldier->bScopeMode = USE_BEST_SCOPE;
 	pSoldier->bDoBurst = 0;
@@ -351,7 +352,7 @@ void CalcBestShot(SOLDIERTYPE *pSoldier, ATTACKTYPE *pBestShot, BOOLEAN shootUns
 			if ( bScopeMode == USE_BEST_SCOPE )
 			{
 				ubChanceToHit = (INT16) AICalcChanceToHitGun(pSoldier, pOpponent->sGridNo, AllowedAimingLevels( pSoldier, pOpponent->sGridNo ), AIM_SHOT_TORSO, pOpponent->pathing.bLevel, STANDING);//dnl ch59 130813
-				std::map<INT8, OBJECTTYPE*> ObjList;
+				ScopeList ObjList;
 				GetScopeLists(&pSoldier->inv[HANDPOS], ObjList);
 				do
 				{

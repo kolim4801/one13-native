@@ -324,7 +324,7 @@ BOOLEAN	FileExists( STR strFilename )
 {
 #ifdef USE_VFS
 	const vfs::Path path(strFilename);
-	return getVFS()->fileExists(path) || getVFS()->getReadFile(path) != NULL;
+	return getVFS()->fileExists(path);
 #else
 	// First check to see if it's in a library (most files should be there)
 	if ( gFileDataBase.fInitialized &&

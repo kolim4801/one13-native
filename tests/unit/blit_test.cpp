@@ -68,6 +68,7 @@ template <> Logger::LogInstance& Logger::LogInstance::operator<< <_flush>(_flush
 SurfaceData::tID SurfaceData::GetSurfaceID(BYTE*) { return 0; }
 BYTE* SurfaceData::SetApplicationData(BYTE*) { return 0; }
 void SurfaceData::ReleaseApplicationData(BYTE*) {}
+ClipRectangle* SurfaceData::GetClipRectangle(BYTE*) { return nullptr; }
 #include "vfs/Core/vfs_string.h"
 std::wostream& operator<<(std::wostream& out, vfs::String const&) { return out; }
 std::wostream& operator<<(std::wostream& out, vfs::String::str_t const&) { return out; }
@@ -567,6 +568,21 @@ static void testOverlappingBlits()
 
 int main()
 {
+	for (unsigned c = 0; c < 32; ++c)
+		if ((c * 1053u >> 7) != c * 255u / 31u) ++fails;
+	for (unsigned c = 0; c < 64; ++c)
+		if ((c << 2) + (c * 49u >> 10) != c * 255u / 63u) ++fails;
+	for (UINT16 key : {UINT16(0), UINT16(0x1234), UINT16(0xffff)})
+		for (unsigned w = 0; w <= 33; ++w) {
+			UINT16 src[40], dst[40], want[40];
+			for (unsigned x = 0; x < 40; ++x) {
+				src[x] = x % 3 ? (UINT16)(key ^ (x + 1)) : key;
+				dst[x] = want[x] = (UINT16)(0xa000 + x);
+				if (x < w && src[x] != key) want[x] = src[x];
+			}
+			if (!Blt16BPPTo16BPPTrans(dst, 80, src, 80, 0, 0, 0, 0, w, 1, key) ||
+			    memcmp(dst, want, sizeof dst) != 0) ++fails;
+		}
 	// deterministic, non-trivial ShadeTable so shadow writes are data-dependent
 	for (int i = 0; i < 65536; i++) ShadeTable[i] = (UINT16)((unsigned)i * 2654435761u >> 13);
 	for (int i = 0; i < 65536; i++) IntensityTable[i] = (UINT16)((unsigned)i * 2246822519u >> 11);

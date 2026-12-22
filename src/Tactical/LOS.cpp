@@ -1,3 +1,4 @@
+// Modified 2026-12-22 by the JA2 Native Port contributors: avoid redundant sight calculations.
 // Modified 2026-12-16 by the JA2 Native Port contributors: preserve full-width target grid numbers in door lock hit checks and use the actual spread pattern from existing attachments. Preserve full-width grid numbers in wall hit checks.
 // Modified 2026-12-14 by the JA2 Native Port contributors: preserve tracer state during tactical shot previews.
 // Modified 2026-12-03 by the JA2 Native Port contributors: wire sevenfm Plus AI tactical state.
@@ -717,13 +718,11 @@ INT8 GetDetailedSightAdjustmentCamouflageOnTerrain( SOLDIERTYPE* pSoldier, const
 * @param pSoldier the target
 * @return a negative value will indicate a reduction of sight, a positive one an addition to sight
 */
-INT8 GetSightAdjustmentThroughMovement( SOLDIERTYPE* pSoldier, const INT8& bTilesMoved, const UINT8& ubLightLevel  )
+INT8 GetSightAdjustmentThroughMovement( SOLDIERTYPE* pSoldier, const INT8& bTilesMoved, const UINT8& ubLightLevel, INT8 stealth  )
 {
-	if (gGameExternalOptions.ubMovementEffectiveness == 0) {
+	if (bTilesMoved == 0 || gGameExternalOptions.ubMovementEffectiveness == 0) {
 		return 0;
 	}
-
-	INT8 stealth = GetStealth(pSoldier);
 
 	INT8 bMovementAdjustment = bTilesMoved * ( 100 - stealth ) / 100;
 
@@ -803,7 +802,7 @@ INT8 GetSightAdjustmentBasedOnLBE( SOLDIERTYPE* pSoldier )
 * @param ubLightLevel light level given back by the LightTrueLevel function
 * @return a negative value will indicate a reduction of sight, a positive one an addition to sight
 */
-INT8 GetSightAdjustmentStealthAtLightLevel( SOLDIERTYPE* pSoldier, const UINT8& ubLightLevel )
+INT8 GetSightAdjustmentStealthAtLightLevel( const UINT8& ubLightLevel, INT8 stealth )
 {
 	if (gGameExternalOptions.ubStealthEffectiveness == 0) {
 		return 0;
@@ -815,9 +814,8 @@ INT8 GetSightAdjustmentStealthAtLightLevel( SOLDIERTYPE* pSoldier, const UINT8& 
 	// last term corresponds to the maximum of ubScaler before
 	ubScaler *= gGameExternalOptions.ubStealthEffectiveness / 100;
 
-	INT8 ibStealthInPercent = GetStealth( pSoldier );
 
-	return MINMAX100N( - ibStealthInPercent * ubScaler / 100);
+	return MINMAX100N( - stealth * ubScaler / 100);
 }
 
 /**
@@ -842,6 +840,10 @@ INT8 GetSightAdjustmentBehindStructure( const INT16& iRange, STRUCTURE* pStructu
 	Assert( ubHeightLevel <= 4 );
 	Assert( pStructure != NULL );
 	Assert( iRange >= 0 ); // ==0 for you being inside a passable tree
+
+	if (iRange <= CLOSE_TO_FIRER) {
+		return 0;
+	}
 
 	// pStructure->fFlags & STRUCTURE_TREE
 	UINT8 ubLevels[4];
@@ -908,8 +910,9 @@ INT16 GetSightAdjustment( SOLDIERTYPE* pSoldier, INT32 sGridNo, INT16 bLevel, IN
 	iSightAdjustment += GetSightAdjustmentBasedOnLBE( pSoldier );
 
 	// context sensitive stuff with 2nd parameter (needs soldier for attributes but can be given a second parameter)
-	iSightAdjustment += GetSightAdjustmentThroughMovement( pSoldier, pSoldier->bTilesMoved, ubLightLevel );
-	iSightAdjustment += GetSightAdjustmentStealthAtLightLevel( pSoldier, ubLightLevel );
+	INT8 stealth = GetStealth( pSoldier );
+	iSightAdjustment += GetSightAdjustmentThroughMovement( pSoldier, pSoldier->bTilesMoved, ubLightLevel, stealth );
+	iSightAdjustment += GetSightAdjustmentStealthAtLightLevel( ubLightLevel, stealth );
 
 	if(gGameExternalOptions.fAdditionalTileProperties)
 	{
@@ -1352,7 +1355,8 @@ INT32 LineOfSightTest( FLOAT dStartX, FLOAT dStartY, FLOAT dStartZ, FLOAT dEndX,
 	INT32						iStepsToTravelY;
 	INT32						iStepsToTravel;
 	BOOLEAN					fResolveHit;
-	DOUBLE					ddHorizAngle;
+	DOUBLE					ddHorizAngle = 0;
+	BOOLEAN					fHorizAngleComputed = FALSE;
 	INT32						iStructureHeight;
 
 	FIXEDPT					qWallHeight;
@@ -1414,7 +1418,6 @@ INT32 LineOfSightTest( FLOAT dStartX, FLOAT dStartY, FLOAT dStartZ, FLOAT dEndX,
 		return( 0 );
 	}
 
-	ddHorizAngle = atan2( dDeltaY, dDeltaX );
 
 #ifdef LOS_DEBUG
 	memset( &gLOSTestResults, 0, sizeof( LOSResults ) );
@@ -1772,6 +1775,11 @@ INT32 LineOfSightTest( FLOAT dStartX, FLOAT dStartY, FLOAT dStartZ, FLOAT dEndX,
 											{
 												DebugMsg(TOPIC_JA2,DBG_LEVEL_3,String("LineOfSightTest: checking thru wall, thermal = %d",fSmell));
 												// possibly at corner in which case we should let it pass
+												if (!fHorizAngleComputed)
+												{
+													ddHorizAngle = atan2( dDeltaY, dDeltaX );
+													fHorizAngleComputed = TRUE;
+												}
 												fResolveHit = ResolveHitOnWall( pStructure, iGridNo, bLOSIndexX, bLOSIndexY, ddHorizAngle );
 											}
 											else
@@ -1854,6 +1862,11 @@ INT32 LineOfSightTest( FLOAT dStartX, FLOAT dStartY, FLOAT dStartZ, FLOAT dEndX,
 											if (pStructure->fFlags & STRUCTURE_WALLSTUFF)
 											{
 												// possibly shooting at corner in which case we should let it pass
+												if (!fHorizAngleComputed)
+												{
+													ddHorizAngle = atan2( dDeltaY, dDeltaX );
+													fHorizAngleComputed = TRUE;
+												}
 												fResolveHit = ResolveHitOnWall( pStructure, iGridNo, bLOSIndexX, bLOSIndexY, ddHorizAngle );
 											}
 											else
