@@ -57,6 +57,7 @@
 #include "worldman.h"
 #include "sgp.h"
 #include "Animation Data.h"
+#include "FileMan.h"
 
 #ifdef JA2_SDL
 bool ja2n_ngplus_on_chopper_extract(const char *campaign_id, const UINT8 *boardedProfiles, size_t boardedCount);
@@ -404,6 +405,7 @@ ANITILE		*gpHeli;
 BOOLEAN		gfFirstHeliRun;
 
 static BOOLEAN gfPendingChopperExtract = FALSE;
+static INT32 giPendingChopperExtractSquad = -1;
 static BOOLEAN gfChopperExtractMode = FALSE;
 static BOOLEAN gfExtractHoisting = FALSE;
 static UINT16 gusExtractFrames[ MAX_FRAMES_PER_ANIM ];
@@ -533,6 +535,7 @@ BOOLEAN RequestChopperExtractRun( void )
 	{
 		if ( CanBoardExtractionChopper( MercPtrs[ id ] ) )
 		{
+			giPendingChopperExtractSquad = (iCurrentTacticalSquad >= 0 && iCurrentTacticalSquad < NUMBER_OF_SQUADS) ? iCurrentTacticalSquad : -1;
 			gfPendingChopperExtract = TRUE;
 			return TRUE;
 		}
@@ -625,6 +628,8 @@ static BOOLEAN IsExtractionStagingGridNo( INT32 sGridNo )
 
 static void BeginChopperExtractNow( void )
 {
+	const INT32 requestedSquad = giPendingChopperExtractSquad;
+	giPendingChopperExtractSquad = -1;
 	gfPendingChopperExtract = FALSE;
 	if ( gbWorldSectorZ != 0 || (gTacticalStatus.uiFlags & INCOMBAT) )
 		return;
@@ -640,11 +645,24 @@ static void BeginChopperExtractNow( void )
 	if ( maxExtract > MAX_MERC_IN_HELI )
 		maxExtract = MAX_MERC_IN_HELI;
 	INT32 stagedCount = 0;
+	BOOLEAN useRequestedSquad = FALSE;
+	if ( requestedSquad >= 0 && requestedSquad < NUMBER_OF_SQUADS )
+	{
+		for ( INT32 id = gTacticalStatus.Team[ gbPlayerNum ].bFirstID; id <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++id )
+		{
+			SOLDIERTYPE *p = MercPtrs[ id ];
+			if ( CanBoardExtractionChopper( p ) && p->bAssignment == requestedSquad )
+			{
+				useRequestedSquad = TRUE;
+				break;
+			}
+		}
+	}
 	for ( INT32 id = gTacticalStatus.Team[ gbPlayerNum ].bFirstID;
 		id <= gTacticalStatus.Team[ gbPlayerNum ].bLastID && stagedCount < maxExtract; ++id )
 	{
 		SOLDIERTYPE *p = MercPtrs[ id ];
-		if ( !CanBoardExtractionChopper( p ) )
+		if ( !CanBoardExtractionChopper( p ) || (useRequestedSquad && p->bAssignment != requestedSquad) )
 			continue;
 
 		INT32 sOrigin = stagedCount == 0 ? p->sGridNo : staged[ 0 ].gridNo;
@@ -955,7 +973,9 @@ void HandleHeliDrop( )
 			}
 
 			// Remove heli
-			DeleteAniTile( gpHeli );
+			if ( gpHeli )
+				DeleteAniTile( gpHeli );
+			gpHeli = NULL;
 
 			RebuildCurrentSquad( );
 
@@ -1010,7 +1030,9 @@ void HandleHeliDrop( )
 			}
 
 			// Remove heli
-			DeleteAniTile( gpHeli );
+			if ( gpHeli )
+				DeleteAniTile( gpHeli );
+			gpHeli = NULL;
 
 			RebuildCurrentSquad( );
 
@@ -1215,36 +1237,42 @@ void HandleHeliDrop( )
 				case HELI_MOVE_DOWN:
 
 					gdHeliZPos -= 1;
-					gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
+					if ( gpHeli && gpHeli->pLevelNode )
+						gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
 					break;
 
 				case HELI_MOVE_UP:
 
 					gdHeliZPos += 1;
-					gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
+					if ( gpHeli && gpHeli->pLevelNode )
+						gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
 					break;
 
 				case HELI_MOVESMALL_DOWN:
 
 					gdHeliZPos -= 0.25;
-					gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
+					if ( gpHeli && gpHeli->pLevelNode )
+						gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
 					break;
 
 				case HELI_MOVESMALL_UP:
 
 					gdHeliZPos += 0.25;
-					gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
+					if ( gpHeli && gpHeli->pLevelNode )
+						gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
 					break;
 
 
 				case HELI_MOVEY:
 
-					gpHeli->sRelativeY += 4;
+					if ( gpHeli )
+						gpHeli->sRelativeY += 4;
 					break;
 
 				case HELI_MOVELARGERY:
 
-					gpHeli->sRelativeY += 6;
+					if ( gpHeli )
+						gpHeli->sRelativeY += 6;
 					break;
 
 				case HELI_GOTO_BEGINDROP:
@@ -1267,8 +1295,8 @@ void HandleHeliDrop( )
 					AniParams.sZ									= (INT16)gdHeliZPos;
 					strcpy( AniParams.zCachedFile, "TILECACHE\\HELI_SH.STI" );
 
-					gpHeli = CreateAnimationTile( &AniParams );
-					if ( gfChopperExtractMode && !gpHeli )
+					gpHeli = FileExists( AniParams.zCachedFile ) ? CreateAnimationTile( &AniParams ) : NULL;
+					if ( gfChopperExtractMode && !gpHeli && FileExists( AniParams.zCachedFile ) )
 					{
 						FinishChopperExtract();
 						return;
@@ -1279,7 +1307,8 @@ void HandleHeliDrop( )
 
 					// Goto drop animation
 					gdHeliZPos -= 0.25;
-					gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
+					if ( gpHeli && gpHeli->pLevelNode )
+						gpHeli->pLevelNode->sRelativeZ = ( INT16 )gdHeliZPos;
 					gsHeliScript				= -1;
 					gubHeliState				= HELI_DROP;
 					break;
@@ -1316,7 +1345,8 @@ void HandleHeliDrop( )
 						gbHeliRound++;
 
 						// Ahh, but still delete the heli!
-						DeleteAniTile( gpHeli );
+						if ( gpHeli )
+							DeleteAniTile( gpHeli );
 						gpHeli = NULL;
 					}
 					else
@@ -1326,7 +1356,8 @@ void HandleHeliDrop( )
 						gubHeliState				= HELI_EXIT;
 
 						// Delete helicopter image!
-						DeleteAniTile( gpHeli );
+						if ( gpHeli )
+							DeleteAniTile( gpHeli );
 						gpHeli = NULL;
 						gfIgnoreScrolling = FALSE;
 

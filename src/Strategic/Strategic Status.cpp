@@ -88,8 +88,16 @@ UINT8 CalcDeathRate(void)
 
 void ModifyPlayerReputation(INT8 bRepChange)
 {
+	if (bRepChange < 0 || bRepChange >= NUM_REPUTATION_EVENTS || bRepChange >= 32)
+		return;
+
+	ModifyPlayerReputationValue(gReputationSettings.bValues[bRepChange]);
+}
+
+
+void ModifyPlayerReputationValue(INT8 bRepChangeValue)
+{
 	INT32 iNewBadRep;
-	INT8 bRepChangeValue = gReputationSettings.bValues[bRepChange];
 	// subtract, so that a negative reputation change results in an increase in bad reputation
 	iNewBadRep = (INT32) gStrategicStatus.ubBadReputation - bRepChangeValue;
 

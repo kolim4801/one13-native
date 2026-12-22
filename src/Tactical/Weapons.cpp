@@ -1296,13 +1296,13 @@ void AdjustImpactByHitLocation( INT32 iImpact, UINT8 ubHitLocation, INT32 * piNe
 //rain
 extern INT8 gbCurrentRainIntensity;
 //end rain
-static BOOLEAN RecoverJammedGun(SOLDIERTYPE *soldier, OBJECTTYPE *gun, UINT8 hand)
+static BOOLEAN RecoverJammedGun(SOLDIERTYPE *soldier, OBJECTTYPE *gun, UINT8)
 {
 	if (!EnoughPoints(soldier, APBPConstants[AP_UNJAM], APBPConstants[BP_UNJAM], FALSE))
 		return FALSE;
 
 	DeductPoints(soldier, APBPConstants[AP_UNJAM], APBPConstants[BP_UNJAM]);
-	const INT8 modifier = Weapon[soldier->inv[hand].usItem].EasyUnjam ? 100 : static_cast<INT8>(GetReliability(gun) * 4);
+	const INT8 modifier = (gun && gun->usItem < MAXITEMS && Weapon[gun->usItem].EasyUnjam) ? 100 : static_cast<INT8>(GetReliability(gun) * 4);
 	if (SkillCheck(soldier, UNJAM_GUN_CHECK, modifier) <= 0)
 		return FALSE;
 
@@ -2620,7 +2620,7 @@ BOOLEAN UseGun( SOLDIERTYPE *pSoldier , INT32 sTargetGridNo )
 		//OBJECTTYPE* pAttachment = FindAttachment( pObjUsed, GUN_BARREL_EXTENDER );
 		OBJECTTYPE* pAttachment = FindAttachmentByAttachmentClass( pObjUsed, AC_EXTENDER );
 
-		if ( pAttachment->exists() )
+		if ( pAttachment != NULL && pAttachment->exists() )
 		{
 			// reduce status and see if it falls off
 			INT8 reduction = (INT8) Random( 2 );
@@ -5019,10 +5019,13 @@ void StructureHit( INT32 iBullet, UINT16 usWeaponIndex, INT16 bWeaponStatus, UIN
 					pNode = CreateAnimationTile( &AniParams );
 
 					// Adjust for absolute positioning
+					if ( pNode && pNode->pLevelNode )
+					{
 					pNode->pLevelNode->uiFlags |= LEVELNODE_USEABSOLUTEPOS;
 					pNode->pLevelNode->sRelativeX	= sXPos;
 					pNode->pLevelNode->sRelativeY	= sYPos;
 					pNode->pLevelNode->sRelativeZ = sZPos;
+					}
 				}
 
 				memset( &AniParams, 0, sizeof( ANITILE_PARAMS ) );
@@ -5045,6 +5048,8 @@ void StructureHit( INT32 iBullet, UINT16 usWeaponIndex, INT16 bWeaponStatus, UIN
 
 				pNode = CreateAnimationTile( &AniParams );
 
+				if ( pNode && pNode->pLevelNode )
+				{
 				// Set attacker ID
 				pNode->usMissAnimationPlayed = usMissTileType;
 				pNode->ubAttackerMissed			 = ubAttackerID;
@@ -5053,6 +5058,7 @@ void StructureHit( INT32 iBullet, UINT16 usWeaponIndex, INT16 bWeaponStatus, UIN
 				pNode->pLevelNode->sRelativeX	= sXPos;
 				pNode->pLevelNode->sRelativeY	= sYPos;
 				pNode->pLevelNode->sRelativeZ = sZPos;
+				}
 
 				// ATE: Show misses...( if our team )
 				if ( gGameSettings.fOptions[ TOPTION_SHOW_MISSES ] )

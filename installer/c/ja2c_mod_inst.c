@@ -5,7 +5,7 @@
 #define _DARWIN_C_SOURCE
 #endif
 
-#include "ja2c_mod.h"
+#include "ja2c_install.h"
 #include "ja2c_core.h"
 #include "ja2c_json.h"
 #include <stdarg.h>
@@ -104,9 +104,13 @@ bool ja2c_find_local_mod(const char* archive_name, const Ja2SearchDirs* dirs, ui
 bool ja2c_has_offline_all_mods(const Ja2Catalog* cat, const Ja2SearchDirs* dirs) {
     if (!cat || cat->comp_count == 0) return false;
     for (size_t i = 0; i < cat->comp_count; ++i) {
-        if (cat->components[i].download_archive[0]) {
+        const Ja2Component* c = &cat->components[i];
+        const char* arc = c->download_archive[0] ? c->download_archive : c->archive;
+        uint64_t sz = c->download_archive[0] ? c->download_size : c->size;
+        const char* sha = c->download_archive[0] ? c->download_sha256 : c->sha256;
+        if (arc[0]) {
             char path[JA2C_MAX_PATH];
-            if (!ja2c_find_local_mod(cat->components[i].download_archive, dirs, cat->components[i].download_size, cat->components[i].download_sha256, path, sizeof(path)))
+            if (!ja2c_find_local_mod(arc, dirs, sz, sha, path, sizeof(path)))
                 return false;
         }
     }
@@ -439,7 +443,8 @@ bool ja2c_install_staged_hud_scenery(const Ja2Component* component, const char* 
 static bool has_complete_legion2_languages(const char* dir) {
     const char* const languages[] = {"English", "German", "Polish", "Russian"};
     char found[JA2C_MAX_PATH], relative[64];
-    if (!ja2c_is_dir(dir) || ja2c_ci_find(dir, ".ja2n-legion2-lang-incomplete", found, sizeof(found))) return false;
+    if (ja2c_is_symlink(dir) || !ja2c_is_dir(dir) ||
+        ja2c_ci_find(dir, ".ja2n-legion2-lang-incomplete", found, sizeof(found))) return false;
     for (size_t i = 0; i < sizeof(languages) / sizeof(*languages); ++i) {
         snprintf(relative, sizeof(relative), "%s/NPCData/060.EDT", languages[i]);
         if (!ja2c_ci_find(dir, relative, found, sizeof(found)) || !ja2c_file_size(found)) return false;
@@ -452,6 +457,13 @@ static bool has_complete_legion2_languages(const char* dir) {
 bool ja2c_install_staged_legion2_languages(const Ja2Component* component, const char* game_dir,
                                          const Ja2SearchDirs* dirs, const Ja2HashSet* base_hashes,
                                          Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
+    return ja2c_install_legion2_languages_from_path(component, NULL, game_dir, dirs, base_hashes,
+                                                   log_cb, userdata, err, errsz);
+}
+
+bool ja2c_install_legion2_languages_from_path(const Ja2Component* component, const char* explicit_path,
+    const char* game_dir, const Ja2SearchDirs* dirs, const Ja2HashSet* base_hashes,
+    Ja2LogCb log_cb, void* userdata, char* err, size_t errsz) {
     const char* layer = "Data-Legion2-Language";
     char found[JA2C_MAX_PATH], archive[JA2C_MAX_PATH], dest[JA2C_MAX_PATH];
     if (!component ||
@@ -467,8 +479,8 @@ bool ja2c_install_staged_legion2_languages(const Ja2Component* component, const 
         if (err && errsz) snprintf(err, errsz, "Unsafe Legion 2 language destination");
         return false;
     }
-    if (has_complete_legion2_languages(dest) ||
-        !ja2c_find_local_mod(component->archive, dirs, 0, NULL, archive, sizeof(archive))) return true;
+    if (has_complete_legion2_languages(dest)) return true;
+    if (!explicit_path && !ja2c_find_local_mod(component->archive, dirs, 0, NULL, archive, sizeof(archive))) return true;
     if (!component->size || strlen(component->sha256) != 64 || component->download_archive[0] ||
         component->download_url[0] || component->download_size || component->download_sha256[0]) {
         if (err && errsz) snprintf(err, errsz, "Legion 2 language archive needs a local size and SHA-256 pin");
@@ -482,8 +494,8 @@ bool ja2c_install_staged_legion2_languages(const Ja2Component* component, const 
         return false;
     }
     if (log_cb) log_cb("Installing original Legion 2 language data...", userdata);
-    bool ok = ja2c_install_mod_component(component, stage, dirs, NULL, true, base_hashes,
-                                         NULL, NULL, log_cb, userdata, err, errsz);
+    bool ok = ja2c_install_mod_component_from_path(component, explicit_path, stage, dirs, NULL, true,
+        base_hashes, NULL, NULL, log_cb, userdata, NULL, 0, err, errsz);
     if (ok && !(ja2c_ci_find(stage, layer, source, sizeof(source)) && has_complete_legion2_languages(source))) {
         ok = false;
         if (err && errsz) snprintf(err, errsz, "Legion 2 language archive is missing original dialogue data");
@@ -705,7 +717,7 @@ static bool activate_staged_file(int game_fd, int src_parent_fd, const char* gam
 
 #ifndef _WIN32
 static bool find_ci_entry_fd(int dir_fd, const char* name, char* out_actual, size_t outsz) {
-    int d = dup(dir_fd);
+    int d = openat(dir_fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (d < 0) return false;
     DIR* dir = fdopendir(d);
     if (!dir) { close(d); return false; }
@@ -1192,6 +1204,14 @@ static bool activate_7z_root(Activate7zCtx* ctx, const char* parent) {
 }
 
 bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_dir, const Ja2SearchDirs* dirs, const char* cache_dir, bool offline_only, const Ja2HashSet* base_hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb, Ja2LogCb log_cb, void* userdata, char* out_sha, size_t out_sha_sz, char* err, size_t errsz) {
+    return ja2c_install_mod_component_from_path(comp, NULL, game_dir, dirs, cache_dir, offline_only,
+        base_hashes, dl_cb, ex_cb, log_cb, userdata, out_sha, out_sha_sz, err, errsz);
+}
+
+bool ja2c_install_mod_component_from_path(const Ja2Component* comp, const char* explicit_path,
+    const char* game_dir, const Ja2SearchDirs* dirs, const char* cache_dir, bool offline_only,
+    const Ja2HashSet* base_hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb,
+    Ja2LogCb log_cb, void* userdata, char* out_sha, size_t out_sha_sz, char* err, size_t errsz) {
     const char* arch = comp->download_archive[0] ? comp->download_archive : comp->archive;
     const char* url = comp->download_url;
     uint64_t sz = comp->download_size ? comp->download_size : comp->size;
@@ -1199,7 +1219,32 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
     const char* matched_sha = sha;
 
     char mod_path[JA2C_MAX_PATH];
-    bool found = ja2c_find_local_mod(arch, dirs, sz, sha, mod_path, sizeof(mod_path));
+    const char* format_path = mod_path;
+    bool found = false;
+    if (explicit_path) {
+        if (strlen(explicit_path) < sizeof(mod_path) && !ja2c_is_symlink(explicit_path)) {
+            uint64_t size = ja2c_file_size(explicit_path);
+            char digest[65];
+            if (size && ja2c_sha256_file(explicit_path, digest)) {
+                if (arch[0] && strlen(sha) == 64 && (!sz || size == sz) &&
+                    ja2c_strcasecmp(digest, sha) == 0) {
+                    format_path = arch;
+                    found = true;
+                } else if (comp->archive[0] && strlen(comp->sha256) == 64 &&
+                           (!comp->size || size == comp->size) && ja2c_strcasecmp(digest, comp->sha256) == 0) {
+                    format_path = comp->archive;
+                    matched_sha = comp->sha256;
+                    found = true;
+                }
+            }
+        }
+        if (!found) {
+            if (err && errsz) snprintf(err, errsz, "Explicit mod archive mismatch for %s: expected a non-symlink file matching the pinned SHA-256 and any specified size", comp->id);
+            return false;
+        }
+        snprintf(mod_path, sizeof(mod_path), "%s", explicit_path);
+    }
+    if (!found) found = ja2c_find_local_mod(arch, dirs, sz, sha, mod_path, sizeof(mod_path));
     if (!found && comp->archive[0] && strcmp(arch, comp->archive) != 0) {
         found = ja2c_find_local_mod(comp->archive, dirs, comp->size, comp->sha256, mod_path, sizeof(mod_path));
         if (found) matched_sha = comp->sha256;
@@ -1241,8 +1286,8 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
         if (log_cb) log_cb("Found local mod archive.", userdata);
     }
 
-    size_t len = strlen(mod_path);
-    bool is_7z = (len >= 3 && ja2c_strcasecmp(mod_path + len - 3, ".7z") == 0);
+    size_t len = strlen(format_path);
+    bool is_7z = (len >= 3 && ja2c_strcasecmp(format_path + len - 3, ".7z") == 0);
     bool existed[16] = {0};
     char ex_paths[16][JA2C_MAX_PATH];
     for (size_t l = 0; !is_7z && l < 16 && comp->layers[l][0]; ++l) {
@@ -1274,7 +1319,7 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
     bool success = false;
     int written = 0;
     if (log_cb) log_cb("Extracting...", userdata);
-    if (len >= 4 && ja2c_strcasecmp(mod_path + len - 4, ".zip") == 0) {
+    if (len >= 4 && ja2c_strcasecmp(format_path + len - 4, ".zip") == 0) {
         bool zip_subpath = strcmp(comp->download_layout, "zip_subpath") == 0;
         if (zip_subpath && (!comp->archive_subpath[0] || !comp->target_dir[0])) {
             if (err && errsz) snprintf(err, errsz, "Invalid zip_subpath component: missing archive_subpath or target_dir");
@@ -1388,6 +1433,7 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
                      copy_7z_stage_cb(bn, ef_full, false, false, 0, &sctx) && !sctx.failed;
                 if (!ok && err && errsz && !err[0]) snprintf(err, errsz, "Invalid extra mod file: %s", comp->extra_files[fi]);
             }
+            bool skip_extra[16] = {false};
             for (size_t ei = 0; ok && ei < comp->extra_subpath_count && ei < 16; ++ei) {
                 char extra_src[JA2C_MAX_PATH], extra_cand[JA2C_MAX_PATH];
                 int en = snprintf(extra_cand, sizeof(extra_cand), "%s/.cand-e%zu", stage_tpl, ei);
@@ -1400,6 +1446,12 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
                 }
                 if (ok && ja2c_strcasecmp(comp->extra_dst[ei], "Data-Legion2-Language") == 0 &&
                     !has_complete_legion2_languages(extra_cand)) {
+                    char live_dir[JA2C_MAX_PATH];
+                    if (ja2c_ci_find(game_dir, "Data-Legion2-Language", live_dir, sizeof(live_dir)) &&
+                        has_complete_legion2_languages(live_dir)) {
+                        skip_extra[ei] = true;
+                        continue;
+                    }
                     char marker[JA2C_MAX_PATH];
                     int mn = snprintf(marker, sizeof(marker), "%s/.ja2n-legion2-lang-incomplete", extra_cand);
                     ok = mn >= 0 && (size_t)mn < sizeof(marker) &&
@@ -1425,6 +1477,7 @@ bool ja2c_install_mod_component_sha(const Ja2Component* comp, const char* game_d
                     else ok = activate_7z_root(&act, cand_dir);
                 }
                 for (size_t ei = 0; ok && ei < comp->extra_subpath_count && ei < 16; ++ei) {
+                    if (skip_extra[ei]) continue;
                     char name[128];
                     int n = snprintf(name, sizeof(name), ".cand-e%zu", ei);
                     ok = n >= 0 && (size_t)n < sizeof(name) && activate_7z_item(&act, stage_tpl, name, comp->extra_dst[ei], true);

@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #endif
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -155,106 +156,6 @@ static bool iov_arsenal_ready(const char* root, const char* required_cid) {
     return found;
 }
 
-typedef struct {
-    char* rel_path;
-    uint64_t size;
-    char sha256[65];
-} IovTableEntry;
-
-typedef struct {
-    IovTableEntry* entries;
-    size_t count;
-    size_t cap;
-} IovTableEntries;
-
-static bool iov_collect_table_entry(const char* rel_path, const char* full_path, bool is_dir,
-                                    bool is_symlink, uint64_t size, void* userdata) {
-    if (is_dir || is_symlink || !is_regular_non_symlink(full_path)) return true;
-
-    IovTableEntries* table = userdata;
-    if (table->count == table->cap) {
-        if (table->cap > SIZE_MAX / sizeof(*table->entries) / 2) return false;
-        size_t cap = table->cap ? table->cap * 2 : 64;
-        IovTableEntry* entries = realloc(table->entries, cap * sizeof(*entries));
-        if (!entries) return false;
-        table->entries = entries;
-        table->cap = cap;
-    }
-
-    IovTableEntry* entry = &table->entries[table->count];
-    if (!ja2c_sha256_file(full_path, entry->sha256)) return false;
-    size_t path_len = strlen(rel_path) + 1;
-    entry->rel_path = malloc(path_len);
-    if (!entry->rel_path) return false;
-    memcpy(entry->rel_path, rel_path, path_len);
-    entry->size = size;
-    ++table->count;
-    return true;
-}
-
-static int iov_compare_table_entries(const void* lhs, const void* rhs) {
-    const IovTableEntry* a = lhs;
-    const IovTableEntry* b = rhs;
-    return strcmp(a->rel_path, b->rel_path);
-}
-
-static bool iov_table_fingerprint(const char* root, char digest[65]) {
-    char table_data[JA2C_MAX_PATH];
-    bool found = ja2c_ci_find(root, "TableData", table_data, sizeof(table_data));
-    if (found && ja2c_is_symlink(table_data)) return false;
-    if (!found || !ja2c_is_dir(table_data)) {
-        ja2c_sha256_bytes("no-tabledata", sizeof("no-tabledata") - 1, digest);
-        return true;
-    }
-
-    IovTableEntries table = { 0 };
-    bool ok = ja2c_walk_dir(table_data, iov_collect_table_entry, &table);
-    if (ok) {
-        if (table.count > 1)
-            qsort(table.entries, table.count, sizeof(*table.entries), iov_compare_table_entries);
-        ja2c_sha256_bytes("tabledata", sizeof("tabledata") - 1, digest);
-        for (size_t i = 0; i < table.count; ++i) {
-            const IovTableEntry* entry = &table.entries[i];
-            /* Fixed-width digests and size followed by the relative path. */
-            uint8_t input[64 + 64 + 8 + JA2C_MAX_PATH];
-            memcpy(input, digest, 64);
-            memcpy(input + 64, entry->sha256, 64);
-            for (size_t j = 0; j < 8; ++j)
-                input[128 + j] = (uint8_t)(entry->size >> (56 - 8 * j));
-            size_t path_len = strlen(entry->rel_path);
-            memcpy(input + 136, entry->rel_path, path_len);
-            ja2c_sha256_bytes(input, 136 + path_len, digest);
-        }
-    }
-    for (size_t i = 0; i < table.count; ++i) free(table.entries[i].rel_path);
-    free(table.entries);
-    return ok;
-}
-
-static bool iov_input_fingerprint(const char* game_dir, const char* stock_dir, const char* iov_src,
-                                  const char* cjson, const char* merger, const char* base_dir,
-                                  char fp[13]) {
-    const char* roots[] = { stock_dir, iov_src };
-    char digests[5 * 64 + 1];
-    for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
-        if (path_has_symlink_under(game_dir, roots[i]) ||
-            !iov_table_fingerprint(roots[i], digests + i * 64)) return false;
-    }
-    if (!is_regular_non_symlink(cjson) || !ja2c_sha256_file(cjson, digests + 2 * 64) ||
-        !is_regular_non_symlink(merger) || !ja2c_sha256_file(merger, digests + 3 * 64)) return false;
-    if (base_dir && !path_has_symlink_under(game_dir, base_dir)) {
-        if (!iov_table_fingerprint(base_dir, digests + 4 * 64)) return false;
-    } else {
-        ja2c_sha256_bytes("no-base", sizeof("no-base") - 1, digests + 4 * 64);
-    }
-
-    char hash[65];
-    ja2c_sha256_bytes(digests, sizeof(digests) - 1, hash);
-    memcpy(fp, hash, 12);
-    fp[12] = '\0';
-    return true;
-}
-
 static bool iov_publish_stage(const char* stage, const char* target) {
 #if defined(__linux__)
     return renameat2(AT_FDCWD, stage, AT_FDCWD, target, RENAME_NOREPLACE) == 0;
@@ -394,8 +295,13 @@ static void unpack_ub_zipped_maps(const char* layer, const char* camp_maps_dir) 
 static void mount_ub_campaign_maps(VfsMount* mounts, size_t* count, size_t cap, const char* layer, bool is_mod_layer) {
     char ini[JA2C_MAX_PATH], name[128], relative[160], directory[JA2C_MAX_PATH];
     bool has_ini = ja2c_ci_find(layer, "Campaign.ini", ini, sizeof(ini)) &&
-                   ja2c_ini_get(ini, "Campaigns", "Current Campaign", name, sizeof(name)) &&
-                   *name && strcmp(name, ".") != 0 && strcmp(name, "..") != 0 && !strpbrk(name, "/\\:");
+                   ja2c_ini_get(ini, "Campaigns", "Current Campaign", name, sizeof(name));
+    if (has_ini) {
+        name[strcspn(name, ";#")] = '\0';
+        char* trimmed = ja2c_trim_inplace(name);
+        memmove(name, trimmed, strlen(trimmed) + 1);
+        has_ini = *name && strcmp(name, ".") != 0 && strcmp(name, "..") != 0 && !strpbrk(name, "/\\:");
+    }
 
     if (is_mod_layer) {
         char mp[JA2C_MAX_PATH];
@@ -611,7 +517,7 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
             !path_has_symlink_under(prefix_dir, cjson) &&
             ja2c_ci_find(prefix_dir, "tools/iov-arsenal-merge.py", merger, sizeof(merger)) &&
             !path_has_symlink_under(prefix_dir, merger) &&
-            iov_input_fingerprint(game_dir, stock_dir, iov_src, cjson, merger, base, fp)) {
+            ja2c_iov_input_fingerprint(game_dir, stock_dir, iov_src, cjson, merger, base, fp)) {
             char iov_name[sizeof("IoVArsenal-") + 12], iov_target[JA2C_MAX_PATH];
             snprintf(iov_name, sizeof(iov_name), "IoVArsenal-%s", fp);
             ja2c_ci_dst(shared, iov_name, iov_target, sizeof(iov_target));
@@ -853,7 +759,16 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
                         char cur[64];
                         if (ja2c_ini_get(tgt, section, key, cur, sizeof(cur))) continue;
                     }
-                    const char* sval = kv->type == JA2J_BOOL ? (kv->bval ? "true" : "false") : (kv->sval ? kv->sval : "");
+                    char numbuf[320];
+                    const char* sval;
+                    if (!kv) continue;
+                    if (kv->type == JA2J_BOOL) sval = kv->bval ? "true" : "false";
+                    else if (kv->type == JA2J_STR && kv->sval) sval = kv->sval;
+                    else if (kv->type == JA2J_NUM && isfinite(kv->nval)) {
+                        double integral;
+                        snprintf(numbuf, sizeof(numbuf), modf(kv->nval, &integral) == 0.0 ? "%.0f" : "%.15g", kv->nval);
+                        sval = numbuf;
+                    } else continue;
                     ja2c_ini_set(tgt, section, key, sval);
                 }
             }

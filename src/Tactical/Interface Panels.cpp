@@ -417,6 +417,37 @@ BOOLEAN		gfReEvaluateDisabledINVPanelButtons = FALSE;
 UINT32		guiBrownBackgroundForTeamPanel;
 UINT32		guiGoldBackgroundForTeamPanel;
 
+static UINT32 guiTeamPanelBarsRefs = 0;
+static bool sSMPanelHoldsTeamBars = false;
+static bool sTEAMPanelHoldsTeamBars = false;
+
+BOOLEAN AreTeamPanelBarsLoaded( void )
+{
+	return guiTeamPanelBarsRefs > 0;
+}
+
+BOOLEAN AcquireTeamPanelBars( void )
+{
+	if ( guiTeamPanelBarsRefs == 0 )
+	{
+		VOBJECT_DESC VObjectDesc;
+		VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
+		FilenameForBPP( "INTERFACE\\Bars.sti", VObjectDesc.ImageFile );
+		CHECKF( AddVideoObject( &VObjectDesc, &guiBrownBackgroundForTeamPanel ) );
+	}
+	++guiTeamPanelBarsRefs;
+	return TRUE;
+}
+
+void ReleaseTeamPanelBars( void )
+{
+	if ( guiTeamPanelBarsRefs > 0 && --guiTeamPanelBarsRefs == 0 )
+	{
+		DeleteVideoObjectFromIndex( guiBrownBackgroundForTeamPanel );
+		guiBrownBackgroundForTeamPanel = 0;
+	}
+}
+
 extern	BOOLEAN		gfRerenderInterfaceFromHelpText;
 extern	BOOLEAN		gfInKeyRingPopup;
 extern	UINT32		guiVEHINV;
@@ -2063,9 +2094,11 @@ BOOLEAN InitializeSMPanel(	)
 	FilenameForBPP("INTERFACE\\secondary_gun_hidden.sti", VObjectDesc.ImageFile);
 	CHECKF( AddVideoObject( &VObjectDesc, &guiSecItemHiddenVO ) );
 
-	VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
-	FilenameForBPP("INTERFACE\\Bars.sti", VObjectDesc.ImageFile);
-	CHECKF( AddVideoObject( &VObjectDesc, &guiBrownBackgroundForTeamPanel ) );
+	if ( !sSMPanelHoldsTeamBars )
+	{
+		CHECKF( AcquireTeamPanelBars( ) );
+		sSMPanelHoldsTeamBars = true;
+	}
 
 
 	// Clear inv display stuff
@@ -2448,7 +2481,11 @@ BOOLEAN ShutdownSMPanel( )
 	DeleteVideoObjectFromIndex( guiSMObjects );
 	DeleteVideoObjectFromIndex( guiSMObjects2 );
 	DeleteVideoObjectFromIndex( guiSecItemHiddenVO );
-	DeleteVideoObjectFromIndex( guiBrownBackgroundForTeamPanel );
+	if ( sSMPanelHoldsTeamBars )
+	{
+		ReleaseTeamPanelBars( );
+		sSMPanelHoldsTeamBars = false;
+	}
 
 	gubSelectSMPanelToMerc = NOBODY;
 
@@ -4546,10 +4583,12 @@ void HandleMouseOverSoldierFaceForContMove( SOLDIERTYPE *pSoldier, BOOLEAN fOn )
 		{
 			// Display 'cont' on face....
 			// Get face
-			pFace = &gFacesData[ pSoldier->iFaceIndex ];
-
-			pFace->fDisplayTextOver = FACE_DRAW_TEXT_OVER;
-			wcscpy( pFace->zDisplayText, TacticalStr[ CONTINUE_OVER_FACE_STR ] );
+			if ( pSoldier->iFaceIndex >= 0 && pSoldier->iFaceIndex < NUM_FACE_SLOTS )
+			{
+				pFace = &gFacesData[ pSoldier->iFaceIndex ];
+				pFace->fDisplayTextOver = FACE_DRAW_TEXT_OVER;
+				wcscpy( pFace->zDisplayText, TacticalStr[ CONTINUE_OVER_FACE_STR ] );
+			}
 
 			sGridNo = pSoldier->pathing.sFinalDestination;
 
@@ -4566,9 +4605,11 @@ void HandleMouseOverSoldierFaceForContMove( SOLDIERTYPE *pSoldier, BOOLEAN fOn )
 	{
 		// Remove 'cont' on face....
 		// Get face
-		pFace = &gFacesData[ pSoldier->iFaceIndex ];
-
-		pFace->fDisplayTextOver = FACE_ERASE_TEXT_OVER;
+		if ( pSoldier->iFaceIndex >= 0 && pSoldier->iFaceIndex < NUM_FACE_SLOTS )
+		{
+			pFace = &gFacesData[ pSoldier->iFaceIndex ];
+			pFace->fDisplayTextOver = FACE_ERASE_TEXT_OVER;
+		}
 
 		// Erase path!
 		ErasePath( TRUE );
@@ -5447,9 +5488,11 @@ BOOLEAN InitializeTEAMPanel(	)
 	FilenameForBPP("INTERFACE\\gold_front.sti", VObjectDesc.ImageFile);
 	CHECKF( AddVideoObject( &VObjectDesc, &guiTEAMObjects ) );
 
-	VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
-	FilenameForBPP("INTERFACE\\Bars.sti", VObjectDesc.ImageFile);
-	CHECKF( AddVideoObject( &VObjectDesc, &guiBrownBackgroundForTeamPanel ) );
+	if ( !sTEAMPanelHoldsTeamBars )
+	{
+		CHECKF( AcquireTeamPanelBars( ) );
+		sTEAMPanelHoldsTeamBars = true;
+	}
 
 	// Clear inv display stuff
 	memset( gfTEAM_HandInvDispText, 0, sizeof( gfTEAM_HandInvDispText ) );
@@ -5548,7 +5591,11 @@ BOOLEAN ShutdownTEAMPanel( )
 	}
 	DeleteVideoObjectFromIndex( guiTEAMPanel );
 	DeleteVideoObjectFromIndex( guiTEAMObjects );
-	DeleteVideoObjectFromIndex( guiBrownBackgroundForTeamPanel );
+	if ( sTEAMPanelHoldsTeamBars )
+	{
+		ReleaseTeamPanelBars( );
+		sTEAMPanelHoldsTeamBars = false;
+	}
 
 
 	MSYS_RemoveRegion( &gTEAM_PanelRegion);

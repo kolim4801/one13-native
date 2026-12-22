@@ -175,7 +175,7 @@ static bool download_winhttp(const char* url, const char* part_path, uint64_t ex
         int fc = fclose(f);
         if (!rok || fc != 0) dl_ok = false;
         pWinHttpCloseHandle(hReq); pWinHttpCloseHandle(hCon); pWinHttpCloseHandle(hSes); FreeLibrary(hMod);
-        if (!dl_ok) { remove(part_path); set_err(err, errsz, "%s", rok ? "Write error" : "HTTP stream read interrupted"); return false; }
+        if (!dl_ok) { set_err(err, errsz, "%s", rok ? "Write error" : "HTTP stream read interrupted"); return false; }
         return true;
     }
     set_err(err, errsz, "Too many HTTP redirects");
@@ -215,13 +215,6 @@ bool ja2c_download_verified(const char* url, const char* dst_path, uint64_t expe
         return false;
     }
     char part_path[JA2C_MAX_PATH + 16], parent[JA2C_MAX_PATH];
-    int npart = snprintf(part_path, sizeof(part_path), "%s.part", dst_path);
-    if (npart < 0 || (size_t)npart >= sizeof(part_path)) {
-        set_err(err, errsz, "Path truncation error");
-        return false;
-    }
-    remove(part_path);
-    
     ja2c_parent_dir(parent, sizeof(parent), dst_path);
     if (parent[0] && !ja2c_mkdir_p(parent)) { set_err(err, errsz, "mkdir fail"); return false; }
     
@@ -244,6 +237,30 @@ bool ja2c_download_verified(const char* url, const char* dst_path, uint64_t expe
         return false;
     }
 
+#if defined(_WIN32)
+    if (!GetTempFileNameA(parent[0] ? parent : ".", "ja2", 0, part_path)) {
+        set_err(err, errsz, "Cannot create download staging file");
+        return false;
+    }
+#else
+    char stage_dir[JA2C_MAX_PATH + 32];
+    int nstage = snprintf(stage_dir, sizeof(stage_dir), "%s/.ja2n-dl.XXXXXX", parent[0] ? parent : ".");
+    if (nstage < 0 || (size_t)nstage >= sizeof(stage_dir)) {
+        set_err(err, errsz, "Path truncation error");
+        return false;
+    }
+    if (!mkdtemp(stage_dir)) {
+        set_err(err, errsz, "Cannot create download staging directory");
+        return false;
+    }
+    int npart = snprintf(part_path, sizeof(part_path), "%s/payload.part", stage_dir);
+    if (npart < 0 || (size_t)npart >= sizeof(part_path)) {
+        rmdir(stage_dir);
+        set_err(err, errsz, "Path truncation error");
+        return false;
+    }
+#endif
+
     bool ok = false;
 #if defined(_WIN32)
     if (download_winhttp(eff_url, part_path, expected_size, cb, userdata, err, errsz)) ok = true;
@@ -263,34 +280,34 @@ bool ja2c_download_verified(const char* url, const char* dst_path, uint64_t expe
         if (run_dl_with_progress(argv2, part_path, expected_size, cb, userdata) == 0) ok = true;
     }
 #endif
-    if (!ok) { remove(part_path); if (err && !err[0]) set_err(err, errsz, "Download failed (network/TLS error or missing curl/wget)"); return false; }
+    if (!ok) { if (err && errsz && !err[0]) set_err(err, errsz, "Download failed (network/TLS error or missing curl/wget)"); goto cleanup; }
     if (expected_size > 0 && ja2c_file_size(part_path) != expected_size) { 
-        remove(part_path); 
         set_err(err, errsz, "Size mismatch"); 
-        return false; 
+        ok = false; goto cleanup;
     }
     if (expected_sha256 && expected_sha256[0]) {
         char got[65];
         if (!ja2c_sha256_file(part_path, got) || ja2c_strcasecmp(got, expected_sha256) != 0) { 
-            remove(part_path); 
             set_err(err, errsz, "SHA256 mismatch"); 
-            return false; 
+            ok = false; goto cleanup;
         }
     }
     if (cb) cb(expected_size, expected_size, userdata);
 #if defined(_WIN32)
     if (!MoveFileExA(part_path, dst_path, MOVEFILE_REPLACE_EXISTING)) {
-        remove(part_path);
         set_err(err, errsz, "Rename failed");
-        return false;
+        ok = false;
     }
-    return true;
 #else
     if (rename(part_path, dst_path) != 0) {
-        remove(part_path);
         set_err(err, errsz, "Rename failed");
-        return false;
+        ok = false;
     }
-    return true;
 #endif
+cleanup:
+    remove(part_path);
+#if !defined(_WIN32)
+    rmdir(stage_dir);
+#endif
+    return ok;
 }

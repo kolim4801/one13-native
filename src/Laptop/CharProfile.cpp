@@ -30,13 +30,13 @@
 	#include "IMP Character and Disability Entrance.h"
 	#include "IMP Character Trait.h"
 	#include "IMP Disability Trait.h"
-	#include "IMP Color Choosing.h"
 	#include "IMP Minor Trait.h"
 	#include "IMP Background.h"		// added by Flugente
 	#include "IMP Prejudice.h"		// added by Flugente
 	#include "IMP Gear Entrance.h"	// added by Flugente
 	#include "IMP Gear.h"			// added by Flugente
 #endif
+#include "IMP Color Choosing.h"
 
 
 //BOOLEAN fIMPCompletedFlag = FALSE;
@@ -634,6 +634,7 @@ void EnterNewIMPMode( void )
 
 void ResetCharacterStats( void )
 {
+	ResetIMPBodySelection();
 	// attributes
 	iStrength = 55;
 	iDexterity = 55;

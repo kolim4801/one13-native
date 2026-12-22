@@ -9,6 +9,7 @@
 //        [gain=<11 values>] [days=<n>] [rec=<hex>] [owner=<1..6>] [arrival=<contract days>]
 //        [full=<hex of UTF-8 full name>] name=<rest of line>
 //   item merc=<profile> slot=<n> item=<id> n=<count> status=<0..100> shots=<n> ammo=<item id> attach=<item>@<status>,...
+//        [depth=<1..4>] marks an LBE pocket item, with slot holding the pocket index. Children follow their parent.
 //   blob merc=<profile> ver=<save version> hex=<hex>   (I.M.P. only: the game's own profile record, identity/face/voice)
 //   waiting-begin / waiting-end enclose a roster whose original campaign supplies its profile and item numbers.
 // stats order: life,lifemax,agility,dexterity,strength,leadership,wisdom,marksmanship,mechanical,explosive,medical.
@@ -29,9 +30,14 @@ constexpr int kFormat = 1;
 constexpr int kStats = 11;
 constexpr int kMaxOwner = 6;  // co-op player ids (coop.h kMaxPlayers); owner 0 = unassigned/none
 constexpr int kMaxArrivalContractDays = 127;  // active contract length also passes through the signed profile status
+constexpr int kMaxPocketDepth = 4;
 constexpr size_t kMaxFullNameBytes = 120;  // 30 profile characters, up to 4 bytes each in UTF-8
 struct Attach { int item = 0, status = 0; };
-struct Obj { int slot = 0, item = 0, n = 1, status = 0, shots = 0, ammo = 0; std::vector<Attach> attach; };
+struct Obj {
+  int slot = 0, item = 0, n = 1, status = 0, shots = 0, ammo = 0;
+  std::vector<Attach> attach;
+  std::vector<Obj> pockets;
+};
 struct Merc {
   int id = 0; bool dead = false, imp = false, rpc = false; int level = 1; int stats[kStats] = {};
   std::vector<int> traits; int character = 0; int owner = 0; std::string name; std::vector<Obj> inv;

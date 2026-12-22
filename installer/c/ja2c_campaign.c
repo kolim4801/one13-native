@@ -36,14 +36,11 @@ static bool dir_has_files(const char* path) {
 }
 
 static bool prune_mod_temp_dirs(const char* game_dir) {
-    char pdir[JA2C_MAX_PATH], t1[JA2C_MAX_PATH], t2[JA2C_MAX_PATH], t3[JA2C_MAX_PATH];
+    char t1[JA2C_MAX_PATH], t2[JA2C_MAX_PATH];
     ja2c_path_join(t1, sizeof(t1), game_dir, ".ja2n-dl");
     ja2c_path_join(t2, sizeof(t2), game_dir, ".ja2n-mods-cache");
-    ja2c_parent_dir(pdir, sizeof(pdir), game_dir);
-    ja2c_path_join(t3, sizeof(t3), pdir, "mods-cache");
     ja2c_remove_tree(t1);
     ja2c_remove_tree(t2);
-    ja2c_remove_tree(t3);
     return true;
 }
 
@@ -627,13 +624,17 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
     ja2c_ci_dst(game_dir, "Ja2.ini", ja2_ini, sizeof(ja2_ini));
     ja2c_ci_dst(game_dir, ".ja2n-ja2ini.bak", bak_ini, sizeof(bak_ini));
     bool had_ini = ja2c_file_exists(ja2_ini);
-    if (had_ini) ja2c_copy_file_atomic(ja2_ini, bak_ini);
+    int rc = 1;
+    if (had_ini && !ja2c_copy_file_atomic(ja2_ini, bak_ini)) {
+        if (err && errsz) snprintf(err, errsz, "Failed to back up Ja2.ini; launch aborted");
+        had_ini = false;
+        goto restore_done;
+    }
 
     Ja2LauncherPrefs prefs;
     ja2c_load_launcher_prefs(game_dir, &prefs);
 
     char vfs_path[JA2C_MAX_PATH];
-    int rc = 1;
     const char* artillery = plus_ai_artillery && plus_ai_artillery[0] ? plus_ai_artillery : prefs.plus_ai_artillery;
     if (!ja2c_prepare_campaign(game_dir, campaign_id, cat, lang, plus_ai, artillery,
                                &prefs, vfs_path, sizeof(vfs_path), err, errsz)) {
@@ -693,8 +694,12 @@ int ja2c_launch_campaign(const char* game_dir, const char* bin_dir, const char* 
 
 restore_done:
     if (had_ini && ja2c_file_exists(bak_ini)) {
-        ja2c_copy_file_atomic(bak_ini, ja2_ini);
-        remove(bak_ini);
+        if (ja2c_copy_file_atomic(bak_ini, ja2_ini)) {
+            remove(bak_ini);
+        } else {
+            if (err && errsz) snprintf(err, errsz, "Failed to restore Ja2.ini; backup retained in .ja2n-ja2ini.bak");
+            rc = 1;
+        }
     }
 #if defined(_WIN32)
     UnlockFileEx(lkh, 0, 1, 0, &ov);

@@ -520,6 +520,7 @@ void GenerateExplosionFromExplosionPointer( EXPLOSIONTYPE *pExplosion )
 
 	AniParams.sGridNo	= sGridNo;
 	AniParams.ubLevelID	= ANI_TOPMOST_LEVEL;
+	if ( ubTypeID >= NUM_EXP_TYPES ) ubTypeID = 0;
 	AniParams.sDelay	= gExpAniData[ ubTypeID ].sBlastSpeed; // Lesh: edit this line
 	AniParams.sStartFrame = pExplosion->sCurrentFrame;
 	AniParams.uiFlags	= ANITILE_CACHEDTILE | ANITILE_FORWARD | ANITILE_EXPLOSION;
@@ -563,11 +564,11 @@ void GenerateExplosionFromExplosionPointer( EXPLOSIONTYPE *pExplosion )
 
 	// A little safety here, for just in case.	If it fails to create an explosion tile, don't increase the attack busy count.
 	// But if it succeeds, do it here.	Don't futz with the count in other locations when it can be centralized!
-	if (CreateAnimationTile( &AniParams ) )
+	ANITILE *pExpAniTile = CreateAnimationTile( &AniParams );
+	if ( pExpAniTile != NULL )
 	{
 		gTacticalStatus.ubAttackBusyCount++;
 		DebugAttackBusy( String( "Explosion started.	Incrementing attack busy, now %d\n", gTacticalStatus.ubAttackBusyCount ) );
-	}
 
 	//	set light source for flashbangs.... or...
 	if ( pExplosion->Params.ubTypeID == FLASHBANG_EXP )
@@ -589,6 +590,8 @@ void GenerateExplosionFromExplosionPointer( EXPLOSIONTYPE *pExplosion )
 			LightSpritePosition	( pExplosion->iLightID, (INT16)(sX/CELL_X_SIZE), (INT16)(sY/CELL_Y_SIZE) );
 		}
 
+	}
+
 		// Lesh: sound randomization
 		uiSoundID = gExpAniData[ ubTypeID ].uiExplosionSoundID;
 
@@ -603,6 +606,24 @@ void GenerateExplosionFromExplosionPointer( EXPLOSIONTYPE *pExplosion )
 		// Lesh: sound randomization ends
 
 		PlayJA2Sample( uiSoundID, RATE_11025, SoundVolume( HIGHVOLUME, sGridNo ), 1, SoundDir( sGridNo ) );
+
+	if ( pExpAniTile == NULL )
+	{
+		if ( !( uiFlags & EXPLOSION_FLAG_DISPLAYONLY ) && usItem < MAXITEMS )
+		{
+			UINT16 ubExpType = Explosive[ Item[ usItem ].ubClassIndex ].ubType;
+			if ( ubExpType == EXPLOSV_TEARGAS || ubExpType == EXPLOSV_MUSTGAS ||
+				 ubExpType == EXPLOSV_SMOKE || ubExpType == EXPLOSV_BURNABLEGAS || ubExpType == EXPLOSV_SIGNAL_SMOKE )
+			{
+				NewSmokeEffect( sGridNo, usItem, bLevel, ubOwner );
+			}
+			else
+			{
+				SpreadEffect( sGridNo, (UINT8)Explosive[ Item[ usItem ].ubClassIndex ].ubRadius, usItem, ubOwner, FALSE, bLevel, -1 );
+			}
+		}
+		RemoveExplosionData( pExplosion->iID );
+	}
 
 }
 

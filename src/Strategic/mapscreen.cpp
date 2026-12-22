@@ -651,7 +651,9 @@ extern INT32 giMapInvDescButton;
 // HEADROCK HAM 4: Extern tab buttons for UDB
 extern INT32 giInvDescTabButton[3];
 
-extern UINT32 guiBrownBackgroundForTeamPanel;
+extern BOOLEAN AcquireTeamPanelBars( void );
+extern void ReleaseTeamPanelBars( void );
+static bool sMapHoldsTeamBars = false;
 
 // the town mine info box
 extern INT32 ghTownMineBox;
@@ -6123,9 +6125,11 @@ UINT32 MapScreenHandle(void)
 		}
 
 
-		VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
-		FilenameForBPP("INTERFACE\\Bars.sti", VObjectDesc.ImageFile);
-		CHECKF( AddVideoObject( &VObjectDesc, &guiBrownBackgroundForTeamPanel ) );
+		if ( !sMapHoldsTeamBars )
+		{
+			CHECKF( AcquireTeamPanelBars( ) );
+			sMapHoldsTeamBars = true;
+		}
 
 		// we are in fact in the map, do not repeat this sequence
 		fInMapMode = TRUE;
@@ -6312,7 +6316,10 @@ UINT32 MapScreenHandle(void)
 
 
 			// make him continue talking
-			ContinueDialogue( MercPtrs[ gpCurrentTalkingFace->ubSoldierID ], FALSE );
+			if ( gpCurrentTalkingFace->ubSoldierID < TOTAL_SOLDIERS && MercPtrs[ gpCurrentTalkingFace->ubSoldierID ] != NULL )
+			{
+				ContinueDialogue( MercPtrs[ gpCurrentTalkingFace->ubSoldierID ], FALSE );
+			}
 
 			// reset diabled flag
 			//gpCurrentTalkingFace->fDisabled = FALSE;
@@ -9754,7 +9761,11 @@ INT32 iCounter2 = 0;
 		DeleteVideoObjectFromIndex( guiNewMailIcons );
 	}
 
-	DeleteVideoObjectFromIndex( guiBrownBackgroundForTeamPanel );
+	if ( sMapHoldsTeamBars )
+	{
+		ReleaseTeamPanelBars( );
+		sMapHoldsTeamBars = false;
+	}
 
 	RemoveMapStatusBarsRegion( );
 

@@ -453,10 +453,10 @@ def sha256_file(p):
             h.update(chunk)
     return h.hexdigest()
 for c in doc.get('components', []):
-    if c.get('id') in ('hud-scenery', 'legion2-languages') or c.get('permission') == 'upstream_direct':
-        continue
     arc = c.get('download_archive') or c.get('archive')
     if not arc:
+        continue
+    if c.get('id') in ('hud-scenery', 'legion2-languages') and os.path.isfile(os.path.join(dst_dir, arc)):
         continue
     src = os.path.join(src_dir, arc)
     sz = c.get('download_size') or c.get('size') or 0
@@ -471,7 +471,7 @@ PY
 Jagged Alliance 2: Arulco Revisited — Native macOS Full Offline Edition (v$ver)
 =============================================================================
 
-Includes all 25 verified mod archives (27 campaigns) offline inside the app bundle!
+Includes all 26 verified mod archives (27 campaigns + IoV Revised Arsenal) offline inside the app bundle!
 1. Double-click "Jagged Alliance 2 Setup.app" (if Gatekeeper blocks: right-click -> Open,
    or run: xattr -cr "Jagged Alliance 2 Setup.app").
 2. Point the Setup Wizard to your Jagged Alliance 2 folder or GOG Classic .exe.

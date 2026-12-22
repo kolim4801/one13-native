@@ -323,6 +323,7 @@ void DeleteMapBottomGraphics( void )
 	    DeleteVideoSurfaceFromIndex(sWideMapMessageSurface);
 	sWideMapMessageSurface = 0;
 	DeleteVideoObjectFromIndex( guiMAPBOTTOMPANEL );
+	guiMAPBOTTOMPANEL = 0;
 
 	// delete slider bar icon
 	DeleteMessageSliderBar( );
@@ -500,7 +501,7 @@ static const MapFinanceLayout *DetectMapBottom( HVOBJECT hHandle )
 void RenderMapScreenInterfaceBottom( BOOLEAN fForceMapscreenFullRender )
 {
 	// will render the map screen bottom interface
-	HVOBJECT hHandle;
+	HVOBJECT hHandle = NULL;
 	CHAR8 bFilename[ 32 ];
 
 	fDisplayOverheadMap = FALSE;
@@ -512,7 +513,10 @@ void RenderMapScreenInterfaceBottom( BOOLEAN fForceMapscreenFullRender )
 	if ( fMapScreenBottomDirty || (!fShowInventoryFlag && fForceMapscreenFullRender))
 	{
 		// get and blt panel
-		GetVideoObject(&hHandle, guiMAPBOTTOMPANEL );
+		if ( !guiMAPBOTTOMPANEL || !GetVideoObject( &hHandle, guiMAPBOTTOMPANEL ) || hHandle == NULL )
+		{
+			return;
+		}
 
 		if ( BltVideoObject( guiSAVEBUFFER, hHandle, 0, xResOffset + MAP_BOTTOM_X, MAP_BOTTOM_Y, VO_BLT_SRCTRANSPARENCY, NULL ) )
 		{

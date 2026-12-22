@@ -157,7 +157,7 @@ void HandleBulletSpecialFlags( INT32 iBulletIndex )
 			{
 				strcpy( AniParams.zCachedFile, "TILECACHE\\KNIFING.STI" );
 
-				if ( pBullet->ubFirerID != NOBODY )
+				if ( pBullet->ubFirerID != NOBODY && pBullet->pFirer != NULL )
 					pBullet->ubItemStatus = pBullet->pFirer->inv[ HANDPOS ][0]->data.objectStatus;
 				else
 					pBullet->ubItemStatus = 100;
@@ -171,14 +171,20 @@ void HandleBulletSpecialFlags( INT32 iBulletIndex )
 
 			AniParams.uiUserData3					= ubDirection;
 
-			pBullet->pAniTile = CreateAnimationTile( &AniParams );
+			if ( FileExists( AniParams.zCachedFile ) )
+			{
+				pBullet->pAniTile = CreateAnimationTile( &AniParams );
+			}
 
 			// IF we are anything that needs a shadow.. set it here....
 			if ( pBullet->usFlags & ( BULLET_FLAG_KNIFE ) )
 			{
 				AniParams.ubLevelID						= ANI_SHADOW_LEVEL;
 				AniParams.sZ									= 0;
-				pBullet->pShadowAniTile				= CreateAnimationTile( &AniParams );
+				if ( FileExists( AniParams.zCachedFile ) )
+				{
+					pBullet->pShadowAniTile				= CreateAnimationTile( &AniParams );
+				}
 			}
 
 		}
@@ -345,7 +351,7 @@ void UpdateBullets( )
 							gBullets[ uiCount ].pAniTile->sRelativeY	= (INT16) FIXEDPT_TO_INT32( gBullets[ uiCount ].qCurrY );
 							gBullets[ uiCount ].pAniTile->pLevelNode->sRelativeZ	= (INT16) CONVERT_HEIGHTUNITS_TO_PIXELS( FIXEDPT_TO_INT32( gBullets[ uiCount ].qCurrZ ) );
 
-							if ( gBullets[ uiCount ].usFlags & ( BULLET_FLAG_KNIFE ) )
+							if ( ( gBullets[ uiCount ].usFlags & ( BULLET_FLAG_KNIFE ) ) && gBullets[ uiCount ].pShadowAniTile != NULL )
 							{
 								gBullets[ uiCount ].pShadowAniTile->sRelativeX	= (INT16) FIXEDPT_TO_INT32( gBullets[ uiCount ].qCurrX );
 								gBullets[ uiCount ].pShadowAniTile->sRelativeY	= (INT16) FIXEDPT_TO_INT32( gBullets[ uiCount ].qCurrY );
@@ -554,8 +560,11 @@ void AddMissileTrail( BULLET *pBullet, FIXEDPT qCurrX, FIXEDPT qCurrY, FIXEDPT q
 			pBullet->pAniTile = CreateAnimationTile( &AniParams );
 		}
 
-		ConvertGridNoToCenterCellXY( pBullet->sGridNo, &sXPos, &sYPos );
-		LightSpritePosition( pBullet->pAniTile->lightSprite, (INT16)(sXPos/CELL_X_SIZE), (INT16)(sYPos/CELL_Y_SIZE));
+		if ( pBullet->pAniTile != NULL )
+		{
+			ConvertGridNoToCenterCellXY( pBullet->sGridNo, &sXPos, &sYPos );
+			LightSpritePosition( pBullet->pAniTile->lightSprite, (INT16)(sXPos/CELL_X_SIZE), (INT16)(sYPos/CELL_Y_SIZE));
+		}
 
 #if 0
 		if ( pBullet->pFirer->pathing.bLevel > 0 ) // if firer on roof then

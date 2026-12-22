@@ -232,7 +232,7 @@ name="ja2-native-port-$ver-win64"
 )
 (cd "$out" && sha256sum "$name.zip" > "$name.zip.sha256")
 
-# Optional Full Offline All-Mods ZIP64 (store-only -0 so 4.16 GiB verified mods pack fast)
+# Optional Full Offline All-Mods ZIP64 (store-only -0 so 4.23 GiB verified mods pack fast)
 if [ -n "$mods_dir" ]; then
   full_name="$name-all-mods"
   (
@@ -260,10 +260,10 @@ def sha256_file(p):
             h.update(chunk)
     return h.hexdigest()
 for c in doc.get('components', []):
-    if c.get('id') in ('hud-scenery', 'legion2-languages') or c.get('permission') == 'upstream_direct':
-        continue
     arc = c.get('download_archive') or c.get('archive')
     if not arc:
+        continue
+    if c.get('id') in ('hud-scenery', 'legion2-languages') and os.path.isfile(os.path.join(dst_dir, arc)):
         continue
     src = os.path.join(src_dir, arc)
     sz = c.get('download_size') or c.get('size') or 0

@@ -4,9 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.5"
+#define JA2N_VERSION "1.6.6"
 #endif
 
 static void join_str_or_arr(const Ja2Json* obj, const char* key, char* dst, size_t dst_sz) {
@@ -359,4 +360,151 @@ char* ja2c_format_credits(const Ja2Catalog* cat) {
         return empty;
     }
     return sb.data;
+}
+
+static bool path_has_symlink_under(const char* root, const char* full_path) {
+    if (!root || !root[0] || !full_path || !full_path[0] || ja2c_is_symlink(root)) return true;
+    size_t root_len = strlen(root);
+    while (root_len > 1 && (root[root_len - 1] == '/'
+#ifdef _WIN32
+                           || root[root_len - 1] == '\\'
+#endif
+                           )) --root_len;
+    if (strncmp(root, full_path, root_len) != 0 ||
+        (root[root_len - 1] != '/' && full_path[root_len] != '\0' &&
+         full_path[root_len] != '/')) return true;
+
+    char current[JA2C_MAX_PATH];
+    if (root_len >= sizeof(current)) return true;
+    memcpy(current, root, root_len);
+    current[root_len] = '\0';
+    const char* part = full_path + root_len;
+    while (*part == '/') ++part;
+    while (*part) {
+        const char* end = strchr(part, '/');
+        size_t part_len = end ? (size_t)(end - part) : strlen(part);
+        size_t current_len = strlen(current);
+        if (part_len == 0 || current_len + 1 + part_len >= sizeof(current)) return true;
+        if (current[current_len - 1] != '/') current[current_len++] = '/';
+        memcpy(current + current_len, part, part_len);
+        current[current_len + part_len] = '\0';
+        if (ja2c_is_symlink(current)) return true;
+        if (!end) break;
+        part = end + 1;
+        while (*part == '/') ++part;
+    }
+    return false;
+}
+
+static bool is_regular_non_symlink(const char* path) {
+    if (ja2c_is_symlink(path)) return false;
+#ifdef _WIN32
+    struct _stat st;
+    return _stat(path, &st) == 0 && (st.st_mode & _S_IFMT) == _S_IFREG;
+#else
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+
+typedef struct {
+    char* rel_path;
+    uint64_t size;
+    char sha256[65];
+} IovTableEntry;
+
+typedef struct {
+    IovTableEntry* entries;
+    size_t count;
+    size_t cap;
+} IovTableEntries;
+
+static bool iov_collect_table_entry(const char* rel_path, const char* full_path, bool is_dir,
+                                    bool is_symlink, uint64_t size, void* userdata) {
+    if (is_symlink) return false;
+    if (is_dir || !is_regular_non_symlink(full_path)) return true;
+
+    IovTableEntries* table = userdata;
+    if (table->count == table->cap) {
+        if (table->cap > SIZE_MAX / sizeof(*table->entries) / 2) return false;
+        size_t cap = table->cap ? table->cap * 2 : 64;
+        IovTableEntry* entries = realloc(table->entries, cap * sizeof(*entries));
+        if (!entries) return false;
+        table->entries = entries;
+        table->cap = cap;
+    }
+
+    IovTableEntry* entry = &table->entries[table->count];
+    if (!ja2c_sha256_file(full_path, entry->sha256)) return false;
+    size_t path_len = strlen(rel_path) + 1;
+    entry->rel_path = malloc(path_len);
+    if (!entry->rel_path) return false;
+    memcpy(entry->rel_path, rel_path, path_len);
+    entry->size = size;
+    ++table->count;
+    return true;
+}
+
+static int iov_compare_table_entries(const void* lhs, const void* rhs) {
+    const IovTableEntry* a = lhs;
+    const IovTableEntry* b = rhs;
+    return strcmp(a->rel_path, b->rel_path);
+}
+
+static bool iov_table_fingerprint(const char* root, char digest[65]) {
+    char table_data[JA2C_MAX_PATH];
+    bool found = ja2c_ci_find(root, "TableData", table_data, sizeof(table_data));
+    if (found && ja2c_is_symlink(table_data)) return false;
+    if (!found || !ja2c_is_dir(table_data)) {
+        ja2c_sha256_bytes("no-tabledata", sizeof("no-tabledata") - 1, digest);
+        return true;
+    }
+
+    IovTableEntries table = { 0 };
+    bool ok = ja2c_walk_dir(table_data, iov_collect_table_entry, &table);
+    if (ok) {
+        if (table.count > 1)
+            qsort(table.entries, table.count, sizeof(*table.entries), iov_compare_table_entries);
+        ja2c_sha256_bytes("tabledata", sizeof("tabledata") - 1, digest);
+        for (size_t i = 0; i < table.count; ++i) {
+            const IovTableEntry* entry = &table.entries[i];
+            /* Fixed-width digests and size followed by the relative path. */
+            uint8_t input[64 + 64 + 8 + JA2C_MAX_PATH];
+            memcpy(input, digest, 64);
+            memcpy(input + 64, entry->sha256, 64);
+            for (size_t j = 0; j < 8; ++j)
+                input[128 + j] = (uint8_t)(entry->size >> (56 - 8 * j));
+            size_t path_len = strlen(entry->rel_path);
+            memcpy(input + 136, entry->rel_path, path_len);
+            ja2c_sha256_bytes(input, 136 + path_len, digest);
+        }
+    }
+    for (size_t i = 0; i < table.count; ++i) free(table.entries[i].rel_path);
+    free(table.entries);
+    return ok;
+}
+
+bool ja2c_iov_input_fingerprint(const char* game_dir, const char* stock_dir, const char* iov_src,
+                                  const char* cjson, const char* merger, const char* base_dir,
+                                  char fp[13]) {
+    const char* roots[] = { stock_dir, iov_src };
+    char digests[5 * 64 + 1];
+    for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
+        if (path_has_symlink_under(game_dir, roots[i]) ||
+            !iov_table_fingerprint(roots[i], digests + i * 64)) return false;
+    }
+    if (!is_regular_non_symlink(cjson) || !ja2c_sha256_file(cjson, digests + 2 * 64) ||
+        !is_regular_non_symlink(merger) || !ja2c_sha256_file(merger, digests + 3 * 64)) return false;
+    if (base_dir) {
+        if (path_has_symlink_under(game_dir, base_dir)) return false;
+        if (!iov_table_fingerprint(base_dir, digests + 4 * 64)) return false;
+    } else {
+        ja2c_sha256_bytes("no-base", sizeof("no-base") - 1, digests + 4 * 64);
+    }
+
+    char hash[65];
+    ja2c_sha256_bytes(digests, sizeof(digests) - 1, hash);
+    memcpy(fp, hash, 12);
+    fp[12] = '\0';
+    return true;
 }

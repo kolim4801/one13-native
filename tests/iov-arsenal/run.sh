@@ -107,9 +107,9 @@ for name, original, added in (("Sounds", r"SOUNDS\stock.wav", r"SOUNDS\qbz.ogg")
     write(stock / original.replace("\\", "/").replace("%d", "3"), b"stock sample")
 write(iov / "SOUNDS/qbz.ogg", b"OggS synthetic sample")
 table(stock, tony[:-4], "INVENTORY", [dict(uiIndex=0, sItemIndex=1, ubOptimalNumber=1)])
-choices(stock, "Gun", 11, 1)
-choices(stock, "Item", 21, 101)
 shutil.copytree(stock, base)
+choices(base, "Gun", 11, 1)
+choices(base, "Item", 21, 101)
 write(stock / "BigItems/gun01.sti", b"stock BigItem")
 write(base / "BigItems/GUN99.STI", b"base BigItem")
 
@@ -195,6 +195,8 @@ for campaign in ids:
         for tier, row in choices_by_tier.items():
             count = num(row, "ubChoices")
             assert (1 if kind == "Gun" else 0) <= count <= 120, (campaign, kind, tier)
+            if tier == 0:
+                assert num(row, "bItemNo1") == (1 if kind == "Gun" else 101), (campaign, kind)
             if kind == "Gun":
                 guns = {num(row, f"bItemNo{i}") for i in range(1, count + 1)}
                 assert guns and guns <= by_id.keys(), (campaign, tier)

@@ -110,6 +110,7 @@ SDL_Texture *g_tex = nullptr;
 // Direct GLES2 presenter (gles_present.cpp, P-1/P-7): RGB565 texture, no CPU conversion. When true there is no
 // SDL_Renderer (g_ren == nullptr) and real mouse events are mapped window -> logical here (SDL does it for g_ren).
 bool g_gl = false, g_stretch = false, g_linear = true, g_integer_scale = false, g_crt = false;
+static bool g_side_fields_pref = false;
 bool g_side_fields = false, g_side_visible = false;
 bool g_fit_strategy_canvas = false;
 bool uses_side_layout() { return g_side_fields || g_fit_strategy_canvas; }
@@ -1313,9 +1314,9 @@ void pump() {
         *captured = false;
       }
       if (e.type == SDL_KEYDOWN && !e.key.repeat && !mapper && g_win) {
-        bool alt = (SDL_GetModState() & KMOD_ALT) != 0 || g_vk[VK_MENU];
-        bool shift = (SDL_GetModState() & KMOD_SHIFT) != 0 || g_vk[VK_SHIFT];
-        bool ctrl = (SDL_GetModState() & KMOD_CTRL) != 0 || g_vk[VK_CONTROL];
+        bool alt = ((SDL_GetModState() | e.key.keysym.mod) & KMOD_ALT) != 0 || g_vk[VK_MENU];
+        bool shift = ((SDL_GetModState() | e.key.keysym.mod) & KMOD_SHIFT) != 0 || g_vk[VK_SHIFT];
+        bool ctrl = ((SDL_GetModState() | e.key.keysym.mod) & KMOD_CTRL) != 0 || g_vk[VK_CONTROL];
         if (e.key.keysym.sym == SDLK_F11 && shift) {
           if (g_modular_display)
             g_visual = (g_visual == VisualXbr) ? VisualLinear : g_linear ? VisualSharp : VisualXbr;
@@ -1331,7 +1332,11 @@ void pump() {
           ja2n_pad_overlay_toast(modes[g_visual]); present(true); break;
         }
         if (e.key.keysym.sym == SDLK_F11 && ctrl) {
-          g_stretch = !g_stretch; apply_visual(false);
+          if (!g_stretch && g_side_fields) side_pointer(JA2_SIDE_CANCEL, {}, JA2_TACTICAL_POINTER_NONE, false);
+          g_stretch = !g_stretch;
+          g_side_fields = g_side_fields_pref && !g_stretch;
+          if (!g_side_fields) publish_side_visibility(false, nullptr);
+          apply_visual(false);
           fprintf(stderr, "[ja2n] display: %s\n", g_stretch ? "Stretch Fill" : "Aspect Fit");
           ja2n_pad_overlay_toast(g_stretch ? "DISPLAY: STRETCH FILL" : "DISPLAY: ASPECT FIT");
           present(true); break;
@@ -1708,8 +1713,9 @@ HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR title, DWORD, int, int, int w, int h,
   bool test_win = had_scale_env || getenv("JA2N_SCREENSHOT") || getenv("JA2N_EXIT_AFTER_MS");
   bool fullscreen = ja2n_want_fullscreen(getenv("JA2N_FULLSCREEN"), ja2n_native_ini("fullscreen").c_str(), test_win);
   g_stretch = ja2n_want_stretch(getenv("JA2N_STRETCH"), ja2n_native_ini("stretch").c_str());
-  g_side_fields = w * 3 == h * 4 && !g_stretch &&
+  g_side_fields_pref = w * 3 == h * 4 &&
       ja2n_want_crt(getenv("JA2N_SIDE_FIELDS"), ja2n_native_ini("side_fields").c_str());
+  g_side_fields = g_side_fields_pref && !g_stretch;
   g_fit_strategy_canvas = ja2_side_strategy_canvas(w, h).w < w;
   g_strategy_view = false;
   g_side_visible = g_side_frame_ok = false;

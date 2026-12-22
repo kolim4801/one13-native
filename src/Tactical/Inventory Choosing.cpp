@@ -198,7 +198,9 @@ void MarkAllWeaponsOfSameGunClassAsDropped( UINT16 usWeapon )
 		// then mark EVERY gun in that class as dropped
 		for ( uiLoop = 0; uiLoop < gExtendedArmyGunChoices[SOLDIER_CLASS_NONE][ bGunClass ].ubChoices; uiLoop++ )
 		{
-			gStrategicStatus.fWeaponDroppedAlready[ gExtendedArmyGunChoices[SOLDIER_CLASS_NONE][ bGunClass ].bItemNo[ uiLoop ] ] = TRUE;
+			const INT32 itemNo = gExtendedArmyGunChoices[SOLDIER_CLASS_NONE][ bGunClass ].bItemNo[ uiLoop ];
+			if ( itemNo >= 0 && itemNo < MAXITEMS )
+				gStrategicStatus.fWeaponDroppedAlready[ itemNo ] = TRUE;
 		}
 	}
 
@@ -3388,6 +3390,11 @@ UINT16 SelectStandardArmyGun( UINT8 uiGunLevel, INT8 bSoldierClass )
 				for (int i=0;i<pGunChoiceTable[uiGunLevel].ubChoices;i++)
 				{
 					usGunIndex = pGunChoiceTable[ uiGunLevel ].bItemNo[ i ];
+					if ( usGunIndex < 0 || usGunIndex >= MAXITEMS )
+					{
+						usGunIndex = -1;
+						continue;
+					}
 
 					// Flugente: ignore this item if we aren't allowed to pick it at this time of day
 					if ( ( isnight && Item[usGunIndex].usItemChoiceTimeSetting == 1 ) || ( !isnight && Item[usGunIndex].usItemChoiceTimeSetting == 2 ) )
@@ -3496,6 +3503,8 @@ UINT16 PickARandomItem(UINT8 typeIndex, INT8 bSoldierClass, UINT8 maxCoolness, B
 				uiChoice = Random(gArmyItemChoices[bSoldierClass][ typeIndex ].ubChoices);
 		}
 		usItem = gArmyItemChoices[bSoldierClass][ typeIndex ].bItemNo[ uiChoice ];
+		if ( usItem >= MAXITEMS || (gMAXITEMS_READ > 0 && usItem >= gMAXITEMS_READ) )
+			continue;
 
 		// Flugente: ignore this item if we aren't allowed to pick it at this time of day
 		if ( ( isnight && Item[usItem].usItemChoiceTimeSetting == 1 ) || ( !isnight && Item[usItem].usItemChoiceTimeSetting == 2 ) )
@@ -3585,6 +3594,8 @@ UINT16 PickARandomAttachment(UINT8 typeIndex, INT8 bSoldierClass, UINT16 usBaseI
 
 		uiChoice = Random(gArmyItemChoices[bSoldierClass][ typeIndex ].ubChoices);
 		usItem = gArmyItemChoices[bSoldierClass][ typeIndex ].bItemNo[ uiChoice ];
+		if ( usItem >= MAXITEMS )
+			continue;
 
 		// Flugente: ignore this item if we aren't allowed to pick it at this time of day
 		if ( ( isnight && Item[usItem].usItemChoiceTimeSetting == 1 ) || ( !isnight && Item[usItem].usItemChoiceTimeSetting == 2 ) )

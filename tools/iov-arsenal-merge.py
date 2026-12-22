@@ -640,7 +640,7 @@ def campaign_ids_from_json(campaigns):
     return campaign_ids
 
 
-def prepare_campaign_drops(stock_dir, out_dir, drops_out, campaigns_json, accepted_guns,
+def prepare_campaign_drops(stock_dir, base_dir, out_dir, drops_out, campaigns_json, accepted_guns,
                            valid_gun_ids, ammo_types_ids, added_by_cat, report):
     if not isinstance(campaigns_json, dict):
         with open(campaigns_json, encoding="utf-8") as source:
@@ -654,7 +654,10 @@ def prepare_campaign_drops(stock_dir, out_dir, drops_out, campaigns_json, accept
         for rank in ranks]
 
     def stock_rows(filename, tag):
-        return load_xml_rows(stock_dir, f"{directory}/{filename}", tag, tag + "LIST")[1]
+        rows = load_xml_rows(stock_dir, f"{directory}/{filename}", tag, tag + "LIST")[1]
+        if not rows and base_dir and base_dir != stock_dir:
+            rows = load_xml_rows(base_dir, f"{directory}/{filename}", tag, tag + "LIST")[1]
+        return rows
 
     def gun_ids_from_row(row):
         return [item_id for slot in range(1, clamp(read_int(row, "ubChoices"), 0, limit) + 1)
@@ -1044,7 +1047,7 @@ def main():
     tony_added = dict(added, guns=[item_id for item_id in added["guns"] if item_id in valid_gun_ids])
     merchants = merge_merchants(stock, base, out, tony_added)
     accepted_guns = [gun for gun in added_guns if gun["id"] in valid_gun_ids]
-    drops = prepare_campaign_drops(stock, out, drops_out, campaigns, accepted_guns, valid_gun_ids,
+    drops = prepare_campaign_drops(stock, base, out, drops_out, campaigns, accepted_guns, valid_gun_ids,
                                   ammo_types_ids, added, report)
 
     stock_gun_names = [item_name(item) for i, item in items.items()

@@ -94,7 +94,7 @@ const char *kFsFrame = // RGB565 texture: opaque
   "  if (u_crt.x > 0.0 && all(greaterThanEqual(sample_uv, u_scan_rect.xy)) &&\n"
   "      all(lessThanEqual(sample_uv, u_scan_rect.xy + u_scan_rect.zw))) {\n"
   "    float y = (sample_uv.y - u_scan_rect.y) / u_scan_rect.w;\n"
-  "    rgb *= 1.0 - u_crt.x * (0.5 - 0.5 * cos(y * u_crt.y * 6.2831853));\n"
+  "    rgb *= 1.0 - u_crt.x * (0.5 - 0.5 * cos((y * u_crt.y - 0.25) * 6.2831853));\n"
   "  }\n"
   "  gl_FragColor = vec4(rgb * screen, 1.0); }\n";
 const char *kFsCursor = // ARGB8888 little-endian = bytes B,G,R,A uploaded as RGBA: swizzle back

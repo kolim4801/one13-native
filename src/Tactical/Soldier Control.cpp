@@ -10520,7 +10520,7 @@ UINT8 SOLDIERTYPE::SoldierTakeDamage( INT8 bHeight, INT16 sLifeDeduct, INT16 sPo
 
 #ifdef JA2UB	
 	//if the attacker is MORRIS, AND he didnt kill the person
-	if ( Menptr[ubAttacker].ubProfile == MORRIS_UB )	//MORRIS
+	if ( ubAttacker < TOTAL_SOLDIERS && Menptr[ubAttacker].ubProfile == MORRIS_UB )	//MORRIS
 	{
 		//if the soldier is hurt, but not dead
 		if ( this->stats.bLife < bOldLife && this->stats.bLife > 0 )
@@ -17413,8 +17413,11 @@ INT16	SOLDIERTYPE::GetAPBonus( )
 	if ( this->usSoldierFlagMask & SOLDIER_ASSAULT_BONUS )
 		bonus += this->GetBackgroundValue( BG_ASSAULT );
 
+	if ( this->sSectorX < 1 || this->sSectorX > 16 || this->sSectorY < 1 || this->sSectorY > 16 )
+		return bonus;
+
 	UINT8 ubSector = (UINT8)SECTOR( this->sSectorX, this->sSectorY );
-	UINT8 ubTraverseType = SectorInfo[ubSector].ubTraversability[ubDirection];
+	UINT8 ubTraverseType = SectorInfo[ubSector].ubTraversability[THROUGH_STRATEGIC_MOVE];
 
 	switch ( ubTraverseType )
 	{

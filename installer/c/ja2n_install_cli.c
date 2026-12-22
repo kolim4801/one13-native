@@ -21,7 +21,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.5"
+#define JA2N_VERSION "1.6.6"
 #endif
 
 static void cli_log(const char* msg, void* userdata) {
@@ -289,8 +289,6 @@ int main(int argc, char** argv) {
     bool prefix_set = false, name_set = false;
     bool want_detect = false, want_credits = false;
     char binary_arg[JA2C_MAX_PATH] = "";
-    char without_ids[32][64];
-    size_t without_n = 0;
     char staged_bin_dir[JA2C_MAX_PATH] = "";
     char err[512] = "";
 
@@ -382,16 +380,28 @@ int main(int argc, char** argv) {
                     return 2;
                 }
             } else if (strcmp(a, "--without") == 0) {
-                if (without_n < 32) snprintf(without_ids[without_n++], 64, "%s", v);
+                if (opts.without_mod_count < 32)
+                    snprintf(opts.without_mods[opts.without_mod_count++], 64, "%s", v);
             } else if (strcmp(a, "--mod") == 0 || strcmp(a, "--campaign-mod") == 0) {
                 snprintf(opts.mod_mode, sizeof(opts.mod_mode), "custom");
                 const char* eq = strchr(v, '=');
-                const char* id_str = "sci-7609-ar";
+                const char* id_str = v;
                 char id_buf[64] = "";
-                const char* path_str = v;
+                const char* path_str = NULL;
+                bool path_is_dir = false;
                 if (eq) {
+                    path_str = eq + 1;
+                    path_is_dir = ja2c_is_dir(path_str);
+#if defined(_WIN32)
+                    DWORD attr = GetFileAttributesA(path_str);
+                    bool path_is_file = attr != INVALID_FILE_ATTRIBUTES &&
+                        !(attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE));
+#else
+                    struct stat st;
+                    bool path_is_file = stat(path_str, &st) == 0 && S_ISREG(st.st_mode);
+#endif
                     if (eq == v || !is_id_char_str(v, (size_t)(eq - v)) || !eq[1] ||
-                        (!ja2c_file_exists(eq + 1) && !ja2c_is_dir(eq + 1))) {
+                        (!path_is_dir && !path_is_file) || strlen(path_str) >= JA2C_MAX_PATH) {
                         fprintf(stderr, "error: invalid %s specification '%s'\n", a, v);
                         return 2;
                     }
@@ -400,29 +410,25 @@ int main(int argc, char** argv) {
                     memcpy(id_buf, v, n);
                     id_buf[n] = '\0';
                     id_str = id_buf;
-                    path_str = eq + 1;
-                } else if (is_id_char_str(v, strlen(v))) {
-                    id_str = v;
-                    path_str = NULL;
-                } else {
+                } else if (!is_id_char_str(v, strlen(v))) {
                     fprintf(stderr, "error: invalid %s specification '%s'\n", a, v);
                     return 2;
                 }
-                bool dup = false;
-                for (size_t ci = 0; ci < opts.custom_mod_count; ++ci) {
-                    if (strcmp(opts.custom_mods[ci], id_str) == 0) {
-                        dup = true;
-                        break;
-                    }
+                size_t ci = 0;
+                while (ci < opts.custom_mod_count && strcmp(opts.custom_mods[ci], id_str) != 0) ++ci;
+                if (ci == opts.custom_mod_count && ci < 32) {
+                    snprintf(opts.custom_mods[ci], sizeof(opts.custom_mods[ci]), "%s", id_str);
+                    opts.custom_mod_paths[ci][0] = '\0';
+                    ++opts.custom_mod_count;
                 }
-                if (!dup && opts.custom_mod_count < 32) {
-                    snprintf(opts.custom_mods[opts.custom_mod_count++], 64, "%s", id_str);
-                }
-                if (path_str && path_str[0]) {
-                    char dir_buf[JA2C_MAX_PATH] = "";
-                    if (ja2c_is_dir(path_str)) snprintf(dir_buf, sizeof(dir_buf), "%s", path_str);
-                    else if (ja2c_file_exists(path_str)) ja2c_parent_dir(dir_buf, sizeof(dir_buf), path_str);
-                    if (dir_buf[0]) append_mods_dir(opts.mods_dir, sizeof(opts.mods_dir), dir_buf);
+                if (path_is_dir) {
+                    append_mods_dir(opts.mods_dir, sizeof(opts.mods_dir), path_str);
+                } else if (path_str) {
+                    char parent[JA2C_MAX_PATH];
+                    if (ci < opts.custom_mod_count)
+                        snprintf(opts.custom_mod_paths[ci], sizeof(opts.custom_mod_paths[ci]), "%s", path_str);
+                    ja2c_parent_dir(parent, sizeof(parent), path_str);
+                    if (parent[0]) append_mods_dir(opts.mods_dir, sizeof(opts.mods_dir), parent);
                 }
             } else {
                 fprintf(stderr, "error: unknown option '%s'\n", a);
@@ -466,28 +472,6 @@ int main(int argc, char** argv) {
             ja2c_path_join(opts.prefix, sizeof(opts.prefix), base, opts.name);
         }
 #endif
-    }
-
-    if (without_n > 0 && strcmp(opts.mod_mode, "all") == 0 && opts.manifests_dir[0]) {
-        Ja2Catalog cat;
-        if (ja2c_catalog_load(&cat, opts.manifests_dir, err, sizeof(err))) {
-            snprintf(opts.mod_mode, sizeof(opts.mod_mode), "custom");
-            opts.custom_mod_count = 0;
-            for (size_t ci = 0; ci < cat.comp_count && opts.custom_mod_count < 32; ++ci) {
-                bool skip = false;
-                if (strcmp(cat.components[ci].id, JA2C_HUD_SCENERY_COMPONENT) == 0 ||
-                    strcmp(cat.components[ci].id, JA2C_LEGION2_LANGUAGE_COMPONENT) == 0) {
-                    skip = true;
-                }
-                for (size_t wi = 0; wi < without_n && !skip; ++wi) {
-                    if (strcmp(cat.components[ci].id, without_ids[wi]) == 0 ||
-                        strcmp(cat.components[ci].campaign_id, without_ids[wi]) == 0 ||
-                        ja2c_find_component_by_campaign(&cat, without_ids[wi]) == &cat.components[ci]) { skip = true; break; }
-                }
-                if (!skip) snprintf(opts.custom_mods[opts.custom_mod_count++], 64, "%s", cat.components[ci].id);
-            }
-            ja2c_catalog_free(&cat);
-        }
     }
 
     int rc = 0;

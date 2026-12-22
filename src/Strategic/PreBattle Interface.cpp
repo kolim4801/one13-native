@@ -996,6 +996,7 @@ void KillPreBattleInterface()
 	RemoveButton( iPBButton[0] );
 	RemoveButton( iPBButton[1] );
 	RemoveButton( iPBButton[2] );
+	iPBButton[0] = iPBButton[1] = iPBButton[2] = 0;
 	UnloadButtonImage( iPBButtonImage[0] );
 	UnloadButtonImage( iPBButtonImage[1] );
 	UnloadButtonImage( iPBButtonImage[2] );
@@ -1760,35 +1761,51 @@ SOLDIERTYPE* UninvolvedSoldier( INT32 index )
 
 
 
+static GUI_BUTTON *GetPreBattleButton( INT32 idx )
+{
+	if ( !gfPreBattleInterfaceActive || idx < 0 || idx >= 3 )
+		return NULL;
+	UINT32 id = iPBButton[ idx ];
+	if ( id >= ButtonList.size() )
+		return NULL;
+	return ButtonList[ id ];
+}
+
 void ActivatePreBattleAutoresolveAction()
 {
-	if( ButtonList[ iPBButton[ 0 ] ]->uiFlags & BUTTON_ENABLED )
+	GUI_BUTTON *pBtn = GetPreBattleButton( 0 );
+	if ( pBtn != NULL && ( pBtn->uiFlags & BUTTON_ENABLED ) )
 	{ //Feign call the autoresolve button using the callback
-		AutoResolveBattleCallback( ButtonList[ iPBButton[0] ], MSYS_CALLBACK_REASON_LBUTTON_UP );
+		AutoResolveBattleCallback( pBtn, MSYS_CALLBACK_REASON_LBUTTON_UP );
 	}
 }
 
 void ActivatePreBattleEnterSectorAction()
 {
-	if( ButtonList[ iPBButton[ 1 ] ]->uiFlags & BUTTON_ENABLED )
+	GUI_BUTTON *pBtn = GetPreBattleButton( 1 );
+	if ( pBtn != NULL && ( pBtn->uiFlags & BUTTON_ENABLED ) )
 	{ //Feign call the enter sector button using the callback
-		GoToSectorCallback( ButtonList[ iPBButton[1] ], MSYS_CALLBACK_REASON_LBUTTON_UP );
+		GoToSectorCallback( pBtn, MSYS_CALLBACK_REASON_LBUTTON_UP );
 	}
 }
 
 void ActivatePreBattleRetreatAction()
 {
-	if( ButtonList[ iPBButton[ 2 ] ]->uiFlags & BUTTON_ENABLED )
+	GUI_BUTTON *pBtn = GetPreBattleButton( 2 );
+	if ( pBtn != NULL && ( pBtn->uiFlags & BUTTON_ENABLED ) )
 	{ //Feign call the retreat button using the callback
-		RetreatMercsCallback( ButtonList[ iPBButton[2] ], MSYS_CALLBACK_REASON_LBUTTON_UP );
+		RetreatMercsCallback( pBtn, MSYS_CALLBACK_REASON_LBUTTON_UP );
 	}
 }
 
 void ActivateAutomaticAutoResolveStart()
 {
-	ButtonList[ iPBButton[0] ]->uiFlags |= BUTTON_CLICKED_ON;
+	GUI_BUTTON *pBtn = GetPreBattleButton( 0 );
 	gfIgnoreAllInput = FALSE;
-	AutoResolveBattleCallback( ButtonList[ iPBButton[0] ], MSYS_CALLBACK_REASON_LBUTTON_UP );
+	if ( pBtn == NULL )
+		return;
+	pBtn->uiFlags |= BUTTON_CLICKED_ON;
+	AutoResolveBattleCallback( pBtn, MSYS_CALLBACK_REASON_LBUTTON_UP );
 }
 
 void CalculateNonPersistantPBIInfo()

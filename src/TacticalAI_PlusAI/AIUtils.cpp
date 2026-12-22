@@ -808,7 +808,7 @@ BOOLEAN CheckPathForObstacles(SOLDIERTYPE *pSoldier)
 	UINT8 ubDirection;
 	UINT8 ubCost;
 
-	for (sLoop = pSoldier->pathing.usPathIndex; sLoop < pSoldier->pathing.usPathDataSize; sLoop++)
+	for (sLoop = pSoldier->pathing.usPathIndex; sLoop >= 0 && sLoop < pSoldier->pathing.usPathDataSize && sLoop < MAX_PATH_LIST_SIZE; sLoop++)
 	{
 		ubDirection = (UINT8)pSoldier->pathing.usPathingData[sLoop];
 		sCheckGridNo = NewGridNo(sCheckGridNo, DirectionInc(ubDirection));
@@ -833,7 +833,7 @@ BOOLEAN CheckPathForGas(SOLDIERTYPE *pSoldier)
 	INT32 sCheckGridNo = pSoldier->sGridNo;
 	UINT8 ubDirection;
 
-	for (sLoop = pSoldier->pathing.usPathIndex; sLoop < pSoldier->pathing.usPathDataSize; sLoop++)
+	for (sLoop = pSoldier->pathing.usPathIndex; sLoop >= 0 && sLoop < pSoldier->pathing.usPathDataSize && sLoop < MAX_PATH_LIST_SIZE; sLoop++)
 	{
 		ubDirection = (UINT8)pSoldier->pathing.usPathingData[sLoop];
 		sCheckGridNo = NewGridNo(sCheckGridNo, DirectionInc(ubDirection));
@@ -852,6 +852,11 @@ BOOLEAN CheckNextPathForObstacles(SOLDIERTYPE *pSoldier)
 	INT32 sCheckGridNo = pSoldier->sGridNo;
 	UINT8 ubDirection;
 	UINT8 ubCost;
+
+	if (pSoldier->pathing.usPathIndex >= MAX_PATH_LIST_SIZE)
+	{
+		return FALSE;
+	}
 
 	ubDirection = (UINT8)pSoldier->pathing.usPathingData[pSoldier->pathing.usPathIndex];
 	sCheckGridNo = NewGridNo(sCheckGridNo, DirectionInc(ubDirection));
@@ -14488,7 +14493,7 @@ BOOLEAN AbortPath(SOLDIERTYPE *pSoldier, INT8 bAction, INT32 sClosestDisturbance
 	INT16 sLoop;
 	INT32 sCheckGridNo = pSoldier->sGridNo;	
 
-	for (sLoop = pSoldier->pathing.usPathIndex; sLoop < pSoldier->pathing.usPathDataSize; sLoop++)
+	for (sLoop = pSoldier->pathing.usPathIndex; sLoop >= 0 && sLoop < pSoldier->pathing.usPathDataSize && sLoop < MAX_PATH_LIST_SIZE; sLoop++)
 	{
 		sCheckGridNo = NewGridNo(sCheckGridNo, DirectionInc((UINT8)(pSoldier->pathing.usPathingData[sLoop])));
 
@@ -14568,7 +14573,7 @@ UINT8 CountPathCorpses(SOLDIERTYPE *pSoldier)
 	INT16 sLoop;
 	INT32 sCheckGridNo = pSoldier->sGridNo;
 
-	for (sLoop = pSoldier->pathing.usPathIndex; sLoop < pSoldier->pathing.usPathDataSize; sLoop++)
+	for (sLoop = pSoldier->pathing.usPathIndex; sLoop >= 0 && sLoop < pSoldier->pathing.usPathDataSize && sLoop < MAX_PATH_LIST_SIZE; sLoop++)
 	{
 		sCheckGridNo = NewGridNo(sCheckGridNo, DirectionInc((UINT8)(pSoldier->pathing.usPathingData[sLoop])));
 

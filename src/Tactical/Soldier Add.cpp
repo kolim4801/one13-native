@@ -383,9 +383,11 @@ INT32 FindGridNoFromSweetSpotWithStructData( SOLDIERTYPE *pSoldier, UINT16 usAni
 
 					if( !pStructureFileRef )
 					{
-						Assert( 0 );
+						pStructureFileRef = GetDefaultStructureRef( pSoldier->ubID );
 					}
 
+					if ( pStructureFileRef != NULL && pStructureFileRef->pDBStructureRef != NULL )
+					{
 					// Check each struct in each direction
 					for( cnt3 = 0; cnt3 < 8; cnt3++ )
 					{
@@ -395,6 +397,7 @@ INT32 FindGridNoFromSweetSpotWithStructData( SOLDIERTYPE *pSoldier, UINT16 usAni
 							break;
 						}
 
+					}
 					}
 
 					if ( fDirectionFound )
@@ -546,11 +549,13 @@ INT32 FindGridNoFromSweetSpotWithStructDataUsingGivenDirectionFirst( SOLDIERTYPE
 
 					if( !pStructureFileRef )
 					{
-						Assert( 0 );
+						pStructureFileRef = GetDefaultStructureRef( pSoldier->ubID );
 					}
 
+					if ( pStructureFileRef != NULL && pStructureFileRef->pDBStructureRef != NULL )
+					{
 			// OK, check the perfered given direction first
-					if (OkayToAddStructureToWorld( sGridNo, pSoldier->pathing.bLevel, &(pStructureFileRef->pDBStructureRef[gOneCDirection[ bGivenDirection ]]), usOKToAddStructID ) )
+					if ( bGivenDirection >= 0 && bGivenDirection < 8 && OkayToAddStructureToWorld( sGridNo, pSoldier->pathing.bLevel, &(pStructureFileRef->pDBStructureRef[gOneCDirection[ bGivenDirection ]]), usOKToAddStructID ) )
 					{
 						fDirectionFound = TRUE;
 			cnt3 = bGivenDirection;
@@ -570,6 +575,7 @@ INT32 FindGridNoFromSweetSpotWithStructDataUsingGivenDirectionFirst( SOLDIERTYPE
 				}
 					}
 			}
+					}
 
 					if ( fDirectionFound )
 					{
@@ -708,7 +714,13 @@ INT32 FindGridNoFromSweetSpotWithStructDataFromSoldier( SOLDIERTYPE *pSoldier, U
 						usAnimSurface = DetermineSoldierAnimationSurface( pSoldier, usAnimState );
 						// Get structure ref...
 						pStructureFileRef = GetAnimationStructureRef( pSoldier->ubID, usAnimSurface, usAnimState );
+						if ( !pStructureFileRef )
+						{
+							pStructureFileRef = GetDefaultStructureRef( pSoldier->ubID );
+						}
 
+						if ( pStructureFileRef != NULL && pStructureFileRef->pDBStructureRef != NULL )
+						{
 						// Check each struct in each direction
 						for( cnt3 = 0; cnt3 < 8; cnt3++ )
 						{
@@ -718,6 +730,7 @@ INT32 FindGridNoFromSweetSpotWithStructDataFromSoldier( SOLDIERTYPE *pSoldier, U
 								break;
 							}
 
+						}
 						}
 					}
 					else

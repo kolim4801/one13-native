@@ -644,7 +644,8 @@ BOOLEAN InitBobbyRayNewInventory()
 	// remember how many entries in the list are valid
 	LaptopSaveInfo.usInventoryListLength[ BOBBY_RAY_NEW ] = usBobbyrIndex;
 	// also mark the end of the list of valid item entries
-	LaptopSaveInfo.BobbyRayInventory[ usBobbyrIndex ].usItemIndex = BOBBYR_NO_ITEMS;
+	if ( usBobbyrIndex < MAXITEMS )
+		LaptopSaveInfo.BobbyRayInventory[ usBobbyrIndex ].usItemIndex = BOBBYR_NO_ITEMS;
 
 	return(TRUE);
 }
@@ -679,7 +680,8 @@ BOOLEAN InitBobbyRayUsedInventory()
 	// remember how many entries in the list are valid
 	LaptopSaveInfo.usInventoryListLength[BOBBY_RAY_USED] = usBobbyrIndex;
 	// also mark the end of the list of valid item entries
-	LaptopSaveInfo.BobbyRayUsedInventory[ usBobbyrIndex ].usItemIndex = BOBBYR_NO_ITEMS;
+	if ( usBobbyrIndex < MAXITEMS )
+		LaptopSaveInfo.BobbyRayUsedInventory[ usBobbyrIndex ].usItemIndex = BOBBYR_NO_ITEMS;
 
 	return(TRUE);
 }

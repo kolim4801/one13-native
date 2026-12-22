@@ -1256,6 +1256,11 @@ INT8 iChosenPants()
 		return( 0 );
 }
 
+void ResetIMPBodySelection()
+{
+	bBigBody = bBadAss = FALSE;
+}
+
 BOOLEAN bBigBodySelected()
 {
 	if ( fCharacterIsMale )

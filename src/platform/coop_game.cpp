@@ -26,7 +26,7 @@
 #include <string>
 
 std::string save_stamp(const char *save);                             // ngplus_game.cpp: "# save=<hash>\n"
-bool write_text(const std::string &path, const std::string &text);    // ngplus_game.cpp (VFS profile path)
+bool write_text(const char *save, const char *suffix, const std::string &text);  // ngplus_game.cpp
 ja2n::coop::Arbiter *ja2n_coop_arbiter();                             // pad.cpp: nullptr while co-op is off
 void ja2n_coop_rebind();                                                // pad.cpp: bind open pads to reserved slots
 int ja2n_coop_take_pending_select();
@@ -42,22 +42,28 @@ void clear_pending_select() {
 }
 }  // namespace
 
-void ja2n_coop_after_save(const char *save) {
-  if (!save) return;
-  std::string c = companion(save);
+bool ja2n_coop_after_save(const char *save) {
   ja2n::coop::Arbiter *a = ja2n_coop_arbiter();
+  if (!save) return !a;
+  const std::string c = companion(save);
   if (!a) {
-    if (FileExistsNoDB((STR)c.c_str()) && !FileDelete((STR)c.c_str())) fprintf(stderr, "[ja2n] coop: cannot remove stale %s\n", c.c_str());
-    return;
+    try {
+      if (!FileExistsNoDB((STR)c.c_str()) || FileDelete((STR)c.c_str())) return true;
+    } catch (...) {
+      // VFS can throw when deleting the underlying file fails.
+    }
+    fprintf(stderr, "[ja2n] coop: cannot remove stale %s\n", c.c_str());
+    return false;
   }
   std::string st = save_stamp(save);
   ja2n::coop::Meta m = a->save_meta();
   const std::string records = "# records=" + std::to_string(m.players.size() + m.owners.size()) + "\n";
-  if (st.empty() || !write_text(c, st + records + ja2n::coop::write_meta(m))) {
+  if (st.empty() || !write_text(save, ".coopmeta", st + records + ja2n::coop::write_meta(m))) {
     fprintf(stderr, "[ja2n] coop: writing %s FAILED (owners not saved)\n", c.c_str());
-    return;
+    return false;
   }
   fprintf(stderr, "[ja2n] coop: %s saved (%zu players, holder P%d, %zu owners)\n", c.c_str(), m.players.size(), m.holder, m.owners.size());
+  return true;
 }
 
 void ja2n_coop_loading(int on);  // pad.cpp (CO-8)

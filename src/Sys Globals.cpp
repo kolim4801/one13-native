@@ -30,7 +30,11 @@ BOOLEAN	SET_ERROR( const STR8 String, ...)
 	va_list	ArgPtr;
 
 	va_start(ArgPtr, String);
-	vsprintf( gubErrorText, String, ArgPtr);
+	vsnprintf( gubErrorText, sizeof(gubErrorText), String, ArgPtr );
+#ifdef JA2_NATIVE
+	fprintf( stderr, "[ja2n] SET_ERROR: %s\n", gubErrorText );
+	fflush( stderr );
+#endif
 	va_end(ArgPtr);
 
 	SetPendingNewScreen( ERROR_SCREEN );

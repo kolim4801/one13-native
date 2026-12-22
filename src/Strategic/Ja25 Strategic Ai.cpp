@@ -2014,6 +2014,9 @@ BOOLEAN	GetSectorJa25SaiWillAttack( INT8 *pbSectorToAttack, INT8 *pbFromDirectio
 	*pbFromDirection = -1;
 	*psGridNo = -1;
 
+	if ( bSectorToAttackID < 0 || bSectorToAttackID >= CUSTOMSECTOR )
+		return( FALSE );
+
 	return( TRUE );
 }
 
@@ -2059,6 +2062,8 @@ if ( gGameUBOptions.pJA2UB == TRUE )
 	{
 		return;
 	}
+
+	if ( bSectorToAttackID < 0 || bSectorToAttackID >= CUSTOMSECTOR ) return;
 
 	//Increment the probabilty of attacking
 	gJa25AiSectorStruct[ bSectorToAttackID ].bCurrentProbability += gJa25AiSectorStruct[ bSectorToAttackID ].bProbabilityOfAttacking;

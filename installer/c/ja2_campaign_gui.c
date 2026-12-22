@@ -20,7 +20,7 @@
 #include <string.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.5"
+#define JA2N_VERSION "1.6.6"
 #endif
 
 #define CAMP_W 960
@@ -189,14 +189,14 @@ static void refresh_campaigns(CampGui* g, bool reset_sel) {
 }
 
 static void cleanup_launcher_temp_files(const char* game_dir) {
-    const char* dirs[] = {".ja2n-mods-cache", ".ja2n-dl", ".ja2n-ub-tmp", ".ja2n-classic-tmp", ".ja2n-gog-tmp", ".ja2n-online-pkg", "mods-cache"};
-    for (size_t i = 0; i < 7; ++i) {
+    const char* dirs[] = {".ja2n-mods-cache", ".ja2n-dl", ".ja2n-ub-tmp", ".ja2n-classic-tmp", ".ja2n-gog-tmp", ".ja2n-online-pkg"};
+    for (size_t i = 0; i < 6; ++i) {
         char p[JA2C_MAX_PATH];
         ja2c_path_join(p, sizeof(p), game_dir, dirs[i]);
         ja2c_remove_tree(p);
     }
-    const char* up_dirs[] = {"../mods-cache", "../.ja2n-mods-cache", "../.ja2n-online-pkg"};
-    for (size_t i = 0; i < 3; ++i) {
+    const char* up_dirs[] = {"../.ja2n-mods-cache", "../.ja2n-online-pkg"};
+    for (size_t i = 0; i < 2; ++i) {
         char p[JA2C_MAX_PATH];
         ja2c_path_join(p, sizeof(p), game_dir, up_dirs[i]);
         ja2c_remove_tree(p);
@@ -1304,6 +1304,11 @@ static void handle_play_or_setup(CampGui* g, GuiAction* out, bool* done) {
         SDL_LockMutex(g->mtx);
         snprintf(g->mod_status, sizeof(g->mod_status), "Engine binary missing in bin/ for selected variant/language.");
         SDL_UnlockMutex(g->mtx);
+    } else if (cs->resolution_slots >= 10 && g->resolution.slots < 10) {
+        SDL_LockMutex(g->mtx);
+        snprintf(g->mod_status, sizeof(g->mod_status), "Selected campaign saves need at least 800x600.");
+        SDL_UnlockMutex(g->mtx);
+        open_resolution_modal(g);
     } else {
         *out = ACT_PLAY;
         *done = true;

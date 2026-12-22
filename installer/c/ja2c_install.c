@@ -7,7 +7,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.5"
+#define JA2N_VERSION "1.6.6"
 #endif
 
 const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one13-native)\n"
@@ -17,6 +17,13 @@ const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one
 
 #include "ja2c_install_int.h"
 #include "ja2c_zip.h"
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <errno.h>
+#include <unistd.h>
+#endif
 #ifdef __linux__
 #include <fcntl.h>
 #endif
@@ -160,17 +167,30 @@ static const char* const UPDATE_USER_INIS[4] = {
     "Data-AR/Mod_Settings.ini"
 };
 
-static void restore_ini_backup(const char* game, const char* rel_name, const char* orig_path, const char* bak_path) {
-    if (!bak_path || !bak_path[0] || !ja2c_file_exists(bak_path)) return;
-    char dst[JA2C_MAX_PATH];
+static bool restore_ini_backup(const char* game, const char* rel_name, const char* orig_path, const char* bak_path) {
+    if (!bak_path || !bak_path[0] || !ja2c_file_exists(bak_path)) return false;
+    char dst[JA2C_MAX_PATH] = "";
     if (orig_path && orig_path[0]) snprintf(dst, sizeof(dst), "%s", orig_path);
     else if (!ja2c_ci_find(game, rel_name, dst, sizeof(dst))) ja2c_ci_dst(game, rel_name, dst, sizeof(dst));
-    if (!dst[0]) return;
+    if (!dst[0]) return false;
     char existing_ci[JA2C_MAX_PATH];
     while (ja2c_ci_find(game, rel_name, existing_ci, sizeof(existing_ci)) && strcmp(existing_ci, dst) != 0) {
         if (remove(existing_ci) != 0) break;
     }
-    ja2c_copy_file_atomic(bak_path, dst);
+    return ja2c_copy_file_atomic(bak_path, dst);
+}
+
+static void cleanup_ini_backup(const Ja2InstallOpts* opts, bool ok, const char* game,
+                               const char* rel_name, const char* orig_path, const char* bak_path) {
+    if (!bak_path[0]) return;
+    if (ok || restore_ini_backup(game, rel_name, orig_path, bak_path)) {
+        remove(bak_path);
+    } else {
+        char message[JA2C_MAX_PATH * 2 + 128];
+        snprintf(message, sizeof(message), "Warning: failed to restore %.128s. Backup retained at %.1023s.",
+                 rel_name, bak_path);
+        log_msg(opts, message);
+    }
 }
 
 static bool has_base_113(const char* root) {
@@ -179,6 +199,19 @@ static bool has_base_113(const char* root) {
     return ja2c_ci_find(root, "Data-1.13/TableData/Items/Items.xml", path, sizeof(path)) &&
         ja2c_file_exists(path) &&
         ja2c_ci_find(root, "Data-1.13/Scripts/Intro.lua", path, sizeof(path)) && ja2c_file_exists(path);
+}
+
+static const char* custom_mod_path(const Ja2InstallOpts* opts, const Ja2Catalog* cat,
+                                   const Ja2Component* component) {
+    if (!component || strcmp(opts->mod_mode, "custom") != 0) return NULL;
+    for (size_t i = opts->custom_mod_count; i > 0; --i) {
+        if (!opts->custom_mod_paths[i - 1][0]) continue;
+        const char* id = opts->custom_mods[i - 1];
+        const Ja2Component* match = ja2c_find_component(cat, id);
+        if (!match) match = ja2c_find_component_by_campaign(cat, id);
+        if (match == component) return opts->custom_mod_paths[i - 1];
+    }
+    return NULL;
 }
 
 static bool install_base_113(const Ja2InstallOpts* opts, const Ja2Catalog* cat,
@@ -200,8 +233,9 @@ static bool install_base_113(const Ja2InstallOpts* opts, const Ja2Catalog* cat,
         if (err && errsz) snprintf(err, errsz, "Cannot stage the JA2 v1.13 base data");
         return false;
     }
-    bool ok = ja2c_install_mod_component(component, stage, dirs, cache_dir, opts->offline_only,
-                                         hashes, NULL, NULL, opts->log_cb, opts->userdata, err, errsz);
+    bool ok = ja2c_install_mod_component_from_path(component, custom_mod_path(opts, cat, component),
+        stage, dirs, cache_dir, opts->offline_only, hashes, NULL, NULL, opts->log_cb, opts->userdata,
+        NULL, 0, err, errsz);
     if (ok) {
         ok = has_base_113(stage);
         char marker[JA2C_MAX_PATH];
@@ -311,41 +345,6 @@ static bool iov_arsenal_ready(const char* root, const Ja2Catalog* cat) {
     return true;
 }
 
-static bool iov_find_items_xml(const char* root, char items_xml[JA2C_MAX_PATH]) {
-    char table_data[JA2C_MAX_PATH], items_dir[JA2C_MAX_PATH];
-    return !ja2c_is_symlink(root) && ja2c_is_dir(root) &&
-           ja2c_ci_find(root, "TableData", table_data, sizeof(table_data)) &&
-           !ja2c_is_symlink(table_data) && ja2c_is_dir(table_data) &&
-           ja2c_ci_find(table_data, "Items", items_dir, sizeof(items_dir)) &&
-           !ja2c_is_symlink(items_dir) && ja2c_is_dir(items_dir) &&
-           ja2c_ci_find(items_dir, "Items.xml", items_xml, JA2C_MAX_PATH) &&
-           iov_is_regular_file(items_xml);
-}
-
-static bool iov_input_fingerprint(const char* stock_dir, const char* iov_src,
-                                  const char* cjson, const char* merger,
-                                  const char* base_dir, char fp[13]) {
-    const char* roots[] = { stock_dir, iov_src };
-    char digests[5 * 64 + 1], items_xml[JA2C_MAX_PATH];
-    for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
-        if (!iov_find_items_xml(roots[i], items_xml) ||
-            !ja2c_sha256_file(items_xml, digests + i * 64)) return false;
-    }
-    if (!iov_is_regular_file(cjson) || !ja2c_sha256_file(cjson, digests + 2 * 64)) return false;
-    if (!iov_is_regular_file(merger) || !ja2c_sha256_file(merger, digests + 3 * 64)) return false;
-    if (base_dir && iov_find_items_xml(base_dir, items_xml)) {
-        if (!ja2c_sha256_file(items_xml, digests + 4 * 64)) return false;
-    } else {
-        ja2c_sha256_bytes("no-base", sizeof("no-base") - 1, digests + 4 * 64);
-    }
-
-    char hash[65];
-    ja2c_sha256_bytes(digests, sizeof(digests) - 1, hash);
-    memcpy(fp, hash, 12);
-    fp[12] = '\0';
-    return true;
-}
-
 static bool iov_publish_stage(const char* stage, const char* target) {
     /* A plain POSIX rename can replace an empty destination directory. */
 #if defined(__linux__)
@@ -398,7 +397,6 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
 
     char game[JA2C_MAX_PATH], gog_tmp[JA2C_MAX_PATH];
     ja2c_path_join(game, sizeof(game), eff.prefix, "game");
-    ja2c_path_join(gog_tmp, sizeof(gog_tmp), eff.prefix, ".ja2n-gog-tmp");
     bool extracted_gog = false;
     bool ok = false;
     Ja2Catalog cat = {0};
@@ -412,11 +410,42 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     char orig_src[JA2C_MAX_PATH], orig_root[JA2C_MAX_PATH];
     if (eff.gog_installer[0]) {
         prog_set(&eff, 4, "Extracting GOG base installer...");
-        extracted_gog = true;
-        if (!ja2c_extract_gog_installer(eff.gog_installer, gog_tmp, eff.log_cb, eff.userdata, err, errsz)) {
+        const char* tmp_base = eff.prefix;
+        if (eff.dry_run) {
+#ifdef _WIN32
+            char temp_dir[JA2C_MAX_PATH];
+            tmp_base = getenv("TEMP");
+            if (!tmp_base || !tmp_base[0]) {
+                DWORD len = GetTempPathA(sizeof(temp_dir), temp_dir);
+                if (!len || len >= sizeof(temp_dir)) {
+                    if (err && errsz) snprintf(err, errsz, "Cannot find Windows temporary directory");
+                    goto cleanup;
+                }
+                tmp_base = temp_dir;
+            }
+#else
+            tmp_base = getenv("TMPDIR");
+            if (!tmp_base || !tmp_base[0]) tmp_base = "/tmp";
+#endif
+            int n = snprintf(gog_tmp, sizeof(gog_tmp), "%s/.ja2n-gog-tmp.XXXXXX", tmp_base);
+            if (n < 0 || (size_t)n >= sizeof(gog_tmp)) gog_tmp[0] = '\0';
+        } else {
+            int n = snprintf(gog_tmp, sizeof(gog_tmp), "%s/.ja2n-gog-tmp.XXXXXX", tmp_base);
+            if (n < 0 || (size_t)n >= sizeof(gog_tmp) || !ja2c_mkdir_p(eff.prefix)) gog_tmp[0] = '\0';
+        }
+        if (!gog_tmp[0] || !ja2c_mkdtemp(gog_tmp)) {
+            if (err && errsz) snprintf(err, errsz, "Cannot create GOG staging directory");
             goto cleanup;
         }
-        snprintf(orig_src, sizeof(orig_src), "%s", gog_tmp);
+        extracted_gog = true;
+        int n = snprintf(orig_src, sizeof(orig_src), "%s/extract", gog_tmp);
+        if (n < 0 || (size_t)n >= sizeof(orig_src)) {
+            if (err && errsz) snprintf(err, errsz, "GOG extraction path is too long");
+            goto cleanup;
+        }
+        if (!ja2c_extract_gog_installer(eff.gog_installer, orig_src, eff.log_cb, eff.userdata, err, errsz)) {
+            goto cleanup;
+        }
     } else {
         snprintf(orig_src, sizeof(orig_src), "%s", eff.original);
     }
@@ -536,6 +565,16 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             for (size_t i = 0; i < cat.comp_count && sel_n < 64; ++i) {
                 const Ja2Component* c = &cat.components[i];
                 if (c == hud_scenery || c == legion_languages) continue;
+                bool excluded = false;
+                for (size_t j = 0; j < eff.without_mod_count; ++j) {
+                    const char* id = eff.without_mods[j];
+                    if (strcmp(c->id, id) == 0 || strcmp(c->campaign_id, id) == 0 ||
+                        ja2c_find_component_by_campaign(&cat, id) == c) {
+                        excluded = true;
+                        break;
+                    }
+                }
+                if (excluded) continue;
                 if (eff.offline_only && strcmp(c->permission, "upstream_direct") == 0) {
                     const char* archive = c->download_archive[0] ? c->download_archive : c->archive;
                     uint64_t size = c->download_size ? c->download_size : c->size;
@@ -581,9 +620,9 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             prog_set(&eff, pct, stmsg);
             log_msg(&eff, stmsg);
             char rsha_buf[65] = "";
-            if (!ja2c_install_mod_component_sha(sel[i], game, &sdirs, cache_dir, eff.offline_only,
-                                                &hashes, NULL, NULL, eff.log_cb, eff.userdata,
-                                                rsha_buf, sizeof(rsha_buf), err, errsz)) {
+            if (!ja2c_install_mod_component_from_path(sel[i], custom_mod_path(&eff, &cat, sel[i]),
+                    game, &sdirs, cache_dir, eff.offline_only, &hashes, NULL, NULL, eff.log_cb,
+                    eff.userdata, rsha_buf, sizeof(rsha_buf), err, errsz)) {
                 ja2c_free_hash_set(&hashes);
                 goto cleanup;
             }
@@ -597,15 +636,22 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
         }
     }
     if (!ja2c_install_staged_hud_scenery(hud_scenery, game, &sdirs, &hashes, eff.log_cb, eff.userdata, err, errsz) ||
-        !ja2c_install_staged_legion2_languages(legion_languages, game, &sdirs, &hashes, eff.log_cb, eff.userdata, err, errsz)) {
+        !ja2c_install_legion2_languages_from_path(legion_languages, custom_mod_path(&eff, &cat, legion_languages),
+            game, &sdirs, &hashes, eff.log_cb, eff.userdata, err, errsz)) {
         ja2c_free_hash_set(&hashes);
         goto cleanup;
     }
     ja2c_free_hash_set(&hashes);
 
-    if (update_ini_bak[0]) restore_ini_backup(game, "Ja2.ini", update_ini_orig, update_ini_bak);
+    if (update_ini_bak[0] && !restore_ini_backup(game, "Ja2.ini", update_ini_orig, update_ini_bak)) {
+        if (err && errsz) snprintf(err, errsz, "Failed restoring Ja2.ini");
+        goto cleanup;
+    }
     for (int ui = 0; ui < 4; ++ui) {
-        if (user_ini_bak[ui][0]) restore_ini_backup(game, UPDATE_USER_INIS[ui], user_ini_orig[ui], user_ini_bak[ui]);
+        if (user_ini_bak[ui][0] && !restore_ini_backup(game, UPDATE_USER_INIS[ui], user_ini_orig[ui], user_ini_bak[ui])) {
+            if (err && errsz) snprintf(err, errsz, "Failed restoring %s", UPDATE_USER_INIS[ui]);
+            goto cleanup;
+        }
     }
 
     if (eff.original_title) {
@@ -761,7 +807,7 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             ja2c_is_symlink(base_dir) || !ja2c_is_dir(base_dir)) {
             base_dir[0] = '\0';
         }
-        if (!iov_input_fingerprint(stock_dir, iov_src, cjson, merger, base_dir, fp)) {
+        if (!ja2c_iov_input_fingerprint(game, stock_dir, iov_src, cjson, merger, base_dir[0] ? base_dir : NULL, fp)) {
             log_msg(&eff, "Warning: IoV arsenal inputs could not be fingerprinted; will auto-build on launch.");
             goto iov_done;
         }
@@ -917,18 +963,53 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
 
 cleanup:
     ja2c_catalog_free(&cat);
-    if (!ok) {
-        if (update_ini_bak[0]) restore_ini_backup(game, "Ja2.ini", update_ini_orig, update_ini_bak);
-        for (int ui = 0; ui < 4; ++ui) {
-            if (user_ini_bak[ui][0]) restore_ini_backup(game, UPDATE_USER_INIS[ui], user_ini_orig[ui], user_ini_bak[ui]);
-        }
-    }
-    if (update_ini_bak[0]) remove(update_ini_bak);
+    cleanup_ini_backup(&eff, ok, game, "Ja2.ini", update_ini_orig, update_ini_bak);
     for (int ui = 0; ui < 4; ++ui) {
-        if (user_ini_bak[ui][0]) remove(user_ini_bak[ui]);
+        cleanup_ini_backup(&eff, ok, game, UPDATE_USER_INIS[ui], user_ini_orig[ui], user_ini_bak[ui]);
     }
     if (extracted_gog) ja2c_remove_tree(gog_tmp);
     return ok;
+}
+
+static bool remove_owned_prefix_entry(const char* prefix, const char* name) {
+#ifdef _WIN32
+    if (ja2c_strcasecmp(name, ".ja2n-install.json") == 0) return true;
+#else
+    if (strcmp(name, ".ja2n-install.json") == 0) return true;
+#endif
+    static const char* const owned[] = {
+        "bin", "lib", "docs", "installer", "manifests", "Shaders", "tools", "game",
+        "CHANGELOG.md", "CREDITS.md", "LEGAL.md", "LICENSE", "LICENSES.md", "README.md",
+        "VERSION", "install", "setup-gui", "play-ja2", "ja2-launcher", "ja2-campaigns", "launch.sh",
+        "Play Jagged Alliance 2.bat", "JA2 Campaigns.bat", "JA2 Launcher.bat"
+    };
+#ifdef _WIN32
+    bool cache_entry = ja2c_strcasecmp(name, "mods-cache") == 0;
+#else
+    bool cache_entry = strcmp(name, "mods-cache") == 0;
+#endif
+    if (cache_entry) {
+        char path[JA2C_MAX_PATH];
+        int n = snprintf(path, sizeof(path), "%s/%s", prefix, name);
+        if (n < 0 || (size_t)n >= sizeof(path)) return false;
+#ifdef _WIN32
+        return RemoveDirectoryA(path) || GetLastError() == ERROR_DIR_NOT_EMPTY;
+#else
+        return rmdir(path) == 0 || errno == ENOTEMPTY || errno == EEXIST;
+#endif
+    }
+    bool remove_entry = strncmp(name, ".ja2n-", 6) == 0;
+    for (size_t i = 0; !remove_entry && i < sizeof(owned) / sizeof(*owned); ++i) {
+#ifdef _WIN32
+        remove_entry = ja2c_strcasecmp(name, owned[i]) == 0;
+#else
+        remove_entry = strcmp(name, owned[i]) == 0;
+#endif
+    }
+    if (!remove_entry) return true;
+    char path[JA2C_MAX_PATH];
+    int n = snprintf(path, sizeof(path), "%s/%s", prefix, name);
+    return n >= 0 && (size_t)n < sizeof(path) && ja2c_remove_tree(path);
 }
 
 bool ja2c_run_uninstall(const Ja2InstallOpts* opts, char* err, size_t errsz) {
@@ -938,7 +1019,7 @@ bool ja2c_run_uninstall(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     }
     char rec[JA2C_MAX_PATH];
     ja2c_path_join(rec, sizeof(rec), opts->prefix, ".ja2n-install.json");
-    if (!ja2c_file_exists(rec)) {
+    if (!ja2c_is_dir(opts->prefix) || !ja2c_file_exists(rec)) {
         if (err && errsz) snprintf(err, errsz, "%s has no .ja2n-install.json; refusing to delete", opts->prefix);
         return false;
     }
@@ -954,5 +1035,37 @@ bool ja2c_run_uninstall(const Ja2InstallOpts* opts, char* err, size_t errsz) {
     }
     if (opts->dry_run) return true;
     ja2c_remove_platform_shortcuts(opts);
-    return ja2c_remove_tree(opts->prefix);
+    bool ok = true;
+#ifdef _WIN32
+    char pattern[JA2C_MAX_PATH];
+    int n = snprintf(pattern, sizeof(pattern), "%s/*", opts->prefix);
+    if (n < 0 || (size_t)n >= sizeof(pattern)) return false;
+    WIN32_FIND_DATAA entry;
+    HANDLE dir = FindFirstFileA(pattern, &entry);
+    if (dir == INVALID_HANDLE_VALUE) return false;
+    do {
+        if (!remove_owned_prefix_entry(opts->prefix, entry.cFileName)) ok = false;
+    } while (FindNextFileA(dir, &entry));
+    if (GetLastError() != ERROR_NO_MORE_FILES) ok = false;
+    FindClose(dir);
+    if (ok && remove(rec) != 0) ok = false;
+    if (ok && !RemoveDirectoryA(opts->prefix) && GetLastError() != ERROR_DIR_NOT_EMPTY) ok = false;
+#else
+    DIR* dir = opendir(opts->prefix);
+    if (!dir) return false;
+    for (;;) {
+        errno = 0;
+        struct dirent* entry = readdir(dir);
+        if (!entry) {
+            if (errno) ok = false;
+            break;
+        }
+        if (!remove_owned_prefix_entry(opts->prefix, entry->d_name)) ok = false;
+    }
+    if (closedir(dir) != 0) ok = false;
+    if (ok && remove(rec) != 0) ok = false;
+    if (ok && rmdir(opts->prefix) != 0 && errno != ENOTEMPTY && errno != EEXIST) ok = false;
+#endif
+    if (!ok && err && errsz) snprintf(err, errsz, "Failed removing installer files in %s", opts->prefix);
+    return ok;
 }

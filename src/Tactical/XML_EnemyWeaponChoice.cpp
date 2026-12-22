@@ -131,7 +131,7 @@ extendedarmygunchoicesEndElementHandle(void *userData, const XML_Char *name)
 			/* All active slots 1..ubChoices must be populated (0 blank active slots in stock/IoV). */
 			for (UINT32 k = 0; k < pData->curExtendedArmyGunChoices.ubChoices; ++k)
 			{
-				if (!pData->slotSeen[k])
+				if (!pData->slotSeen[k] || pData->curExtendedArmyGunChoices.bItemNo[k] < 0)
 				{
 					pData->hasInvalidValue = TRUE;
 					break;

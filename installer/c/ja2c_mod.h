@@ -103,6 +103,7 @@ void ja2c_free_hash_set(Ja2HashSet* set);
 void ja2c_default_mod_search_dirs(Ja2SearchDirs* out, const char* explicit_dir, const char* pkg_root, const char* prefix_dir);
 bool ja2c_find_local_mod(const char* archive_name, const Ja2SearchDirs* dirs, uint64_t expected_size, const char* expected_sha256, char* out_path, size_t outsz);
 bool ja2c_has_offline_all_mods(const Ja2Catalog* cat, const Ja2SearchDirs* dirs);
+bool ja2c_iov_input_fingerprint(const char* game_dir, const char* stock_dir, const char* iov_src, const char* cjson, const char* merger, const char* base_dir, char fp[13]);
 bool ja2c_install_staged_hud_scenery(const Ja2Component* component, const char* game_dir,
                                     const Ja2SearchDirs* dirs, const Ja2HashSet* base_hashes,
                                     Ja2LogCb log_cb, void* userdata, char* err, size_t errsz);

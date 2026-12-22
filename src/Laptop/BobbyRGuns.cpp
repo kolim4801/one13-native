@@ -1,3 +1,4 @@
+// Modified 2026-12-21 by the JA2 Native Port contributors: prevent catalogue page count overflow.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -254,7 +255,7 @@ UINT32		guiGunBackground;
 UINT32		guiGunsGrid;
 UINT32		guiBrTitle;
 UINT16		gusCurWeaponIndex;
-UINT8			gubCurPage;
+UINT16			gubCurPage;
 UINT8			ubCatalogueButtonValues[] = {
 							LAPTOP_MODE_BOBBY_R_GUNS,
 							LAPTOP_MODE_BOBBY_R_AMMO,
@@ -265,8 +266,8 @@ UINT8			ubCatalogueButtonValues[] = {
 UINT16		gusLastItemIndex=0;
 UINT16		gusFirstItemIndex=0;
 UINT8			gubNumItemsOnScreen;
-UINT8			gubNumPages;
-UINT8			gubNumPagesMod;
+UINT16			gubNumPages;
+UINT16			gubNumPagesMod;
 
 
 BOOLEAN		gfBigImageMouseRegionCreated;
@@ -2606,10 +2607,8 @@ void SetFirstLastPagesForNew( UINT32 uiClassMask, INT32 iFilter, INT32 iSubFilte
 
 	gusFirstItemIndex = (UINT16)sFirst;
 	gusLastItemIndex = (UINT16)sLast;
-	gubNumPages = (UINT8)( ubNumItems / (FLOAT)BOBBYR_NUM_WEAPONS_ON_PAGE );
-	gubNumPagesMod = ubNumItems % BOBBYR_NUM_WEAPONS_ON_PAGE;
-	if( gubNumPagesMod != 0 )
-		gubNumPages += 1;
+	gubNumPages = (UINT16)((ubNumItems + BOBBYR_NUM_WEAPONS_ON_PAGE - 1) / BOBBYR_NUM_WEAPONS_ON_PAGE);
+	gubNumPagesMod = (UINT16)(ubNumItems % BOBBYR_NUM_WEAPONS_ON_PAGE);
 }
 
 //Loops through Bobby Rays Used Inventory to find the first and last index 
@@ -2706,10 +2705,8 @@ void SetFirstLastPagesForUsed(INT32 iFilter)
 
 	gusFirstItemIndex = (UINT16)sFirst;
 	gusLastItemIndex = (UINT16)sLast;
-	gubNumPages = (UINT8)( ubNumItems / (FLOAT)BOBBYR_NUM_WEAPONS_ON_PAGE );
-	gubNumPagesMod = ubNumItems % BOBBYR_NUM_WEAPONS_ON_PAGE;
-	if( gubNumPagesMod != 0 )
-		gubNumPages += 1;
+	gubNumPages = (UINT16)((ubNumItems + BOBBYR_NUM_WEAPONS_ON_PAGE - 1) / BOBBYR_NUM_WEAPONS_ON_PAGE);
+	gubNumPagesMod = (UINT16)(ubNumItems % BOBBYR_NUM_WEAPONS_ON_PAGE);
 }
 
 

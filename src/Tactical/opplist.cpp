@@ -1,3 +1,4 @@
+// Modified 2026-12-21 by the JA2 Native Port contributors: guard opponent knowledge table indices.
 // Modified 2026-12-16 by the JA2 Native Port contributors: fix watched location row stride.
 // Modified 2026-12-14 by the JA2 Native Port contributors: reject invalid movement-noise actors and grids.
 // Modified 2026-12-13 by the JA2 Native Port contributors: share the native movement noise rules with the field preview.
@@ -183,6 +184,17 @@ UINT8 gubKnowledgeValue[10][10] =
 	{	0,	1,	2,	0,	3,	2,	1,	0	}	//	4
 	*/
  };
+
+static inline UINT8 GetKnowledgeValue(INT8 curOL, INT8 newOL)
+{
+	INT32 curIdx = curOL - OLDEST_HEARD_VALUE;
+	INT32 newIdx = newOL - OLDEST_HEARD_VALUE;
+	if (newIdx < 0 || newIdx >= 10)
+		return 0;
+	if (curIdx < 0 || curIdx >= 10)
+		return 1; // expired/out-of-range current value can always be replaced
+	return gubKnowledgeValue[curIdx][newIdx];
+}
 
 #define MAX_WATCHED_LOC_POINTS 4
 #define WATCHED_LOC_RADIUS 1
@@ -3140,8 +3152,8 @@ void UpdatePublic(UINT8 ubTeam, UINT8 ubID, INT8 bNewOpplist, INT32 sGridNo, INT
  pbPublOL = &(gbPublicOpplist[ubTeam][ubID]);
 
  // if new opplist is more up-to-date, or we are just wiping it for some reason
- if ((gubKnowledgeValue[*pbPublOL - OLDEST_HEARD_VALUE][bNewOpplist - OLDEST_HEARD_VALUE] > 0) ||
-	 (bNewOpplist == NOT_HEARD_OR_SEEN))
+ if ((bNewOpplist == NOT_HEARD_OR_SEEN) ||
+	 (GetKnowledgeValue(*pbPublOL, bNewOpplist) > 0))
 	{
 	// if this team is becoming aware of a soldier it wasn't previously aware of
 	if ((bNewOpplist != NOT_HEARD_OR_SEEN) && (*pbPublOL == NOT_HEARD_OR_SEEN))
@@ -3199,7 +3211,7 @@ void UpdatePersonal(SOLDIERTYPE *pSoldier, UINT8 ubID, INT8 bNewOpplist, INT32 s
 	*/
 	
 	// if new opplist is more up-to-date, or we are just wiping it for some reason
-	if ((gubKnowledgeValue[pSoldier->aiData.bOppList[ubID] - OLDEST_HEARD_VALUE][bNewOpplist - OLDEST_HEARD_VALUE] > 0) || (bNewOpplist == NOT_HEARD_OR_SEEN))
+	if ((bNewOpplist == NOT_HEARD_OR_SEEN) || (GetKnowledgeValue(pSoldier->aiData.bOppList[ubID], bNewOpplist) > 0))
 	{
 		pSoldier->aiData.bOppList[ubID] = bNewOpplist;
 	}
@@ -3233,7 +3245,7 @@ INT8 OurMaxPublicOpplist()
 	 continue;		// next merc
 
 	// opponent, check our public opplist value for him
-	ubOppValue = gubKnowledgeValue[0 - OLDEST_HEARD_VALUE][gbPublicOpplist[gbPlayerNum][pSoldier->ubID] - OLDEST_HEARD_VALUE];
+	ubOppValue = GetKnowledgeValue(0, gbPublicOpplist[gbPlayerNum][pSoldier->ubID]);
 
 	if (ubOppValue > ubHighestValue)
 	{
@@ -3792,7 +3804,7 @@ DebugMsg( TOPIC_JA2OPPLIST, DBG_LEVEL_3,
 	}
 
 	// if personal knowledge is NOT more up to date and NOT the same as public
-	if ((!gubKnowledgeValue[*pbPublOL - OLDEST_HEARD_VALUE][*pPersOL - OLDEST_HEARD_VALUE]) &&
+	if ((!GetKnowledgeValue(*pbPublOL, *pPersOL)) &&
 		(*pbPublOL != *pPersOL))
 	{
 #ifdef RECORDOPPLIST

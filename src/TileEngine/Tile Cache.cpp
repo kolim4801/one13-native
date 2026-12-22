@@ -148,6 +148,8 @@ INT32 GetCachedTile( const STR8 cFilename )
 	UINT32			ubLowestIndex = 0;
 	INT16		sMostHits = (INT16)15000;
 
+	if ( !cFilename || !cFilename[0] ) return( -1 );
+
 	// Check to see if surface exists already
 	for ( cnt = 0; cnt < guiCurTileCacheSize; cnt++ )
 	{
@@ -191,6 +193,7 @@ INT32 GetCachedTile( const STR8 cFilename )
 		if ( gpTileCache[ cnt ].pImagery == NULL )
 		{
 			// Insert here
+			if ( !FileExists( cFilename ) ) return( -1 );
 			gpTileCache[ cnt ].pImagery = LoadTileSurface( cFilename );
 
 			if ( gpTileCache[ cnt ].pImagery == NULL )

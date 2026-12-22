@@ -1,3 +1,4 @@
+// Modified 2026-12-21 by the JA2 Native Port contributors: guard squad face indices.
 // Modified 2026-12-16 by the JA2 Native Port contributors: render item text with a literal format string.
 // Modified 2026-12-14 by the JA2 Native Port contributors: allow free-pickup held items to be dropped without AP.
 // Modified 2026-10-30 by the JA2 Native Port contributors: co-op item rule between owners (CO-8); CO-8 item rule on merc pass and catch
@@ -2874,19 +2875,20 @@ void HandleAnyMercInSquadHasCompatibleStuff( UINT8 ubSquad, OBJECTTYPE *pObject,
 
 	for( iCounter = 0; iCounter < NUMBER_OF_SOLDIERS_PER_SQUAD; ++iCounter )
 	{
-		if(  Squad[ iCurrentTacticalSquad ][ iCounter ] != NULL )
+		SOLDIERTYPE *pMerc = Squad[ iCurrentTacticalSquad ][ iCounter ];
+		if ( pMerc != NULL && pMerc->iFaceIndex >= 0 && pMerc->iFaceIndex < NUM_FACE_SLOTS )
 		{
 			if ( !fReset )
 			{
-				if ( SoldierContainsAnyCompatibleStuff( Squad[ iCurrentTacticalSquad ][ iCounter ], pObject )	)
+				if ( SoldierContainsAnyCompatibleStuff( pMerc, pObject )	)
 				{
 					// Get face and set value....
-					gFacesData[ Squad[ iCurrentTacticalSquad ][ iCounter ]->iFaceIndex ].fCompatibleItems = TRUE;
+					gFacesData[ pMerc->iFaceIndex ].fCompatibleItems = TRUE;
 				}
 			}
 			else
 			{
-				gFacesData[ Squad[ iCurrentTacticalSquad ][ iCounter ]->iFaceIndex ].fCompatibleItems = FALSE;
+				gFacesData[ pMerc->iFaceIndex ].fCompatibleItems = FALSE;
 			}
 		}
 	}

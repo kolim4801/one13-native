@@ -1,3 +1,4 @@
+// Modified 2026-12-21 by the JA2 Native Port contributors: validate popup image and box indices.
 // Modified 2026-12-16 by the JA2 Native Port contributors: initialize popup boxes and release surfaces on replacement or failure.
 // Modified 2026-12-15 by the JA2 Native Port contributors: reset popup flags on failure, clean up rejected boxes, and widen pixel fill counters.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
@@ -175,6 +176,10 @@ BOOLEAN LoadTextMercPopupImages( UINT8 ubBackgroundIndex, UINT8 ubBorderIndex)
 
 	// this function will load the graphics associated with the background and border index values
 
+	if (ubBackgroundIndex >= sizeof(zMercBackgroundPopupFilenames) / sizeof(zMercBackgroundPopupFilenames[0]) ||
+		ubBorderIndex >= sizeof(zMercBorderPopupFilenames) / sizeof(zMercBorderPopupFilenames[0]))
+		return FALSE;
+
 	// the background
 	vs_desc.fCreateFlags = VSURFACE_CREATE_FROMFILE | VSURFACE_SYSTEM_MEM_USAGE;
 	strcpy(vs_desc.ImageFile,	zMercBackgroundPopupFilenames [ ubBackgroundIndex ]);
@@ -306,7 +311,7 @@ INT32 AddPopUpBoxToList( MercPopUpBox *pPopUpTextBox )
 // get box with this id
 MercPopUpBox * GetPopUpBoxIndex( INT32 iId )
 {
-	return( gpPopUpBoxList[ iId ] );
+	return (iId >= 0 && iId < MAX_NUMBER_OF_POPUP_BOXES) ? gpPopUpBoxList[iId] : NULL;
 }
 
 INT32 PrepareMercPopupBox(	INT32 iBoxId, UINT8 ubBackgroundIndex, UINT8 ubBorderIndex, STR16 pString,

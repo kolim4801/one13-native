@@ -371,7 +371,7 @@ void MercDailyUpdate()
 
 			if( !MercThinksHisMoraleIsTooLow( pSoldier ) && ProfileHasSkillTrait( pSoldier->ubProfile, SNITCH_NT ) )
 			{
-				ModifyPlayerReputation( gSkillTraitValues.ubSNTPassiveReputationGain );
+				ModifyPlayerReputationValue( (INT8)gSkillTraitValues.ubSNTPassiveReputationGain );
 			}
 
 			DailyMoraleUpdate( pSoldier );

@@ -5807,7 +5807,7 @@ void HandleSectorCooldownFunctions( INT16 sMapX, INT16 sMapY, INT8 sMapZ, std::v
 	UINT8 ubSectorId = SECTOR(sMapX, sMapY);	
 	if ( sMapZ > 0 )
 		sectormod = 100;
-	else if ( ubSectorId >= 0 && ubSectorId < 256  )
+	else if ( sMapZ >= 0 && sMapZ < 4 )
 	{
 		sectormod = SectorExternalData[ubSectorId][sMapZ].usNaturalDirt;
 	}

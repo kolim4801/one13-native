@@ -851,7 +851,7 @@ FSOUND_STREAM *FSOUND_Stream_Open(const char *name_or_data, unsigned int mode, i
           unsigned ncap = cap ? cap * 2 : GROW;
           unsigned char *nb = new (std::nothrow) unsigned char[ncap];
           if (!nb) { oom = true; break; }
-          memcpy(nb, buf, len); delete[] buf; buf = nb; cap = ncap;
+          if (len > 0) memcpy(nb, buf, len); delete[] buf; buf = nb; cap = ncap;
         }
         int n = full.read(buf + len, cap - len);
         if (n <= 0) break;

@@ -722,7 +722,16 @@ bool ja2n_pad_rumble_enabled() {
 void ja2n_pad_set_focused(bool focused) {
   PadLock lock(g_pad_mtx);
   g_pad_focused = focused;
-  if (!focused) g_pending_rumbles.clear();
+  if (!focused) {
+    g_pending_rumbles.clear();
+    for (auto &kv : g_pads) {
+      release_pad(kv.second);
+      kv.second.trig[0] = kv.second.trig[1] = false;
+    }
+    set_arrows(0);
+    g_last = 0;
+    g_px = g_py = -1;
+  }
 }
 void ja2n_pad_rumble(int low_pct, int high_pct, unsigned int duration_ms, int target_player) {
   low_pct = std::min(std::max(low_pct, 0), 100);
@@ -1418,6 +1427,8 @@ bool ja2n_pad_event(const SDL_Event &e) {
   g_pad_thread = thread;
   flush_pad_overlay();
   if (!g_pad_on) return false;
+  if (!g_pad_focused && (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP ||
+                         e.type == SDL_CONTROLLERAXISMOTION)) return true;
   switch (e.type) {
   case SDL_CONTROLLERDEVICEADDED: open_pad(e.cdevice.which); return true;
   case SDL_CONTROLLERDEVICEREMOVED: {
@@ -1644,6 +1655,7 @@ void ja2n_pad_update(int cur_x, int cur_y, int w, int h) {
   dispatch_pad_rumbles(now);
   auto &overlay = ja2n_pad_overlay_controller();
   overlay.tick_toast(now);
+  if (!g_pad_focused) return;
   if (g_mapper.open) { g_last = 0; set_arrows(0); return; }
   if (!g_pads.empty()) {
     coop_sync_turn(ai_turn);

@@ -1,3 +1,4 @@
+// Modified 2026-12-21 by the JA2 Native Port contributors: Avoid overflow in cover evaluation.
 // Modified 2026-12-16 by the JA2 Native Port contributors: Correct cover evaluation, candidate tile distances, boxing destination checks, and clear both recent locations.
 // Modified 2026-12-15 by the JA2 Native Port contributors: check nearby tiles from the soldier's original grid and level, and restore position after each evaluation.
 // Modified 2026-12-03 by the JA2 Native Port contributors: Tactical AI Plus port (sevenfm/Ja2_AI, travnik/Ja2_AI_travnik).
@@ -371,7 +372,8 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 	//DebugCover(pMe, String("\nCalcCoverValue [%d] vs [%d] sMyGridNo %d iMyThreat %d iMyAPsLeft %d uiThreatIndex %d iRange %d", pMe->ubID, Threat[uiThreatIndex].pOpponent->ubID, sMyGridNo, iMyThreat, iMyAPsLeft, uiThreatIndex, iRange));
 
 	// all 32-bit integers for max. speed
-	INT32	iMyPosValue, iHisPosValue, iCoverValue;
+	INT64	iMyPosValue, iHisPosValue;
+	INT32	iCoverValue;
 	INT32	iReductionFactor, iThisScale;
 	INT32	sHisGridNo = Threat[uiThreatIndex].sGridNo;
 	INT32	sMyRealGridNo = NOWHERE;
@@ -621,8 +623,8 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 
 	//iHisPosValue = bHisCTGT * Threat[uiThreatIndex].iValue * Threat[uiThreatIndex].iAPs;
 	//iMyPosValue =	bMyCTGT *	iMyThreat * iMyAPsLeft;
-	iHisPosValue = bHisCTGT * Threat[uiThreatIndex].iValue * Threat[uiThreatIndex].iAPs * ubHisCTH / 100;
-	iMyPosValue = bMyCTGT * iMyThreat * iMyAPsLeft * ubMyCTH / 100;
+	iHisPosValue = (INT64)bHisCTGT * Threat[uiThreatIndex].iValue * Threat[uiThreatIndex].iAPs * ubHisCTH / 100;
+	iMyPosValue = (INT64)bMyCTGT * iMyThreat * iMyAPsLeft * ubMyCTH / 100;
 
 	// sevenfm: reduce enemy threat if we can crouch/prone at new location
 	// max bonus for crouch at 100
@@ -855,9 +857,10 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 	}
 
 	// sevenfm: add bonus if we can attack here this turn, penalty if cannot attack		
-	if (iMyPosValue + iHisPosValue > 0 && fMyAttack)
+	if ((INT64)iMyPosValue + (INT64)iHisPosValue > 0 && fMyAttack)
 	{
-		iHisPosValue -= iHisPosValue * iMyPosValue/ (iMyPosValue + iHisPosValue);
+		const INT64 iPosValueSum = (INT64)iMyPosValue + (INT64)iHisPosValue;
+		iHisPosValue -= ( iHisPosValue * iMyPosValue ) / iPosValueSum;
 		/*else if (fHisAttack && pMe->aiData.bOrders != SEEKENEMY)
 		{
 			iMyPosValue -= iMyPosValue * iHisPosValue / (iMyPosValue + iHisPosValue);
@@ -869,16 +872,16 @@ INT32 CalcCoverValue(SOLDIERTYPE *pMe, INT32 sMyGridNo, INT32 iMyThreat, INT32 i
 	iReductionFactor = ((MAX_THREAT_RANGE - iRange) * Threat[uiThreatIndex].iCertainty) / MAX_THREAT_RANGE;
 
 	// divide by a 100 to make the numbers more manageable and avoid 32-bit limit
-	iThisScale = __max( iMyPosValue, iHisPosValue) / 100;
-	iThisScale = (iThisScale * iReductionFactor) / 100;
+	iThisScale = (INT32)( __max( iMyPosValue, iHisPosValue ) / 100 );
+	iThisScale = (INT32)( (INT64)iThisScale * iReductionFactor / 100 );
 	*iTotalScale += iThisScale;
 	// this helps to decide the percent improvement later
 
 	// POSITIVE COVER VALUE INDICATES THE COVER BENEFITS ME, NEGATIVE RESULT
 	// MEANS IT BENEFITS THE OTHER GUY.
 	// divide by a 100 to make the numbers more manageable and avoid 32-bit limit
-	iCoverValue = (iMyPosValue - iHisPosValue) / 100;
-	iCoverValue = (iCoverValue * iReductionFactor) / 100;
+	iCoverValue = (INT32)( ( iMyPosValue - iHisPosValue ) / 100 );
+	iCoverValue = (INT32)( (INT64)iCoverValue * iReductionFactor / 100 );
 
 	//DebugCover(pMe, String("iMyPosValue %d iHisPosValue %d", iMyPosValue, iHisPosValue));
 	//DebugCover(pMe, String("iReductionFactor %d iThisScale %d iTotalScale %d iCoverValue %d", iReductionFactor, iThisScale, *iTotalScale, iCoverValue));

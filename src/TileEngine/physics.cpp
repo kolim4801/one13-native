@@ -1095,8 +1095,6 @@ BOOLEAN	PhysicsCheckForCollisions( REAL_OBJECT *pObject, INT32 *piCollisionID )
 
 					if ( pObject->ubActionCode == THROW_ARM_ITEM )
 					{
-						gTacticalStatus.ubAttackBusyCount++;
-						DebugAttackBusy( String( "Incrementing attack busy because of delayed water explosion. Now %d\n", gTacticalStatus.ubAttackBusyCount ) );
 						AniParams.ubKeyFrame1					= 11;
 						AniParams.uiKeyFrame1Code			= ANI_KEYFRAME_CHAIN_WATER_EXPLOSION;
 						AniParams.uiUserData					= pObject->Obj.usItem;
@@ -1106,11 +1104,27 @@ BOOLEAN	PhysicsCheckForCollisions( REAL_OBJECT *pObject, INT32 *piCollisionID )
 					pNode = CreateAnimationTile( &AniParams );
 
 					// Adjust for absolute positioning
-					pNode->pLevelNode->uiFlags |= LEVELNODE_USEABSOLUTEPOS;
+					if ( pNode && pNode->pLevelNode )
+					{
+						if ( pObject->ubActionCode == THROW_ARM_ITEM )
+						{
+							gTacticalStatus.ubAttackBusyCount++;
+							DebugAttackBusy( String( "Incrementing attack busy because of delayed water explosion. Now %d\n", gTacticalStatus.ubAttackBusyCount ) );
+						}
+						pNode->pLevelNode->uiFlags |= LEVELNODE_USEABSOLUTEPOS;
 
-					pNode->pLevelNode->sRelativeX	= (INT16)pObject->Position.x;
-					pNode->pLevelNode->sRelativeY	= (INT16)pObject->Position.y;
-					pNode->pLevelNode->sRelativeZ	= (INT16)CONVERT_HEIGHTUNITS_TO_PIXELS( (INT16)pObject->Position.z );
+						pNode->pLevelNode->sRelativeX	= (INT16)pObject->Position.x;
+						pNode->pLevelNode->sRelativeY	= (INT16)pObject->Position.y;
+						pNode->pLevelNode->sRelativeZ	= (INT16)CONVERT_HEIGHTUNITS_TO_PIXELS( (INT16)pObject->Position.z );
+					}
+					else if ( pObject->ubActionCode == THROW_ARM_ITEM )
+					{
+						if ( pNode )
+						{
+							DeleteAniTile( pNode );
+						}
+						IgniteExplosion( pObject->ubOwner, (INT16)pObject->Position.x, (INT16)pObject->Position.y, 0, sGridNo, pObject->Obj.usItem, 0 );
+					}
 				}
 			}
 

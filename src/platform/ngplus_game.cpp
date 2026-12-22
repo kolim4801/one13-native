@@ -207,7 +207,7 @@ std::string item_table_hash() {
   }
   return h.hex();
 }
-void add_objects(OBJECTTYPE &obj, int slot, std::vector<Obj> *out) {
+void add_objects(OBJECTTYPE &obj, int slot, std::vector<Obj> *out, int depth = 0) {
   if (!obj.exists() || !obj.usItem || obj.usItem >= MAXITEMS) return;  // corrupt saves: no Item[] overrun
   for (int s = 0; s < obj.ubNumberOfObjects; ++s) {
     StackedObjectData *d = obj[s]; if (!d) continue;
@@ -219,7 +219,17 @@ void add_objects(OBJECTTYPE &obj, int slot, std::vector<Obj> *out) {
       o.shots = d->data.ubShotsLeft ? d->data.ubShotsLeft : -1;
     }
     for (OBJECTTYPE &a : d->attachments) if (a.exists() && a.usItem && a.usItem < MAXITEMS) o.attach.push_back({a.usItem, a[0] ? a[0]->data.objectStatus : 0});
-    out->push_back(o);
+    if (depth < kMaxPocketDepth && obj.IsActiveLBE(s)) {
+      // GetLBEPointer creates a fallback node if the saved ID is missing.
+      const auto node = std::find_if(LBEArray.begin(), LBEArray.end(), [d](const LBENODE &entry) {
+        return entry.uniqueID == d->data.lbe.uniqueID;
+      });
+      if (node != LBEArray.end()) {
+        const size_t count = std::min<size_t>(node->inv.size(), MAX_ITEMS_IN_LBE);
+        for (size_t i = 0; i < count; ++i) add_objects(node->inv[i], static_cast<int>(i), &o.pockets, depth + 1);
+      }
+    }
+    out->push_back(std::move(o));
   }
 }
 }  // namespace
@@ -337,11 +347,11 @@ bool hireable(int id) {
   return gProfilesAIM[id].ProfilId == id || gProfilesMERC[id].ProfilId == id || gProfilesIMP[id].ProfilId == id;
 }
 
-void remap_inventory(Merc &merc) {
+void remap_objects(std::vector<Obj> &objects, int depth = 0) {
   if (!g_have_item_names) return;
   std::vector<Obj> remapped;
-  remapped.reserve(merc.inv.size());
-  for (Obj &o : merc.inv) {
+  remapped.reserve(objects.size());
+  for (Obj &o : objects) {
     o.item = remap_item(o.item);
     if (!valid_item(o.item)) continue;
     if (o.ammo > 0) {
@@ -352,20 +362,29 @@ void remap_inventory(Merc &merc) {
     o.attach.erase(std::remove_if(o.attach.begin(), o.attach.end(), [](const Attach &a) {
       return !valid_item(a.item);
     }), o.attach.end());
+    if (depth < kMaxPocketDepth) remap_objects(o.pockets, depth + 1);
+    else o.pockets.clear();
     remapped.push_back(std::move(o));
   }
-  merc.inv.swap(remapped);
+  objects.swap(remapped);
+}
+
+void remap_inventory(Merc &merc) {
+  remap_objects(merc.inv);
+}
+
+void collect_item_ids(const std::vector<Obj> &objects, std::set<int> &ids) {
+  for (const Obj &o : objects) {
+    ids.insert(o.item);
+    if (o.ammo > 0) ids.insert(o.ammo);
+    for (const Attach &a : o.attach) ids.insert(a.item);
+    collect_item_ids(o.pockets, ids);
+  }
 }
 
 std::set<int> carried_item_ids(const CampaignRoster &roster) {
   std::set<int> item_ids;
-  for (const Merc &m : roster.mercs) {
-    for (const Obj &o : m.inv) {
-      item_ids.insert(o.item);
-      if (o.ammo > 0) item_ids.insert(o.ammo);
-      for (const Attach &a : o.attach) item_ids.insert(a.item);
-    }
-  }
+  for (const Merc &m : roster.mercs) collect_item_ids(m.inv, item_ids);
   return item_ids;
 }
 
@@ -446,7 +465,7 @@ bool do_export(const char *path, bool allow_exit = true, const char *campaign_id
   return ok;
 }
 
-bool make(const Obj &o, OBJECTTYPE *obj) {
+bool make(const Obj &o, OBJECTTYPE *obj, UINT8 soldier_id, int depth = 0) {
   const int item_id = remap_item(o.item);
   if (!valid_item(item_id)) return false;
   INT16 st = (INT16)(o.status < 1 ? 1 : o.status > 100 ? 100 : o.status);
@@ -501,6 +520,29 @@ bool make(const Obj &o, OBJECTTYPE *obj) {
       if (!gun.ubGunShotsLeft) gun.ubGunState &= ~GS_CARTRIDGE_IN_CHAMBER;
     }
   }
+  if (depth < kMaxPocketDepth && !o.pockets.empty() && obj->ubNumberOfObjects == 1 &&
+      Item[obj->usItem].usItemClass == IC_LBEGEAR &&
+      Item[obj->usItem].ubClassIndex < LoadBearingEquipment.size()) {
+    LBENODE *node = nullptr;
+    for (const Obj &pocket : o.pockets) {
+      if (pocket.slot < 0 || pocket.slot >= MAX_ITEMS_IN_LBE) continue;
+      if (node) {
+        OBJECTTYPE &dest = node->inv[pocket.slot];
+        if (dest.exists() && (dest.usItem != remap_item(pocket.item) ||
+            dest.ubNumberOfObjects + pocket.n > MAX_OBJECTS_PER_SLOT)) continue;
+      }
+      OBJECTTYPE child;
+      if (!make(pocket, &child, soldier_id, depth + 1)) continue;
+      if (!node) {
+        CreateLBE(obj, soldier_id, MAX_ITEMS_IN_LBE);
+        node = obj->GetLBEPointer(0);
+        node->ZipperFlag = FALSE;
+        node->uiNodeChecksum = 0;
+      }
+      OBJECTTYPE &dest = node->inv[pocket.slot];
+      if (!dest.exists() || dest.usItem == child.usItem) dest.ForceAddObjectsToStack(child);
+    }
+  }
   return true;
 }
 
@@ -533,7 +575,7 @@ void apply(const Merc &m, SOLDIERTYPE *s) {
   bool replaced = false;
   int placed = 0, dropped = 0, prev = -1;
   for (const Obj &o : m.inv) {
-    OBJECTTYPE obj; if (!make(o, &obj)) { ++dropped; continue; }
+    OBJECTTYPE obj; if (!make(o, &obj, s->ubID)) { ++dropped; continue; }
     if (!replaced) {
       for (size_t k = 0; k < s->inv.size(); ++k) DeleteObj(&s->inv[k]);
       g_kit_replaced = m.id;
@@ -834,6 +876,18 @@ bool write_text(const std::string &path, const std::string &t) {
   HWFILE f = open_new(path.c_str()); UINT32 w = 0;
   bool ok = f && FileWrite(f, (PTR)t.data(), (UINT32)t.size(), &w) && w == t.size(); if (f) FileClose(f);
   return ok;
+}
+bool write_text(const char *save, const char *suffix, const std::string &text) {
+  if (!save || !suffix) return false;
+  std::string path = std::string(save) + suffix;
+  std::replace(path.begin(), path.end(), '\\', '/');
+#ifdef USE_VFS
+  const auto *profile = getVFS()->getProfileStack()->getWriteProfile();
+  const std::string root = profile ? profile->cRoot.to_string() : std::string();
+  if (root.empty()) return false;
+  path = root + "/" + path;
+#endif
+  return ensure_parent_dirs(path) && write_atomic(path.c_str(), text);
 }
 // Each companion starts with "# save=<FNV-1a 64 of the save file>" (a comment line for the parser), so only a
 // companion written for exactly this save is loaded: a stale stage or an old companion left by a failed write or

@@ -189,6 +189,11 @@ static char* parse_raw_string(Parser* ctx) {
                         return NULL;
                     }
                     ctx->p += 4;
+                    if (u1 == 0) {
+                        set_err(ctx, "NUL escape not allowed");
+                        free(buf);
+                        return NULL;
+                    }
                     if (u1 >= 0xDC00 && u1 <= 0xDFFF) {
                         set_err(ctx, "Invalid UTF-16 surrogate");
                         free(buf);

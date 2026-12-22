@@ -274,6 +274,18 @@ static void scan_chopper_carryover(const char* game_dir, Ja2CampaignState* state
                 ja2c_ini_get(handoff, "Handoff", "ngplus_file", path, sizeof(path));
         }
     }
+    if (path[0] && path[0] != '/' && path[0] != '\\' &&
+        !(((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':')) {
+        char resolved[JA2C_MAX_PATH];
+        if (ja2c_ci_find(game_dir, path, resolved, sizeof(resolved))) {
+            memcpy(path, resolved, strlen(resolved) + 1);
+        } else if (strlen(game_dir) + strlen(path) + 2 <= sizeof(resolved)) {
+            ja2c_path_join(resolved, sizeof(resolved), game_dir, path);
+            memcpy(path, resolved, strlen(resolved) + 1);
+        } else {
+            path[0] = '\0';
+        }
+    }
     if (!ja2c_file_size(path)) {
         if (!ja2c_ci_find(game_dir, "Profiles/Shared/ngplus_extract.txt", path, sizeof(path)) ||
             !ja2c_file_size(path)) return;

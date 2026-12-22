@@ -35,6 +35,7 @@ IC_WEAPON_MASK = 0x0002 | 0x0004 | 0x0008 | 0x0010 | 0x0020 | 0x0040 | 0x0080
 IC_EXPLOSIVE_MASK = 0x0100 | 0x0200
 IC_AMMO = 0x0400
 IC_ARMOUR = 0x0800
+ITEM_REF_TAGS = ("DefaultAttachment", "BloodiedItem", "DiscardedLauncherItem", "buddyitem", "randomitem")
 
 
 def warn(message):
@@ -102,9 +103,7 @@ def rows(root, table):
 def indexed(root, table):
     result = {}
     for pos, record in enumerate(rows(root, table)):
-        index = number(record, "uiIndex")
-        if index is None and table == "AmmoStrings":
-            index = pos
+        index = pos if table == "AmmoStrings" else number(record, "uiIndex")
         if index is not None and index >= 0:
             if index in result:
                 raise ValueError(f"{table}: duplicate uiIndex {index}")
@@ -129,6 +128,16 @@ def item_key(record):
     return number(record, "usItemClass"), normalized(record, "szItemName")
 
 
+def companion_key(record):
+    if record is None:
+        return ()
+    return tuple(sorted(
+        (child.tag, (child.text or "").strip().lower())
+        for child in record
+        if child.tag not in ("uiIndex", "szWeaponName")
+    ))
+
+
 def attachment_key(record):
     return number(record, "attachmentIndex"), number(record, "itemIndex")
 
@@ -136,12 +145,21 @@ def attachment_key(record):
 def merge_ammo(table, source, master, next_ids, base_ids, key_for):
     known = {}
     for index, record in indexed(master, table).items():
+        if table == "AmmoStrings" and index == 0:
+            continue
         key = key_for(record)
         if key is not None and 0 <= index <= 255:
             known.setdefault(key, index)
 
     remap = {}
     for old_id, record in source.items():
+        if table == "AmmoStrings" and old_id == 0:
+            if next(rows(master, table), None) is None:
+                placeholder = deepcopy(record)
+                set_number(placeholder, "uiIndex", 0)
+                master.append(placeholder)
+            remap[old_id] = 0
+            continue
         key = key_for(record)
         if key is not None and key in known:
             new_id = known[key]
@@ -156,11 +174,6 @@ def merge_ammo(table, source, master, next_ids, base_ids, key_for):
             next_ids[table] += 1
             copy = deepcopy(record)
             set_number(copy, "uiIndex", new_id)
-            if table == "AmmoStrings" and next(rows(master, table), None) is None:
-                placeholder = ET.SubElement(master, "AMMO")
-                set_number(placeholder, "uiIndex", 0)
-                set_number(placeholder, "AmmoCaliber", 0)
-                set_number(placeholder, "BRCaliber", 0)
             master.append(copy)
             if key is not None:
                 known[key] = new_id
@@ -467,9 +480,16 @@ def build_superset_pool(base_dirs, extra_layers, out_dir, manifest_path=None):
         table: max(ids, default=0) + 1 for table, ids in base_ids.items()
     }
     base_item_max = max(base_ids["Items"], default=0)
+    base_companions = {
+        table: indexed(master[table], table)
+        for table in ("Weapons", "Magazines", "Armours", "Explosives")
+    }
     item_ids = {}
     for index, record in indexed(master["Items"], "Items").items():
-        item_ids.setdefault(item_key(record), index)
+        item_class, name = item_key(record)
+        table = companion_table(item_class or 0)
+        companion = base_companions.get(table, {}).get(number(record, "ubClassIndex"))
+        item_ids.setdefault((item_class, name, companion_key(companion)), index)
     attachment_pairs = {
         attachment_key(record) for record in rows(master["Attachments"], "Attachments")
     }
@@ -493,10 +513,6 @@ def build_superset_pool(base_dirs, extra_layers, out_dir, manifest_path=None):
     taken_ids = set(base_ids["Items"]) | set(base_ids["Weapons"])
     used_ids = taken_ids | set(assigned_items.values())
 
-    base_companions = {
-        table: indexed(master[table], table)
-        for table in ("Weapons", "Magazines", "Armours", "Explosives")
-    }
     for group in extra_groups:
         directory = ",".join(map(str, group))
         source_ids = {table: {} for table in TABLES if table != "Attachments"}
@@ -540,10 +556,6 @@ def build_superset_pool(base_dirs, extra_layers, out_dir, manifest_path=None):
                 if old_id > 0:
                     dropped.add(old_id)
                 continue
-            key = (item_class, name)
-            if key in item_ids:
-                item_remap[old_id] = item_ids[key]
-                continue
             table = companion_table(item_class)
             class_index = number(record, "ubClassIndex")
             companion = None
@@ -566,7 +578,14 @@ def build_superset_pool(base_dirs, extra_layers, out_dir, manifest_path=None):
                 dropped.add(old_id)
                 warn(f"{directory}: skipped item {old_id}: calibre or ammo type exceeds available UINT8 IDs")
                 continue
-            slot_key = f"{item_class}:{name}"
+            key = (item_class, name, companion_key(companion))
+            if key in item_ids:
+                item_remap[old_id] = item_ids[key]
+                continue
+            legacy_slot = f"{item_class}:{name}"
+            slot_key = json.dumps(key, separators=(",", ":"), ensure_ascii=False) if companion is not None else legacy_slot
+            if slot_key != legacy_slot and slot_key not in assigned_items and legacy_slot in assigned_items:
+                assigned_items[slot_key] = assigned_items.pop(legacy_slot)
             if slot_key in assigned_items and assigned_items[slot_key] not in taken_ids:
                 new_id = assigned_items[slot_key]
             else:
@@ -607,7 +626,9 @@ def build_superset_pool(base_dirs, extra_layers, out_dir, manifest_path=None):
 
         references = {index: index for index in base_ids["Items"]} | dict.fromkeys(dropped) | item_remap
         for item in added_items:
-            for child in list(item.findall("DefaultAttachment")):
+            for child in list(item):
+                if child.tag not in ITEM_REF_TAGS:
+                    continue
                 text = (child.text or "").strip()
                 try:
                     val = int(text, 16 if text.lower().startswith("0x") else 10)

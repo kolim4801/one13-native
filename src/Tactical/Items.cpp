@@ -1989,7 +1989,7 @@ INT8 FindNonSmokeLaunchable( SOLDIERTYPE * pSoldier, UINT16 usWeapon )
 
 OBJECTTYPE* FindLaunchableAttachment( OBJECTTYPE * pObj, UINT16 usWeapon )
 {
-	if (pObj->exists() == true)
+	if (pObj && pObj->exists() == true)
 	{
 		for (attachmentList::iterator iter = (*pObj)[0]->attachments.begin(); iter != (*pObj)[0]->attachments.end(); ++iter)
 		{
@@ -8436,12 +8436,12 @@ BOOLEAN OBJECTTYPE::RemoveAttachment( OBJECTTYPE* pAttachment, OBJECTTYPE * pNew
 	//if(pAttachment->exists() && (pAttachment->usItem == 0 || pAttachment->usItem == removedAttachment.usItem ))
 	//	*pAttachment = removedAttachment;
 
-	if (pNewObj->exists() && Item[pNewObj->usItem].grenadelauncher )//UNDER_GLAUNCHER)
+	if (pNewObj != NULL && pNewObj->exists() && Item[pNewObj->usItem].grenadelauncher )//UNDER_GLAUNCHER)
 	{
 		// look for any grenade; if it exists, we must make it an
 		// attachment of the grenade launcher
 		OBJECTTYPE* pGrenade = FindAttachmentByClass( this, IC_GRENADE );
-		if (pGrenade->exists())
+		if (pGrenade != NULL && pGrenade->exists())
 		{
 			//ADB ubWeight has been removed, see comments in OBJECTTYPE
 			//pNewObj->ubWeight = CalculateObjectWeight( pNewObj );
@@ -10811,40 +10811,43 @@ INT16 GetMagSizeBonus( OBJECTTYPE * pObj, UINT8 subObject )
 INT16 GetBurstSizeBonus( OBJECTTYPE * pObj )
 {
 	INT16 bonus = 0;
-	if (pObj->exists() == true) {
+	if ( pObj && pObj->exists() ) {
+		UINT32 itemLimit = (gMAXITEMS_READ > 0 && gMAXITEMS_READ < MAXITEMS) ? gMAXITEMS_READ : MAXITEMS;
+		if ( pObj->usItem >= itemLimit ) return 0;
 		bonus = BonusOnOff( Item[pObj->usItem].burstsizebonus, (*pObj)[0]->data.objectStatus );
-		bonus += Item[(*pObj)[0]->data.gun.usGunAmmoItem].burstsizebonus ;
-
+		if ( Item[pObj->usItem].usItemClass == IC_GUN || Item[pObj->usItem].usItemClass == IC_LAUNCHER ) {
+			UINT16 usAmmo = (*pObj)[0]->data.gun.usGunAmmoItem;
+			if ( usAmmo < itemLimit ) bonus += Item[usAmmo].burstsizebonus;
+		}
 		for (attachmentList::iterator iter = (*pObj)[0]->attachments.begin(); iter != (*pObj)[0]->attachments.end(); ++iter) {
-			if(iter->exists()){
+			if ( iter->exists() && iter->usItem < itemLimit ) {
 				bonus += BonusOnOff( Item[iter->usItem].burstsizebonus, (*iter)[0]->data.objectStatus );
 			}
 		}
 	}
-
 	return( bonus );
 }
 
 INT16 GetRateOfFireBonus( OBJECTTYPE * pObj )
 {
 	INT16 bonus=0;
-
-	if ( pObj->exists() )
+	if ( pObj && pObj->exists() )
 	{
-		if ( (gMAXITEMS_READ <= pObj->usItem) || (gMAXITEMS_READ <= (*pObj)[0]->data.gun.usGunAmmoItem) )
+		UINT32 itemLimit = (gMAXITEMS_READ > 0 && gMAXITEMS_READ < MAXITEMS) ? gMAXITEMS_READ : MAXITEMS;
+		if ( pObj->usItem >= itemLimit )
 		{
-			DebugMsg( TOPIC_JA2, DBG_LEVEL_1, String( "GetRateOfFireBonus would crash: pObj->usItem=%d or (*pObj)[0]->data.gun.usGunAmmoItem=%d ist higher than max %d", pObj->usItem, (*pObj)[0]->data.gun.usGunAmmoItem, gMAXITEMS_READ ) );
-			ScreenMsg( MSG_FONT_RED, MSG_DEBUG, u"GetRateOfFireBonus would crash: pObj->usItem=%d or (*pObj)[0]->data.gun.usGunAmmoItem=%d ist higher than max %d", pObj->usItem, (*pObj)[0]->data.gun.usGunAmmoItem, gMAXITEMS_READ );
-			AssertMsg( 0, "GetRateOfFireBonus would crash" );
-			return 0; /* cannot calculate Bonus, this only happens sometimes in FULLSCREEN */
+			DebugMsg( TOPIC_JA2, DBG_LEVEL_1, String( "GetRateOfFireBonus: item %d exceeds limit %d", pObj->usItem, itemLimit ) );
+			return 0;
 		}
-
 		bonus = BonusReduceMore( Item[pObj->usItem].rateoffirebonus, (*pObj)[0]->data.objectStatus );
-		bonus += Item[(*pObj)[0]->data.gun.usGunAmmoItem].rateoffirebonus ;
-
+		if ( Item[pObj->usItem].usItemClass == IC_GUN || Item[pObj->usItem].usItemClass == IC_LAUNCHER )
+		{
+			UINT16 usAmmo = (*pObj)[0]->data.gun.usGunAmmoItem;
+			if ( usAmmo < itemLimit ) bonus += Item[usAmmo].rateoffirebonus;
+		}
 		for (attachmentList::iterator iter = (*pObj)[0]->attachments.begin(); iter != (*pObj)[0]->attachments.end(); ++iter)
 		{
-			if(iter->exists())
+			if ( iter->exists() && iter->usItem < itemLimit )
 			{
 				bonus += BonusReduceMore( Item[iter->usItem].rateoffirebonus, (*iter)[0]->data.objectStatus );
 			}

@@ -1,3 +1,4 @@
+// Modified 2026-12-21 by the JA2 Native Port contributors: guard video objects and face indices.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -51,6 +52,7 @@
 
 // backgrounds for breath max background
 extern UINT32 guiBrownBackgroundForTeamPanel;
+extern BOOLEAN AreTeamPanelBarsLoaded( void );
 extern UINT32 guiGoldBackgroundForTeamPanel;
 
 // selected grunt
@@ -308,7 +310,7 @@ void DrawBreathUIBarEx( SOLDIERTYPE *pSoldier, INT16 sXPos, INT16 sYPos, INT16 s
 	dStart		= sYPos;
 
 	// brown guy
-	GetVideoObject( &hHandle, guiBrownBackgroundForTeamPanel );
+	if ( !AreTeamPanelBarsLoaded() || !GetVideoObject( &hHandle, guiBrownBackgroundForTeamPanel ) || hHandle == NULL ) return;
 
 	// DO MAX BREATH
 	if( guiCurrentScreen != MAP_SCREEN )
@@ -570,6 +572,8 @@ void RenderSoldierFace( SOLDIERTYPE *pSoldier, INT16 sFaceX, INT16 sFaceY, BOOLE
 
 			return;
 		}
+
+		if ( pSoldier->iFaceIndex < 0 || pSoldier->iFaceIndex >= NUM_FACE_SLOTS ) return;
 
 		if ( fAutoFace )
 		{

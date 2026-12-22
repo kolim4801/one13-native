@@ -150,6 +150,7 @@ BOOLEAN LoadStrategicStatusFromSaveGameFile( HWFILE hFile );
 UINT8 CalcDeathRate(void);
 
 void ModifyPlayerReputation(INT8 bRepChange);
+void ModifyPlayerReputationValue(INT8 bRepChangeValue);
 
 BOOLEAN MercThinksDeathRateTooHigh( UINT8 ubProfileID );
 BOOLEAN MercThinksBadReputationTooHigh( UINT8 ubProfileID );

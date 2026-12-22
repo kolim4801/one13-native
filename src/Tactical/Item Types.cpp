@@ -1421,12 +1421,67 @@ OBJECTTYPE& OBJECTTYPE::operator=(const OBJECTTYPE& src)
 }
 
 
+void SanitizeLoadedObject( OBJECTTYPE *pObj )
+{
+	if ( !pObj ) return;
+	UINT32 itemLimit = (gMAXITEMS_READ > 0 && gMAXITEMS_READ < MAXITEMS) ? gMAXITEMS_READ : MAXITEMS;
+	if ( pObj->usItem >= itemLimit )
+	{
+		pObj->initialize();
+		return;
+	}
+	for ( StackedObjectData& entry : pObj->objectStack )
+	{
+		for ( attachmentList::iterator att = entry.attachments.begin(); att != entry.attachments.end(); )
+		{
+			SanitizeLoadedObject( &(*att) );
+			if ( !UsingNewAttachmentSystem() && !att->exists() )
+				att = entry.attachments.erase( att );
+			else
+				++att;
+		}
+		UINT32 itemClass = Item[ pObj->usItem ].usItemClass;
+		if ( itemClass == IC_GUN && !EXPLOSIVE_GUN( pObj->usItem ) && Weapon[ pObj->usItem ].ubWeaponClass != MONSTERCLASS )
+		{
+			UINT16 ammo = entry.data.gun.usGunAmmoItem;
+			bool badAmmo = ( ammo != NONE && ( ammo >= itemLimit || Item[ ammo ].usItemClass != IC_AMMO ) );
+			bool missingLoadedAmmo = ( ammo == NONE && entry.data.gun.ubGunShotsLeft > 0 );
+			if ( badAmmo || missingLoadedAmmo )
+			{
+				UINT16 defAmmo = DefaultMagazine( pObj->usItem );
+				if ( defAmmo != NONE && defAmmo < itemLimit && Item[ defAmmo ].usItemClass == IC_AMMO )
+				{
+					entry.data.gun.usGunAmmoItem = defAmmo;
+					entry.data.gun.ubGunAmmoType = Magazine[ Item[ defAmmo ].ubClassIndex ].ubAmmoType;
+					if ( entry.data.gun.ubGunShotsLeft > Magazine[ Item[ defAmmo ].ubClassIndex ].ubMagSize )
+						entry.data.gun.ubGunShotsLeft = Magazine[ Item[ defAmmo ].ubClassIndex ].ubMagSize;
+				}
+				else
+				{
+					entry.data.gun.usGunAmmoItem = NONE;
+					entry.data.gun.ubGunAmmoType = 0;
+					entry.data.gun.ubGunShotsLeft = 0;
+				}
+			}
+		}
+		else if ( itemClass == IC_LAUNCHER || ( itemClass == IC_GUN && EXPLOSIVE_GUN( pObj->usItem ) ) )
+		{
+			if ( entry.data.gun.usGunAmmoItem >= itemLimit )
+			{
+				entry.data.gun.usGunAmmoItem = NONE;
+				entry.data.gun.ubGunShotsLeft = 0;
+			}
+		}
+	}
+}
+
 // Conversion operator
 OBJECTTYPE& OBJECTTYPE::operator=(const OLD_OBJECTTYPE_101& src)
 {
 	if ((void*)this != (void*)&src) {
 		//makes changes to size easier as we don't have to init new arrays with 0 by hand
 		this->initialize();
+		UINT32 itemLimit = (gMAXITEMS_READ > 0 && gMAXITEMS_READ < MAXITEMS) ? gMAXITEMS_READ : MAXITEMS;
 		if (src.usItem >= MAXITEMS || src.ubNumberOfObjects > OLD_MAX_OBJECTS_PER_SLOT_101) return *this;
 		if (src.usItem == ACTION_ITEM && src.ugYucky.bActionValue == ACTION_ITEM_BLOW_UP &&
 			src.ugYucky.usBombItem >= MAXITEMS) return *this;
@@ -1448,7 +1503,7 @@ OBJECTTYPE& OBJECTTYPE::operator=(const OLD_OBJECTTYPE_101& src)
 
 		// Flugente: random items
 		UINT16 newitemfromrandom = NONE;
-		if ( GetItemFromRandomItem(src.usItem, &newitemfromrandom) )
+		if ( src.usItem < itemLimit && GetItemFromRandomItem(src.usItem, &newitemfromrandom) )
 			this->usItem = newitemfromrandom;
 
 		//and now the big change, the union
@@ -1492,7 +1547,7 @@ OBJECTTYPE& OBJECTTYPE::operator=(const OLD_OBJECTTYPE_101& src)
 				//	exactly line up with gun
 				(*this)[0]->data.gun.ubGunAmmoType = src.ugYucky.ubGunAmmoType;
 				(*this)[0]->data.gun.ubGunShotsLeft = src.ugYucky.ubGunShotsLeft;
-				(*this)[0]->data.gun.usGunAmmoItem = src.ugYucky.usGunAmmoItem < MAXITEMS ? src.ugYucky.usGunAmmoItem : NONE;
+				(*this)[0]->data.gun.usGunAmmoItem = src.ugYucky.usGunAmmoItem < itemLimit ? src.ugYucky.usGunAmmoItem : NONE;
 				(*this)[0]->data.gun.bGunAmmoStatus = src.ugYucky.bGunAmmoStatus;
 				(*this)[0]->data.gun.ubGunState = src.ugYucky.ubGunState;
 
@@ -1698,6 +1753,9 @@ OBJECTTYPE& OBJECTTYPE::operator=(const OLD_OBJECTTYPE_101& src)
 		//ADB ubWeight has been removed, see comments in OBJECTTYPE
 		//this->ubWeight = CalculateObjectWeight(this);
 	}
+#ifndef JA2EDITOR
+	SanitizeLoadedObject( this );
+#endif
 	return *this;
 }
 

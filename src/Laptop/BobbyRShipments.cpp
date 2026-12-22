@@ -1,3 +1,4 @@
+// Modified 2026-12-21 by the JA2 Native Port contributors: rebuild and bound the shipment table.
 // Modified 2026-10-30 by the JA2 Native Port contributors: iterator references bound to temporaries, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -101,6 +102,9 @@ INT32		giBobbyRShipmentHomeImage;
 
 
 MOUSE_REGION	gSelectedPreviousShipmentsRegion[BOBBYR_SHIPMENT_NUM_PREVIOUS_SHIPMENTS];
+static INT32 gDisplayedShipmentIDs[BOBBYR_SHIPMENT_NUM_PREVIOUS_SHIPMENTS];
+static INT32 giSelectedShipmentID = -1;
+static UINT32 guiNumCreatedPreviousShipmentRegions = 0;
 void SelectPreviousShipmentsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason );
 
 
@@ -126,13 +130,40 @@ void HandleBobbyRShipmentsKeyBoardInput();
 
 void GameInitBobbyRShipments()
 {
-
+	guiNumCreatedPreviousShipmentRegions = 0;
+	giSelectedShipmentID = -1;
+	giBobbyRShipmentSelectedShipment = -1;
 }
 
+
+static void ClearDisplayedShipments()
+{
+	for (UINT32 i = 0; i < BOBBYR_SHIPMENT_NUM_PREVIOUS_SHIPMENTS; ++i)
+		gDisplayedShipmentIDs[i] = -1;
+}
+
+static void RebuildShipmentTable()
+{
+	gShipmentTable.clear();
+	giBobbyRShipmentSelectedShipment = -1;
+	auto &shipments = gPostalService.LookupShipmentList();
+	for (auto sli = shipments.begin(); sli != shipments.end(); ++sli)
+	{
+		PShipmentStruct shipment = &SHIPMENT(sli);
+		if (giSelectedShipmentID >= 0 && shipment->usID == (UINT16)giSelectedShipmentID && shipment->ShipmentStatus == SHIPMENT_INTRANSIT)
+			giBobbyRShipmentSelectedShipment = (INT32)gShipmentTable.size();
+		gShipmentTable.push_back(shipment);
+	}
+	if (giBobbyRShipmentSelectedShipment == -1)
+		giSelectedShipmentID = -1;
+}
 
 BOOLEAN EnterBobbyRShipments()
 {
 	VOBJECT_DESC	VObjectDesc;
+
+	ClearDisplayedShipments();
+	RebuildShipmentTable();
 
 	InitBobbyRWoodBackground();
 
@@ -171,7 +202,6 @@ BOOLEAN EnterBobbyRShipments()
 
 	CreateBobbyRayOrderTitle();
 
-	giBobbyRShipmentSelectedShipment = -1;
 	gubPurchaseAtTopOfList = 0;
 
 	/*
@@ -195,22 +225,34 @@ BOOLEAN EnterBobbyRShipments()
 		}
 	}
 	*/
-	//if there are shipments
-	if( gShipmentTable.size() != 0 )
+	UINT32 maxVisible = min((UINT32)BOBBYR_SHIPMENT_NUM_PREVIOUS_SHIPMENTS, (UINT32)MAX_SHIPMENTS_THAT_FIT_ON_SCREEN);
+	UINT32 inTransitSeen = 0;
+	BOOLEAN selectionVisible = FALSE;
+	for (size_t i = 0; i < gShipmentTable.size() && inTransitSeen < maxVisible; ++i)
 	{
-		INT32 iCnt=0;
-
-		//get the first shipment #
-		auto psi = gShipmentTable.begin();
-
-		while(psi != gShipmentTable.end())
+		if (gShipmentTable[i]->ShipmentStatus == SHIPMENT_INTRANSIT)
 		{
-			if(((PShipmentStruct)*psi)->ShipmentStatus == SHIPMENT_INTRANSIT)
+			if ((INT32)i == giBobbyRShipmentSelectedShipment)
+				selectionVisible = TRUE;
+			++inTransitSeen;
+		}
+	}
+	if (giBobbyRShipmentSelectedShipment != -1 && !selectionVisible)
+	{
+		giBobbyRShipmentSelectedShipment = -1;
+		giSelectedShipmentID = -1;
+	}
+	if (giBobbyRShipmentSelectedShipment == -1)
+	{
+		inTransitSeen = 0;
+		for (size_t i = 0; i < gShipmentTable.size() && inTransitSeen < maxVisible; ++i)
+		{
+			if (gShipmentTable[i]->ShipmentStatus == SHIPMENT_INTRANSIT)
 			{
-				giBobbyRShipmentSelectedShipment = iCnt;
+				giBobbyRShipmentSelectedShipment = (INT32)i;
+				giSelectedShipmentID = (INT32)gShipmentTable[i]->usID;
+				++inTransitSeen;
 			}
-			psi++;
-			iCnt++;
 		}
 	}
 	
@@ -241,6 +283,7 @@ BOOLEAN EnterBobbyRShipments()
 
 void ExitBobbyRShipments()
 {
+	ClearDisplayedShipments();
 	DeleteBobbyRWoodBackground();
 	DestroyBobbyROrderTitle();
 
@@ -290,6 +333,7 @@ void HandleBobbyRShipments()
 
 void RenderBobbyRShipments()
 {
+	RebuildShipmentTable();
 //	HVOBJECT hPixHandle;
 
 	// Dealtar: this must be static as this is accessed after this function has returned
@@ -312,7 +356,7 @@ void RenderBobbyRShipments()
 	{
 		auto spli = gShipmentTable[giBobbyRShipmentSelectedShipment]->ShipmentPackages.begin();
 		int j;
-		for(unsigned i = 0; i < gShipmentTable[giBobbyRShipmentSelectedShipment]->ShipmentPackages.size(); i++, spli++)
+		for(unsigned i = 0; i < 100 && i < gShipmentTable[giBobbyRShipmentSelectedShipment]->ShipmentPackages.size() && spli != gShipmentTable[giBobbyRShipmentSelectedShipment]->ShipmentPackages.end(); i++, spli++)
 		{
 			brps[i].bItemQuality = ((ShipmentPackageStruct)*spli).bItemQuality;
 			brps[i].ubNumberPurchased = ((ShipmentPackageStruct)*spli).ubNumber;
@@ -451,22 +495,19 @@ void DisplayShipmentTitles()
 
 void DisplayPreviousShipments()
 {
+	ClearDisplayedShipments();
+	RebuildShipmentTable();
+	UINT32 row = 0;
 	UINT32 uiCnt;
 	CHAR16	zText[512];
 	UINT16	usPosY = BOBBYR_SHIPMENT_ORDER_NUM_START_Y;
-	UINT32	uiNumItems; // = CountNumberValidShipmentForTheShipmentsPage();
 	UINT32	uiNumberItemsInShipments = 0;
 	UINT32	uiItemCnt;
 	UINT8		ubFontColor = BOBBYR_SHIPMENT_STATIC_TEXT_COLOR;
 	
-	auto sli = gPostalService.LookupShipmentList().begin();
-
-	uiNumItems = (UINT32)gPostalService.LookupShipmentList().size();
-	if(uiNumItems > BOBBYR_SHIPMENT_NUM_PREVIOUS_SHIPMENTS)
-		uiNumItems = BOBBYR_SHIPMENT_NUM_PREVIOUS_SHIPMENTS;
 
 	//loop through all the shipments
-	for( uiCnt=0; uiCnt<uiNumItems; uiCnt++ )
+	for( uiCnt=0; uiCnt<gShipmentTable.size(); uiCnt++ )
 	{
 		/*
 		//if it is a valid shipment, and can be displayed at bobby r
@@ -476,6 +517,7 @@ void DisplayPreviousShipments()
 		// if it is a shipment that is active (= in transit)
 		if( gShipmentTable[ uiCnt ]->ShipmentStatus == SHIPMENT_INTRANSIT)
 		{
+			gDisplayedShipmentIDs[row++] = (INT32)gShipmentTable[uiCnt]->usID;
 			if( uiCnt == (UINT32)giBobbyRShipmentSelectedShipment )
 			{
 				ubFontColor = FONT_MCOLOR_WHITE;
@@ -510,6 +552,8 @@ void DisplayPreviousShipments()
 			swprintf( zText, u"%d", uiNumberItemsInShipments );
 			DrawTextToScreen( zText, BOBBYR_SHIPMENT_NUM_ITEMS_X, usPosY, BOBBYR_SHIPMENT_NUM_ITEMS_WIDTH, BOBBYR_SHIPMENT_STATIC_TEXT_FONT, ubFontColor, 0, FALSE, CENTER_JUSTIFIED );
 			usPosY += BOBBYR_SHIPMENT_GAP_BTN_LINES;
+			if (row == BOBBYR_SHIPMENT_NUM_PREVIOUS_SHIPMENTS || row == MAX_SHIPMENTS_THAT_FIT_ON_SCREEN)
+				break;
 		}
 	}
 }
@@ -529,6 +573,8 @@ void CreatePreviousShipmentsMouseRegions()
 		UINT32 max = uiNumItems;
 		if (max > MAX_SHIPMENTS_THAT_FIT_ON_SCREEN)
 			max = MAX_SHIPMENTS_THAT_FIT_ON_SCREEN;
+		max = min(max, (UINT32)BOBBYR_SHIPMENT_NUM_PREVIOUS_SHIPMENTS);
+		guiNumCreatedPreviousShipmentRegions = max;
 
 	for( uiCnt=0; uiCnt<max; uiCnt++ )
 	{
@@ -544,16 +590,11 @@ void CreatePreviousShipmentsMouseRegions()
 void RemovePreviousShipmentsMouseRegions()
 {
 	UINT32 uiCnt;
-	//UINT32	uiNumItems = CountNumberOfBobbyPurchasesThatAreInTransit();
-	UINT32	uiNumItems = gPostalService.GetShipmentCount(SHIPMENT_INTRANSIT);
-
-	if (uiNumItems > MAX_SHIPMENTS_THAT_FIT_ON_SCREEN)
-		uiNumItems = MAX_SHIPMENTS_THAT_FIT_ON_SCREEN;
-
-	for( uiCnt=0; uiCnt<uiNumItems; uiCnt++ )
+	for( uiCnt=0; uiCnt<guiNumCreatedPreviousShipmentRegions; uiCnt++ )
 	{
-	MSYS_RemoveRegion( &gSelectedPreviousShipmentsRegion[uiCnt] );
+		MSYS_RemoveRegion( &gSelectedPreviousShipmentsRegion[uiCnt] );
 	}
+	guiNumCreatedPreviousShipmentRegions = 0;
 }
 
 void SelectPreviousShipmentsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason )
@@ -563,32 +604,22 @@ void SelectPreviousShipmentsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason
 	}
 	else if(iReason & MSYS_CALLBACK_REASON_LBUTTON_UP)
 	{
+		INT32 row = MSYS_GetRegionUserData( pRegion, 0 );
+		INT32 targetID = (row >= 0 && row < (INT32)BOBBYR_SHIPMENT_NUM_PREVIOUS_SHIPMENTS)
+			? gDisplayedShipmentIDs[row] : -1;
+		if (targetID < 0)
+			return;
+		RebuildShipmentTable();
 		gubPurchaseAtTopOfList = 0;
-		INT32 iSlotID = MSYS_GetRegionUserData( pRegion, 0 );
-
-
-//		if( CountNumberOfBobbyPurchasesThatAreInTransit() > iSlotID )
-		if( gPostalService.GetShipmentCount(SHIPMENT_INTRANSIT) > iSlotID )
+		giSelectedShipmentID = -1;
+		giBobbyRShipmentSelectedShipment = -1;
+		for (size_t i = 0; i < gShipmentTable.size(); ++i)
 		{
-			INT32 iCnt;
-			INT32	iValidShipmentCounter=0;
-
-			giBobbyRShipmentSelectedShipment = -1;
-
-			//loop through and get the "x" iSlotID shipment
-//			for( iCnt=0; iCnt<giNumberOfNewBobbyRShipment; iCnt++ )
-			for( iCnt=0; iCnt<gPostalService.GetShipmentCount(SHIPMENT_INTRANSIT); iCnt++ )
+			if (gShipmentTable[i]->usID == (UINT16)targetID && gShipmentTable[i]->ShipmentStatus == SHIPMENT_INTRANSIT)
 			{
-//				if( gpNewBobbyrShipments[iCnt].fActive )
-				if( gShipmentTable[iCnt]->ShipmentStatus == SHIPMENT_INTRANSIT )
-				{
-					if( iValidShipmentCounter == iSlotID )
-					{
-						giBobbyRShipmentSelectedShipment = iCnt;
-					}
-
-					iValidShipmentCounter++;
-				}
+				giSelectedShipmentID = targetID;
+				giBobbyRShipmentSelectedShipment = (INT32)i;
+				break;
 			}
 		}
 

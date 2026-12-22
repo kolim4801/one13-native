@@ -34,7 +34,10 @@ typedef struct {
     char lang[16];          /* auto, en, de, fr, pl, ru */
     char mod_mode[16];      /* all, ar14, base, custom */
     char custom_mods[32][64];
+    char custom_mod_paths[32][JA2C_MAX_PATH];
     size_t custom_mod_count;
+    char without_mods[32][64];
+    size_t without_mod_count;
     char mods_dir[JA2C_MAX_PATH];
     char pkg_root[JA2C_MAX_PATH];
     char manifests_dir[JA2C_MAX_PATH];
@@ -79,6 +82,14 @@ bool ja2c_check_disk_space(const char* prefix_dir, const char* mod_mode, uint64_
 
 bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz);
 bool ja2c_run_uninstall(const Ja2InstallOpts* opts, char* err, size_t errsz);
+
+bool ja2c_install_mod_component_from_path(const Ja2Component* comp, const char* explicit_path,
+    const char* game_dir, const Ja2SearchDirs* dirs, const char* cache_dir, bool offline_only,
+    const Ja2HashSet* base_hashes, Ja2HttpProgressCb dl_cb, Ja2ZipExtractCb ex_cb,
+    Ja2LogCb log_cb, void* userdata, char* out_sha, size_t out_sha_sz, char* err, size_t errsz);
+bool ja2c_install_legion2_languages_from_path(const Ja2Component* comp, const char* explicit_path,
+    const char* game_dir, const Ja2SearchDirs* dirs, const Ja2HashSet* base_hashes,
+    Ja2LogCb log_cb, void* userdata, char* err, size_t errsz);
 
 bool ja2c_write_platform_shortcuts(const Ja2InstallOpts* opts, const char* lang, char* err, size_t errsz);
 bool ja2c_remove_platform_shortcuts(const Ja2InstallOpts* opts);

@@ -994,6 +994,61 @@ BOOLEAN ImageFillVideoSurfaceArea(UINT32 uiDestVSurface, INT32 iDestX1, INT32 iD
 //
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
+static BOOLEAN CopyETRLE8ToVideoSurface( HVSURFACE hVSurface, HIMAGE hImage )
+{
+	if ( hImage->ubBitDepth != 8 || hVSurface->ubBitDepth != 8 || hImage->usNumberOfObjects == 0 ||
+		hImage->pETRLEObject == NULL || hImage->p8BPPData == NULL ||
+		hImage->pETRLEObject[0].uiDataOffset > hImage->uiSizePixData ||
+		hImage->pETRLEObject[0].uiDataLength > hImage->uiSizePixData - hImage->pETRLEObject[0].uiDataOffset )
+		return( FALSE );
+
+	UINT32 uiPitch;
+	BYTE *pDest = LockVideoSurfaceBuffer( hVSurface, &uiPitch );
+	if ( pDest == NULL )
+		return( FALSE );
+
+	for ( UINT32 row = 0; row < hVSurface->usHeight; ++row )
+		memset( pDest + row * uiPitch, 0, hVSurface->usWidth );
+
+	const UINT8 *src = hImage->p8BPPData + hImage->pETRLEObject[0].uiDataOffset;
+	const UINT8 *end = src + hImage->pETRLEObject[0].uiDataLength;
+	const INT32 offX = hImage->pETRLEObject[0].sOffsetX;
+	const INT32 offY = hImage->pETRLEObject[0].sOffsetY;
+	INT64 x = 0, y = 0;
+	while ( src < end && y + offY < hVSurface->usHeight )
+	{
+		UINT8 tag = *src++;
+		if ( tag == 0 )
+		{
+			++y;
+			x = 0;
+		}
+		else if ( tag & 0x80 )
+		{
+			x += tag & 0x7f;
+		}
+		else
+		{
+			UINT8 count = tag & 0x7f;
+			if ( static_cast<UINT32>( end - src ) < count )
+			{
+				UnLockVideoSurfaceBuffer( hVSurface );
+				return( FALSE );
+			}
+			while ( count-- > 0 )
+			{
+				INT64 dx = x + offX, dy = y + offY;
+				if ( dx >= 0 && dx < hVSurface->usWidth && dy >= 0 && dy < hVSurface->usHeight )
+					pDest[dy * uiPitch + dx] = *src;
+				++src;
+				++x;
+			}
+		}
+	}
+	UnLockVideoSurfaceBuffer( hVSurface );
+	return( TRUE );
+}
+
 HVSURFACE CreateVideoSurface( VSURFACE_DESC *VSurfaceDesc )
 {
 	LPDIRECTDRAW2				lpDD2Object;
@@ -1320,6 +1375,11 @@ HVSURFACE CreateVideoSurface( VSURFACE_DESC *VSurfaceDesc )
 				tempRect.iBottom = hImage->usHeight - 1;
 				fCopied = SetVideoSurfaceDataFromHImage( hVSurface, hImage, 0, 0, &tempRect );
 			}
+		}
+		else if ( !fSupportedEncoding && ( hImage->fFlags & IMAGE_TRLECOMPRESSED ) &&
+			hImage->ubBitDepth == 8 && hImage->usWidth > 0 && hImage->usHeight > 0 )
+		{
+			fCopied = CopyETRLE8ToVideoSurface( hVSurface, hImage );
 		}
 		if ( !fCopied )
 		{

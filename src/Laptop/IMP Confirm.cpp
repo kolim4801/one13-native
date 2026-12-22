@@ -260,6 +260,11 @@ BOOLEAN AddCharacterToPlayersTeam( void )
 
 	MERC_HIRE_STRUCT HireMercStruct;
 
+	if ( iPortraitNumber < 0 ||
+		( fCharacterIsMale ? iPortraitNumber >= (INT32)(sizeof(gIMPMaleValues) / sizeof(gIMPMaleValues[0]))
+		                   : iPortraitNumber >= (INT32)(sizeof(gIMPFemaleValues) / sizeof(gIMPFemaleValues[0])) ) )
+		return FALSE;
+
 
 	// last minute chage to make sure merc with right facehas not only the right body but body specific skills...
 	// ie..small mercs have martial arts..but big guys and women don't don't
@@ -1557,6 +1562,14 @@ BOOLEAN LoadImpCharacter( STR nickName )
 	{
 		FileClose(hFile);
 		DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[ 7 ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
+		return FALSE;
+	}
+
+	if ( iPortraitNumber < 0 ||
+		( fCharacterIsMale ? iPortraitNumber >= (INT32)(sizeof(gIMPMaleValues) / sizeof(gIMPMaleValues[0]))
+		                   : iPortraitNumber >= (INT32)(sizeof(gIMPFemaleValues) / sizeof(gIMPFemaleValues[0])) ) )
+	{
+		FileClose(hFile);
 		return FALSE;
 	}
 

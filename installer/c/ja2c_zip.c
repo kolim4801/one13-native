@@ -416,6 +416,23 @@ static const char* zip_relative_name(Ja2ZipEntry* e, const char* subpath, size_t
     return name;
 }
 
+typedef struct ZipUndo {
+    struct ZipUndo* next;
+    const char* relative;
+    char backup_name[32];
+    char* original;
+    bool backed_up;
+    bool published;
+} ZipUndo;
+
+static bool zip_save_original_name(ZipUndo* undo, const char* name) {
+    size_t size = strlen(name) + 1;
+    undo->original = malloc(size);
+    if (!undo->original) return false;
+    memcpy(undo->original, name, size);
+    return true;
+}
+
 #if defined(_WIN32)
 static bool has_symlink_component(char* path) {
     for (char* p = path + 1; ; ++p) {
@@ -481,7 +498,8 @@ static bool zip_publish_windows_file(HANDLE file, HANDLE dir, const char* bname,
 }
 
 static bool zip_write_windows_file(HANDLE dir, const char* parent, const char* root,
-                                   const char* bname, const uint8_t* buf, size_t len) {
+                                   const char* bname, const uint8_t* buf, size_t len,
+                                   HANDLE backup_dir, ZipUndo* undo) {
     size_t name_len = trimmed_zip_length(bname, strlen(bname));
     if (!name_len || strlen(parent) + 1 + strlen(bname) >= JA2C_MAX_PATH) return false;
     char path[JA2C_MAX_PATH];
@@ -517,7 +535,30 @@ static bool zip_write_windows_file(HANDLE dir, const char* parent, const char* r
             len -= n;
         }
     }
-    if (ok) ok = zip_publish_windows_file(file, dir, bname, name_len);
+    if (ok && undo) {
+        ja2c_path_join(path, sizeof(path), parent, bname);
+        HANDLE original = CreateFileA(path, DELETE | FILE_READ_ATTRIBUTES,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (original == INVALID_HANDLE_VALUE) {
+            ok = GetLastError() == ERROR_FILE_NOT_FOUND;
+        } else {
+            BY_HANDLE_FILE_INFORMATION info;
+            char actual[JA2C_MAX_PATH];
+            ok = GetFileInformationByHandle(original, &info) &&
+                 !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT |
+                                            FILE_ATTRIBUTE_READONLY)) &&
+                 zip_handle_inside(original, final_parent) && zip_final_path(original, actual) &&
+                 zip_save_original_name(undo, ja2c_basename(actual)) &&
+                 zip_publish_windows_file(original, backup_dir, undo->backup_name, strlen(undo->backup_name));
+            undo->backed_up = ok;
+            CloseHandle(original);
+        }
+    }
+    if (ok) {
+        ok = zip_publish_windows_file(file, dir, bname, name_len);
+        if (undo) undo->published = ok;
+    }
     if (!ok) {
         FILE_DISPOSITION_INFO disposition = { TRUE };
         SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
@@ -527,7 +568,9 @@ static bool zip_write_windows_file(HANDLE dir, const char* parent, const char* r
 }
 
 static bool zip_extract_windows_file(HANDLE root_handle, const char* root, const char* rel_parent,
-                                     const char* bname, const uint8_t* buf, size_t len) {
+                                     const char* bname, const uint8_t* buf, size_t len,
+                                     HANDLE backup_dir, const char* backup_path, ZipUndo* undo,
+                                     bool rollback) {
     char parent[JA2C_MAX_PATH];
     ja2c_ci_dst(root, strcmp(rel_parent, ".") == 0 ? "" : rel_parent, parent, sizeof(parent));
     if (!parent[0]) return false;
@@ -541,16 +584,32 @@ static bool zip_extract_windows_file(HANDLE root_handle, const char* root, const
         char* end = p + 1 + strcspn(p + 1, "/");
         char saved = *end;
         *end = '\0';
-        if (!CreateDirectoryA(parent, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) goto done;
+        if (!rollback && !CreateDirectoryA(parent, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) goto done;
         HANDLE dir = zip_open_windows_dir(parent);
         if (dir == INVALID_HANDLE_VALUE) goto done;
         dirs[count++] = dir;
-        if (!zip_handle_inside(dir, root)) goto done;
+        char actual[JA2C_MAX_PATH];
+        if (!zip_handle_inside(dir, root) ||
+            (undo && (!zip_final_path(dir, actual) || ja2c_strcasecmp(actual, backup_path) == 0))) goto done;
         *end = saved;
         p = end;
     }
     HANDLE dir = count ? dirs[count - 1] : root_handle;
-    ok = zip_write_windows_file(dir, parent, root, bname, buf, len);
+    if (!rollback) {
+        ok = zip_write_windows_file(dir, parent, root, bname, buf, len, backup_dir, undo);
+    } else {
+        char target[JA2C_MAX_PATH], backup[JA2C_MAX_PATH];
+        if (strlen(parent) + 1 + strlen(bname) >= sizeof(target)) goto done;
+        ja2c_path_join(target, sizeof(target), parent, bname);
+        if (undo->published && !DeleteFileA(target) && GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
+        if (undo->backed_up) {
+            if (strlen(parent) + 1 + strlen(undo->original) >= sizeof(target)) goto done;
+            ja2c_path_join(target, sizeof(target), parent, undo->original);
+            ja2c_path_join(backup, sizeof(backup), backup_path, undo->backup_name);
+            if (!MoveFileExA(backup, target, 0)) goto done;
+        }
+        ok = true;
+    }
 done:
     while (count) CloseHandle(dirs[--count]);
     return ok;
@@ -652,7 +711,7 @@ static int zip_open_dir_at(int rootfd, const char* path, int dirfd, const char* 
 }
 
 /* The caller retains rootfd. The returned descriptor belongs to the caller. */
-static int zip_walk_dirs(int rootfd, char* path, bool match_case) {
+static int zip_walk_dirs(int rootfd, char* path, bool match_case, bool create) {
     struct stat st;
     if (!zip_stat_dir(rootfd, &st)) return -1;
     int dirfd = dup(rootfd);
@@ -681,6 +740,7 @@ static int zip_walk_dirs(int rootfd, char* path, bool match_case) {
                 memcpy(component, match, len + 1);
                 next = zip_open_dir_at(anchor, relative, dirfd, match);
             } else {
+                if (!create) goto fail;
                 if (match_case && used) {
                     /* Recheck the open parent against its rooted path before mkdirat. */
                     relative[used - 1] = '\0';
@@ -724,7 +784,7 @@ static bool zip_temp_matches(int fd, int dirfd, const struct stat* parent, const
 }
 
 static bool zip_write_file_at(int rootfd, int dirfd, const char* bname, const uint8_t* buf, size_t len,
-                              bool* published_out) {
+                              bool* published_out, int backupfd, ZipUndo* undo) {
     *published_out = false;
     struct stat parent, original_collision = {0};
     if (!zip_stat_dir(dirfd, &parent)) return false;
@@ -756,8 +816,18 @@ static bool zip_write_file_at(int rootfd, int dirfd, const char* bname, const ui
         len -= (size_t)n;
     }
     if (len || !zip_temp_matches(fd, dirfd, &parent, tmpname)) goto fail;
+    if (undo && collision[0]) {
+        struct stat original;
+        if (!zip_dir_within_root(rootfd, dirfd) ||
+            fstatat(dirfd, collision, &original, AT_SYMLINK_NOFOLLOW) != 0 || S_ISDIR(original.st_mode) ||
+            !zip_save_original_name(undo, collision) ||
+            renameat(dirfd, collision, backupfd, undo->backup_name) != 0) goto fail;
+        undo->backed_up = true;
+        has_collision = false;
+    }
     if (!zip_dir_within_root(rootfd, dirfd) || renameat(dirfd, tmpname, dirfd, bname) != 0)
         goto fail;
+    if (undo) undo->published = true;
     if (!zip_temp_matches(fd, dirfd, &parent, bname)) goto fail;
     *published_out = true;
     bool ok = true;
@@ -807,10 +877,16 @@ static bool extract_zip(const char* zip_path, const char* subpath, const char* d
     FILE* zf = NULL;
     uint8_t* buf = NULL;
     int written = 0;
+    bool success = false;
+    bool restored = true;
+    ZipUndo* undo = NULL;
+    char backup_path[JA2C_MAX_PATH] = "";
 #if defined(_WIN32)
     HANDLE root_handle = INVALID_HANDLE_VALUE;
+    HANDLE backup_dir = INVALID_HANDLE_VALUE;
 #else
     int rootfd = -1;
+    int backupfd = -1;
 #endif
 
     size_t matched_files = 0;
@@ -888,7 +964,7 @@ static bool extract_zip(const char* zip_path, const char* subpath, const char* d
     /* Walk and create the destination itself without following ancestor symlinks. */
     int startfd = open(*root_path == '/' ? "/" : ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (startfd >= 0) {
-        rootfd = zip_walk_dirs(startfd, root_path, false);
+        rootfd = zip_walk_dirs(startfd, root_path, false, true);
         close(startfd);
     }
     if (rootfd < 0 || !zip_root_matches(rootfd, dst_dir)) {
@@ -896,6 +972,35 @@ static bool extract_zip(const char* zip_path, const char* subpath, const char* d
         goto fail;
     }
 #endif
+
+    if (!subpath && matched_files) {
+#if defined(_WIN32)
+        const char* backup_root = root_path;
+#else
+        const char* backup_root = dst_dir;
+#endif
+        const char* template = ".ja2n-zip-bak.XXXXXX";
+        if (strlen(backup_root) + 1 + strlen(template) >= sizeof(backup_path)) {
+            snprintf(err, errsz, "ZIP backup path too long");
+            goto fail;
+        }
+        ja2c_path_join(backup_path, sizeof(backup_path), backup_root, template);
+        if (!ja2c_mkdtemp(backup_path)) {
+            backup_path[0] = '\0';
+            snprintf(err, errsz, "Cannot create ZIP backup directory");
+            goto fail;
+        }
+#if defined(_WIN32)
+        backup_dir = zip_open_windows_dir(backup_path);
+        if (backup_dir == INVALID_HANDLE_VALUE || !zip_handle_inside(backup_dir, root_path)) {
+#else
+        backupfd = openat(rootfd, ja2c_basename(backup_path), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+        if (backupfd < 0) {
+#endif
+            snprintf(err, errsz, "Cannot open ZIP backup directory");
+            goto fail;
+        }
+    }
 
     for (size_t i = 0; i < za.count; ++i) {
         Ja2ZipEntry* e = &za.entries[i];
@@ -913,23 +1018,42 @@ static bool extract_zip(const char* zip_path, const char* subpath, const char* d
             if (found) { free(buf); buf = NULL; continue; }
         }
         char rel_parent[JA2C_MAX_PATH]; ja2c_parent_dir(rel_parent, sizeof(rel_parent), rel_name);
+        ZipUndo* item = NULL;
+        if (backup_path[0]) {
+            const char* backup_name = ja2c_basename(backup_path);
+            size_t top_len = strcspn(rel_name, "/");
+            if (top_len == strlen(backup_name) && ja2c_strncasecmp(rel_name, backup_name, top_len) == 0) {
+                snprintf(err, errsz, "ZIP entry conflicts with backup directory: %s", rel_name);
+                goto fail;
+            }
+            item = calloc(1, sizeof(*item));
+            if (!item) {
+                snprintf(err, errsz, "Cannot record ZIP file rollback");
+                goto fail;
+            }
+            item->next = undo;
+            item->relative = rel_name;
+            snprintf(item->backup_name, sizeof(item->backup_name), "%zu", i);
+            undo = item;
+        }
 #if defined(_WIN32)
         if (!zip_extract_windows_file(root_handle, root_path, rel_parent, bname,
-                                      buf, (size_t)e->uncomp_size)) {
+                                      buf, (size_t)e->uncomp_size, backup_dir, backup_path, item, false)) {
             snprintf(err, errsz, "Failed writing file under destination: %s", rel_name);
             goto fail;
         }
         written++;
 #else
         int dirfd = zip_root_matches(rootfd, dst_dir) ?
-                    zip_walk_dirs(rootfd, rel_parent, true) : -1;
+                    zip_walk_dirs(rootfd, rel_parent, true, true) : -1;
         if (dirfd < 0) {
             snprintf(err, errsz, "Failed opening destination directory for: %s", rel_name);
             goto fail;
         }
         bool published = false;
         bool ok = zip_root_matches(rootfd, dst_dir) &&
-                  zip_write_file_at(rootfd, dirfd, bname, buf, (size_t)e->uncomp_size, &published);
+                  zip_write_file_at(rootfd, dirfd, bname, buf, (size_t)e->uncomp_size, &published,
+                                    backupfd, item);
         close(dirfd);
         if (published) written++;
         if (!ok) {
@@ -941,27 +1065,52 @@ static bool extract_zip(const char* zip_path, const char* subpath, const char* d
         free(buf);
         buf = NULL;
     }
-#if defined(_WIN32)
-    CloseHandle(root_handle);
-#else
-    close(rootfd);
-#endif
-    fclose(zf);
-    if (files_written_out) *files_written_out = written;
-    ja2c_zip_close(&za);
-    return true;
+    success = true;
 
 fail:
+    /* Reverse publication order so duplicate archive entries unwind correctly. */
+    while (undo) {
+        ZipUndo* item = undo;
+        undo = item->next;
+        if (!success && (item->published || item->backed_up)) {
+            const char* bname = ja2c_basename(item->relative);
+            char parent[JA2C_MAX_PATH];
+            ja2c_parent_dir(parent, sizeof(parent), item->relative);
 #if defined(_WIN32)
+            if (!zip_extract_windows_file(root_handle, root_path, parent, bname, NULL, 0,
+                                          backup_dir, backup_path, item, true)) restored = false;
+#else
+            int dirfd = zip_root_matches(rootfd, dst_dir) ?
+                        zip_walk_dirs(rootfd, parent, true, false) : -1;
+            if (dirfd < 0) {
+                restored = false;
+            } else {
+                if (item->published && unlinkat(dirfd, bname, 0) != 0 && errno != ENOENT) restored = false;
+                if (item->backed_up && renameat(backupfd, item->backup_name, dirfd, item->original) != 0)
+                    restored = false;
+                close(dirfd);
+            }
+#endif
+        }
+        free(item->original);
+        free(item);
+    }
+#if defined(_WIN32)
+    if (backup_dir != INVALID_HANDLE_VALUE) CloseHandle(backup_dir);
     if (root_handle != INVALID_HANDLE_VALUE) CloseHandle(root_handle);
 #else
+    if (backupfd >= 0) close(backupfd);
     if (rootfd >= 0) close(rootfd);
 #endif
+    if (backup_path[0]) {
+        if (restored) ja2c_remove_tree(backup_path);
+        else snprintf(err, errsz, "ZIP rollback failed; remaining backups in %s", backup_path);
+    }
     if (files_written_out) *files_written_out = written;
     free(buf);
     if (zf) fclose(zf);
     ja2c_zip_close(&za);
-    return false;
+    return success;
 }
 
 bool ja2c_zip_extract_direct_layers(const char* zip_path, const char* dst_dir,

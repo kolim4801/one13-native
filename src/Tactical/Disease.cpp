@@ -180,10 +180,10 @@ void HandleDisease()
 	// chance for infection due sector
 	for ( uiCnt = 0, pSoldier = MercPtrs[uiCnt]; uiCnt <= gTacticalStatus.Team[gbPlayerNum].bLastID; ++uiCnt, ++pSoldier )
 	{
-		if ( pSoldier->bActive )
+		if ( pSoldier->bActive && pSoldier->sSectorX >= 1 && pSoldier->sSectorX <= 16 && pSoldier->sSectorY >= 1 && pSoldier->sSectorY <= 16 )
 		{
 			UINT8 ubSector = (UINT8)SECTOR( pSoldier->sSectorX, pSoldier->sSectorY );
-			UINT8 ubTraverseType = SectorInfo[ubSector].ubTraversability[pSoldier->ubDirection];
+			UINT8 ubTraverseType = SectorInfo[ubSector].ubTraversability[THROUGH_STRATEGIC_MOVE];
 
 			switch ( ubTraverseType )
 			{

@@ -250,7 +250,11 @@ bool ja2c_install_ub_base(const Ja2InstallOpts* opts, const char* game_dir, char
                 const char* fpath = ja2_json_str(files->items[i], "path", "");
                 const char* rel = (ja2c_strncasecmp(fpath, "Data/", 5) == 0) ? (fpath + 5) : fpath;
                 char src[JA2C_MAX_PATH], dst[JA2C_MAX_PATH], par[JA2C_MAX_PATH];
-                if (!ja2c_ci_find(ub_data, rel, src, sizeof(src))) continue;
+                if (!ja2c_ci_find(ub_data, rel, src, sizeof(src))) {
+                    if (err && errsz) snprintf(err, errsz, "Missing required UB file: %s", rel);
+                    ok = false;
+                    break;
+                }
                 ja2c_ci_dst(dst_tmp, rel, dst, sizeof(dst));
                 ja2c_parent_dir(par, sizeof(par), dst);
                 if (par[0]) ja2c_mkdir_p(par);

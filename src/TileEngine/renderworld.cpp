@@ -4464,10 +4464,10 @@ void RenderRoomInfo( INT16 sStartPointX_M, INT16 sStartPointY_M, INT16 sStartPoi
 		do
 		{
 
-			usTileIndex=FASTMAPROWCOLTOPOS( sTempPosY_M, sTempPosX_M );
-
-			if ( usTileIndex < GRIDSIZE	)
+			if ( sTempPosY_M >= 0 && sTempPosY_M < WORLD_ROWS &&
+				sTempPosX_M >= 0 && sTempPosX_M < WORLD_COLS )
 			{
+				usTileIndex=FASTMAPROWCOLTOPOS( sTempPosY_M, sTempPosX_M );
 				sX = sTempPosX_S + ( WORLD_TILE_X / 2 ) - 5;
 				sY = sTempPosY_S + ( WORLD_TILE_Y / 2 ) - 5;
 

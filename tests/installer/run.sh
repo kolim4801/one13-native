@@ -25,7 +25,7 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.5 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.6.6 --out "$t/cbin" || exit 1
 
 # A preload interposer must not depend on ASan, even when CC includes sanitizer flags.
 cc -std=c11 -O2 -Wall -Wextra -fPIC -shared "$here/rename_failure.c" -ldl \
@@ -234,7 +234,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.6.5" 'echo "$v" | grep -Fq "1.6.5"'
+check "ja2n-install --version prints 1.6.6" 'echo "$v" | grep -Fq "1.6.6"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -743,6 +743,11 @@ printf 'chopper_export_path=%s\n' "$ng_export" >> "$ng_game/Profiles/Shared/camp
 NG_RETAINED=$(ng_launch --play arulco-revisited --dry-run)
 check "A later victory retains the last valid chopper export" \
   'echo "$NG_RETAINED" | grep -Fq -- "--ngplus-import $ng_export"'
+printf '[Handoff]\nexport_path=%s\nchopper_export_path=%s\n' "$ng_victory" "${ng_export#"$ng_game"/}" \
+  > "$ng_game/Profiles/Shared/campaign_handoff.ini"
+NG_RELATIVE=$(cd "$t" && ng_launch --play arulco-revisited --dry-run)
+check "Launcher resolves a relative chopper_export_path against the game directory" \
+  'echo "$NG_RELATIVE" | grep -Fq -- "--ngplus-import $ng_export"'
 
 # 11. Distinct filter/effect previews and full scripted button clicks.
 for m in linear sharp integer crt; do
@@ -779,8 +784,8 @@ CRED_OUT=$("$t/cbin/ja2n-install" --credits --manifests "$t/manifests" 2>&1)
 check "--credits disclaimer mentions one13-native and Strategy First but not ja2-stracciatella" \
   'echo "$CRED_OUT" | grep -q "one13-native" && echo "$CRED_OUT" | grep -q "Strategy First" && ! echo "$CRED_OUT" | grep -q "ja2-stracciatella"'
 
-check "ja2n-campaign --version reports 1.6.5" \
-  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.5$"'
+check "ja2n-campaign --version reports 1.6.6" \
+  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.6\.6$"'
 
 MISS_BANNER_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
   --script "click:300,645;dump;click:766,516;click:826,584" 2>&1)
@@ -812,6 +817,22 @@ SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_m
   --script "click:764,456;click:536,12;click:774,288;key:esc;click:826,584" >/dev/null 2>&1
 check "per-original target persistence keeps classic/ub sources while clearing mods_dir" \
   'grep -q "classic_source = /tmp/test_classic" "$t/pf2_miss/game/.ja2n-launcher.ini" && grep -q "ub_source = /tmp/test_ub.exe" "$t/pf2_miss/game/.ja2n-launcher.ini" && grep -q "ub_source_is_gog = 1" "$t/pf2_miss/game/.ja2n-launcher.ini" && ! grep -q "/tmp/test_mods" "$t/pf2_miss/game/.ja2n-launcher.ini"'
+
+failed_import="$t/failed-import"
+mkdir -p "$failed_import/mods-cache" "$failed_import/game/mods-cache" \
+  "$failed_import/game/.ja2n-online-pkg" "$failed_import/invalid-source"
+printf 'prefix cache\n' > "$failed_import/mods-cache/user-archive"
+printf 'game cache\n' > "$failed_import/game/mods-cache/user-archive"
+printf '[Launcher]\nclassic_source = %s\nclassic_source_is_gog = 1\n' "$failed_import/invalid-source" \
+  > "$failed_import/game/.ja2n-launcher.ini"
+FAILED_IMPORT_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher \
+  --game-dir "$failed_import/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
+  --exit-after-ms 3000 --script 'key:b;click:800,166;wait_idle;dump;quit' 2>&1)
+check "Failed Classic import cleans launcher temp files and preserves both user mods-cache directories" \
+  'echo "$FAILED_IMPORT_OUT" | grep -q " modal=1 busy=0 " &&
+   [ ! -e "$failed_import/game/.ja2n-online-pkg" ] && [ ! -e "$failed_import/game/Data" ] &&
+   [ "$(cat "$failed_import/mods-cache/user-archive")" = "prefix cache" ] &&
+   [ "$(cat "$failed_import/game/mods-cache/user-archive")" = "game cache" ]'
 
 mkdir -p "$t/ub_only_orig/Data" "$t/ub_only_orig/Campaigns/Unfinished Business"
 cp "$t/orig/Jagged Alliance 2 Gold/DATA/FACES.SLF" "$t/ub_only_orig/Data/"
@@ -1470,7 +1491,9 @@ camps = [
     {'id': 'ub-b2b', 'name': 'Back to Business', 'engine': 'ja2-ub', 'requires_base': ['ja2-ub'], 'mod_layers': ['Data-B2B'], 'profile_dir': 'Profiles/UP_B2B'},
     {'id': 'ub-sog69', 'name': 'SOG69', 'engine': 'ja2-ub', 'requires_base': ['ja2-ub'], 'mod_layers': ['Data-SOG69'], 'profile_dir': 'Profiles/UP_SOG'},
 ]
-json.dump({'campaigns': camps}, open(os.path.join(man, 'campaigns.json'), 'w'))
+json.dump({'campaigns': camps, 'unified_gameplay_preset': {
+    'Ja2_Options.INI': {'Tactical Suppression Fire Settings': {'SUPPRESSION_EFFECTIVENESS': 37}},
+}}, open(os.path.join(man, 'campaigns.json'), 'w'))
 json.dump({'components': []}, open(os.path.join(man, 'components.json'), 'w'))
 
 os.makedirs(os.path.join(game, 'Data-UB', 'Campaigns', 'Unfinished Business'), exist_ok=True)
@@ -1491,7 +1514,7 @@ open(os.path.join(game, 'Data-ShadyJob', 'Campaigns', 'Unfinished Business', 'h7
 # ub-b2b: both Unfinished Business/ and Back to Business/ (Current Campaign must win)
 os.makedirs(os.path.join(game, 'Data-B2B', 'Campaigns', 'Back to Business'), exist_ok=True)
 os.makedirs(os.path.join(game, 'Data-B2B', 'Campaigns', 'Unfinished Business'), exist_ok=True)
-open(os.path.join(game, 'Data-B2B', 'Campaign.ini'), 'w').write('[Campaigns]\nCurrent Campaign=Back to Business\n')
+open(os.path.join(game, 'Data-B2B', 'Campaign.ini'), 'w').write('[Campaigns]\nCurrent Campaign = Back to Business ; comment\n')
 
 # ub-sog69: D9.zip unpack, existing G11.dat preserved, ../evil.dat in I3.zip rejected
 sog_dir = os.path.join(game, 'Data-SOG69', 'Campaigns', "Vietnam SOG '69")
@@ -1506,10 +1529,12 @@ PY
 for uc in ub-rubicon ub-shady-job ub-b2b ub-sog69; do
   "$t/cbin/ja2n-campaign" --prepare "$uc" --manifests "$t/ub_vfs_mod/man" --game-dir "$t/ub_vfs_mod/game" --bin-dir "$t/pf2/bin" >/dev/null
 done
-check "UB mod layer mounts Campaigns/Unfinished Business MAPS.SLF and loose maps below Current Campaign" \
+check "UB mod layer mounts MAPS.SLF and loose maps below Current Campaign with inline comments" \
   'awk "/PATH = Data-UB-GOG\/Campaigns\/Unfinished Business\/MAPS.SLF/{base=NR; if ((getline m)>0) { sub(/\r$/,\"\",m); base_mp=(m==\"MOUNT_POINT = Maps\") }} /PATH = Data-Rubicon\/Campaigns\/Unfinished Business\/MAPS.SLF/{mod=NR; if ((getline m)>0) { sub(/\r$/,\"\",m); mod_mp=(m==\"MOUNT_POINT = Maps\") }} END{exit !(base && mod > base && base_mp && mod_mp)}" "$t/ub_vfs_mod/game/vfs_config.ja2n-ub-rubicon.ini" &&
    awk "/PATH = Data-ShadyJob\/Campaigns\/Unfinished Business/{ub=NR} /PATH = Data-ShadyJob\/Campaigns\/SJ/{cur=NR} END{exit !(ub && cur > ub)}" "$t/ub_vfs_mod/game/vfs_config.ja2n-ub-shady-job.ini" &&
    awk "/PATH = Data-B2B\/Campaigns\/Unfinished Business/{ub=NR} /PATH = Data-B2B\/Campaigns\/Back to Business/{cur=NR} END{exit !(ub && cur > ub)}" "$t/ub_vfs_mod/game/vfs_config.ja2n-ub-b2b.ini"'
+check "Unified gameplay preset writes numeric JSON values as decimal INI values" \
+  'grep -Eq "^SUPPRESSION_EFFECTIVENESS[[:space:]]*=[[:space:]]*37[[:space:]]*$" "$t/ub_vfs_mod/game/Profiles/UP_B2B/Ja2_Options.INI"'
 check "UB zipped sector maps unpack when missing, keep existing, and block zip traversal" \
   '[ "$(cat "$t/ub_vfs_mod/game/Data-SOG69/Campaigns/Vietnam SOG '\''69/D9.dat")" = "NEW_D9" ] &&
    [ "$(cat "$t/ub_vfs_mod/game/Data-SOG69/Campaigns/Vietnam SOG '\''69/G11.dat")" = "KEEP_G11" ] &&
@@ -1928,6 +1953,123 @@ iov_mounts_in_order() {
 }
 check "UnifiedPool, IoV arsenal pool, IoV drops, and Data-PlusAI mount in order" \
   '[ "$iov_prepare_rc" = 0 ] && iov_mounts_in_order'
+
+cli_regress="$t/cli-regress"
+mkdir -p "$cli_regress/mods"
+renamed_mod="$cli_regress/mods/renamed-copy.zip"
+cp "$t/mods_local/SCI-TEST.zip" "$renamed_mod" || exit 1
+run_regress_install() {
+  regress_man=$1 regress_prefix=$2
+  shift 2
+  run_c_inst --manifests "$regress_man" --lang-manifests "$t/lang" --preset "$t/preset" --binary "$t/fakebin" \
+    --pkg-root "$t/pkg" --original "$t/orig" --prefix "$regress_prefix" --bindir "$cli_regress/bin" \
+    --appdir "$cli_regress/apps" --offline --no-launcher --yes "$@"
+}
+run_regress_install "$t/manifests" "$cli_regress/renamed" --mod "sci-7609-ar=$renamed_mod" \
+  >"$cli_regress/renamed.log" 2>&1; rc_renamed=$?
+printf X | dd of="$renamed_mod" bs=1 count=1 conv=notrunc 2>/dev/null || exit 1
+run_regress_install "$t/manifests" "$cli_regress/tampered" --mod "sci-7609-ar=$renamed_mod" \
+  >"$cli_regress/tampered.log" 2>&1; rc_tampered=$?
+check "--mod installs a renamed ZIP and rejects a same-size copy with the wrong SHA-256" \
+  '[ "$rc_renamed" = 0 ] && [ -f "$cli_regress/renamed/game/Data-AR/x.txt" ] &&
+   [ "$rc_tampered" != 0 ] && grep -Fq "Explicit mod archive mismatch for sci-7609-ar" "$cli_regress/tampered.log"'
+
+cp -R "$t/manifests" "$cli_regress/man" || exit 1
+cat > "$cli_regress/man/components.json" <<'EOF'
+{"components":[
+  {"id":"missing-upstream","archive":"missing-upstream.zip","permission":"upstream_direct"},
+  {"id":"excluded-mod","archive":"excluded-mod.zip"}
+]}
+EOF
+run_regress_install "$cli_regress/man" "$cli_regress/all" --all-mods --without excluded-mod \
+  >"$cli_regress/all.log" 2>&1; rc_all_without=$?
+check "offline --all-mods --without skips a missing upstream_direct mod" \
+  '[ "$rc_all_without" = 0 ] &&
+   grep -Fq "Skipping optional upstream_direct component in offline mode: missing-upstream" "$cli_regress/all.log"'
+
+iov_fp="$cli_regress/iov-fp"
+mkdir -p "$iov_fp/pkg/tools" "$iov_fp/man" "$iov_fp/mods" \
+  "$iov_fp/src/Data-1.13/TableData/Inventory" "$iov_fp/src/Repo/Data-IoV_Revised/TableData/Items"
+cp "$t/manifests"/base-*.json "$iov_fp/man/" || exit 1
+cat > "$iov_fp/pkg/tools/iov-arsenal-merge.py" <<'PY'
+#!/usr/bin/env python3
+import argparse
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+for option in ('stock-dir', 'iov-dir', 'out-dir', 'drops-out', 'campaigns-json'):
+    parser.add_argument('--' + option, required=True)
+parser.add_argument('--base-data-dir')
+args = parser.parse_args()
+pool = Path(args.out_dir)
+items = pool / 'TableData/Items/Items.xml'
+drops = Path(args.drops_out) / 'arulco-revisited/TableData/Inventory/EnemyGunChoices.xml'
+items.parent.mkdir(parents=True, exist_ok=True)
+drops.parent.mkdir(parents=True, exist_ok=True)
+(pool / '.iov-arsenal-v1').write_text('{}')
+items.write_text('<ITEMLIST/>')
+drops.write_text('<DROPS/>')
+PY
+chmod +x "$iov_fp/pkg/tools/iov-arsenal-merge.py"
+printf '<EXTRA/>\n' > "$iov_fp/src/Data-1.13/TableData/Inventory/Extra.xml"
+printf '<ITEMLIST/>\n' > "$iov_fp/src/Repo/Data-IoV_Revised/TableData/Items/Items.xml"
+cp "$t/mods_local/SCI-TEST.zip" "$iov_fp/mods/SCI-TEST.zip" || exit 1
+(cd "$iov_fp/src" && zip -q "$iov_fp/mods/SCI-TEST.zip" Data-1.13/TableData/Inventory/Extra.xml &&
+  zip -q "$iov_fp/mods/iov.zip" Repo/Data-IoV_Revised/TableData/Items/Items.xml) || exit 1
+iov_fp_sci_size=$(wc -c < "$iov_fp/mods/SCI-TEST.zip")
+iov_fp_sci_sha=$(sha256sum < "$iov_fp/mods/SCI-TEST.zip")
+iov_fp_size=$(wc -c < "$iov_fp/mods/iov.zip")
+iov_fp_sha=$(sha256sum < "$iov_fp/mods/iov.zip")
+cat > "$iov_fp/man/components.json" <<EOF
+{"components":[
+  {"id":"sci-7609-ar","name":"Test AR","campaign_id":"arulco-revisited","archive":"SCI-TEST.zip","size":$iov_fp_sci_size,"sha256":"${iov_fp_sci_sha%% *}","root_marker":"Data-AR","layers":["Data-1.13","Data-AR","Profiles","Ja2.ini","vfs_config.AR.ini"]},
+  {"id":"mod-iov-arsenal","name":"IoV fixture","archive":"iov.zip","size":$iov_fp_size,"sha256":"${iov_fp_sha%% *}","permission":"upstream_direct","download_layout":"zip_subpath","archive_subpath":"Repo/Data-IoV_Revised","target_dir":"Data-IoV-Arsenal-Src"}
+]}
+EOF
+cat > "$iov_fp/man/campaigns.json" <<'EOF'
+{"campaigns":[{"id":"arulco-revisited","name":"Test AR","component_id":"sci-7609-ar","engine":"ja2","requires_base":["ja2-classic"],"mod_layers":["Data-AR"],"profile_dir":"Profiles/UserProfile_JA2AR","vfs_config":"vfs_config.AR.ini"}]}
+EOF
+mkdir -p "$iov_fp/pkg/installer/manifests" && cp "$iov_fp/man"/*.json "$iov_fp/pkg/installer/manifests/" || exit 1
+ln -s "$(command -v python3)" "$t/nopystrip/python3" || exit 1
+run_regress_install "$iov_fp/man" "$iov_fp/prefix" --pkg-root "$iov_fp/pkg" \
+  --mods-dir "$iov_fp/mods" --all-mods >"$iov_fp/install.log" 2>&1; iov_fp_install_rc=$?
+rm "$t/nopystrip/python3"
+iov_fp_shared="$iov_fp/prefix/game/Profiles/Shared"
+iov_fp_before=$(find "$iov_fp_shared" -maxdepth 1 -type d -name 'IoVArsenal-*' -print 2>/dev/null)
+iov_fp_before_count=$(printf '%s\n' "$iov_fp_before" | awk 'NF { n++ } END { print n+0 }')
+check "IoV install builds one fingerprinted arsenal" \
+  '[ "$iov_fp_install_rc" = 0 ] && [ -d "$iov_fp/prefix/game/Data-IoV-Arsenal-Src" ] &&
+   [ -f "$iov_fp/prefix/game/Data-1.13/TableData/Inventory/Extra.xml" ] && [ "$iov_fp_before_count" = 1 ]'
+PATH="$t/nopystrip" "$t/cbin/ja2n-campaign" --prepare arulco-revisited --manifests "$iov_fp/man" \
+  --game-dir "$iov_fp/prefix/game" --bin-dir "$iov_fp/prefix/bin" >"$iov_fp/prepare.log" 2>&1; iov_fp_prepare_rc=$?
+iov_fp_after=$(find "$iov_fp_shared" -maxdepth 1 -type d -name 'IoVArsenal-*' -print 2>/dev/null)
+iov_fp_after_count=$(printf '%s\n' "$iov_fp_after" | awk 'NF { n++ } END { print n+0 }')
+check "IoV campaign preparation reuses the installed fingerprinted arsenal" \
+  '[ "$iov_fp_prepare_rc" = 0 ] && [ "$iov_fp_before_count" = 1 ] && [ "$iov_fp_after_count" = 1 ] &&
+   [ "$iov_fp_before" = "$iov_fp_after" ] &&
+   tr -d "\r" < "$iov_fp/prefix/game/vfs_config.ja2n-arulco-revisited.ini" | grep -Fxq "PATH = Profiles/Shared/${iov_fp_before##*/}/Pool"'
+
+printf 'keep this file\n' > "$cli_regress/renamed/keep-me.txt"
+run_c_inst --uninstall --yes --prefix "$cli_regress/renamed" --bindir "$cli_regress/bin" \
+  --appdir "$cli_regress/apps" >"$cli_regress/uninstall.log" 2>&1; rc_uninstall=$?
+check "--uninstall --yes removes JA2 files and preserves an unrelated prefix file" \
+  '[ "$rc_renamed" = 0 ] && [ "$rc_uninstall" = 0 ] && [ ! -e "$cli_regress/renamed/game" ] &&
+   [ ! -e "$cli_regress/renamed/.ja2n-install.json" ] && [ ! -e "$cli_regress/renamed/bin" ] &&
+   [ "$(cat "$cli_regress/renamed/keep-me.txt")" = "keep this file" ]'
+
+if [ -n "$seven_zip" ]; then
+  mv "$legion_7z/mods/legion2-test-languages.zip" "$legion_7z/" || exit 1
+  rm "$legion_7z/game/Data-Legion2/scripts/GameInit.lua" || exit 1
+  install_legion_7z_mod mod-legion2 >"$legion_7z/reinstall.log" 2>&1; rc_reinstall=$?
+  check "reinstalling the partial Legion .7z preserves the complete language layer" \
+    '[ "$rc_reinstall" = 0 ] && [ -f "$legion_7z/game/Data-Legion2/scripts/GameInit.lua" ] &&
+     [ ! -e "$legion_7z_layer/.ja2n-legion2-lang-incomplete" ] &&
+     (for locale in English German Polish Russian; do
+        for dialogue in 060 101; do
+          [ "$(cat "$legion_7z_layer/$locale/NPCData/$dialogue.EDT")" = "original dialogue" ] || exit 1
+        done
+      done)'
+fi
 
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

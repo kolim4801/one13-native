@@ -18,7 +18,7 @@
 #include <string.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.6.5"
+#define JA2N_VERSION "1.6.6"
 #endif
 
 #define SETUP_W 860
@@ -212,7 +212,6 @@ static bool fetch_online_payload_if_needed(SetupGuiState* st, char* err, size_t 
 static void cleanup_setup_temp_files(SetupGuiState* st) {
     char tmp[JA2C_MAX_PATH], game_path[JA2C_MAX_PATH];
     ja2c_path_join(tmp, sizeof(tmp), st->opts.prefix, ".ja2n-online-pkg"); ja2c_remove_tree(tmp);
-    ja2c_path_join(tmp, sizeof(tmp), st->opts.prefix, "mods-cache"); ja2c_remove_tree(tmp);
     ja2c_path_join(tmp, sizeof(tmp), st->opts.prefix, ".ja2n-gog-tmp"); ja2c_remove_tree(tmp);
     ja2c_path_join(game_path, sizeof(game_path), st->opts.prefix, "game");
     ja2c_path_join(tmp, sizeof(tmp), game_path, ".ja2n-dl"); ja2c_remove_tree(tmp);
@@ -309,9 +308,12 @@ static int offline_probe_thread_fn(void* data) {
                 break;
             }
             const Ja2Component* c = &st->cat.components[i];
-            if (c->download_archive[0]) {
+            const char* arc = c->download_archive[0] ? c->download_archive : c->archive;
+            uint64_t sz = c->download_archive[0] ? c->download_size : c->size;
+            const char* sha = c->download_archive[0] ? c->download_sha256 : c->sha256;
+            if (arc[0]) {
                 char path[JA2C_MAX_PATH];
-                if (!ja2c_find_local_mod(c->download_archive, &st->probe_dirs, c->download_size, c->download_sha256, path, sizeof(path))) {
+                if (!ja2c_find_local_mod(arc, &st->probe_dirs, sz, sha, path, sizeof(path))) {
                     all_ok = false;
                     break;
                 }
@@ -334,7 +336,7 @@ static void render_step0(SDL_Renderer* r, SetupGuiState* st) {
 
     ja2ui_draw_text(r, 36, 74, "Welcome to JA2 Native Port (Pure C11 Edition)", 2, JA2UI_INK);
     const char* badge = off_pack
-        ? "FULL OFFLINE PACK READY: All 25 Verified Mods (27 Campaigns) Included!"
+        ? "FULL OFFLINE PACK READY: All 26 Verified Mods (27 Campaigns + IoV) Included!"
         : (off_chk
             ? "VERIFYING LOCAL OFFLINE PACK (SHA-256)..."
             : "LIGHT INSTALLER: Downloads Verified Pin-Hashed Mods Over HTTPS GET On Demand");

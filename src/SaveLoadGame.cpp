@@ -1,3 +1,4 @@
+// Modified 2026-12-21 by the JA2 Native Port contributors: report save companion write failures.
 // Modified 2026-12-16 by the JA2 Native Port contributors: exclude special save IDs from last-slot selection.
 // Modified 2026-12-13 by the JA2 Native Port contributors: normalize native map recipe object padding.
 // Modified 2026-12-12 by the JA2 Native Port contributors: restore unused Rubicon map profiles in older saves.
@@ -3495,6 +3496,7 @@ BOOLEAN OBJECTTYPE::Load( HWFILE hFile )
 		}
 		*/
 	}
+	SanitizeLoadedObject( this );
 	RemoveProhibitedAttachments(NULL, this, (*this).usItem);
 	return TRUE;
 }
@@ -3555,7 +3557,7 @@ BOOLEAN OBJECTTYPE::Load( INT8** hBuffer, const INT8* end, float dMajorMapVersio
 			}
 		}
 #ifndef JA2EDITOR//dnl ch79 281113
-		if(fResolveRandom && !objectStack.empty() && ubNumberOfObjects > 0 && Item[this->usItem].randomitem > 0)
+		if(fResolveRandom && !objectStack.empty() && ubNumberOfObjects > 0 && this->usItem < MAXITEMS && (gMAXITEMS_READ == 0 || this->usItem < gMAXITEMS_READ) && Item[this->usItem].randomitem > 0)
 		{
 			if(CreateItem(this->usItem, (*this)[0]->data.gun.bGunStatus, &gTempObject))
 				*this = gTempObject;
@@ -3592,6 +3594,9 @@ BOOLEAN OBJECTTYPE::Load( INT8** hBuffer, const INT8* end, float dMajorMapVersio
 		this->AttachObject(NULL,&defaultAttachment, FALSE);
 	}
 #else
+#ifndef JA2EDITOR
+	if (fResolveRandom) SanitizeLoadedObject(this);
+#endif
 	if (fResolveRandom && !objectStack.empty() && ubNumberOfObjects > 0) AttachDefaultAttachments(this);//dnl ch75 261013
 #endif
 	return TRUE;
@@ -3738,7 +3743,7 @@ BOOLEAN Inventory::Save( HWFILE hFile, bool fSavingMap )
 #include "ja2n_lang.h"
 void ja2n_ngplus_after_load(const char *save); // src/platform/ngplus_game.cpp (NG-1/NG-2)
 bool ja2n_ngplus_after_save(const char *save);
-void ja2n_coop_after_save(const char *save); // src/platform/coop_game.cpp (CO-12: <save>.coopmeta)
+bool ja2n_coop_after_save(const char *save); // src/platform/coop_game.cpp (CO-12: <save>.coopmeta)
 void ja2n_coop_after_load(const char *save);
 void ja2n_coop_loading(int on); // CO-8: selects made while loading skip the owner rules
 #endif
@@ -4881,9 +4886,15 @@ BOOLEAN SaveGame( int ubSaveGameID, STR16 pGameDesc )
 	alreadySaving = false;
 
 #ifdef JA2_NATIVE
-	ja2n_coop_after_save( zSaveGameName ); // CO-12: co-op players/owners travel with the save
-	if ( !ja2n_ngplus_after_save( zSaveGameName ) ) // NG-2: NG+ state travels with the save
+	{
+	const bool coopSaved = ja2n_coop_after_save( zSaveGameName );
+	const bool ngplusSaved = ja2n_ngplus_after_save( zSaveGameName );
+	if ( !coopSaved || !ngplusSaved )
+	{
+		ScreenMsg( FONT_MCOLOR_WHITE, MSG_INTERFACE, zSaveLoadText[SLG_SAVE_GAME_ERROR] );
 		return( FALSE );
+	}
+	}
 #endif
 	return( TRUE );
 
@@ -5281,7 +5292,10 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 
 	// anv: we need to rebuild ambient sounds now, as those added when loading tileset are removed
 	// in LoadStrategicEventsFromSavedGame
-	HandleNewSectorAmbience( gTilesets[ giCurrentTilesetID ].ubAmbientID );
+	if ( giCurrentTilesetID >= 0 && giCurrentTilesetID < MAX_TILESETS )
+	{
+		HandleNewSectorAmbience( gTilesets[ giCurrentTilesetID ].ubAmbientID );
+	}
 
 	uiRelEndPerc += 0;
 	SetRelativeStartAndEndPercentage( 0, uiRelStartPerc, uiRelEndPerc, u"Laptop Info" );

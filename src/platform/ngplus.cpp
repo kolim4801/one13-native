@@ -68,6 +68,17 @@ bool from_hex(const std::string &h, std::string *out) {
 void Fnv::add(const void *p, size_t n) { const unsigned char *b = (const unsigned char *)p; for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; } }
 std::string Fnv::hex() const { char b[17]; snprintf(b, sizeof b, "%016llx", (unsigned long long)h); return b; }
 
+static void write_item(std::string &s, int owner, const Obj &o, int depth = 0) {
+  s += "item merc=" + std::to_string(owner) + " slot=" + std::to_string(o.slot) + " item=" + std::to_string(o.item) +
+       " n=" + std::to_string(o.n) + " status=" + std::to_string(o.status) + " shots=" + std::to_string(o.shots) +
+       " ammo=" + std::to_string(o.ammo) + " attach=";
+  for (size_t i = 0; i < o.attach.size(); ++i) s += (i ? "," : "") + std::to_string(o.attach[i].item) + "@" + std::to_string(o.attach[i].status);
+  if (depth) s += " depth=" + std::to_string(depth);
+  s += "\n";
+  if (depth < kMaxPocketDepth)
+    for (const Obj &pocket : o.pockets) write_item(s, owner, pocket, depth + 1);
+}
+
 static void write_roster_entries(std::string &s, const CampaignRoster &c) {
   for (const ItemName &item : c.item_names) {
     s += "itemname id=" + std::to_string(item.id) + " cls=" + std::to_string(item.cls) + " name=" + line_value(item.name) + "\n";
@@ -84,13 +95,7 @@ static void write_roster_entries(std::string &s, const CampaignRoster &c) {
     if (!m.full_name.empty()) s += " full=" + to_hex(m.full_name.data(), m.full_name.size());
     s += " name=" + line_value(m.name) + "\n";
     if (!m.blob.empty()) s += "blob merc=" + std::to_string(m.id) + " ver=" + std::to_string(m.blob_ver) + " hex=" + line_value(m.blob) + "\n";
-    for (const Obj &o : m.inv) {
-      s += "item merc=" + std::to_string(m.id) + " slot=" + std::to_string(o.slot) + " item=" + std::to_string(o.item) +
-           " n=" + std::to_string(o.n) + " status=" + std::to_string(o.status) + " shots=" + std::to_string(o.shots) +
-           " ammo=" + std::to_string(o.ammo) + " attach=";
-      for (size_t i = 0; i < o.attach.size(); ++i) s += (i ? "," : "") + std::to_string(o.attach[i].item) + "@" + std::to_string(o.attach[i].status);
-      s += "\n";
-    }
+    for (const Obj &o : m.inv) write_item(s, m.id, o);
   }
 }
 
@@ -202,10 +207,10 @@ static bool parse_document(std::istream &in, CarryOver *c, std::string *err, boo
     if (!merc && !item) return fail("unknown line");
     std::string rest = line.substr(5), name; bool has_name = false;
     if (merc) { size_t p = rest.find(" name="); if (p != std::string::npos) { name = rest.substr(p + 6); rest.erase(p); has_name = true; } }
-    std::istringstream f(rest); std::string kv; Merc m; Obj o; int owner = -1;
+    std::istringstream f(rest); std::string kv; Merc m; Obj o; int owner = -1, depth = 0;
     bool got[16] = {};
     static const char *mk[] = {"id", "status", "imp", "rpc", "level", "stats", "traits", "char", "gain", "days", "rec", "owner", "arrival", "full"};
-    static const char *ik[] = {"merc", "slot", "item", "n", "status", "shots", "ammo", "attach"};
+    static const char *ik[] = {"merc", "slot", "item", "n", "status", "shots", "ammo", "attach", "depth"};
     const int nk = merc ? sizeof(mk) / sizeof(*mk) : sizeof(ik) / sizeof(*ik);
     while (f >> kv) {
       size_t e = kv.find('='); if (e == std::string::npos) return fail("expected key=value: " + kv);
@@ -240,6 +245,7 @@ static bool parse_document(std::istream &in, CarryOver *c, std::string *err, boo
           while (ok && std::getline(a, t, ',')) { size_t at = t.find('@'); Attach x;
             ok = at != std::string::npos && to_int(t.substr(0, at), 1, 65535, &x.item) && to_int(t.substr(at + 1), -32768, 32767, &x.status);
             o.attach.push_back(x); } break; }
+        case 8: ok = to_int(v, 1, kMaxPocketDepth, &depth); break;
       }
       if (!ok) return fail("bad value " + kv);
     }
@@ -252,7 +258,12 @@ static bool parse_document(std::istream &in, CarryOver *c, std::string *err, boo
     } else {
       if (!got[0] || !got[1] || !got[2]) return fail("item needs merc, slot and item");
       if (c->mercs.empty() || c->mercs.back().id != owner) return fail("item must follow its merc line");
-      c->mercs.back().inv.push_back(o);
+      auto *items = &c->mercs.back().inv;
+      for (int level = 0; level < depth; ++level) {
+        if (items->empty() || items->back().n != 1) return fail("pocket item needs a single parent object");
+        items = &items->back().pockets;
+      }
+      items->push_back(std::move(o));
     }
   }
   if (!c->format) { n = 0; return fail("missing format="); }

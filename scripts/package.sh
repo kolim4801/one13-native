@@ -177,7 +177,8 @@ if mods_dir:
     comp_doc = json.load(open('installer/manifests/components.json', encoding='utf-8'))
     mods_list = []
     for c in comp_doc.get('components', []):
-        if c.get('id') in ('hud-scenery', 'legion2-languages') or c.get('permission') == 'upstream_direct':
+        cid = c.get('id')
+        if (cid == 'hud-scenery' and hud_atlas) or (cid == 'legion2-languages' and legion2_languages):
             continue
         arc = c.get('download_archive') or c.get('archive')
         if not arc:
