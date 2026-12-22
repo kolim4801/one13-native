@@ -249,7 +249,7 @@ bool ja2c_download_verified(const char* url, const char* dst_path, uint64_t expe
         set_err(err, errsz, "Path truncation error");
         return false;
     }
-    if (!mkdtemp(stage_dir)) {
+    if (!ja2c_mkdtemp(stage_dir)) {
         set_err(err, errsz, "Cannot create download staging directory");
         return false;
     }
