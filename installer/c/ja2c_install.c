@@ -7,7 +7,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.7.2"
+#define JA2N_VERSION "1.7.3"
 #endif
 
 const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one13-native)\n"
@@ -15,6 +15,7 @@ const char* JA2C_DISCLAIMER = "JA2 Native Port (https://github.com/kolim4801/one
                               "Derivative work licensed under the Strategy First Inc. SFI Source Code License Agreement (SFI-SCLA).\n"
                               "Contains no copyrighted game data; requires your own legal copy of Jagged Alliance 2 / UB.";
 
+#include "ja2c_iov.h"
 #include "ja2c_install_int.h"
 #include "ja2c_zip.h"
 #ifdef _WIN32
@@ -768,18 +769,6 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             goto iov_done;
         }
 
-        char merger_src[JA2C_MAX_PATH], merger[JA2C_MAX_PATH];
-        bool merger_path_fits =
-            (size_t)snprintf(merger, sizeof(merger), "%s/iov-arsenal-merge.py", tools_dir) < sizeof(merger);
-        bool copied_merger = false;
-        if (merger_path_fits && opts->pkg_root[0] &&
-            ja2c_ci_find(opts->pkg_root, "tools/iov-arsenal-merge.py", merger_src, sizeof(merger_src)) &&
-            iov_is_regular_file(merger_src) &&
-            !ja2c_is_symlink(opts->prefix) && !ja2c_is_symlink(eff.prefix) &&
-            !ja2c_is_symlink(tools_dir) && !ja2c_is_symlink(merger)) {
-            copied_merger = ja2c_copy_file_atomic(merger_src, merger);
-        }
-
         char profiles_dir[JA2C_MAX_PATH], shared[JA2C_MAX_PATH], iov_target[JA2C_MAX_PATH];
         ja2c_ci_dst(game, "Profiles", profiles_dir, sizeof(profiles_dir));
         ja2c_ci_dst(profiles_dir, "Shared", shared, sizeof(shared));
@@ -798,16 +787,15 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             log_msg(&eff, "Warning: IoV arsenal inputs could not be fingerprinted; will auto-build on launch.");
             goto iov_done;
         }
-        if (!merger_path_fits || ja2c_is_symlink(opts->prefix) || ja2c_is_symlink(eff.prefix) ||
-            ja2c_is_symlink(tools_dir) || !iov_is_regular_file(merger)) {
-            log_msg(&eff, "Warning: IoV arsenal generation requires a safe copy of the packaged merger from this install; will auto-build on launch.");
+        if (ja2c_is_symlink(opts->prefix) || ja2c_is_symlink(eff.prefix)) {
+            log_msg(&eff, "Warning: unsafe IoV installation path.");
             goto iov_done;
         }
         if (!ja2c_ci_find(game, "Data", base_dir, sizeof(base_dir)) ||
             ja2c_is_symlink(base_dir) || !ja2c_is_dir(base_dir)) {
             base_dir[0] = '\0';
         }
-        if (!ja2c_iov_input_fingerprint(game, stock_dir, iov_src, cjson, merger, base_dir[0] ? base_dir : NULL, fp)) {
+        if (!ja2c_iov_input_fingerprint(game, stock_dir, iov_src, cjson, base_dir[0] ? base_dir : NULL, fp)) {
             log_msg(&eff, "Warning: IoV arsenal inputs could not be fingerprinted; will auto-build on launch.");
             goto iov_done;
         }
@@ -817,11 +805,6 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             goto iov_done;
         }
         if (iov_arsenal_ready(iov_target, has_cat ? &cat : NULL)) goto iov_done;
-        if (!copied_merger) {
-            log_msg(&eff, "Warning: IoV arsenal generation requires a safe copy of the packaged merger from this install; will auto-build on launch.");
-            goto iov_done;
-        }
-
         char stage[JA2C_MAX_PATH - 4];
         if ((size_t)snprintf(stage, sizeof(stage), "%s/.ja2n-iov-stage.XXXXXX", shared) >= sizeof(stage) ||
             !ja2c_mkdir_p(shared) || !ja2c_mkdtemp(stage)) {
@@ -836,25 +819,8 @@ bool ja2c_run_install(const Ja2InstallOpts* opts, char* err, size_t errsz) {
             goto iov_cleanup;
         }
         log_msg(&eff, "Building merged IoV arsenal & 27-campaign drops...");
-        const char* argv[] = {
-            "python3", merger, "--stock-dir", stock_dir, "--iov-dir", iov_src,
-            "--out-dir", stage_pool, "--drops-out", stage_drops, "--campaigns-json", cjson,
-            base_dir[0] ? "--base-data-dir" : NULL, base_dir, NULL
-        };
-        int ec = -1;
-        int rc = ja2c_run_process(argv, NULL, NULL, NULL, 0, &ec);
-#ifdef _WIN32
-        if ((rc != 0 || ec != 0) &&
-            ja2c_remove_tree(stage_pool) && ja2c_remove_tree(stage_drops)) {
-            argv[0] = "python";
-            rc = ja2c_run_process(argv, NULL, NULL, NULL, 0, &ec);
-        }
-#endif
-        if (rc != 0) {
-            log_msg(&eff, "Warning: IoV arsenal generation failed to run the merger (requires python3); will auto-build on launch.");
-            goto iov_cleanup;
-        }
-        if (ec != 0 || !iov_arsenal_ready(stage, has_cat ? &cat : NULL)) {
+        if (!ja2c_iov_merge(stock_dir, iov_src, base_dir[0] ? base_dir : stock_dir, cjson, stage_pool, stage_drops) ||
+            !iov_arsenal_ready(stage, has_cat ? &cat : NULL)) {
             log_msg(&eff, "Warning: IoV arsenal generation failed or produced incomplete output; will auto-build on launch.");
             goto iov_cleanup;
         }

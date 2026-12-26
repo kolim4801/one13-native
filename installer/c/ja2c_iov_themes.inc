@@ -1,0 +1,72 @@
+typedef struct {
+    const char *name, *words[14];
+} Theme;
+typedef struct {
+    const char *from, *to;
+} Alias;
+static const Theme campaigns[] = {
+    {"arulco-revisited", {"tropical_guerilla", "warsaw_eastern", "nato_specops"}},
+    {"ja2-113", {"tropical_guerilla", "nato_specops"}},
+    {"tracona-expanded", {"nato_specops", "modern_pmc", "german_euro"}},
+    {"tracona-ub", {"nato_specops", "german_euro"}},
+    {"ub-sog69", {"vietnam_coldwar"}},
+    {"tc-urban-chaos", {"urban_cqb_police", "modern_pmc"}},
+    {"tc-biohazard", {"biohazard_heavy", "urban_cqb_police"}},
+    {"tc-metavira", {"tropical_guerilla", "vietnam_coldwar"}},
+    {"tc-legion2", {"warsaw_eastern", "german_euro"}},
+    {"tc-wildfire", {"tropical_guerilla", "modern_pmc"}},
+    {"tc-deidranna-lives", {"nato_specops", "biohazard_heavy"}},
+    {"tc-vengeance", {"modern_pmc", "warsaw_eastern"}},
+    {"tc-night-ops", {"urban_cqb_police", "nato_specops"}},
+    {"tc-aimnas", {"modern_pmc", "nato_specops", "asian_pacific"}},
+    {"tc-afs", {"african_mercenary", "tropical_guerilla"}},
+    {"tc-renegade-republic", {"african_mercenary", "warsaw_eastern"}},
+    {"tc-arulco-vacations", {"tropical_guerilla", "urban_cqb_police"}},
+    {"tc-bloody-grounds", {"warsaw_eastern", "biohazard_heavy"}},
+    {"tc-fight-for-freedom", {"tropical_guerilla", "vietnam_coldwar"}},
+    {"tc-sweet-revenge", {"urban_cqb_police", "german_euro"}},
+    {"tc-san-amaro", {"tropical_guerilla", "african_mercenary"}},
+    {"ub-b2b", {"german_euro", "nato_specops"}},
+    {"ub-shady-job", {"warsaw_eastern", "urban_cqb_police"}},
+    {"ub-sierra-gorda", {"tropical_guerilla", "modern_pmc"}},
+    {"ub-critical-edge", {"modern_pmc", "asian_pacific"}},
+    {"ub-hard-to-die", {"biohazard_heavy", "nato_specops"}},
+    {"ub-rubicon", {"warsaw_eastern", "asian_pacific"}}};
+static const Theme keywords[] = {
+    {"vietnam_coldwar", {"vietnam", "m16a1", "xm177", "m14", "m60", "m1 carbine", "ak47", "sks", ".30 car"}},
+    {"warsaw_eastern",
+     {"soviet", "russian", "ak47", "ak74", "akm", "svd", "rpk", "pkm", "makarov", "5.45x39"}},
+    {"nato_specops", {"nato", "special forces", "m4", "hk416", "scar", "mp7", "5.56x45", "7.62x51"}},
+    {"urban_cqb_police", {"police", "swat", "cqb", "mp5", "mp5a3", "glock17", "p90", "9x19", "12 gauge"}},
+    {"tropical_guerilla", {"jungle", "guerrilla", "guerilla", "ak47", "akm", "sks", "fal", "7.62x39"}},
+    {"african_mercenary",
+     {"africa", "south african", "rhodesian", "r4", "vektor", "rooikat", "fal", "galil"}},
+    {"biohazard_heavy",
+     {"anti materiel", "barrett", "minigun", "rocket launcher", "grenade launcher", ".50 bmg"}},
+    {"german_euro", {"german", "heckler koch", "g3", "g11", "g36", "g41", "mg3", "famas", "spas15"}},
+    {"asian_pacific",
+     {"chinese", "japanese", "korean", "norinco", "type 56", "qbu", "qbz", "howa", "5.8x42"}},
+    {"modern_pmc", {"pmc", "contractor", "modern", "ar15", "m4", "scar", "hk416", "acr", "tavor", "deagle"}}};
+static const Alias cal_alias[] = {
+    {".30 carbine", ".30 car"},   {"30 carbine", ".30 car"},   {".30 car", ".30 car"},
+    {"9mm parabellum", "9x19mm"}, {"9mm luger", "9x19mm"},     {"9x19", "9x19mm"},
+    {"9mm makarov", "9x18mm"},    {"9x18", "9x18mm"},          {".45 auto", ".45 acp"},
+    {"5.45x39", "5.45x39mm"},     {"5.56x45", "5.56x45mm"},    {"5.56 nato", "5.56x45mm"},
+    {"7.62x39", "7.62x39mm"},     {"7.62x51", "7.62x51mm"},    {"7.62 nato", "7.62x51mm"},
+    {"7.62x54r", "7.62x54mmr"},   {".50 browning", ".50 bmg"}, {"12ga", "12 gauge"},
+    {"12 ga", "12 gauge"},        {"12-gauge", "12 gauge"},    {"12 gauge", "12 gauge"}};
+static const Alias ammo_alias[] = {{"fmj", "ball"},
+                                   {"full metal jacket", "ball"},
+                                   {"round nose fmj", "ball"},
+                                   {"jhp", "hp"},
+                                   {"hollow point", "hp"},
+                                   {"jacketed hollow point", "hp"},
+                                   {"armor piercing", "ap"},
+                                   {"armour piercing", "ap"},
+                                   {"armor-piercing", "ap"},
+                                   {"00# buckshot", "buckshot"},
+                                   {"00 buckshot", "buckshot"},
+                                   {"double ought buckshot", "buckshot"},
+                                   {"rifled slug", "slug"},
+                                   {"high explosive", "he"},
+                                   {"match grade", "match"}};

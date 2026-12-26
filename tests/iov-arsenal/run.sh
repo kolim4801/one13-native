@@ -204,4 +204,22 @@ for campaign in ids:
 assert gun_sets["ub-sog69"] != gun_sets["tc-urban-chaos"]
 json.loads((out / ".iov-arsenal-v1").read_text())
 PY
+# Cross-check native output against the legacy development reference.
+cc -std=c11 -O2 -Wall -Wextra -Werror -Iinstaller/c tests/iov-arsenal/merge.c \
+   installer/c/ja2c_iov.c installer/c/ja2c_fs.c installer/c/ja2c_hash.c \
+   installer/c/ja2c_dir.c installer/c/ja2c_json.c -lexpat -lm -o "$TMP/merge"
+merge() {
+  "$TMP/merge" "$TMP/stock" "$TMP/iov" "$TMP/base" "$TMP/campaigns.json" "$TMP/native/Pool" "$TMP/native/Drops"
+}
+merge
+diff -qr "$TMP/drops" "$TMP/native/Drops"
+diff -qr -x .iov-arsenal-v1 "$TMP/out" "$TMP/native/Pool"
+jq -S . "$TMP/report.json" >"$TMP/expected"
+jq -S . "$TMP/native/Pool/.iov-arsenal-v1" >"$TMP/actual"
+diff -u "$TMP/expected" "$TMP/actual"
+if merge 2>/dev/null; then echo "accepted existing output" >&2; exit 1; fi
+mv "$TMP/native" "$TMP/complete"
+printf '%s\n' '{"campaigns":[{"id":"../unsafe"}]}' >"$TMP/campaigns.json"
+if merge 2>/dev/null; then echo "accepted unsafe campaign ID" >&2; exit 1; fi
+test ! -e "$TMP/native/Pool/.iov-arsenal-v1"
 echo "iov-arsenal tests: 0 failed"

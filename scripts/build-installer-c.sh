@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-target='' ver='1.7.2' out='' cc='' sdl2_inc='' sdl2_lib='' sysroot=''
+target='' ver='1.7.3' out='' cc='' sdl2_inc='' sdl2_lib='' sysroot=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --target) target=${2:?}; shift 2 ;;
@@ -30,7 +30,7 @@ esac
 mkdir -p "$out"
 sh scripts/embed-glsl.sh Shaders/xbr/xbr-lv2-noblend.glsl "$out/xbr-lv2-noblend.inc"
 
-COMMON_MOD="installer/c/ja2c_hash.c installer/c/ja2c_fs.c installer/c/ja2c_dir.c installer/c/ja2c_proc.c installer/c/ja2c_json.c installer/c/ja2c_ini.c installer/c/ja2c_inflate.c installer/c/ja2c_zip.c installer/c/ja2c_slf.c installer/c/ja2c_http.c installer/c/ja2c_mod.c installer/c/ja2c_mod_inst.c"
+COMMON_MOD="installer/c/ja2c_iov.c installer/c/ja2c_hash.c installer/c/ja2c_fs.c installer/c/ja2c_dir.c installer/c/ja2c_proc.c installer/c/ja2c_json.c installer/c/ja2c_ini.c installer/c/ja2c_inflate.c installer/c/ja2c_zip.c installer/c/ja2c_slf.c installer/c/ja2c_http.c installer/c/ja2c_mod.c installer/c/ja2c_mod_inst.c"
 INST_CORE="$COMMON_MOD installer/c/ja2c_detect.c installer/c/ja2c_verify.c installer/c/ja2c_copy.c installer/c/ja2c_imp_ub.c installer/c/ja2c_shortcuts.c installer/c/ja2c_install.c"
 CAMP_CORE="$COMMON_MOD installer/c/ja2c_campaign_resolution.c installer/c/ja2c_campaign_prefs.c installer/c/ja2c_campaign_vfs.c installer/c/ja2c_campaign.c"
 CAMP_GUI_CORE="$INST_CORE installer/c/ja2c_campaign_resolution.c installer/c/ja2c_campaign_prefs.c installer/c/ja2c_campaign_vfs.c installer/c/ja2c_campaign.c"
@@ -44,11 +44,14 @@ EXE=''
 case "$target" in
   linux-x86_64|linux-aarch64)
     MATH_L='-lm'
+    expat_lib=''
     if [ "$target" = linux-aarch64 ] && { [ "$(uname -sm)" != 'Linux aarch64' ] || [ -n "$sysroot" ]; }; then
       [ -n "$cc" ] || cc=aarch64-linux-gnu-gcc
       STRIP_BIN=aarch64-linux-gnu-strip
       [ -n "$sysroot" ] || sysroot="$PWD/build/cross/aarch64-sysroot"
       [ -e "$sysroot/.ja2n-sysroot-ok" ] || sh scripts/build-cross-aarch64.sh --prepare-deps-only
+      expat_lib="$sysroot/usr/lib/aarch64-linux-gnu/libexpat.a"
+      CFLAGS="$CFLAGS -idirafter $sysroot/usr/include"
       if [ -n "$sdl2_inc" ]; then SDL_C="-I$sdl2_inc"; else SDL_C="-isystem $sysroot/usr/include/aarch64-linux-gnu -isystem $sysroot/usr/include/SDL2"; fi
       if [ -n "$sdl2_lib" ]; then SDL_L="$sdl2_lib"; else SDL_L="-L$sysroot/usr/lib/aarch64-linux-gnu -Wl,-rpath-link,$sysroot/usr/lib/aarch64-linux-gnu:$sysroot/usr/lib/aarch64-linux-gnu/pulseaudio -lSDL2"; fi
     else
@@ -62,6 +65,8 @@ case "$target" in
     STRIP_BIN=x86_64-w64-mingw32-strip
     EXE='.exe'
     deps=${JA2N_WIN64_DEPS:-${TMPDIR:-/tmp}/ja2-win64-deps}
+    expat_lib="$deps/expat-install/lib/libexpat.a"
+    CFLAGS="$CFLAGS -DXML_STATIC -I$deps/expat-install/include"
     sroot="$deps/sdl2-unpack/SDL2-2.30.11/x86_64-w64-mingw32"
     [ -n "$sdl2_inc" ] || sdl2_inc="$sroot/include/SDL2"
     [ -n "$sdl2_lib" ] || sdl2_lib="$sroot/lib/libSDL2.dll.a"
@@ -79,6 +84,9 @@ case "$target" in
     case "$("$cc" --version 2>/dev/null | head -n 1)" in
       *clang*) echo "refusing Apple Clang ($cc): GNU GCC is required" >&2; exit 1 ;;
     esac
+    expat_prefix=$(brew --prefix expat)
+    expat_lib="$expat_prefix/lib/libexpat.a"
+    CFLAGS="$CFLAGS -I$expat_prefix/include"
     GUI_EXTRA="-DSDL_MAIN_HANDLED"
     [ -n "$sdl2_inc" ] || sdl2_inc="$(pkg-config --variable=includedir sdl2)/SDL2"
     [ -n "$sdl2_lib" ] || sdl2_lib="$(pkg-config --variable=libdir sdl2)/libSDL2.dylib"
@@ -86,15 +94,17 @@ case "$target" in
     SDL_L="$sdl2_lib"
     ;;
 esac
+[ -n "$expat_lib" ] || expat_lib=$("$cc" -print-file-name=libexpat.a)
+[ -f "$expat_lib" ] || { echo "Missing static Expat for $target" >&2; exit 1; }
 
 # shellcheck disable=SC2086
-"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $INST_CORE installer/c/ja2n_install_cli.c $MATH_L -o "$out/ja2n-install$EXE"
+"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $INST_CORE installer/c/ja2n_install_cli.c "$expat_lib" $MATH_L -o "$out/ja2n-install$EXE"
 # shellcheck disable=SC2086
-"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $CAMP_CORE installer/c/ja2n_campaign_cli.c $MATH_L -o "$out/ja2n-campaign$EXE"
+"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $CAMP_CORE installer/c/ja2n_campaign_cli.c "$expat_lib" $MATH_L -o "$out/ja2n-campaign$EXE"
 # shellcheck disable=SC2086
-"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $GUI_EXTRA $SDL_C $INST_CORE installer/c/ja2c_ui.c installer/c/ja2_setup_gui.c $SDL_L $MATH_L -o "$out/ja2-setup-gui$EXE"
+"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $GUI_EXTRA $SDL_C $INST_CORE installer/c/ja2c_ui.c installer/c/ja2_setup_gui.c $SDL_L "$expat_lib" $MATH_L -o "$out/ja2-setup-gui$EXE"
 # shellcheck disable=SC2086
-"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $GUI_EXTRA $SDL_C $CAMP_GUI_CORE installer/c/ja2c_ui.c -Isrc/platform -I"$out" installer/c/ja2_campaign_gui.c src/platform/xbr_gl.c $SDL_L $MATH_L -o "$out/ja2-campaign-gui$EXE"
+"$cc" $CFLAGS "-DJA2N_VERSION=\"$ver\"" $GUI_EXTRA $SDL_C $CAMP_GUI_CORE installer/c/ja2c_ui.c -Isrc/platform -I"$out" installer/c/ja2_campaign_gui.c src/platform/xbr_gl.c $SDL_L "$expat_lib" $MATH_L -o "$out/ja2-campaign-gui$EXE"
 
 rm -f "$out/xbr-lv2-noblend.inc"
 for name in ja2n-install ja2n-campaign ja2-setup-gui ja2-campaign-gui; do

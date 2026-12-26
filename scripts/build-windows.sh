@@ -181,7 +181,7 @@ cp -r installer/manifests installer/preset installer/custom_imp_faces installer/
 cp -f installer/gamecontrollerdb.txt "$stage/installer/"
 mkdir -p "$stage/tools"
 cp -f tools/unified-item-pool.py tools/ub-sector-audit.py \
-  tools/metavira-to-113.py tools/aimnas-bigmap-complete.py tools/iov-arsenal-merge.py "$stage/tools/"
+  tools/metavira-to-113.py tools/aimnas-bigmap-complete.py "$stage/tools/"
 cp -r manifests/lang "$stage/manifests/"
 cp -f README.md CREDITS.md CHANGELOG.md LICENSE LICENSES.md LEGAL.md "$stage/"
 mkdir -p "$stage/Shaders/xbr"

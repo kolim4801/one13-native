@@ -14,16 +14,19 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 
 **100% free and non-commercial**: no paid builds, no paywalls, no ads (SFI-SCLA, see `LICENSE` and `LEGAL.md`).
 
-## Official Links (`v1.7.2`)
+## Official Links (`v1.7.3`)
 
-- **Website, Guides & Downloads (`v1.7.2`)** for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`. [Good Old Games Dev](https://goodoldgames.dev/page/jagged-alliance-2)
+- **Website, Guides & Downloads (`v1.7.3`)** for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`. [Good Old Games Dev](https://goodoldgames.dev/page/jagged-alliance-2)
 - **Good Old Games Dev Portal**: https://goodoldgames.dev
 - **`v1.5.2` Devlog**: https://goodoldgames.dev/post/devlog-ja2-v152-c11-launcher-display-modes-27-campaigns
 - **Video Showcase & Short**: [YouTube Release Showcase](https://youtu.be/_lCEqh4F81Q) · [9:16 YouTube Short](https://youtube.com/shorts/urdxbVgszVg)
 - **Bug Reports & Community Forum**: [Bug Forum (`#bugreport`)](https://goodoldgames.dev/en/social/hashtag/bugreport?content_type=thread) · [Port Forum Hub](https://goodoldgames.dev/en/social)
 - **Public Source Repository**: [kolim4801/one13-native](https://github.com/kolim4801/one13-native)
 
-## Key Features (`v1.7.2`)
+## Key Features (`v1.7.3`)
+
+- **IoV Revised in C11 (v1.7.3)**
+  - Setup and the launcher generate the arsenal and all 27 campaign drop tables without Python. Source builds require the Expat development headers and static library. The legacy merger remains a development test reference only.
 
 - **Urban Chaos and NG+ (v1.7.2)**
   Elhi now uses her Urban Chaos profile in A10. When the destination lacks a matching character, NG+ keeps the evacuee in reserve. Continue the same NG+ chain into a compatible campaign to bring them back.
@@ -62,7 +65,7 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 - Your own legal copy of *Jagged Alliance 2* (and optionally *Unfinished Business* for UB campaigns). Supported purchase: GOG *Jagged Alliance 2: Wildfire*; its bundled *Jagged Alliance 2 Classic* DLC (the original game) is used as the base data, and per-language Classic builds come from the same purchase (D-042). Give the installer the Wildfire folder (it reads `Jagged Alliance 2 Classic/` inside it), GOG Classic/Gold, or a GOG `.exe` offline installer; every base file is verified against a SHA-256 manifest (verified: GOG Classic `6.08dlc` build `67213` and GOG Gold build `80537` EN). Wildfire's own game data is not used (`docs/plan/wildfire-extras.md`).
 - **Mods (Light or Full Offline, zero external unpacker needed):**
   - **Light Installer:** Downloads pinned SHA-256-verified `.zip` mod archives via HTTPS `GET` on demand using pure C11 HTTP + pure C11 RFC 1951 inflate/ZIP64 (no `python3`, no `7z`).
-  - **Full Offline All-Mods Installer:** Bundles all **26 verified `.zip` mod archives (27 campaigns + IoV Revised Arsenal)** (`~4.23 GiB`) offline out of the box (1-click GUI or `--offline`). Default selects all campaigns; `--ar` installs Arulco Revisited 1.4 only; `--base-only` / `--no-mods` installs plain 1.13 on the base game.
+  - **Full Offline All-Mods Installer:** Bundles all **28 components** including the 26 mod archives, HUD scenery and Legion 2 languages for offline setup (1-click GUI or `--offline`). Default selects all campaigns; `--ar` installs Arulco Revisited 1.4 only; `--base-only` / `--no-mods` installs plain 1.13 on the base game.
 - **Runtime tools:** Zero Python, zero 7-Zip, and zero C++ stdlib runtime required; `innoextract` is only needed on Linux/macOS when extracting directly from a GOG `.exe` installer.
 
 ## Quick start
@@ -70,8 +73,8 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 One-click Light or Full Offline `.run` on Linux (or `.zip` / `-setup.exe` on Windows, `.dmg` on macOS from https://goodoldgames.dev/page/jagged-alliance-2):
 
 ```sh
-chmod +x ja2-native-port-1.7.2-linux-x86_64-light.run
-./ja2-native-port-1.7.2-linux-x86_64-light.run
+chmod +x ja2-native-port-1.7.3-linux-x86_64-light.run
+./ja2-native-port-1.7.3-linux-x86_64-light.run
 # Or headless CLI:
 ./ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire
 ./ja2n-install --credits    # list license disclaimer & all mod author credits

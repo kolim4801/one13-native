@@ -25,7 +25,7 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.7.2 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.7.3 --out "$t/cbin" || exit 1
 
 # A preload interposer must not depend on ASan, even when CC includes sanitizer flags.
 cc -std=c11 -O2 -Wall -Wextra -fPIC -shared "$here/rename_failure.c" -ldl \
@@ -234,7 +234,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.7.2" 'echo "$v" | grep -Fq "1.7.2"'
+check "ja2n-install --version prints 1.7.3" 'echo "$v" | grep -Fq "1.7.3"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -784,8 +784,8 @@ CRED_OUT=$("$t/cbin/ja2n-install" --credits --manifests "$t/manifests" 2>&1)
 check "--credits disclaimer mentions one13-native and Strategy First but not ja2-stracciatella" \
   'echo "$CRED_OUT" | grep -q "one13-native" && echo "$CRED_OUT" | grep -q "Strategy First" && ! echo "$CRED_OUT" | grep -q "ja2-stracciatella"'
 
-check "ja2n-campaign --version reports 1.7.2" \
-  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.7\.2$"'
+check "ja2n-campaign --version reports 1.7.3" \
+  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.7\.3$"'
 
 MISS_BANNER_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
   --script "click:300,645;dump;click:766,516;click:826,584" 2>&1)
@@ -1991,31 +1991,21 @@ iov_fp="$cli_regress/iov-fp"
 mkdir -p "$iov_fp/pkg/tools" "$iov_fp/man" "$iov_fp/mods" \
   "$iov_fp/src/Data-1.13/TableData/Inventory" "$iov_fp/src/Repo/Data-IoV_Revised/TableData/Items"
 cp "$t/manifests"/base-*.json "$iov_fp/man/" || exit 1
-cat > "$iov_fp/pkg/tools/iov-arsenal-merge.py" <<'PY'
-#!/usr/bin/env python3
-import argparse
-from pathlib import Path
-
-parser = argparse.ArgumentParser()
-for option in ('stock-dir', 'iov-dir', 'out-dir', 'drops-out', 'campaigns-json'):
-    parser.add_argument('--' + option, required=True)
-parser.add_argument('--base-data-dir')
-args = parser.parse_args()
-pool = Path(args.out_dir)
-items = pool / 'TableData/Items/Items.xml'
-drops = Path(args.drops_out) / 'arulco-revisited/TableData/Inventory/EnemyGunChoices.xml'
-items.parent.mkdir(parents=True, exist_ok=True)
-drops.parent.mkdir(parents=True, exist_ok=True)
-(pool / '.iov-arsenal-v1').write_text('{}')
-items.write_text('<ITEMLIST/>')
-drops.write_text('<DROPS/>')
-PY
-chmod +x "$iov_fp/pkg/tools/iov-arsenal-merge.py"
-printf '<EXTRA/>\n' > "$iov_fp/src/Data-1.13/TableData/Inventory/Extra.xml"
-printf '<ITEMLIST/>\n' > "$iov_fp/src/Repo/Data-IoV_Revised/TableData/Items/Items.xml"
+for data in Data-1.13 Repo/Data-IoV_Revised; do
+  tables="$iov_fp/src/$data/TableData"
+  mkdir -p "$tables/Items" "$tables/Inventory"
+  for pair in Items:ITEM Weapons:WEAPON Magazines:MAGAZINE AmmoStrings:AMMO AmmoTypes:AMMOTYPE Attachments:ATTACHMENT Armours:ARMOUR Explosives:EXPLOSIVE; do
+    printf '<%sLIST/>\n' "${pair#*:}" > "$tables/Items/${pair%:*}.xml"
+  done
+done
+tables="$iov_fp/src/Data-1.13/TableData"
+printf '<ITEMLIST><ITEM><uiIndex>1</uiIndex><usItemClass>2</usItemClass><szItemName>Test</szItemName></ITEM></ITEMLIST>\n' > "$tables/Items/Items.xml"
+printf '<WEAPONLIST><WEAPON><uiIndex>1</uiIndex></WEAPON></WEAPONLIST>\n' > "$tables/Items/Weapons.xml"
+printf '<ENEMYGUNCHOICESLIST><ENEMYGUNCHOICES><uiIndex>0</uiIndex><ubChoices>1</ubChoices><bItemNo1>1</bItemNo1></ENEMYGUNCHOICES></ENEMYGUNCHOICESLIST>\n' > "$tables/Inventory/EnemyGunChoices.xml"
+printf '<EXTRA/>\n' > "$tables/Inventory/Extra.xml"
 cp "$t/mods_local/SCI-TEST.zip" "$iov_fp/mods/SCI-TEST.zip" || exit 1
-(cd "$iov_fp/src" && zip -q "$iov_fp/mods/SCI-TEST.zip" Data-1.13/TableData/Inventory/Extra.xml &&
-  zip -q "$iov_fp/mods/iov.zip" Repo/Data-IoV_Revised/TableData/Items/Items.xml) || exit 1
+(cd "$iov_fp/src" && zip -qr "$iov_fp/mods/SCI-TEST.zip" Data-1.13/TableData &&
+  zip -qr "$iov_fp/mods/iov.zip" Repo/Data-IoV_Revised/TableData) || exit 1
 iov_fp_sci_size=$(wc -c < "$iov_fp/mods/SCI-TEST.zip")
 iov_fp_sci_sha=$(sha256sum < "$iov_fp/mods/SCI-TEST.zip")
 iov_fp_size=$(wc -c < "$iov_fp/mods/iov.zip")
@@ -2030,10 +2020,8 @@ cat > "$iov_fp/man/campaigns.json" <<'EOF'
 {"campaigns":[{"id":"arulco-revisited","name":"Test AR","component_id":"sci-7609-ar","engine":"ja2","requires_base":["ja2-classic"],"mod_layers":["Data-AR"],"profile_dir":"Profiles/UserProfile_JA2AR","vfs_config":"vfs_config.AR.ini"}]}
 EOF
 mkdir -p "$iov_fp/pkg/installer/manifests" && cp "$iov_fp/man"/*.json "$iov_fp/pkg/installer/manifests/" || exit 1
-ln -s "$(command -v python3)" "$t/nopystrip/python3" || exit 1
 run_regress_install "$iov_fp/man" "$iov_fp/prefix" --pkg-root "$iov_fp/pkg" \
   --mods-dir "$iov_fp/mods" --all-mods >"$iov_fp/install.log" 2>&1; iov_fp_install_rc=$?
-rm "$t/nopystrip/python3"
 iov_fp_shared="$iov_fp/prefix/game/Profiles/Shared"
 iov_fp_before=$(find "$iov_fp_shared" -maxdepth 1 -type d -name 'IoVArsenal-*' -print 2>/dev/null)
 iov_fp_before_count=$(printf '%s\n' "$iov_fp_before" | awk 'NF { n++ } END { print n+0 }')
@@ -2048,6 +2036,14 @@ check "IoV campaign preparation reuses the installed fingerprinted arsenal" \
   '[ "$iov_fp_prepare_rc" = 0 ] && [ "$iov_fp_before_count" = 1 ] && [ "$iov_fp_after_count" = 1 ] &&
    [ "$iov_fp_before" = "$iov_fp_after" ] &&
    tr -d "\r" < "$iov_fp/prefix/game/vfs_config.ja2n-arulco-revisited.ini" | grep -Fxq "PATH = Profiles/Shared/${iov_fp_before##*/}/Pool"'
+
+if [ "$iov_fp_before_count" = 1 ]; then
+  mv "$iov_fp_before" "$iov_fp/saved-arsenal" || exit 1
+  PATH="$t/nopystrip" "$t/cbin/ja2n-campaign" --prepare arulco-revisited --manifests "$iov_fp/man" \
+    --game-dir "$iov_fp/prefix/game" --bin-dir "$iov_fp/prefix/bin" >"$iov_fp/rebuild.log" 2>&1; iov_fp_rebuild_rc=$?
+  check "IoV preparation regenerates the same arsenal without Python" \
+    '[ "$iov_fp_rebuild_rc" = 0 ] && diff -qr "$iov_fp/saved-arsenal" "$iov_fp_before"'
+fi
 
 printf 'keep this file\n' > "$cli_regress/renamed/keep-me.txt"
 run_c_inst --uninstall --yes --prefix "$cli_regress/renamed" --bindir "$cli_regress/bin" \

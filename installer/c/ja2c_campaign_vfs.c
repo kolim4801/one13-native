@@ -6,6 +6,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "ja2c_iov.h"
 #include "ja2c_campaign.h"
 #include "ja2c_zip.h"
 #ifdef __linux__
@@ -189,7 +190,7 @@ static bool iov_publish_arsenal(const char* stage, const char* target, const cha
 
 static void iov_build_arsenal(const char* game_dir, const char* shared, const char* iov_target,
                               const char* stock_dir, const char* iov_src, const char* cjson,
-                              const char* merger, const char* base_dir, const char* req_cid) {
+                              const char* base_dir, const char* req_cid) {
     char stage_path[JA2C_MAX_PATH];
     int len = snprintf(stage_path, sizeof(stage_path), "%s/.ja2n-iov-stage.XXXXXX", shared);
     if (len < 0 || (size_t)len >= sizeof(stage_path)) return;
@@ -200,21 +201,8 @@ static void iov_build_arsenal(const char* game_dir, const char* shared, const ch
     ja2c_ci_dst(stage, "Pool", pool_tmp, sizeof(pool_tmp));
     ja2c_ci_dst(stage, "Drops", drops_tmp, sizeof(drops_tmp));
     if (pool_tmp[0] && drops_tmp[0]) {
-        const char* argv[] = {
-            "python3", merger, "--stock-dir", stock_dir, "--iov-dir", iov_src,
-            "--out-dir", pool_tmp, "--drops-out", drops_tmp, "--campaigns-json", cjson,
-            base_dir ? "--base-data-dir" : NULL, base_dir, NULL
-        };
-        char output[1];
-        int ec = -1;
-        int rc = ja2c_run_process(argv, NULL, NULL, output, sizeof(output), &ec);
-#ifdef _WIN32
-        if ((rc != 0 || ec != 0) && ja2c_remove_tree(pool_tmp) && ja2c_remove_tree(drops_tmp)) {
-            argv[0] = "python";
-            rc = ja2c_run_process(argv, NULL, NULL, output, sizeof(output), &ec);
-        }
-#endif
-        if (rc == 0 && ec == 0 && iov_arsenal_ready(stage, req_cid) &&
+        if (ja2c_iov_merge(stock_dir, iov_src, base_dir ? base_dir : stock_dir, cjson, pool_tmp, drops_tmp) &&
+            iov_arsenal_ready(stage, req_cid) &&
             !path_has_symlink_under(game_dir, iov_target) &&
             iov_publish_arsenal(stage, iov_target, req_cid)) return;
     }
@@ -501,7 +489,7 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
     char chosen_iov[JA2C_MAX_PATH] = "";
     {
         char iov_src[JA2C_MAX_PATH], stock_dir[JA2C_MAX_PATH], cjson[JA2C_MAX_PATH];
-        char prefix_dir[JA2C_MAX_PATH], merger[JA2C_MAX_PATH], base_dir[JA2C_MAX_PATH], fp[13];
+        char prefix_dir[JA2C_MAX_PATH], base_dir[JA2C_MAX_PATH], fp[13];
         ja2c_parent_dir(prefix_dir, sizeof(prefix_dir), game_dir);
         if (!ja2c_ci_find(game_dir, "Data", base_dir, sizeof(base_dir)) ||
             path_has_symlink_under(game_dir, base_dir) ||
@@ -515,9 +503,7 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
             ja2c_is_dir(stock_dir) && !ja2c_is_symlink(stock_dir) && !ja2c_is_symlink(prefix_dir) &&
             ja2c_ci_find(prefix_dir, "installer/manifests/campaigns.json", cjson, sizeof(cjson)) &&
             !path_has_symlink_under(prefix_dir, cjson) &&
-            ja2c_ci_find(prefix_dir, "tools/iov-arsenal-merge.py", merger, sizeof(merger)) &&
-            !path_has_symlink_under(prefix_dir, merger) &&
-            ja2c_iov_input_fingerprint(game_dir, stock_dir, iov_src, cjson, merger, base, fp)) {
+            ja2c_iov_input_fingerprint(game_dir, stock_dir, iov_src, cjson, base, fp)) {
             char iov_name[sizeof("IoVArsenal-") + 12], iov_target[JA2C_MAX_PATH];
             snprintf(iov_name, sizeof(iov_name), "IoVArsenal-%s", fp);
             ja2c_ci_dst(shared, iov_name, iov_target, sizeof(iov_target));
@@ -525,7 +511,7 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
                 bool ready = iov_arsenal_ready(iov_target, req_cid);
                 if (!ready) {
                     iov_build_arsenal(game_dir, shared, iov_target, stock_dir, iov_src, cjson,
-                                      merger, base, req_cid);
+                                      base, req_cid);
                     ready = !path_has_symlink_under(game_dir, iov_target) &&
                             iov_arsenal_ready(iov_target, req_cid);
                     if (!ready) fprintf(stderr, "warning: IoV arsenal merge or installation failed.\n");

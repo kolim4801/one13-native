@@ -1,3 +1,4 @@
+#include "ja2c_iov.h"
 #include "ja2c_mod.h"
 #include "ja2c_core.h"
 #include "ja2c_json.h"
@@ -7,7 +8,7 @@
 #include <sys/stat.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.7.2"
+#define JA2N_VERSION "1.7.3"
 #endif
 
 static void join_str_or_arr(const Ja2Json* obj, const char* key, char* dst, size_t dst_sz) {
@@ -485,7 +486,7 @@ static bool iov_table_fingerprint(const char* root, char digest[65]) {
 }
 
 bool ja2c_iov_input_fingerprint(const char* game_dir, const char* stock_dir, const char* iov_src,
-                                  const char* cjson, const char* merger, const char* base_dir,
+                                  const char* cjson, const char* base_dir,
                                   char fp[13]) {
     const char* roots[] = { stock_dir, iov_src };
     char digests[5 * 64 + 1];
@@ -493,8 +494,8 @@ bool ja2c_iov_input_fingerprint(const char* game_dir, const char* stock_dir, con
         if (path_has_symlink_under(game_dir, roots[i]) ||
             !iov_table_fingerprint(roots[i], digests + i * 64)) return false;
     }
-    if (!is_regular_non_symlink(cjson) || !ja2c_sha256_file(cjson, digests + 2 * 64) ||
-        !is_regular_non_symlink(merger) || !ja2c_sha256_file(merger, digests + 3 * 64)) return false;
+    if (!is_regular_non_symlink(cjson) || !ja2c_sha256_file(cjson, digests + 2 * 64)) return false;
+    ja2c_sha256_bytes(JA2C_IOV_REVISION, sizeof(JA2C_IOV_REVISION) - 1, digests + 3 * 64);
     if (base_dir) {
         if (path_has_symlink_under(game_dir, base_dir)) return false;
         if (!iov_table_fingerprint(base_dir, digests + 4 * 64)) return false;

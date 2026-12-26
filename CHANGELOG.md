@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.7.3 (2026-12-26)
+
+- Setup and the campaign launcher now build the optional IoV Revised arsenal and all 27 campaign drop tables in C11. No Python installation is needed for IoV. The native importer uses statically linked Expat and a separate cache revision.
+- Full Offline includes all 28 components, including the HUD scenery, Legion 2 languages and IoV source archive. Players still provide their original game data.
+
 ## v1.7.2 (2026-12-26)
 
 - **Urban Chaos and New Game Plus.** The shared roster could load Dimitri in Elhi’s place at A10. Urban Chaos now restores Elhi from its own campaign data. A matching Elhi record in reserve can rejoin on return to Urban Chaos. Other campaigns keep their own profiles.

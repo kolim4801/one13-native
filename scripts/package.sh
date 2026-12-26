@@ -89,8 +89,7 @@ for top in ('installer', 'manifests/lang'):
             p = os.path.join(root, f)
             files.append((p, p, 0o755 if os.access(p, os.X_OK) else 0o644))
 for p in ('tools/unified-item-pool.py', 'tools/ub-sector-audit.py',
-          'tools/metavira-to-113.py', 'tools/aimnas-bigmap-complete.py',
-          'tools/iov-arsenal-merge.py'):
+          'tools/metavira-to-113.py', 'tools/aimnas-bigmap-complete.py'):
     files.append((p, p, 0o755))
 for p in ('README.md', 'CREDITS.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', 'LEGAL.md', 'docs/user-guide.md',
           'Shaders/xbr/xbr-lv2-noblend.glsl',
