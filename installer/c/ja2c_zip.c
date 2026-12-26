@@ -485,13 +485,21 @@ static HANDLE zip_open_windows_dir(const char* path) {
 }
 
 static bool zip_publish_windows_file(HANDLE file, HANDLE dir, const char* bname, size_t len) {
-    size_t size = sizeof(FILE_RENAME_INFO) + (len + 1) * sizeof(WCHAR);
+    /* Win32 FileRenameInfo expects a full path and a NULL RootDirectory.
+       Resolve the pinned directory, including for rollback backups. */
+    WCHAR parent[JA2C_MAX_PATH];
+    DWORD n = GetFinalPathNameByHandleW(dir, parent, JA2C_MAX_PATH,
+                                       FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (!n || n >= JA2C_MAX_PATH || !len || len >= JA2C_MAX_PATH) return false;
+    if (parent[n - 1] != L'\\') parent[n++] = L'\\';
+    size_t size = sizeof(FILE_RENAME_INFO) + (n + len + 1) * sizeof(WCHAR);
     FILE_RENAME_INFO* rename_info = calloc(1, size);
     if (!rename_info) return false;
-    int chars = MultiByteToWideChar(CP_ACP, 0, bname, (int)len, rename_info->FileName, (int)len);
+    memcpy(rename_info->FileName, parent, n * sizeof(WCHAR));
+    int chars = MultiByteToWideChar(CP_ACP, 0, bname, (int)len, rename_info->FileName + n, (int)len);
     rename_info->ReplaceIfExists = TRUE;
-    rename_info->RootDirectory = dir;
-    rename_info->FileNameLength = (DWORD)((size_t)chars * sizeof(WCHAR));
+    rename_info->RootDirectory = NULL;
+    rename_info->FileNameLength = (DWORD)((n + chars) * sizeof(WCHAR));
     bool ok = chars > 0 && SetFileInformationByHandle(file, FileRenameInfo, rename_info, (DWORD)size);
     free(rename_info);
     return ok;

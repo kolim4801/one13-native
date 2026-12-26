@@ -14,16 +14,19 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 
 **100% free and non-commercial**: no paid builds, no paywalls, no ads (SFI-SCLA, see `LICENSE` and `LEGAL.md`).
 
-## Official Links (`v1.7.0`)
+## Official Links (`v1.7.2`)
 
-- **Website, Guides & Downloads (`v1.7.0`)** for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`. [Good Old Games Dev](https://goodoldgames.dev/page/jagged-alliance-2)
+- **Website, Guides & Downloads (`v1.7.2`)** for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`. [Good Old Games Dev](https://goodoldgames.dev/page/jagged-alliance-2)
 - **Good Old Games Dev Portal**: https://goodoldgames.dev
 - **`v1.5.2` Devlog**: https://goodoldgames.dev/post/devlog-ja2-v152-c11-launcher-display-modes-27-campaigns
 - **Video Showcase & Short**: [YouTube Release Showcase](https://youtu.be/_lCEqh4F81Q) · [9:16 YouTube Short](https://youtube.com/shorts/urdxbVgszVg)
 - **Bug Reports & Community Forum**: [Bug Forum (`#bugreport`)](https://goodoldgames.dev/en/social/hashtag/bugreport?content_type=thread) · [Port Forum Hub](https://goodoldgames.dev/en/social)
 - **Public Source Repository**: [kolim4801/one13-native](https://github.com/kolim4801/one13-native)
 
-## Key Features (`v1.7.0`)
+## Key Features (`v1.7.2`)
+
+- **Urban Chaos and NG+ (v1.7.2)**
+  Elhi now uses her Urban Chaos profile in A10. When the destination lacks a matching character, NG+ keeps the evacuee in reserve. Continue the same NG+ chain into a compatible campaign to bring them back.
 
 - **Performance and Windowed Rendering (`v1.7.0`)**
   Seven optimization batches preserve shotgun RNG and pixel conversion parity. HUD border backing is 2.70× faster, and active walking and scrolling in Omerta A9 used 9.5% less CPU under Xvfb. Windowed mode now sizes the primary surface correctly at higher resolutions. [Release notes](CHANGELOG.md#v170-2026-12-22)
@@ -67,8 +70,8 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 One-click Light or Full Offline `.run` on Linux (or `.zip` / `-setup.exe` on Windows, `.dmg` on macOS from https://goodoldgames.dev/page/jagged-alliance-2):
 
 ```sh
-chmod +x ja2-native-port-1.7.0-linux-x86_64-light.run
-./ja2-native-port-1.7.0-linux-x86_64-light.run
+chmod +x ja2-native-port-1.7.2-linux-x86_64-light.run
+./ja2-native-port-1.7.2-linux-x86_64-light.run
 # Or headless CLI:
 ./ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire
 ./ja2n-install --credits    # list license disclaimer & all mod author credits

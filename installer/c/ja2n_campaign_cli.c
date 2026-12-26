@@ -19,7 +19,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.7.0"
+#define JA2N_VERSION "1.7.2"
 #endif
 
 static void camp_log(const char* msg, void* userdata) {

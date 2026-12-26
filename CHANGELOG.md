@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.7.2 (2026-12-26)
+
+- **Urban Chaos and New Game Plus.** The shared roster could load Dimitri in Elhi’s place at A10. Urban Chaos now restores Elhi from its own campaign data. A matching Elhi record in reserve can rejoin on return to Urban Chaos. Other campaigns keep their own profiles.
+- **Existing saves.** The repair skips recruited, wounded and previously encountered characters. It does not convert an existing Dimitri record into Elhi.
+- **Windows setup.** Fixed an extraction failure reproduced under Wine at `Data-1.13/AI.ini` during Arulco Revisited installation. Setup now uses the full destination path when moving extracted files and backups into place.
+
 ## v1.7.0 (2026-12-22)
 
 - **Performance overhaul in seven batches** (`c9b7963`, `5cf3f0a`, `ec1b184`, `37bedf5`, `7d40f6a`, `196ff20`, `f97cee0`).

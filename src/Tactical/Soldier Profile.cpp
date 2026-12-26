@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: restore Urban Chaos Elhi for NG+ identity matching.
 // Modified 2026-12-14 by the JA2 Native Port contributors: preserve wounded restored campaign NPCs and original Metavira profile data.
 // Modified 2026-12-13 by the JA2 Native Port contributors: restore campaign NPCs shadowed by the common roster, including missing Classic and UB story/companion profiles.
 // Modified 2026-12-11 by the JA2 Native Port contributors: Restore dormant Metavira story profiles when resuming older saves. Modified 2026-12-12: preserve NPC insertion positions on large maps.
@@ -866,6 +867,7 @@ static constexpr LegacyStoryProfile legacyStoryProfiles[] = {
 	{"tc-arulco-vacations", 65, u"RPC65", u"RPC65", u"Betty", 13, 4, 0, 0, 0, 0, true},
 	{"tc-urban-chaos", 57, u"Miguel", u"Мигель", u"Rude Dog", 10, 2, 0},
 	{"tc-urban-chaos", 59, u"Ira", u"Ира", u"Rosebud", 9, 1, 0},
+	{"tc-urban-chaos", 60, u"Dimitri", u"Димитрий", u"Elhi", 10, 1, 0, 10, 1, 0},
 	{"tc-urban-chaos", 66, u"Dynamo", u"Динамо", u"Skitz", 9, 10, 0},
 	{"tc-urban-chaos", 81, u"Rat", u"Крыса", u"Manager", 9, 1, 0},
 	{"tc-vengeance", 59, u"Ira", u"Ира", u"Sparky", 5, 3, 0},

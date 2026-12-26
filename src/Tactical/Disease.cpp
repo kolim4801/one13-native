@@ -1,3 +1,4 @@
+// Modified 2026-12-21 by the JA2 Native Port contributors: bounds-check soldier sector coordinates and index ubTraversability with THROUGH_STRATEGIC_MOVE in HandleDisease(); see git log.
 /**
 * @file
 * @author Flugente (bears-pit.com)
