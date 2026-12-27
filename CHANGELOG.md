@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.7.5 (2026-12-27)
+
+- **Food supply, cantinas, Bobby Ray delivery, and merc backgrounds across all 27 campaigns.** Ensures food availability, cantinas, Bobby Ray delivery destinations, and merc backgrounds work consistently across Classic and all 8 Unfinished Business campaigns.
+- **Cross-campaign guest mercs, story protection, and confirm popups.** Allows eligible non-story mercs to carry over via protected guest slots (`202..219, 254`), isolates story-crucial NPCs across all 27 campaigns, and adds Confirm/Cancel popups listing who stays behind and who comes along. Hardens portrait, small-face, and pause-lock fallbacks.
+- **20-round quest-progression, crash, and preview hardening.** Isolates Classic-only `IGGY`/`CONRAD`/`GENERAL`/RPC triggers behind `#ifndef JA2UB`; NULL-guards `SPECK_PLAYABLE` and `TacticalCharacterDialogue`; preserves `LETTER` and skips `IC_KEY` during NG+ inventory transfer; name-gates Larry `46`/`47` deduplication, swap, and death handling; and adds UB Classic-twin isolation and bidirectional Manuel alias guards. Defers guest portrait, EDT, and small-face sync until `HireMerc` succeeds, with validated CWD-independent cache paths and `same_source_slot` persistence; excludes guest slots from the `LoadSavedMercProfiles` `bLifeMax <= 0` fallback; adds `ja2n_ngplus_has_imp()` and collision-free cross-engine, cross-roster I.M.P. slot re-homing; and aligns read-only import previews and chopper eligibility.
+
 ## v1.7.4 (2026-12-26)
 
 - **Native Bink playback.** Vendored LGPL-2.1 `libbinkdec` provides `.bik` video and audio for intros and endings in mods such as Back to Business and Shady Job (`src/ext/libbinkdec/`, `src/platform/ja2_bink.cpp`, `src/platform/ja2_bink_game.cpp`).
