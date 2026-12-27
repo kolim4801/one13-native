@@ -176,7 +176,7 @@ for exe in "$stage"/bin/*.exe; do
   echo "Verified DLL imports clean: $(basename "$exe")"
 done
 
-mkdir -p "$stage/installer" "$stage/manifests" "$stage/docs/third-party" "$stage/src/ext/VFS" "$stage/src/ext/libpng" "$stage/src/ext/libsmacker" "$stage/src/ext/zlib" "$stage/src/ext/VFS/ext/7z/doc"
+mkdir -p "$stage/installer" "$stage/manifests" "$stage/docs/third-party" "$stage/src/ext/VFS" "$stage/src/ext/libpng" "$stage/src/ext/libsmacker" "$stage/src/ext/libbinkdec" "$stage/src/ext/zlib" "$stage/src/ext/VFS/ext/7z/doc"
 cp -r installer/manifests installer/preset installer/custom_imp_faces installer/plus_ai installer/win64 "$stage/installer/"
 cp -f installer/gamecontrollerdb.txt "$stage/installer/"
 mkdir -p "$stage/tools"
@@ -191,6 +191,7 @@ cp -f docs/third-party/* "$stage/docs/third-party/"
 cp -f src/ext/VFS/COPYING "$stage/src/ext/VFS/"
 cp -f src/ext/libpng/LICENSE "$stage/src/ext/libpng/"
 cp -f src/ext/libsmacker/COPYING "$stage/src/ext/libsmacker/"
+cp -f src/ext/libbinkdec/COPYING "$stage/src/ext/libbinkdec/"
 cp -f src/ext/zlib/README "$stage/src/ext/zlib/"
 cp -f src/ext/VFS/ext/7z/doc/lzma.txt "$stage/src/ext/VFS/ext/7z/doc/"
 printf "%s win64\n" "$ver" > "$stage/VERSION"

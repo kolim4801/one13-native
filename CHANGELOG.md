@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.7.4 (2026-12-26)
+
+- **Native Bink playback.** Vendored LGPL-2.1 `libbinkdec` provides `.bik` video and audio for intros and endings in mods such as Back to Business and Shady Job (`src/ext/libbinkdec/`, `src/platform/ja2_bink.cpp`, `src/platform/ja2_bink_game.cpp`).
+- **Native MP3 playback.** Vendored Public Domain / MIT-0 `dr_mp3` adds streaming and memory decoding for mod audio such as `Wind_loop.mp3` (`src/ext/dr_mp3/`, `src/platform/ja2_sdl_audio.cpp`).
+- **Multiplayer menu.** Disabled the nonfunctional button and `m` hotkey under `JA2_NO_MULTIPLAYER`, keeping RakNet excluded without corrupting save state or entering dead stubs (`src/MainMenuScreen.cpp`).
+- **Local co-op saves.** Loading saves without `.coopmeta` preserves and rebinds live connected controllers, with holder repair (`src/platform/coop_game.cpp`).
+- **Legacy saves.** Fixed 32-bit Windows disk layouts on 64-bit builds for `SOLDIERTYPE::Load` (v102–v150), `OLD_REAL_OBJECT_101`, and `OLD_MERC_LEAVE_ITEM_101`; fixed `WORLDITEM::Load` overwriting legacy data with uninitialized `oldWorldItem`; and closed the `hFile` leak on incompatible attachment-system errors (`src/SaveLoadGame.cpp`).
+- **Unfinished Business veteran import.** Initialize heli-crash gridnos before NG+ import to preserve `gfFirstTimeInGameHeliCrash`, and populate `FACT_PLAYER_IMPORTED_SAVE`, Arulco NPC casualty facts, `fImportCharactersFromOldJa2Save`, and `fBiffWasKilledWhenImportingSave` (`src/Strategic/Game Init.cpp`, `src/platform/ngplus_game.cpp`).
+
 ## v1.7.3 (2026-12-26)
 
 - Setup and the campaign launcher now build the optional IoV Revised arsenal and all 27 campaign drop tables in C11. No Python installation is needed for IoV. The native importer uses statically linked Expat and a separate cache revision.

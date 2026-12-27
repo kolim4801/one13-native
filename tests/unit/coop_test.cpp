@@ -107,6 +107,15 @@ int main() {
         CHECK(restored.holder() == (holder_present ? 2 : 1));
       }
     }
+    // Missing metadata keeps live pads while discarding old seats and owners.
+    { Arbiter fallback; fallback.pad_button(9, "live");
+      Meta old; old.players = {{2, "reserved"}}; old.holder = 2; old.owners[51] = 2;
+      fallback.load_meta(old, true, true);
+      CHECK(fallback.player(2) && fallback.holder() == 2 && fallback.owner(51) == 2);
+      Meta empty; empty.holder = fallback.holder();
+      CHECK(fallback.load_meta(empty, true, true) == 0);
+      CHECK(fallback.player_of(9) == 1 && fallback.connected() == 1 && !fallback.player(2) && fallback.owner_count() == 0);
+      fallback.fix_holder(); CHECK(fallback.holder() == 1 && fallback.pad_allowed(9)); }
     // a later load drops the slots reserved for the earlier save (P3), live pads keep theirs
     { Meta b; b.players = {{2, "gD"}}; CHECK(l.load_meta(b) == 0 && !l.player(3) && l.player(2)->instance == 10); }
     // A controller that had the provisional P1 menu seat must still confirm its slot from the first save.

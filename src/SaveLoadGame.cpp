@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: fix legacy 32-bit save/load layouts and WORLDITEM/file-handle defects.
 // Modified 2026-12-21 by the JA2 Native Port contributors: report save companion write failures.
 // Modified 2026-12-16 by the JA2 Native Port contributors: exclude special save IDs from last-slot selection.
 // Modified 2026-12-13 by the JA2 Native Port contributors: normalize native map recipe object padding.
@@ -1123,10 +1124,29 @@ BOOLEAN REAL_OBJECT::Load(HWFILE hFile)
 		if ( guiCurrentSaveGameVersion < NIV_SAVEGAME_DATATYPE_CHANGE )
 		{
 			OLD_REAL_OBJECT_101 oldObject;
+#ifdef JA2_NATIVE
+			constexpr size_t prefixSize = offsetof(OLD_REAL_OBJECT_101, pNode);
+			constexpr size_t suffixOffset = offsetof(OLD_REAL_OBJECT_101, sConsecutiveCollisions);
+			constexpr size_t lastFieldEnd = offsetof(OLD_REAL_OBJECT_101, ubPadding) + sizeof(oldObject.ubPadding);
+			constexpr size_t suffixSize = ((lastFieldEnd + 3) & ~size_t(3)) - suffixOffset;
+			static_assert(prefixSize == offsetof(OLD_REAL_OBJECT_101, iID) + sizeof(oldObject.iID),
+				"Legacy projectile pointer alignment changes the disk prefix");
+			UINT32 dummyPtrs[2];
+			if ( !FileRead( hFile, &oldObject, prefixSize, &uiNumBytesRead ) || uiNumBytesRead != prefixSize ||
+				!FileRead( hFile, dummyPtrs, sizeof(dummyPtrs), &uiNumBytesRead ) || uiNumBytesRead != sizeof(dummyPtrs) ||
+				!FileRead( hFile, reinterpret_cast<UINT8*>(&oldObject) + suffixOffset, suffixSize, &uiNumBytesRead ) ||
+				uiNumBytesRead != suffixSize )
+			{
+				return FALSE;
+			}
+			oldObject.pNode = NULL;
+			oldObject.pShadow = NULL;
+#else
 			if ( !FileRead( hFile, &oldObject, sizeof( OLD_REAL_OBJECT_101 ), &uiNumBytesRead ) )
 			{
 				return FALSE;
 			}
+#endif
 			*this = oldObject;
 		}
 	}
@@ -1202,10 +1222,20 @@ BOOLEAN MERC_LEAVE_ITEM::Load(HWFILE hFile)
 		if ( guiCurrentSaveGameVersion < NIV_SAVEGAME_DATATYPE_CHANGE )
 		{
 			OLD_MERC_LEAVE_ITEM_101 oldItem;
+#ifdef JA2_NATIVE
+			UINT32 dummyPtr;
+			if ( !FileRead( hFile, &oldItem.oldObject, sizeof(oldItem.oldObject), &uiNumBytesRead ) ||
+				uiNumBytesRead != sizeof(oldItem.oldObject) ||
+				!FileRead( hFile, &dummyPtr, sizeof(dummyPtr), &uiNumBytesRead ) || uiNumBytesRead != sizeof(dummyPtr) )
+			{
+				return FALSE;
+			}
+#else
 			if ( !FileRead( hFile, &oldItem, sizeof( OLD_MERC_LEAVE_ITEM_101 ), &uiNumBytesRead ) )
 			{
 				return FALSE;
 			}
+#endif
 			this->object = oldItem.oldObject;
 		}
 	}
@@ -2105,38 +2135,53 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 	char	padding[10];
 	FLOAT	temp;
 
+	if ( guiCurrentSaveGameVersion > SAVE_GAME_VERSION )
+		return FALSE;
+
 	//if we are at the most current version, then fine
 	if ( guiCurrentSaveGameVersion >= NIV_SAVEGAME_DATATYPE_CHANGE )
 	{
 #ifdef JA2_NATIVE
-		// E-2: the POD block is the Windows i686 image; the field-by-field reader below assumes
-		// 4-byte pointers, so natively only the current version is read (older layouts: BACKLOG E-2).
-		// Versions SNITCH_TRAIT_EXTENDED (151, the Windows Arulco Revisited exe) .. DISEASE_SYSTEM-1 lack only the
-		// disease fields (sDiseasePoints, sDiseaseFlag): that image is read around the gap and the gap zeroed.
-		if ( guiCurrentSaveGameVersion < SNITCH_TRAIT_EXTENDED || guiCurrentSaveGameVersion > SAVE_GAME_VERSION )
-			return(FALSE);
-		unsigned char diskPOD[JA2N_DISK_SIZE_SOLDIERTYPE];
-		if ( guiCurrentSaveGameVersion < DISEASE_SYSTEM )
+		// Versions before DISEASE_SYSTEM omit the disease arrays.
+		if ( guiCurrentSaveGameVersion >= SNITCH_TRAIT_EXTENDED )
 		{
-			const UINT32 uiGap = JA2N_DISK_OFF_SOLDIERTYPE_ubFiller - JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints;
-			static_assert( JA2N_DISK_OFF_SOLDIERTYPE_ubFiller - JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints == sizeof(sDiseasePoints) + sizeof(sDiseaseFlag), "E-2 disease gap" );
-			FileRead( hFile, diskPOD, JA2N_DISK_SIZE_SOLDIERTYPE - uiGap, &uiNumBytesRead );
-			if ( uiNumBytesRead != JA2N_DISK_SIZE_SOLDIERTYPE - uiGap )
-				return(FALSE);
-			memmove( diskPOD + JA2N_DISK_OFF_SOLDIERTYPE_ubFiller, diskPOD + JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints, JA2N_DISK_SIZE_SOLDIERTYPE - JA2N_DISK_OFF_SOLDIERTYPE_ubFiller );
-			memset( diskPOD + JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints, 0, uiGap );
+			unsigned char diskPOD[JA2N_DISK_SIZE_SOLDIERTYPE];
+			if ( guiCurrentSaveGameVersion < DISEASE_SYSTEM )
+			{
+				const UINT32 uiGap = JA2N_DISK_OFF_SOLDIERTYPE_ubFiller - JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints;
+				static_assert( JA2N_DISK_OFF_SOLDIERTYPE_ubFiller - JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints == sizeof(sDiseasePoints) + sizeof(sDiseaseFlag), "E-2 disease gap" );
+				FileRead( hFile, diskPOD, JA2N_DISK_SIZE_SOLDIERTYPE - uiGap, &uiNumBytesRead );
+				if ( uiNumBytesRead != JA2N_DISK_SIZE_SOLDIERTYPE - uiGap )
+					return(FALSE);
+				memmove( diskPOD + JA2N_DISK_OFF_SOLDIERTYPE_ubFiller, diskPOD + JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints, JA2N_DISK_SIZE_SOLDIERTYPE - JA2N_DISK_OFF_SOLDIERTYPE_ubFiller );
+				memset( diskPOD + JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints, 0, uiGap );
+			}
+			else
+			{
+				FileRead( hFile, diskPOD, JA2N_DISK_SIZE_SOLDIERTYPE, &uiNumBytesRead );
+				if ( uiNumBytesRead != JA2N_DISK_SIZE_SOLDIERTYPE )
+					return(FALSE);
+			}
+			ja2n_unpack_SOLDIERTYPE( this, diskPOD );
 		}
 		else
+#endif
 		{
-			FileRead( hFile, diskPOD, JA2N_DISK_SIZE_SOLDIERTYPE, &uiNumBytesRead );
-			if ( uiNumBytesRead != JA2N_DISK_SIZE_SOLDIERTYPE )
-				return(FALSE);
-		}
-		ja2n_unpack_SOLDIERTYPE( this, diskPOD );
-#else
+#ifdef JA2_NATIVE
+			// Legacy saves use the Windows i686 POD layout.
+			auto ReadField32Ptrs = [hFile](auto& pointers, UINT32 byteCount)
+			{
+				UINT32 discard[sizeof(pointers) / sizeof(void*)];
+				memset( &pointers, 0, sizeof(pointers) );
+				return ReadFieldByField( hFile, discard, sizeof(discard), sizeof(UINT32), byteCount );
+			};
+#endif
 		//the soldier type info has changed at version 102
 		//CHRISL: To accomodate future changes to this structure, we'll load each value field by field
 		numBytesRead = 0;
+#ifdef JA2_NATIVE
+		static_assert( offsetof(SOLDIERTYPE, ubBodyType) == 22, "Legacy soldier prefix offset" );
+#endif
 		FileRead( hFile, this, (offsetof(SOLDIERTYPE, ubBodyType)+sizeof(ubBodyType)), &uiNumBytesRead );
 		numBytesRead += uiNumBytesRead;
 		if(guiCurrentSaveGameVersion >= AP100_SAVEGAME_DATATYPE_CHANGE)
@@ -2146,15 +2191,28 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		}
 		else
 		{
+#ifdef JA2_NATIVE
+			INT8 actionPoints = 0, initialActionPoints = 0;
+			numBytesRead = ReadFieldByField( hFile, &actionPoints, sizeof(actionPoints), sizeof(INT8), numBytesRead );
+			numBytesRead = ReadFieldByField( hFile, &initialActionPoints, sizeof(initialActionPoints), sizeof(INT8), numBytesRead );
+			this->bActionPoints = actionPoints;
+			this->bInitialActionPoints = initialActionPoints;
+#else
 			numBytesRead = ReadFieldByField(hFile, &this->bActionPoints, sizeof(bActionPoints), sizeof(INT8), numBytesRead);
 			numBytesRead = ReadFieldByField(hFile, &this->bInitialActionPoints, sizeof(bInitialActionPoints), sizeof(INT8), numBytesRead);
+#endif
 		}
 		numBytesRead = ReadFieldByField(hFile, &this->bOldLife, sizeof(bOldLife), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bVisible, sizeof(bVisible), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bActive, sizeof(bActive), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bTeam, sizeof(bTeam), sizeof(INT8), numBytesRead);
+#ifdef JA2_NATIVE
+		numBytesRead = ReadField32Ptrs( this->pTempObject, numBytesRead );
+		numBytesRead = ReadField32Ptrs( this->pKeyRing, numBytesRead );
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->pTempObject, sizeof(pTempObject), 1, numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->pKeyRing, sizeof(pKeyRing), 1, numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->bInSector, sizeof(bInSector), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bFlashPortraitFrame, sizeof(bFlashPortraitFrame), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sFractLife, sizeof(sFractLife), sizeof(INT16), numBytesRead);
@@ -2173,7 +2231,13 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		if(guiCurrentSaveGameVersion >= STOMP12_SAVEGAME_DATATYPE_CHANGE){
 			numBytesRead = ReadFieldByField(hFile, &this->iHealableInjury, sizeof(iHealableInjury), sizeof(INT32), numBytesRead);
 			numBytesRead = ReadFieldByField(hFile, &this->fDoingSurgery, sizeof(fDoingSurgery), sizeof(BOOLEAN), numBytesRead);
+#ifdef JA2_NATIVE
+			INT32 unregainableBreath = 0;
+			numBytesRead = ReadFieldByField( hFile, &unregainableBreath, sizeof(unregainableBreath), sizeof(INT32), numBytesRead );
+			this->lUnregainableBreath = unregainableBreath;
+#else
 			numBytesRead = ReadFieldByField(hFile, &this->lUnregainableBreath, sizeof(lUnregainableBreath), sizeof(signed long), numBytesRead);
+#endif
 			numBytesRead = ReadFieldByField(hFile, &this->ubCriticalStatDamage, sizeof(ubCriticalStatDamage), sizeof(UINT8), numBytesRead);
 		} else {
 			buffer += 24;
@@ -2213,7 +2277,21 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		numBytesRead = ReadFieldByField(hFile, &this->ubAttackerID, sizeof(ubAttackerID), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->ubPreviousAttackerID, sizeof(ubPreviousAttackerID), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sInsertionGridNo, sizeof(sInsertionGridNo), sizeof(INT32), numBytesRead);
+#ifdef JA2_NATIVE
+		struct
+		{
+			UINT32 pointers[2];
+			UINT16 cacheSize;
+			UINT16 padding;
+		} diskAnimCache = {};
+		static_assert( sizeof(diskAnimCache) == 12, "Legacy animation cache size" );
+		numBytesRead = ReadFieldByField( hFile, &diskAnimCache, sizeof(diskAnimCache), sizeof(UINT32), numBytesRead );
+		this->AnimCache.usCachedSurfaces = NULL;
+		this->AnimCache.sCacheHits = NULL;
+		this->AnimCache.ubCacheSize = diskAnimCache.cacheSize;
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->AnimCache, sizeof(AnimCache), 1, numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->bSide, sizeof(bSide), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bViewRange, sizeof(bViewRange), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bNewOppCnt, sizeof(bNewOppCnt), sizeof(INT8), numBytesRead);
@@ -2258,10 +2336,15 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 				numBytesRead = ReadFieldByField(hFile, &this->dPrevCounterForceY, sizeof(dPrevCounterForceY), sizeof(FLOAT), numBytesRead);
 			}
 		} else {
+#ifdef JA2_NATIVE
+			buffer += sizeof(dPrevMuzzleOffsetX) + sizeof(dPrevMuzzleOffsetY)
+				+ sizeof(dPrevCounterForceX) + sizeof(dPrevCounterForceY);
+#else
 			buffer += sizeof(FLOAT);
 			buffer += sizeof(FLOAT);
 			buffer += sizeof(FLOAT);
 			buffer += sizeof(FLOAT);
+#endif
 		}
 
 		if(guiCurrentSaveGameVersion >= NCTH_AUTOFIRE_UPDATE){
@@ -2284,21 +2367,41 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		numBytesRead = ReadFieldByField(hFile, &this->VestPal, sizeof(VestPal), 1, numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->SkinPal, sizeof(SkinPal), 1, numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->MiscPal, sizeof(MiscPal), 1, numBytesRead);
+#ifdef JA2_NATIVE
+		numBytesRead = ReadField32Ptrs( this->p8BPPPalette, numBytesRead );
+		numBytesRead = ReadField32Ptrs( this->p16BPPPalette, numBytesRead );
+		numBytesRead = ReadField32Ptrs( this->pShades, numBytesRead );
+		numBytesRead = ReadField32Ptrs( this->pGlowShades, numBytesRead );
+		numBytesRead = ReadField32Ptrs( this->pCurrentShade, numBytesRead );
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->p8BPPPalette, sizeof(p8BPPPalette), sizeof(SGPPaletteEntry), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->p16BPPPalette, sizeof(p16BPPPalette), sizeof(UINT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->pShades, sizeof(pShades), sizeof(UINT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->pGlowShades, sizeof(pGlowShades), sizeof(UINT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->pCurrentShade, sizeof(pCurrentShade), sizeof(UINT16), numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->ubFadeLevel, sizeof(ubFadeLevel), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->ubServiceCount, sizeof(ubServiceCount), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->ubServicePartner, sizeof(ubServicePartner), sizeof(UINT8), numBytesRead);
+#ifdef JA2_NATIVE
+		numBytesRead = ReadField32Ptrs( this->pThrowParams, numBytesRead );
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->pThrowParams, sizeof(pThrowParams), 4, numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->bReverse, sizeof(bReverse), sizeof(INT8), numBytesRead);
+#ifdef JA2_NATIVE
+		numBytesRead = ReadField32Ptrs( this->pLevelNode, numBytesRead );
+		numBytesRead = ReadField32Ptrs( this->pExternShadowLevelNode, numBytesRead );
+		numBytesRead = ReadField32Ptrs( this->pRoofUILevelNode, numBytesRead );
+		numBytesRead = ReadField32Ptrs( this->pBackGround, numBytesRead );
+		numBytesRead = ReadField32Ptrs( this->pZBackground, numBytesRead );
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->pLevelNode, sizeof(pLevelNode), 4, numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->pExternShadowLevelNode, sizeof(pExternShadowLevelNode), 4, numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->pRoofUILevelNode, sizeof(pRoofUILevelNode), 4, numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->pBackGround, sizeof(pBackGround), sizeof(UINT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->pZBackground, sizeof(pZBackground), sizeof(UINT16), numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->usUnblitX, sizeof(usUnblitX), sizeof(UINT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->usUnblitY, sizeof(usUnblitY), sizeof(UINT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->usUnblitWidth, sizeof(usUnblitWidth), sizeof(UINT16), numBytesRead);
@@ -2322,7 +2425,11 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		numBytesRead = ReadFieldByField(hFile, &this->sWalkToAttackWalkToCost, sizeof(sWalkToAttackWalkToCost), sizeof(INT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sLocatorOffX, sizeof(sLocatorOffX), sizeof(INT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sLocatorOffY, sizeof(sLocatorOffY), sizeof(INT16), numBytesRead);
+#ifdef JA2_NATIVE
+		numBytesRead = ReadField32Ptrs( this->pForcedShade, numBytesRead );
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->pForcedShade, sizeof(pForcedShade), 4, numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->bDisplayDamageCount, sizeof(bDisplayDamageCount), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sDamage, sizeof(sDamage), sizeof(INT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sDamageX, sizeof(sDamageX), sizeof(INT16), numBytesRead);
@@ -2350,7 +2457,11 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		numBytesRead = ReadFieldByField(hFile, &this->uiAnimSubFlags, sizeof(uiAnimSubFlags), sizeof(UINT32), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bAimShotLocation, sizeof(bAimShotLocation), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->ubHitLocation, sizeof(ubHitLocation), sizeof(UINT8), numBytesRead);
+#ifdef JA2_NATIVE
+		numBytesRead = ReadField32Ptrs( this->pEffectShades, numBytesRead );
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->pEffectShades, sizeof(pEffectShades), 4, numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->ubPlannedUIAPCost, sizeof(ubPlannedUIAPCost), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sPlannedTargetX, sizeof(sPlannedTargetX), sizeof(INT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sPlannedTargetY, sizeof(sPlannedTargetY), sizeof(INT16), numBytesRead);
@@ -2372,7 +2483,11 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		numBytesRead = ReadFieldByField(hFile, &this->sSectorY, sizeof(sSectorY), sizeof(INT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bSectorZ, sizeof(bSectorZ), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->iVehicleId, sizeof(iVehicleId), sizeof(INT32), numBytesRead);
+#ifdef JA2_NATIVE
+		numBytesRead = ReadField32Ptrs( this->pMercPath, numBytesRead );
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->pMercPath, sizeof(pMercPath), 1, numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->usMedicalDeposit, sizeof(usMedicalDeposit), sizeof(UINT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->usLifeInsurance, sizeof(usLifeInsurance), sizeof(UINT16), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->uiStartMovementTime, sizeof(uiStartMovementTime), sizeof(UINT32), numBytesRead);
@@ -2401,7 +2516,11 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		numBytesRead = ReadFieldByField(hFile, &this->ubTargetID, sizeof(ubTargetID), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bAIScheduleProgress, sizeof(bAIScheduleProgress), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sOffWorldGridNo, sizeof(sOffWorldGridNo), sizeof(INT32), numBytesRead);
+#ifdef JA2_NATIVE
+		numBytesRead = ReadField32Ptrs( this->pAniTile, numBytesRead );
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->pAniTile, sizeof(pAniTile), 1, numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->bCamo, sizeof(bCamo), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->sAbsoluteFinalDestination, sizeof(sAbsoluteFinalDestination), sizeof(INT32), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->ubHiResDirection, sizeof(ubHiResDirection), sizeof(UINT8), numBytesRead);
@@ -2463,7 +2582,11 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		numBytesRead = ReadFieldByField(hFile, &this->bPendingActionData5, sizeof(bPendingActionData5), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bDelayedStrategicMoraleMod, sizeof(bDelayedStrategicMoraleMod), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->ubDoorOpeningNoise, sizeof(ubDoorOpeningNoise), sizeof(UINT8), numBytesRead);
+#ifdef JA2_NATIVE
+		numBytesRead = ReadField32Ptrs( this->pGroup, numBytesRead );
+#else
 		numBytesRead = ReadFieldByField(hFile, &this->pGroup, sizeof(pGroup), 1, numBytesRead);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->ubLeaveHistoryCode, sizeof(ubLeaveHistoryCode), sizeof(UINT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->bOverrideMoveSpeed, sizeof(bOverrideMoveSpeed), sizeof(INT8), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->uiTimeSoldierWillArrive, sizeof(uiTimeSoldierWillArrive), sizeof(UINT32), numBytesRead);
@@ -2520,6 +2643,10 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 			this->usStarveDamageHealth = 0;
 			this->usStarveDamageStrength = 0;
 
+#ifdef JA2_NATIVE
+			buffer += sizeof(bFoodLevel) + sizeof(bDrinkLevel)
+				+ sizeof(usStarveDamageHealth) + sizeof(usStarveDamageStrength);
+#else
 			for(int i = 0; i < sizeof(bFoodLevel); ++i)
 				buffer++;
 			while((buffer%4) > 0)
@@ -2539,6 +2666,7 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 				buffer++;
 			while((buffer%4) > 0)
 				buffer++;
+#endif
 		}
 
 		if ( guiCurrentSaveGameVersion >=  MULTITURN_ACTIONS )
@@ -2555,6 +2683,10 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 			this->usMultiTurnAction = 0;
 			this->bAIIndex = 0;
 
+#ifdef JA2_NATIVE
+			buffer += sizeof(bOverTurnAPS) + sizeof(sMTActionGridNo)
+				+ sizeof(usMultiTurnAction) + sizeof(bAIIndex) + 1;
+#else
 			for(int i = 0; i < sizeof(bOverTurnAPS); ++i)
 				buffer++;
 			while((buffer%4) > 0)
@@ -2574,6 +2706,7 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 				buffer++;
 			while((buffer%4) > 0)
 				buffer++;
+#endif
 		}
 
 		if ( guiCurrentSaveGameVersion >=  SOLDIER_PROFILES )
@@ -2586,6 +2719,9 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 			this->usSoldierProfile = 0;
 			this->usItemMoveSectorID = 0;
 
+#ifdef JA2_NATIVE
+			buffer += sizeof(usSoldierProfile) + sizeof(usItemMoveSectorID);
+#else
 			for(int i = 0; i < sizeof(usSoldierProfile); ++i)
 				buffer++;
 			while((buffer%4) > 0)
@@ -2595,6 +2731,7 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 				buffer++;
 			while((buffer%4) > 0)
 				buffer++;
+#endif
 		}
 		
 		if ( guiCurrentSaveGameVersion >=  TRAIT_RADIO_OPERATOR )
@@ -2611,10 +2748,15 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 			}
 			else
 			{
+#ifdef JA2_NATIVE
+				buffer += JA2N_DISK_OFF_SOLDIERTYPE_ubFiller - JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints;
+#else
 				buffer += sizeof(sDiseasePoints);
 				while ( (buffer % 4) > 0 )	++buffer;
 				buffer += sizeof(sDiseaseFlag);
 				while ( (buffer % 4) > 0 )	++buffer;
+
+#endif
 
 				for ( UINT8 i = 0; i < NUM_DISEASES; ++i )
 				{
@@ -2640,6 +2782,14 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 			UINT8 blarg[7];
 			numBytesRead = ReadFieldByField(hFile, &blarg, 7, sizeof(UINT8), numBytesRead);
 
+#ifdef JA2_NATIVE
+			buffer += sizeof(usAISkillUse) + sizeof(usSkillCounter) + sizeof(usSkillCooldown)
+				+ sizeof(ubFiller) - sizeof(blarg)
+				+ JA2N_DISK_OFF_SOLDIERTYPE_ubFiller - JA2N_DISK_OFF_SOLDIERTYPE_sDiseasePoints;
+			memset( this->sDiseasePoints, 0, sizeof(sDiseasePoints) );
+			memset( this->sDiseaseFlag, 0, sizeof(sDiseaseFlag) );
+			memset( this->ubFiller, 0, sizeof(ubFiller) );
+#else
 			// usAISkillUse forms one block with usSoldierProfile and usItemMoveSectorID and thus does not need additional padding
 			buffer += 3;
 			
@@ -2665,6 +2815,7 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 
 			// we now have to substract the 7 bytes we read from the old ubFiller, but have to account for usAISkillUse
 			buffer -= 6;
+#endif
 		}
 
 		if ( guiCurrentSaveGameVersion >=  SNITCH_TRAIT_EXTENDED )
@@ -2814,15 +2965,23 @@ BOOLEAN SOLDIERTYPE::Load(HWFILE hFile)
 		}*/
 
 #ifdef JA2UB
+#ifdef JA2_NATIVE
+		// The counter aligns to four bytes after the first UB flag in both layouts.
+		buffer = ((numBytesRead + buffer + 4) & ~3) - ((numBytesRead + 4) & ~3);
+#endif
 		numBytesRead = ReadFieldByField(hFile, &this->fIgnoreGetupFromCollapseCheck, sizeof(fIgnoreGetupFromCollapseCheck), sizeof(BOOLEAN), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->GetupFromJA25StartCounter, sizeof(GetupFromJA25StartCounter), sizeof(TIMECOUNTER), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->fWaitingToGetupFromJA25Start, sizeof(fWaitingToGetupFromJA25Start), sizeof(BOOLEAN), numBytesRead);
 		numBytesRead = ReadFieldByField(hFile, &this->ubPercentDamageInflictedByTeam, sizeof(ubPercentDamageInflictedByTeam), sizeof(UINT8), numBytesRead);
 #endif
 		numBytesRead += buffer;
+#ifdef JA2_NATIVE
+		if ( numBytesRead != JA2N_DISK_SIZE_SOLDIERTYPE )
+#else
 		if(numBytesRead != SIZEOF_SOLDIERTYPE_POD)
-			return(FALSE);
 #endif
+			return(FALSE);
+		}
 /*		//CHRISL: It was further changed at version 104 to allow for 16bit action points for the 100AP system
 		//first, load the POD
 		if ( guiCurrentSaveGameVersion >= AP100_SAVEGAME_DATATYPE_CHANGE )
@@ -3209,7 +3368,7 @@ BOOLEAN WORLDITEM::Load( HWFILE hFile, float dMajorMapVersion, UINT8 ubMinorMapV
 			_OLD_WORLDITEM oldWorldItem;
 
 			//load the POD
-			if ( !FileRead( hFile, this, _OLD_SIZEOF_WORLDITEM_POD, &uiNumBytesRead ) )
+			if ( !FileRead( hFile, &oldWorldItem, _OLD_SIZEOF_WORLDITEM_POD, &uiNumBytesRead ) || uiNumBytesRead != _OLD_SIZEOF_WORLDITEM_POD )
 			{
 				return(FALSE);
 			}
@@ -5131,7 +5290,10 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	else
 	{
 		if(UsingNewAttachmentSystem()==true)
+		{
+			FileClose( hFile );
 			return(FALSE);
+		}
 
 		InitInventoryOld();
 		InitOldInventorySystem();

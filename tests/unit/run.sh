@@ -144,6 +144,13 @@ t vmem_test c++17 tests/unit/vmem_test.cpp src/platform/win_api_posix.cpp src/pl
 t wstr16_conv_test c++17 tests/unit/wstr16_conv_test.cpp src/platform/win_api_posix.cpp src/platform/wstr16.cpp src/platform/path_ci.cpp
 # H-15/D-041: the SDL2 audio backend links the C decoder separately (g++ would mangle .c symbols)
 $CC -std=c11 -O1 -w $cross_inc -c src/ext/stb_vorbis/stb_vorbis.c -o "$out/stb_vorbis.o" 2>"$out/sound_test.vorbis.log" || { echo "FAIL sound_test (stb_vorbis build, see $out/sound_test.vorbis.log)"; fail=$((fail + 1)); }
+$CC -std=c11 -O1 -w $cross_inc -c src/ext/dr_mp3/dr_mp3.c -o "$out/dr_mp3.o" 2>"$out/sound_test.mp3.log" || { echo "FAIL sound_test (dr_mp3 build, see $out/sound_test.mp3.log)"; fail=$((fail + 1)); }
+bink_objects=''
+for source in src/ext/libbinkdec/src/*.c; do
+  object="$out/bink_$(basename "$source" .c).o"
+  $CC -std=c11 -O1 -w $cross_inc -I src/ext/libbinkdec/interface -I src/ext/libbinkdec/include -c "$source" -o "$object" || { echo "FAIL bink_test ($source build)"; fail=$((fail + 1)); }
+  bink_objects="$bink_objects $object"
+done
 $CC -std=c11 -O1 $cross_inc -c src/platform/pad_mapper_layout.c -o "$out/pad_mapper_layout.o" || {
   echo "FAIL pad mapper layout (build)"; fail=$((fail + 1));
 }
@@ -162,7 +169,9 @@ t coop_dialog_hotplug_test gnu++17 -ffunction-sections -fdata-sections -Wl,--gc-
 # shellcheck disable=SC2046
 t touch_gesture_test c++17 $(pkg-config --cflags sdl2) tests/unit/touch_gesture_test.cpp src/platform/touch.cpp src/platform/pad.cpp src/platform/pad_overlay.cpp src/platform/coop.cpp src/platform/path_ci.cpp "$out/pad_mapper_layout.o" $(pkg-config --libs sdl2)
 # shellcheck disable=SC2046
-t sound_test c++17 -I src/platform/include $(pkg-config --cflags sdl2) tests/unit/sound_test.cpp src/platform/ja2_sdl_audio.cpp "$out/stb_vorbis.o" $(pkg-config --libs sdl2)
+t sound_test c++17 -I src/platform/include -I src/ext/dr_mp3 $(pkg-config --cflags sdl2) tests/unit/sound_test.cpp src/platform/ja2_sdl_audio.cpp "$out/stb_vorbis.o" "$out/dr_mp3.o" $(pkg-config --libs sdl2)
+# shellcheck disable=SC2086
+t bink_test c++17 -w -I src/platform/include -I src/ext/libbinkdec/interface -I src/ext/libbinkdec/include tests/unit/bink_test.cpp src/platform/ja2_bink.cpp src/ext/libbinkdec/src/*.cpp $bink_objects
 t ddraw_blit_test c++17 -I src/platform/include -I src/platform tests/unit/ddraw_blit_test.cpp src/platform/ja2_ddraw.cpp
 t imp_quiz_map_test c++17 tests/unit/imp_quiz_map_test.cpp
 # shellcheck disable=SC2046
@@ -175,12 +184,12 @@ $CC -std=c11 -O1 $cross_inc -c src/platform/side_fields.c -o "$out/side_fields.o
 sdl_window_test() {
   test_name=$1; shift
   # shellcheck disable=SC2046
-  t "$test_name" c++17 -DJA2_SDL -DJA2N_NO_MALLOC_COUNT -I src -I src/platform/include $(pkg-config --cflags sdl2) \
+  t "$test_name" c++17 -DJA2_SDL -DJA2N_NO_MALLOC_COUNT -I src -I src/platform/include -I src/ext/dr_mp3 $(pkg-config --cflags sdl2) \
     "tests/unit/$test_name.cpp" src/platform/sdl_win.cpp src/platform/gles_present.cpp \
     src/platform/ja2_ddraw.cpp src/platform/ja2n_profile.cpp src/platform/ja2_sdl_audio.cpp \
     src/platform/pad.cpp src/platform/pad_overlay.cpp src/platform/touch.cpp src/platform/coop.cpp src/platform/path_ci.cpp \
     src/platform/ja2n_lang.cpp src/platform/ja2n_sha256.cpp src/platform/win_api.cpp src/platform/wstr16.cpp \
-    "$out/stb_vorbis.o" "$out/xbr_gl.o" "$out/side_fields.o" "$out/pad_mapper_layout.o" $(pkg-config --libs sdl2) "$@"
+    "$out/stb_vorbis.o" "$out/dr_mp3.o" "$out/xbr_gl.o" "$out/side_fields.o" "$out/pad_mapper_layout.o" $(pkg-config --libs sdl2) "$@"
 }
 # B-D13a: real SDL warp events through the software renderer at a letterboxed size.
 sdl_window_test cursor_warp_test

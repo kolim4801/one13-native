@@ -34,6 +34,8 @@
 #include <new>
 #include <vector>
 #include <SDL.h>
+#define DR_MP3_NO_STDIO
+#include "dr_mp3.h"
 
 #include "include/fmod.h"
 #include "ja2_sdl_audio.h"
@@ -206,6 +208,7 @@ struct Stream {
   unsigned char *vorbis_file = nullptr;                // file-mode ogg: whole compressed file
   unsigned vorbis_len = 0;
   bool is_vorbis = false;
+  bool is_mp3 = false; unsigned char *mp3_file = nullptr; unsigned mp3_len = 0;
   WavInfo wav;
   bool wav_valid = false;
   int loop_count = -1;                                 // FMOD default: loop forever (music)
@@ -221,6 +224,7 @@ struct Voice {
   std::vector<short> ima_pcm;                          // decoded stereo frames of current IMA block
   unsigned ima_pos = 0, ima_frames = 0;
   stb_vorbis *vor = nullptr;                           // per-voice vorbis decoder
+  drmp3 mp3{}; bool mp3_open = false;
   int loops_left = -1;
   int volume = 255, pan = 128;                         // FMOD ranges
   unsigned src_rate = 44100, src_ch = 2;
@@ -299,6 +303,16 @@ unsigned voice_decode(Voice &v, short *stage, unsigned frames) {
       if (w.channels == 1) stage[f * 2 + 1] = stage[f * 2];
     }
     return frames;
+  }
+  if (v.st->is_mp3) {
+    if (!v.mp3_open) return 0;
+    if (v.src_ch == 1) {
+      short tmp[CHUNK_FRAMES];
+      unsigned n = (unsigned)drmp3_read_pcm_frames_s16(&v.mp3, frames, tmp);
+      for (unsigned i = 0; i < n; ++i) stage[i * 2] = stage[i * 2 + 1] = tmp[i];
+      return n;
+    }
+    return (unsigned)drmp3_read_pcm_frames_s16(&v.mp3, frames, stage);
   }
   if (v.st->is_vorbis) {
     if (!v.vor) return 0;
@@ -393,6 +407,7 @@ unsigned voice_decode(Voice &v, short *stage, unsigned frames) {
 }
 
 bool voice_rewind(Voice &v) {
+  if (v.st->is_mp3) return v.mp3_open && drmp3_seek_to_pcm_frame(&v.mp3, 0) != DRMP3_FALSE;
   if (v.st->is_vorbis) return v.vor && stb_vorbis_seek_frame(v.vor, 0) != 0;
   v.wav_pos = 0; v.ima_pos = 0; v.ima_frames = 0;
   return v.r.seek_set(v.wav.data_off);
@@ -404,10 +419,19 @@ bool voice_open_source(Voice &v) {
     if (!v.r.open_mem(s.mem, s.mem_len)) return false;
   } else if (s.is_vorbis) {
     if (!v.r.open_mem(s.vorbis_file, s.vorbis_len)) return false;
+  } else if (s.is_mp3) {
+    if (!v.r.open_mem(s.mp3_file, s.mp3_len)) return false;
   } else if (!v.r.open_file(s.name)) {
     return false;
   }
-  if (s.is_vorbis) {
+  if (s.is_mp3) {
+    if (!drmp3_init_memory(&v.mp3, v.r.mp, v.r.mlen, nullptr)) { set_err(10); return false; }
+    v.mp3_open = true;
+    if (v.mp3.channels < 1 || v.mp3.channels > 2 || v.mp3.sampleRate < 4000 || v.mp3.sampleRate > 192000) {
+      set_err(10); return false;
+    }
+    v.src_rate = v.mp3.sampleRate; v.src_ch = v.mp3.channels;
+  } else if (s.is_vorbis) {
     int err = 0;
     v.vor = stb_vorbis_open_memory(v.r.mp, (int)v.r.mlen, &err, nullptr);
     if (!v.vor) { set_err(10); return false; }
@@ -430,6 +454,7 @@ bool voice_open_source(Voice &v) {
 }
 
 void voice_close_source(Voice &v) {
+  if (v.mp3_open) { drmp3_uninit(&v.mp3); v.mp3_open = false; }
   if (v.vor) { stb_vorbis_close(v.vor); v.vor = nullptr; }
   v.ima_pcm.clear(); v.ima_pos = 0; v.ima_frames = 0; v.wav_pos = 0;
   v.r.close();
@@ -440,7 +465,7 @@ void reset_all() {
   for (auto &v : g_voices) { voice_close_source(v); v = Voice(); }
   g_active_voices.store(0, std::memory_order_release);
   g_blip_active.store(false, std::memory_order_release);
-  for (auto &s : g_streams) { delete[] s.vorbis_file; s = Stream(); }
+  for (auto &s : g_streams) { delete[] s.vorbis_file; delete[] s.mp3_file; s = Stream(); }
   g_blip_pos = g_blip_len = 0;
 }
 
@@ -827,6 +852,18 @@ signed char FSOUND_SetPaused(int channel, signed char paused) {
 
 signed char FSOUND_Stream_SetBufferSize(int ms) { return FSOUND_SetBufferSize(ms); }
 
+static bool mp3_probe_memory(const unsigned char *p, unsigned n, unsigned *rate, unsigned *ch) {
+  if (!p || n < 4) return false;
+  drmp3 m{};
+  if (!drmp3_init_memory(&m, p, n, nullptr)) return false;
+  bool valid = m.channels >= 1 && m.channels <= 2 && m.sampleRate >= 4000 && m.sampleRate <= 192000;
+  drmp3_int16 tmp[64];
+  drmp3_uint64 got = valid ? drmp3_read_pcm_frames_s16(&m, 32, tmp) : 0;
+  if (got) { if (rate) *rate = m.sampleRate; if (ch) *ch = m.channels; }
+  drmp3_uninit(&m);
+  return got > 0;
+}
+
 FSOUND_STREAM *FSOUND_Stream_Open(const char *name_or_data, unsigned int mode, int offset, int length) {
   int slot = find_stream_slot();
   if (slot < 0) { set_err(14); return nullptr; }
@@ -834,7 +871,8 @@ FSOUND_STREAM *FSOUND_Stream_Open(const char *name_or_data, unsigned int mode, i
   s = Stream(); s.in_use = true;
 
   if (mode & FSOUND_LOADMEMORY) {
-    const unsigned char *p = (const unsigned char *)name_or_data + (offset > 0 ? offset : 0);
+    const unsigned char *p = (const unsigned char *)name_or_data;
+    if (p && offset > 0) p += offset;
     unsigned n = (unsigned)(length > 0 ? length : 0);
     if (!p || n == 0) { s.in_use = false; set_err(8); return nullptr; }
     // probe: must parse as wav or vorbis so SoundStartStream's open check is meaningful
@@ -842,8 +880,10 @@ FSOUND_STREAM *FSOUND_Stream_Open(const char *name_or_data, unsigned int mode, i
     if (!t.open_mem(p, n)) { s.in_use = false; set_err(8); return nullptr; }
     WavInfo wi;
     bool ok = wav_probe(t, wi);
-    if (!ok && !(n >= 4 && memcmp(p, "OggS", 4) == 0)) { s.in_use = false; set_err(10); return nullptr; }
-    s.from_memory = true; s.mem = p; s.mem_len = n; s.is_vorbis = !ok;
+    bool ogg = !ok && n >= 4 && memcmp(p, "OggS", 4) == 0;
+    bool mp3 = !ok && !ogg && mp3_probe_memory(p, n, nullptr, nullptr);
+    if (!ok && !ogg && !mp3) { s.in_use = false; set_err(10); return nullptr; }
+    s.from_memory = true; s.mem = p; s.mem_len = n; s.is_vorbis = ogg; s.is_mp3 = mp3;
     if (ok) { s.wav = wi; s.wav_valid = true; }
   } else {
     if (!name_or_data || !g_file_open) { s.in_use = false; set_err(8); return nullptr; }
@@ -885,7 +925,35 @@ FSOUND_STREAM *FSOUND_Stream_Open(const char *name_or_data, unsigned int mode, i
     }
     else {
       s.wav_valid = wav_probe(probe, s.wav);
-      probe.close();
+      size_t namelen = strlen(s.name);
+      const char *ext = namelen >= 4 ? s.name + namelen - 4 : "";
+      bool mp3_name = strlen(ext) == 4 && ext[0] == '.' && (ext[1] == 'm' || ext[1] == 'M') &&
+                      (ext[2] == 'p' || ext[2] == 'P') && ext[3] == '3';
+      if (!s.wav_valid && (mp3_name || memcmp(magic, "ID3", 3) == 0 ||
+                           (magic[0] == 0xff && (magic[1] & 0xe0) == 0xe0))) {
+        if (!probe.seek_set(0)) { probe.close(); s.in_use = false; set_err(8); return nullptr; }
+        const unsigned grow = 1u << 20;
+        unsigned char *buf = nullptr; unsigned cap = 0, len = 0;
+        bool oom = false;
+        for (;;) {
+          if (len == cap) {
+            unsigned ncap = cap ? cap * 2 : grow;
+            unsigned char *nb = new (std::nothrow) unsigned char[ncap];
+            if (!nb) { oom = true; break; }
+            if (len) memcpy(nb, buf, len);
+            delete[] buf; buf = nb; cap = ncap;
+          }
+          int nread = probe.read(buf + len, cap - len);
+          if (nread <= 0) break;
+          len += (unsigned)nread;
+          if (len > MAX_VORBIS_BYTES) { oom = true; break; }
+        }
+        probe.close();
+        if (oom || !mp3_probe_memory(buf, len, nullptr, nullptr)) {
+          delete[] buf; s.in_use = false; set_err(oom ? 14 : 10); return nullptr;
+        }
+        s.is_mp3 = true; s.mp3_file = buf; s.mp3_len = len;
+      } else probe.close();
     }
   }
   return (FSOUND_STREAM *)(uintptr_t)(slot + 1);
@@ -939,6 +1007,7 @@ signed char FSOUND_Stream_Close(FSOUND_STREAM *strm) {
   lock();
   Stream &s = g_streams[(int)(uintptr_t)strm - 1];
   delete[] s.vorbis_file;
+  delete[] s.mp3_file;
   s = Stream();
   unlock();
   return 1;

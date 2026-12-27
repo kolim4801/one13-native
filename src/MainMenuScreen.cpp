@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: disable Multiplayer menu entry and hotkey under JA2_NO_MULTIPLAYER.
 // Modified 2026-12-12 by the JA2 Native Port contributors: open PAD for controller slot confirmation.
 // Modified 2026-12-07 by the JA2 Native Port contributors: Tactical AI Plus (+AI) indicator on main menu under JA2_PLUS_AI.
 // Modified 2026-11-19 by the JA2 Native Port contributors: route the launcher controller action to Options.
@@ -357,7 +358,7 @@ BOOLEAN InitMainMenu( )
 		DisableButton( iMenuButtons[ LOAD_GAME ] );
 		
 		
-	#ifdef JA113DEMO
+	#if defined(JA113DEMO) || defined(JA2_NO_MULTIPLAYER)
 		DisableButton( iMenuButtons[ NEW_MP_GAME ] );
 	#endif
 
@@ -498,10 +499,12 @@ void HandleMainMenuKeyboardInput()
 					HandleMainMenuInput();
 					break;
 
+#ifndef JA2_NO_MULTIPLAYER
 				case 'm':
 					gbHandledMainMenu = NEW_MP_GAME;
 					HandleMainMenuInput();
 					break;
+#endif
 
 				case 'i':
 					SetPendingNewScreen( INTRO_SCREEN );
@@ -554,6 +557,10 @@ void HandleMainMenuInput()
 			break;
 
 		case NEW_MP_GAME:
+#ifdef JA2_NO_MULTIPLAYER
+			is_networked = FALSE;
+			break;
+#else
 			is_networked = TRUE;
 
 			// WANNE - MP: Only reset this here, because otherwise after a MP game ends and a new starts, we would receive the files again.
@@ -577,6 +584,7 @@ void HandleMainMenuInput()
 
 			InitDependingGameStyleOptions();
 			break;
+#endif
 
 		case LOAD_GAME:
 			giMAXIMUM_NUMBER_OF_PLAYER_SLOTS = CODE_MAXIMUM_NUMBER_OF_PLAYER_SLOTS;

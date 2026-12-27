@@ -7,11 +7,14 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdint>
+#include <climits>
 #include <string>
 #include <vector>
 #include <SDL.h>
 #include "fmod.h"
 #include "ja2_sdl_audio.h"
+#define DR_MP3_NO_STDIO
+#include "dr_mp3.h"
 
 struct Ja2nPcmStream;
 Ja2nPcmStream *ja2n_audio_pcm_open(unsigned long rate, int channels, int bits);
@@ -290,7 +293,7 @@ namespace filevfs {
 struct H { const std::vector<unsigned char> *v; unsigned pos; };
 std::vector<unsigned char> *store = nullptr;
 void *open(const char *name) {
-  if (!store || strcmp(name, "DATA\\s.wav") != 0) return nullptr;
+  if (!store || (strcmp(name, "DATA\\s.wav") != 0 && strcmp(name, "DATA\\s.MP3") != 0)) return nullptr;
   H *h = new H; h->v = store; h->pos = 0; return h;
 }
 void close(void *h) { delete (H *)h; }
@@ -309,6 +312,80 @@ int seek(void *h, int pos, signed char mode) {
 }
 int tell(void *h) { return (int)((H *)h)->pos; }
 } // namespace filevfs
+
+static void t_mp3() {
+  for (unsigned channels : {1u, 2u}) {
+    std::vector<unsigned char> data(417 * 2, 0);
+    for (unsigned i = 0; i < 2; ++i) {
+      unsigned char *p = data.data() + i * 417;
+      p[0] = 0xff; p[1] = 0xfb; p[2] = 0x90; p[3] = channels == 1 ? 0xc0 : 0x00;
+    }
+    drmp3 decoder{};
+    CHECK(drmp3_init_memory(&decoder, data.data(), data.size(), nullptr), "MP3 fixture initializes");
+    CHECKEQ(decoder.channels, channels, "MP3 fixture channels");
+    short samples[2304 * 2];
+    drmp3_uint64 frames = drmp3_read_pcm_frames_s16(&decoder, 2304, samples);
+    drmp3_uninit(&decoder);
+    CHECK(frames >= 1152, "MP3 fixture decodes frames");
+    FSOUND_STREAM *s = FSOUND_Stream_Open((const char *)data.data(), FSOUND_LOADMEMORY, 0, (int)data.size());
+    CHECK(s != nullptr, "memory MP3 opens");
+    FSOUND_Stream_SetLoopCount(s, 0);
+    CHECK(FSOUND_Stream_PlayEx(6, s, nullptr, FALSE) == 6, "memory MP3 plays");
+    auto output = run_voice_to_end(6);
+    CHECK(!FSOUND_IsPlaying(6) && output.size() / 2 >= 1152, "memory MP3 mixes through EOS");
+    FSOUND_Stream_Close(s);
+    filevfs::store = &data;
+    FSOUND_File_SetCallbacks(filevfs::open, filevfs::close, filevfs::read, filevfs::seek, filevfs::tell);
+    s = FSOUND_Stream_Open("DATA\\s.MP3", 0, 0, 0);
+    CHECK(s != nullptr, "file MP3 opens");
+    FSOUND_Stream_SetLoopCount(s, 1);
+    CHECK(FSOUND_Stream_PlayEx(6, s, nullptr, FALSE) == 6, "file MP3 plays");
+    output = run_voice_to_end(6);
+    CHECK(!FSOUND_IsPlaying(6) && output.size() / 2 >= frames * 2, "file MP3 loops and reaches EOS");
+    FSOUND_Stream_Close(s);
+    filevfs::store = nullptr;
+  }
+  std::vector<unsigned char> junk(834, 0xab);
+  junk[0] = 0xff; junk[1] = 0xfb;
+  CHECK(!FSOUND_Stream_Open((const char *)junk.data(), FSOUND_LOADMEMORY, 0, (int)junk.size()), "corrupt MP3 memory rejected");
+  filevfs::store = &junk;
+  CHECK(!FSOUND_Stream_Open("DATA\\s.MP3", 0, 0, 0), "corrupt MP3 file rejected");
+  filevfs::store = nullptr;
+}
+
+static void t_real_mp3(const char *path) {
+  FILE *f = fopen(path, "rb");
+  CHECK(f != nullptr, "real MP3 file opens");
+  std::vector<unsigned char> data;
+  unsigned char buf[4096];
+  size_t n;
+  while ((n = fread(buf, 1, sizeof buf, f)) != 0) data.insert(data.end(), buf, buf + n);
+  bool read_ok = !ferror(f);
+  fclose(f);
+  CHECK(read_ok && !data.empty() && data.size() <= INT_MAX, "real MP3 file reads");
+  CHECK(FSOUND_Init(44100, 32, 0), "real MP3 audio initializes");
+  filevfs::store = &data;
+  FSOUND_File_SetCallbacks(filevfs::open, filevfs::close, filevfs::read, filevfs::seek, filevfs::tell);
+  for (int memory = 0; memory < 2; ++memory) {
+    FSOUND_STREAM *s = FSOUND_Stream_Open(memory ? (const char *)data.data() : "DATA\\s.MP3",
+                                          memory ? FSOUND_LOADMEMORY : 0, 0, memory ? (int)data.size() : 0);
+    bool audible = false;
+    if (s) {
+      FSOUND_Stream_SetLoopCount(s, 0);
+      int ch = FSOUND_Stream_PlayEx(6, s, nullptr, FALSE);
+      for (int i = 0; ch == 6 && i < 4096 && FSOUND_IsPlaying(ch) && !audible; ++i) {
+        short pcm[512];
+        ja2n_audio_pump();
+        ja2n_audio_test_mix(pcm, 256);
+        audible = std::any_of(pcm, pcm + 512, [](short sample) { return sample != 0; });
+      }
+      FSOUND_Stream_Close(s);
+    }
+    if (!audible) { printf("FAIL real MP3 %s produces non-silent PCM\n", memory ? "memory" : "callbacks"); ++g_fail; }
+  }
+  filevfs::store = nullptr;
+  FSOUND_Close();
+}
 
 static void t_file_callbacks_and_resampling() {
   std::vector<unsigned char> data;
@@ -660,6 +737,7 @@ int main() {
   t_loop_counts();
   t_default_loop_is_infinite();
   t_wav_variants();
+  t_mp3();
   t_file_callbacks_and_resampling();
   t_file_wav_with_fact_and_loop();
   t_ima_adpcm_mono_memory_and_file();
@@ -670,6 +748,7 @@ int main() {
   t_audio_hotplug_lifecycle();
   FSOUND_Close();
   test_pcm_channel_zero_isolation();
+  if (const char *path = getenv("JA2N_TEST_MP3_PATH")) t_real_mp3(path);
   if (g_fail) { printf("sound_test: %d FAILED\n", g_fail); return 1; }
   printf("sound_test: all passed\n");
   return 0;

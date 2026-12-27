@@ -342,6 +342,7 @@ for p in ('tools/unified-item-pool.py', 'tools/ub-sector-audit.py',
 for p in ('README.md', 'CREDITS.md', 'CHANGELOG.md', 'LICENSE', 'LICENSES.md', 'LEGAL.md', 'docs/user-guide.md',
           'Shaders/xbr/xbr-lv2-noblend.glsl',
           'src/ext/VFS/COPYING', 'src/ext/libpng/LICENSE', 'src/ext/libsmacker/COPYING',
+          'src/ext/libbinkdec/COPYING', 'docs/third-party/dr-mp3-LICENSE.txt',
           'src/ext/zlib/README', 'src/ext/VFS/ext/7z/doc/lzma.txt',
           'docs/third-party/lua-5.1-LICENSE.txt', 'docs/third-party/expat-COPYING.txt',
           'docs/third-party/stb-vorbis-LICENSE.txt', 'docs/third-party/utfcpp-LICENSE.txt'):

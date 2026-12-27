@@ -96,8 +96,9 @@ void ja2n_coop_after_load(const char *save) {
     return;
   }
   ja2n::coop::Meta none; none.holder = a->holder();
-  a->load_meta(none, in_game_seats, true);  // also drops slots reserved for an earlier save
+  a->load_meta(none, true, true);  // also drops slots reserved for an earlier save
   in_game_seats = true;
+  ja2n_coop_rebind();
 }
 
 // New game (InitNewGame): owners and slots reserved for a loaded save belong to that game, not to the new one.

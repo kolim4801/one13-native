@@ -49,7 +49,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   message(WARNING "Clang build: upstream code relies on this==NULL checks; GCC is the supported compiler (P-1 review)")
 endif()
 
-# ---- third party (bundled, unmodified versions used by the Windows build) ----
+# ---- bundled third-party libraries ----
 add_library(ja2_zlib STATIC
   src/ext/zlib/adler32.c src/ext/zlib/compress.c src/ext/zlib/crc32.c src/ext/zlib/deflate.c
   src/ext/zlib/gzclose.c src/ext/zlib/gzlib.c src/ext/zlib/gzread.c src/ext/zlib/gzwrite.c
@@ -73,6 +73,28 @@ target_compile_options(ja2_png PRIVATE -w)
 # SDL2 audio backend (D-041); upstream file, compiled as C, warnings off like the other ext libs
 add_library(ja2_vorbis STATIC src/ext/stb_vorbis/stb_vorbis.c)
 target_compile_options(ja2_vorbis PRIVATE -w)
+
+add_library(ja2_mp3 STATIC src/ext/dr_mp3/dr_mp3.c)
+target_include_directories(ja2_mp3 PUBLIC src/ext/dr_mp3)
+target_compile_options(ja2_mp3 PRIVATE -w)
+
+add_library(ja2_binkdec STATIC
+  src/ext/libbinkdec/src/avfft.c
+  src/ext/libbinkdec/src/BinkAudio.cpp
+  src/ext/libbinkdec/src/BinkDecoder.cpp
+  src/ext/libbinkdec/src/BinkVideo.cpp
+  src/ext/libbinkdec/src/BitReader.cpp
+  src/ext/libbinkdec/src/dct.c
+  src/ext/libbinkdec/src/dct32.c
+  src/ext/libbinkdec/src/fft.c
+  src/ext/libbinkdec/src/FileStream.cpp
+  src/ext/libbinkdec/src/HuffmanVLC.cpp
+  src/ext/libbinkdec/src/interface.cpp
+  src/ext/libbinkdec/src/mdct.c
+  src/ext/libbinkdec/src/rdft.c
+  src/ext/libbinkdec/src/Util.cpp)
+target_include_directories(ja2_binkdec PUBLIC src/ext/libbinkdec/interface PRIVATE src/ext/libbinkdec/include)
+target_compile_options(ja2_binkdec PRIVATE -w)
 
 add_library(ja2_support_finance STATIC src/platform/support_finance_disk.c)
 set_target_properties(ja2_support_finance PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
@@ -298,7 +320,8 @@ target_link_libraries(ja2n-hud-art-sti PRIVATE ja2_hud_terrain ja2_png)
 add_library(ja2_platform OBJECT ${JA2_PLATFORM_SRC})
 add_library(ja2_strategy_actions STATIC ${JA2_PLATFORM_DIR}/strategy_actions.c)
 set_target_properties(ja2_strategy_actions PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-target_include_directories(ja2_platform PRIVATE ${JA2_INCLUDES} ${CMAKE_SOURCE_DIR}/src/ext/libsmacker)
+target_include_directories(ja2_platform PRIVATE ${JA2_INCLUDES} ${CMAKE_SOURCE_DIR}/src/ext/libsmacker
+  src/ext/libbinkdec/interface src/ext/dr_mp3)
 target_compile_definitions(ja2_platform PRIVATE ${JA2_DEFS})
 target_compile_options(ja2_platform PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${JA2_CXX_FLAGS}> ${JA2_C_ONLY_FLAGS})
 if(WIN32)
@@ -368,7 +391,7 @@ foreach(exe IN LISTS JA2_EXECUTABLES)
   endif()
   target_link_libraries(${exe} PRIVATE ja2_campaign_map)
   target_sources(${exe} PRIVATE ${JA2_OBJS} $<TARGET_OBJECTS:ja2_platform>)
-  target_link_libraries(${exe} PRIVATE ja2_hud_terrain)
+  target_link_libraries(${exe} PRIVATE ja2_hud_terrain ja2_mp3 ja2_binkdec)
   target_include_directories(${exe} PRIVATE ${JA2_INCLUDES})
   target_compile_definitions(${exe} PRIVATE ${JA2_DEFS})
   target_compile_options(${exe} PRIVATE ${JA2_CXX_FLAGS} ${JA2_C_ONLY_FLAGS})

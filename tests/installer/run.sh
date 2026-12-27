@@ -6,8 +6,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 t=$(mktemp -d "${TMPDIR:-/tmp}/ja2n-insttest.XXXXXX")
 http_pid=""
+preload_dir=""
 cleanup() {
   [ -n "$http_pid" ] && kill "$http_pid" 2>/dev/null || true
+  [ -n "$preload_dir" ] && rm -rf "$preload_dir"
   rm -rf "$t"
 }
 trap cleanup EXIT
@@ -25,11 +27,15 @@ ${CC:-cc} -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags sdl2) -I"$repo/src/pl
   -Wl,--wrap=SDL_ShowMessageBox $(pkg-config --libs sdl2) -o "$JA2N_TEST_INPUT_SETTINGS" || exit 1
 
 mkdir -p "$t/cbin"
-sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.7.3 --out "$t/cbin" || exit 1
+sh "$repo/scripts/build-installer-c.sh" --target "linux-$(uname -m)" --version 1.7.4 --out "$t/cbin" || exit 1
 
 # A preload interposer must not depend on ASan, even when CC includes sanitizer flags.
+case "$t" in
+  *[[:space:]]*) preload_dir=$(mktemp -d /tmp/ja2n-preload.XXXXXX); rename_so="$preload_dir/rename_failure.so" ;;
+  *) rename_so="$t/rename_failure.so" ;;
+esac
 cc -std=c11 -O2 -Wall -Wextra -fPIC -shared "$here/rename_failure.c" -ldl \
-  -o "$t/rename_failure.so" || exit 1
+  -o "$rename_so" || exit 1
 ${CC:-gcc} -std=c11 -O2 -Wall -Wextra -I"$repo/installer/c" \
   "$here/legion2_language_fixture.c" "$repo/installer/c/ja2c_hash.c" \
   -o "$t/legion2_language_fixture" || exit 1
@@ -206,6 +212,9 @@ if os.path.isdir(os.path.join(repo, 'installer', 'plus_ai')):
     shutil.copytree(os.path.join(repo, 'installer', 'plus_ai'), os.path.join(pkg, 'installer', 'plus_ai'), dirs_exist_ok=True)
 if os.path.isdir(os.path.join(repo, 'installer', 'custom_imp_faces')):
     shutil.copytree(os.path.join(repo, 'installer', 'custom_imp_faces'), os.path.join(pkg, 'installer', 'custom_imp_faces'), dirs_exist_ok=True)
+face = os.path.join(pkg, 'installer', 'custom_imp_faces', 'IMPFaces', '220.sti')
+if not os.path.exists(face):
+    w(face, b'STCI' + b'\x00' * 60)
 PY
 
 for asset in Shaders/xbr/xbr-lv2-noblend.glsl tools/metavira-to-113.py; do
@@ -234,7 +243,7 @@ run_c_inst() {
 
 # 1. CLI metadata & usage validation under stripped PATH
 v=$(run_c_inst --version 2>&1)
-check "ja2n-install --version prints 1.7.3" 'echo "$v" | grep -Fq "1.7.3"'
+check "ja2n-install --version prints 1.7.4" 'echo "$v" | grep -Fq "1.7.4"'
 cr=$(run_c_inst --manifests "$t/manifests" --credits 2>&1)
 check "ja2n-install --credits prints SFI-SCLA and mod authors" 'echo "$cr" | grep -q "Author One" && echo "$cr" | grep -q "Sir-Tech"'
 dt=$(run_c_inst --detect 2>&1)
@@ -784,8 +793,8 @@ CRED_OUT=$("$t/cbin/ja2n-install" --credits --manifests "$t/manifests" 2>&1)
 check "--credits disclaimer mentions one13-native and Strategy First but not ja2-stracciatella" \
   'echo "$CRED_OUT" | grep -q "one13-native" && echo "$CRED_OUT" | grep -q "Strategy First" && ! echo "$CRED_OUT" | grep -q "ja2-stracciatella"'
 
-check "ja2n-campaign --version reports 1.7.3" \
-  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.7\.3$"'
+check "ja2n-campaign --version reports 1.7.4" \
+  '"$t/cbin/ja2n-campaign" --version | grep -q "^ja2n-campaign 1\.7\.4$"'
 
 MISS_BANNER_OUT=$(SDL_VIDEODRIVER=dummy "$t/cbin/ja2-campaign-gui" --launcher --game-dir "$t/pf2_miss/game" --bin-dir "$t/pf2/bin" --manifests "$t/manifests2" \
   --script "click:300,645;dump;click:766,516;click:826,584" 2>&1)
@@ -870,7 +879,7 @@ printf '{"files":[{"path":"Data/Campaigns/Unfinished Business/MAPS.SLF","size":%
 printf 'original UB data\n' > "$ub_swap_dst/keep.txt"
 printf 'stale UB backup\n' > "$ub_swap_dst.bak/stale.txt"
 JA2N_TEST_FAIL_RENAME="$ub_swap_dst" \
-  LD_PRELOAD="$t/rename_failure.so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
+  LD_PRELOAD="$rename_so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
   "$t/cbin/ja2n-install" --yes --no-shortcuts --no-selftest --base-only \
   --original "$t/orig/Jagged Alliance 2 Gold" --ub-original "$ub_swap_src" --prefix "$ub_swap_prefix" \
   --pkg-root "$t/pkg" --manifests "$ub_swap_manifests" --lang-manifests "$repo/manifests/lang" \
@@ -1612,7 +1621,7 @@ printf 'KEEP_CUSTOM_MAP' > "$t/aim_v2/upg/Data-Bigmaps-Complete/Maps/custom_user
 printf 'KEEP_NOTE' > "$t/aim_v2/upg/Data-Bigmaps-Complete/custom_note.txt"
 aim_upg_layer="$t/aim_v2/upg/Data-Bigmaps-Complete"
 JA2N_TEST_FAIL_RENAME="$aim_upg_layer/.aimnas-complete-v2" \
-  LD_PRELOAD="$t/rename_failure.so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
+  LD_PRELOAD="$rename_so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
   "$t/cbin/ja2n-campaign" --launch tc-aimnas --manifests "$repo/installer/manifests" \
   --game-dir "$t/aim_v2/upg" --bin-dir "$t/aim_v2/bin" --engine classic >"$t/l-aim-rollback" 2>&1
 rc_aim_rollback=$?
@@ -1664,7 +1673,7 @@ install_base_recovery() {
     --prefix "$base_recovery" --base-only --offline --yes --no-shortcuts
 }
 JA2N_TEST_FAIL_RENAME="$base_recovery/game/Data-1.13/Ja2_Options.INI" \
-  LD_PRELOAD="$t/rename_failure.so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
+  LD_PRELOAD="$rename_so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
   install_base_recovery >"$t/l-base-recovery-fail" 2>&1
 rc_base_recovery_fail=$?
 check "failed shared base merge retains incomplete marker" \
@@ -1695,7 +1704,7 @@ repair_legion_languages() {
 legion_layer="$t/legion-repair/game/Data-Legion2-Language"
 mkdir -p "$legion_layer"
 JA2N_TEST_FAIL_RENAME="$legion_layer" \
-  LD_PRELOAD="$t/rename_failure.so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
+  LD_PRELOAD="$rename_so${LD_PRELOAD:+:$LD_PRELOAD}" ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0" \
   repair_legion_languages >"$t/l-legion-repair-fail" 2>&1
 rc_legion_repair_fail=$?
 check "empty Legion language directory is populated and copy failure is reported" \

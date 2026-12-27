@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: initialize UB heli crash gridnos before NG+ veteran import.
 // Modified 2026-12-11 by the JA2 Native Port contributors: start the forum feed after an actual new game.
 // Modified 2026-12-07 by the JA2 Native Port contributors: reset sector-entry autosave state in InitNewGame.
 // Modified 2026-11-08 by the JA2 Native Port contributors: New Game Plus import hook in InitNewGame (NG-2); co-op owner reset in InitNewGame (CO-8); reset before NG+ so carried I.M.P. owners survive (CO-13)
@@ -780,6 +781,11 @@ fFirstTimeInMapScreen = TRUE;
 		// HEADROCK HAM 3.5: Reset LZ to default arrival
 		gsMercArriveSectorX = gGameExternalOptions.ubDefaultArrivalSectorX;
 		gsMercArriveSectorY = gGameExternalOptions.ubDefaultArrivalSectorY;
+#ifdef JA2UB
+		if ( gGameUBOptions.InGameHeli == FALSE )
+			InitializeHeliGridnoAndTime( FALSE );
+		InitJerryMiloInfo();
+#endif
 #ifdef JA2_NATIVE
 		ja2n_coop_new_game(); // CO-8: owners of a previous game do not carry over; before NG+ so carried owners survive (CO-13)
 		ja2n_ngplus_new_game(); // NG-2: New Game Plus import (I.M.P. into the first drop, dead stay dead; CO-13 owners restored)
@@ -820,22 +826,6 @@ fFirstTimeInMapScreen = TRUE;
 		}
 		
 		gubScreenCount = 1;
-
-#ifdef JA2UB		
-		//ja25 ub
-		//Init the initial hweli crash sequence variable
-		if ( gGameUBOptions.InGameHeli == FALSE )
-		InitializeHeliGridnoAndTime( FALSE );
-	
-		//If tex is in the game ( John is NOT in the game )
-		//if( gJa25SaveStruct.fJohnKulbaIsInGame == FALSE )
-		//{
-			//make sure Betty offers his videos for sale
-			//AddTexsVideosToBettysInventory();
-		//}
-
-		InitJerryMiloInfo(); //JA25 UB
-#endif
 
 		//Set the fact the game is in progress
 		gTacticalStatus.fHasAGameBeenStarted = TRUE;

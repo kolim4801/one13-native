@@ -34,6 +34,10 @@
 #include "ngplus.h"
 #include "coop.h"
 #include "ja2n_lang.h"
+#ifdef JA2UB
+#include "Ja25 Strategic Ai.h"
+#include "Quests.h"
+#endif
 #ifdef USE_VFS
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_profile.h>
@@ -248,6 +252,35 @@ std::string ascii_lower(const std::string &s) {
   for (char &ch : lower) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
   return lower;
 }
+#ifdef JA2UB
+void apply_ub_import_facts(const CarryOver &raw, bool revive_dead) {
+  gJa25SaveStruct.fImportCharactersFromOldJa2Save = TRUE;
+  gubFact[FACT_PLAYER_IMPORTED_SAVE] = TRUE;
+  auto scan = [&](const CampaignRoster &roster) {
+    const std::string campaign = ascii_lower(roster.campaign);
+    const bool arulco = campaign.compare(0, 7, "tracona") != 0 && campaign.compare(0, 3, "ub-") != 0;
+    for (const Merc &m : roster.mercs) {
+      if (!m.dead) continue;
+      const std::string name = ascii_lower(m.name);
+      if (name == "miguel" || (arulco && m.id == 57)) gubFact[FACT_PLAYER_IMPORTED_SAVE_MIGUEL_DEAD] = TRUE;
+      if (name == "fatima" || name == "pacos" || (arulco && (m.id == 101 || m.id == 114)))
+        gubFact[FACT_PLAYER_IMPORTED_SAVE_FATIMA_OR_PACOS_DEAD] = TRUE;
+      if (name == "carlos" || (arulco && m.id == 58)) gubFact[FACT_PLAYER_IMPORTED_SAVE_CARLOS_DEAD] = TRUE;
+      if (name == "ira" || (arulco && m.id == 66)) gubFact[FACT_PLAYER_IMPORTED_SAVE_IRA_DEAD] = TRUE;
+      if (name == "dimitri" || (arulco && m.id == 60)) gubFact[FACT_PLAYER_IMPORTED_SAVE_DIMITRI_DEAD] = TRUE;
+      if (name == "mary" || (arulco && m.id == 119)) gubFact[FACT_IMPORTED_SAVE_AND_MARY_WAS_DEAD] = TRUE;
+      if (!revive_dead && (name == "biff" || m.id == 40)) gJa25SaveStruct.fBiffWasKilledWhenImportingSave = TRUE;
+    }
+  };
+  scan(raw);
+  for (const CampaignRoster &roster : raw.waiting) scan(roster);
+  fprintf(stderr, "[ja2n] ngplus: UB veteran import facts applied (biff_dead=%d, miguel_dead=%d, fatima_or_pacos_dead=%d, carlos_dead=%d, ira_dead=%d, dimitri_dead=%d, mary_dead=%d)\n",
+          (int)gJa25SaveStruct.fBiffWasKilledWhenImportingSave, (int)gubFact[FACT_PLAYER_IMPORTED_SAVE_MIGUEL_DEAD],
+          (int)gubFact[FACT_PLAYER_IMPORTED_SAVE_FATIMA_OR_PACOS_DEAD], (int)gubFact[FACT_PLAYER_IMPORTED_SAVE_CARLOS_DEAD],
+          (int)gubFact[FACT_PLAYER_IMPORTED_SAVE_IRA_DEAD], (int)gubFact[FACT_PLAYER_IMPORTED_SAVE_DIMITRI_DEAD],
+          (int)gubFact[FACT_IMPORTED_SAVE_AND_MARY_WAS_DEAD]);
+}
+#endif
 int remap_item(int id) {
   if (!g_have_item_names) return id;
   auto it = g_item_remap.find(id);
@@ -791,11 +824,14 @@ void ja2n_ngplus_new_game() {
     for (Merc &m : c.mercs)
       if (!m.dead) m.arrival_days = 1;
   }
-  resolve_roster(c);
   Choices ch; std::string cerr;
   const char *em = getenv("JA2N_NGPLUS_MONEY"), *ed = getenv("JA2N_NGPLUS_DEAD");
   std::string im = em ? em : ja2n_native_ini("ngplus_money"), id = ed ? ed : ja2n_native_ini("ngplus_dead");
   if (!parse_choices(im.c_str(), id.c_str(), &ch, &cerr)) fprintf(stderr, "[ja2n] ngplus: %s (default used)\n", cerr.c_str());
+#ifdef JA2UB
+  apply_ub_import_facts(c, ch.revive_dead);
+#endif
+  resolve_roster(c);
   const int cash_carried = carried_money(c, ch);
   g_active = true; g_state = std::move(c); g_state.run = std::min(g_state.run + 1, 1000000);
   int dead = 0, imps = 0, arriving = 0, pend = 0, revived = 0, risen = 0;
