@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: supply fallback dealer food staples.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -17,6 +18,7 @@
 	#include "ShopKeeper Interface.h"
 	#include "connect.h"
 #endif
+#include "Food.h"
 
 
 //forward declarations of common classes to eliminate includes
@@ -704,99 +706,100 @@ INT8	GetMaxItemAmount( DEALER_POSSIBLE_INV *pInv, UINT16 usItemIndex );
 
 INT8 GetDealersMaxItemAmount( UINT8 ubDealerID, UINT16 usItemIndex )
 {
+	INT8 bMax;
 	switch( ubDealerID )
 	{
 	
 #ifdef JA2UB
 		case ARMS_DEALER_BETTY:
-			return( GetMaxItemAmount( gBettyInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gBettyInventory, usItemIndex );
 			break;
 #endif			
   // Ja25: Not in exp.
 		case ARMS_DEALER_TONY:
-			return( GetMaxItemAmount( gTonyInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gTonyInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_FRANK:
-			return( GetMaxItemAmount( gFrankInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gFrankInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_MICKY:
-			return( GetMaxItemAmount( gMickyInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gMickyInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_ARNIE:
-			return( GetMaxItemAmount( gArnieInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gArnieInventory, usItemIndex );
 			break;
 #ifdef JA2UB
 		case ARMS_DEALER_RAUL:
-			return( GetMaxItemAmount( gRaulInventory, usItemIndex ) ); //
+			bMax = GetMaxItemAmount( gRaulInventory, usItemIndex ); //
 			break;
 #else			
 		case ARMS_DEALER_PERKO:
-			return( GetMaxItemAmount( gPerkoInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gPerkoInventory, usItemIndex );
 			break;
 #endif
 		case ARMS_DEALER_KEITH:
-			return( GetMaxItemAmount( gKeithInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gKeithInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_BAR_BRO_1:
-			return( GetMaxItemAmount( gHerveInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gHerveInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_BAR_BRO_2:
-			return( GetMaxItemAmount( gPeterInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gPeterInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_BAR_BRO_3:
-			return( GetMaxItemAmount( gAlbertoInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gAlbertoInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_BAR_BRO_4:
-			return( GetMaxItemAmount( gCarloInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gCarloInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_JAKE:
-			return( GetMaxItemAmount( gJakeInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gJakeInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_FRANZ:
-			return( GetMaxItemAmount( gFranzInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gFranzInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_HOWARD:
-			return( GetMaxItemAmount( gHowardInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gHowardInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_SAM:
-			return( GetMaxItemAmount( gSamInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gSamInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_FREDO:
-			return( GetMaxItemAmount( gFredoInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gFredoInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_GABBY:
-			return( GetMaxItemAmount( gGabbyInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gGabbyInventory, usItemIndex );
 			break;
 #ifdef JA2UB
 			//no ub
 #else
 		case ARMS_DEALER_DEVIN:
-			return( GetMaxItemAmount( gDevinInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gDevinInventory, usItemIndex );
 			break;
 #endif
 		case ARMS_DEALER_ELGIN:
-			return( GetMaxItemAmount( gElginInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gElginInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_MANNY:
-			return( GetMaxItemAmount( gMannyInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gMannyInventory, usItemIndex );
 			break;
 
 		case ARMS_DEALER_TINA:
-			return( GetMaxItemAmount( gTinaInventory, usItemIndex ) );
+			bMax = GetMaxItemAmount( gTinaInventory, usItemIndex );
 			break;
 
 		default:
@@ -804,13 +807,92 @@ INT8 GetDealersMaxItemAmount( UINT8 ubDealerID, UINT16 usItemIndex )
 				if ( ubDealerID < NUM_ARMS_DEALERS )
 				{
 					UINT8 additionaldealernumber = ubDealerID - ARMS_DEALER_ADDITIONAL_1;
-					return( GetMaxItemAmount( gArmsDealerAdditional[additionaldealernumber], usItemIndex ) );
+					bMax = GetMaxItemAmount( gArmsDealerAdditional[additionaldealernumber], usItemIndex );
+					break;
 				}
 			}
 			Assert( FALSE );
 			return( 0 );
 			break;
 	}
+	if ( bMax == NO_DEALER_ITEM )
+	{
+		bMax = GetFallbackDealerFoodMaxAmount( ubDealerID, usItemIndex );
+	}
+	return bMax;
+
+}
+
+
+BOOLEAN DealerHasExplicitInventoryEntry( UINT8 ubDealerID, UINT16 usItemIndex )
+{
+	const DEALER_POSSIBLE_INV *pDealerInv = GetPointerToDealersPossibleInventory( ubDealerID );
+	if ( pDealerInv == NULL )
+	{
+		return FALSE;
+	}
+
+	for ( ; pDealerInv->sItemIndex != LAST_DEALER_ITEM; ++pDealerInv )
+	{
+		if ( pDealerInv->sItemIndex == usItemIndex )
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+
+INT8 GetFallbackDealerFoodMaxAmount( UINT8 ubDealerID, UINT16 usItemIndex )
+{
+	if ( gGameOptions.fFoodSystem && usItemIndex > 0 && usItemIndex < MAXITEMS &&
+		Item[usItemIndex].foodtype > 0 && Item[usItemIndex].foodtype < FOOD_TYPE_MAX &&
+		!DealerHasExplicitInventoryEntry( ubDealerID, usItemIndex ) )
+	{
+		switch ( ubDealerID )
+		{
+#ifdef JA2UB
+			case ARMS_DEALER_BETTY:
+				switch ( usItemIndex )
+				{
+					case 214: return 4; case 1544: return 4; case 1545: return 6;
+					case 1546: return 4; case 1553: return 8; case 1554: return 6;
+					case 1555: return 6; case 1558: return 6; case 1569: return 1;
+					case 1570: return 10; case 1571: return 6; case 1575: return 4;
+				}
+				break;
+			case ARMS_DEALER_RAUL:
+				switch ( usItemIndex )
+				{
+					case 214: return 2; case 1544: return 3; case 1545: return 4;
+					case 1546: return 3; case 1570: return 6;
+				}
+				break;
+#endif
+			case ARMS_DEALER_KEITH: case ARMS_DEALER_JAKE: case ARMS_DEALER_FRANZ:
+			case ARMS_DEALER_HOWARD: case ARMS_DEALER_TINA:
+				switch ( usItemIndex )
+				{
+					case 214: return 3; case 1544: return 4; case 1545: return 4;
+					case 1553: return 6; case 1555: return 6; case 1558: return 6;
+					case 1570: return 8;
+					case 1569:
+						if ( ubDealerID == ARMS_DEALER_KEITH || ubDealerID == ARMS_DEALER_JAKE ) return 1;
+						break;
+				}
+				break;
+			case ARMS_DEALER_FRANK: case ARMS_DEALER_BAR_BRO_1: case ARMS_DEALER_BAR_BRO_2:
+			case ARMS_DEALER_BAR_BRO_3: case ARMS_DEALER_BAR_BRO_4: case ARMS_DEALER_ELGIN:
+			case ARMS_DEALER_MANNY:
+				switch ( usItemIndex )
+				{
+					case 1549: return 4; case 1550: return 4; case 1553: return 4;
+					case 1558: return 4; case 1570: return 6; case 1575: return 4;
+				}
+				break;
+		}
+	}
+	return NO_DEALER_ITEM;
 }
 
 

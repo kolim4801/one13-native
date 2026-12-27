@@ -19,6 +19,7 @@
 #include "campaign_profiles.h"
 #include "Soldier Profile.h"
 #include "Soldier Control.h"
+#include "Interface.h"
 #include "Item Types.h"
 #include "Overhead.h"
 #include "Items.h"
@@ -340,10 +341,15 @@ bool load_blob(const Merc &m, MERCPROFILESTRUCT *dst) {
   return ok;
 }
 
+bool hireable(int id) {
+  return id >= 0 && id < NUM_PROFILES &&
+      (gProfilesAIM[id].ProfilId == id || gProfilesMERC[id].ProfilId == id || gProfilesIMP[id].ProfilId == id);
+}
+
 Merc export_profile(int id, SOLDIERTYPE *s) {
   MERCPROFILESTRUCT &p = gMercProfiles[id];
   Merc m; m.id = id; m.dead = p.bMercStatus == MERC_IS_DEAD || (s && s->stats.bLife <= 0); m.imp = gProfilesIMP[id].ProfilId == id;
-  m.rpc = (p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED) != 0;
+  m.rpc = !hireable(id);
   if (ja2n::coop::Arbiter *a = ja2n_coop_arbiter()) m.owner = a->owner(id);  // CO-13: co-op player 1..6, 0 = none
   m.level = p.bExpLevel < 1 ? 1 : p.bExpLevel > 10 ? 10 : p.bExpLevel;
   const INT8 st[kStats] = {p.bLife, p.bLifeMax, p.bAgility, p.bDexterity, p.bStrength, p.bLeadership, p.bWisdom,
@@ -358,7 +364,7 @@ Merc export_profile(int id, SOLDIERTYPE *s) {
   m.character = p.bCharacterTrait; m.name = utf8(p.zNickname, NICKNAME_LENGTH);
   if (!m.imp) m.full_name = utf8(p.zName, NAME_LENGTH);
   if (m.imp) { m.blob = profile_blob(p); m.blob_ver = SAVE_GAME_VERSION; }
-  if (s && s->bActive && s->bTeam == gbPlayerNum && !m.dead) {
+  if (hireable(id) && s && s->bActive && s->bTeam == gbPlayerNum && !m.dead) {
     const int64_t minutesLeft = static_cast<int64_t>(s->iEndofContractTime) - GetWorldTotalMin();
     const int64_t daysLeft = (minutesLeft + 1439) / 1440;
     m.arrival_days = static_cast<int>(std::min<int64_t>(std::max<int64_t>(daysLeft, 1), kMaxArrivalContractDays));
@@ -375,9 +381,6 @@ bool valid_item(int id) {
   if (id <= 0 || (UINT32)id >= gMAXITEMS_READ || id >= MAXITEMS) return false;
   const UINT32 item_class = Item[id].usItemClass;
   return item_class != 0 && item_class != IC_NONE;  // Items.xml leaves unpopulated slots zeroed
-}
-bool hireable(int id) {
-  return gProfilesAIM[id].ProfilId == id || gProfilesMERC[id].ProfilId == id || gProfilesIMP[id].ProfilId == id;
 }
 
 void remap_objects(std::vector<Obj> &objects, int depth = 0) {
@@ -444,15 +447,15 @@ CarryOver build_export_carryover(const char *campaign_id_override = nullptr, boo
   if (const char *ids = getenv("JA2N_NGPLUS_EXPORT_IDS")) { std::stringstream in(ids); std::string t;
     while (std::getline(in, t, ',')) { int v = atoi(t.c_str()); if (v >= 0 && v < NUM_PROFILES) force[v] = true; } }
   for (int id = 0; id < NUM_PROFILES; ++id) {
+    if (boarded_profiles && !hireable(id)) continue;
     const bool boarded = boarded_profiles &&
         std::find(boarded_profiles, boarded_profiles + boarded_count, id) != boarded_profiles + boarded_count;
     const Merc *pend = g_active ? pending(id) : nullptr;
     const bool awaiting_arrival = pend && pend->arrival_days > 0;
-    if (boarded_profiles && !boarded && !hireable(id) && !awaiting_arrival) continue;
     MERCPROFILESTRUCT &p = gMercProfiles[id];
     SOLDIERTYPE *s = FindSoldierByProfileID((UINT8)id, TRUE);
-    const bool rpc = (p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED) != 0;
     const bool dead = p.bMercStatus == MERC_IS_DEAD || (s && s->stats.bLife <= 0);
+    if (!force[id] && !hireable(id) && !dead && !(pend && !pend->dead) && !(p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED)) continue;
     // Keep casualties and evacuees still awaiting placement from an earlier handoff.
     if (boarded_profiles && !boarded && !dead && !awaiting_arrival && !(pend && pend->dead)) continue;
     Merc m;
@@ -462,7 +465,7 @@ CarryOver build_export_carryover(const char *campaign_id_override = nullptr, boo
     } else if (pend && (pend->dead || !s)) {
       m = *pend;
       remap_inventory(m);
-    } else if (force[id] || s || rpc || p.usTotalDaysServed || (dead && hireable(id)))
+    } else if (force[id] || s || (p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED) || p.usTotalDaysServed || dead)
       m = export_profile(id, s);
     else continue;  // unused I.M.P. template slots and never-hired mercs stay out
     c.mercs.push_back(m);
@@ -642,7 +645,12 @@ bool restore_imp_identity(const Merc &m) {
     p.ubFaceIndex = t->ubFaceIndex; p.usEyesX = t->usEyesX; p.usEyesY = t->usEyesY; p.usMouthX = t->usMouthX; p.usMouthY = t->usMouthY;
     memcpy(p.PANTS, t->PANTS, sizeof p.PANTS); memcpy(p.VEST, t->VEST, sizeof p.VEST);
     memcpy(p.SKIN, t->SKIN, sizeof p.SKIN); memcpy(p.HAIR, t->HAIR, sizeof p.HAIR);
-    p.bSex = t->bSex; p.ubBodyType = t->ubBodyType; p.uiBodyTypeSubFlags = t->uiBodyTypeSubFlags; p.usBackground = t->usBackground;
+    p.bSex = t->bSex; p.ubBodyType = t->ubBodyType; p.uiBodyTypeSubFlags = t->uiBodyTypeSubFlags;
+    if (t->usBackground < NUM_BACKGROUND &&
+        (zBackground[t->usBackground].szShortName[0] != 0 || zBackground[t->usBackground].szName[0] != 0))
+      p.usBackground = t->usBackground;
+    else
+      p.usBackground = 0;
     p.bSexist = t->bSexist; p.bRacist = t->bRacist; p.bRace = t->bRace; p.bNationality = t->bNationality;
     p.bHatedNationality = t->bHatedNationality; p.bHatedNationalityCareLevel = t->bHatedNationalityCareLevel;
     p.bAttitude = t->bAttitude; p.bAppearance = t->bAppearance; p.bAppearanceCareLevel = t->bAppearanceCareLevel;
@@ -751,13 +759,11 @@ void resolve_roster(CarryOver &carry) {
     profiles.push_back({gProfilesIMP[id].ProfilId == id, utf8(p.zNickname, NICKNAME_LENGTH),
                         utf8(p.zName, NAME_LENGTH)});
   }
+  std::vector<RosterProfile> cross_campaign_profiles = profiles;
+  for (int id = 0; id < NUM_PROFILES; ++id)
+    if (!hireable(id)) cross_campaign_profiles[id] = {};
   // A cross-campaign contract for Skitz keeps the shared agency identity.
-  // Same-campaign returns still match their original agency or story slot.
-  std::vector<RosterProfile> cross_campaign_profiles;
-  if (UrbanChaosHasSkitzAliases()) {
-    cross_campaign_profiles = profiles;
-    cross_campaign_profiles[urbanChaosSkitzProfile] = {};
-  }
+  if (UrbanChaosHasSkitzAliases()) cross_campaign_profiles[urbanChaosSkitzProfile] = {};
   auto waiting = std::move(carry.waiting);
   auto primary = std::move(static_cast<CampaignRoster &>(carry));
   static_cast<CampaignRoster &>(carry) = CampaignRoster();
@@ -769,13 +775,20 @@ void resolve_roster(CarryOver &carry) {
   auto merge_roster = [&](CampaignRoster &source, bool was_waiting) {
     if (source.mercs.empty()) return;
     const bool same_campaign = source.campaign == carry.campaign;
-    const auto &target = same_campaign || cross_campaign_profiles.empty() ? profiles : cross_campaign_profiles;
+    const auto &target = same_campaign ? profiles : cross_campaign_profiles;
     const auto matches = match_profiles(source.mercs, target, same_campaign);
     rebuild_item_remap(source, carry.items);
     std::vector<Merc> deferred;
     for (size_t i = 0; i < source.mercs.size(); ++i) {
       Merc &merc = source.mercs[i];
       const int id = matches[i];
+      if (!same_campaign && (merc.rpc || (id >= 0 && !hireable(id)))) {
+        fprintf(stderr, "[ja2n] ngplus: keeping story character %s in reserve for %s\n", merc.name.c_str(), source.campaign.c_str());
+        merc.arrival_days = 0;
+        deferred.push_back(std::move(merc));
+        continue;
+      }
+      if (same_campaign && id >= 0 && !hireable(id)) merc.arrival_days = 0;
       if (id < 0) {
         fprintf(stderr, "[ja2n] ngplus: keeping %s (profile %d from %s) for a compatible campaign\n",
                 merc.name.c_str(), merc.id, source.campaign.c_str());
@@ -822,7 +835,7 @@ void ja2n_ngplus_new_game() {
   if (std::none_of(c.mercs.begin(), c.mercs.end(), [](const Merc &m) { return m.arrival_days > 0; }) &&
       is_chopper_export(path)) {
     for (Merc &m : c.mercs)
-      if (!m.dead) m.arrival_days = 1;
+      if (!m.dead && !m.rpc) m.arrival_days = 1;
   }
   Choices ch; std::string cerr;
   const char *em = getenv("JA2N_NGPLUS_MONEY"), *ed = getenv("JA2N_NGPLUS_DEAD");
@@ -844,6 +857,11 @@ void ja2n_ngplus_new_game() {
     if (m.id < 0 || m.id >= NUM_PROFILES) continue;  // parser allows 0..254; guard against a smaller NUM_PROFILES
     if (m.dead && !hireable(m.id)) { back.push_back(m.id); ++revived; continue; }  // story characters return (quest facts)
     if (m.dead) { gMercProfiles[m.id].bMercStatus = MERC_IS_DEAD; ++dead; continue; }
+    if (!hireable(m.id)) {
+      if (!m.rpc) { back.push_back(m.id); continue; }
+      ++pend;
+      continue;
+    }
     if (!m.imp && !m.arrival_days) { ++pend; continue; }
     if (SOLDIERTYPE *existing = FindSoldierByProfileID(static_cast<UINT8>(m.id), TRUE)) {
       ja2n_ngplus_on_join(existing);
@@ -896,13 +914,14 @@ void ja2n_ngplus_new_game() {
 
 // HireMerc / RecruitRPC / RecruitEPC, after the soldier exists on the player team.
 void ja2n_ngplus_on_join(SOLDIERTYPE *s) {
-  if (!g_active || !s || s->ubProfile >= NUM_PROFILES) return;
+  if (!g_active || !s || s->ubProfile >= NUM_PROFILES || s->ubWhatKindOfMercAmI == MERC_TYPE__EPC) return;
   const Merc *m = pending(s->ubProfile); if (!m || m->dead) return;
   Merc copy = *m; apply(copy, s); drop_pending(copy.id);
   fprintf(stderr, "[ja2n] ngplus: carried record applied to %d (level %d)\n", copy.id, copy.level);
 }
 
 bool ja2n_ngplus_pending_arrival(UINT8 profile) {
+  if (!hireable(profile)) return false;
   const Merc *m = g_active ? pending(profile) : nullptr;
   return m && !m->dead && m->arrival_days > 0;
 }

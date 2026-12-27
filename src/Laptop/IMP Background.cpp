@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: validate background choices and tooltips and apply new traits only in the new trait system.
 // Modified 2026-12-16 by the JA2 Native Port contributors: format background names and descriptions as bounded strings.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
@@ -311,7 +312,7 @@ void HandleIMPBackgroundAnswers( UINT16 uiSkillPressed )
 	}
 
 	//make sure its a valid skill
-	if( uiSkillPressed > IMP_BACKGROUND_DISPLAYED_CHOICES )
+	if( uiSkillPressed >= IMP_BACKGROUND_DISPLAYED_CHOICES )
 	{
 		Assert( 0 );
 		return;
@@ -465,51 +466,51 @@ BOOLEAN CameBackToBackgroundPageButNotFinished()
 
 void AssignBackgroundHelpText( UINT16 ubNumber, MOUSE_REGION* pMouseregion )
 {
-	CHAR16	apStr[ 4500 ];
-	CHAR16	atStr[  260 ];
-
-	swprintf( apStr, u"" );
-	
-	if ( ubNumber )
+	if ( ubNumber == 0 || ubNumber >= NUM_BACKGROUND )
 	{
-		swprintf(atStr, sizeof(atStr) / sizeof(atStr[0]), u"%s", zBackground[ ubNumber ].szName );
-		wcscat( apStr, atStr );
-		wcscat( apStr, u"\n" );
+		CHAR16 emptyText[] = u"";
+		SetRegionFastHelpText( pMouseregion, emptyText );
+		return;
+	}
 
-		swprintf(atStr, sizeof(atStr) / sizeof(atStr[0]), u"%s", zBackground[ ubNumber ].szDescription );
-		wcscat( apStr, atStr );
-		wcscat( apStr, u"\n" );
+	CHAR16 apStr[4500] = {};
+	CHAR16 atStr[260];
 
-		// ability description
-		for ( UINT8 i = 0; i < BACKGROUND_FLAG_MAX; ++i)
+	swprintf(atStr, sizeof(atStr) / sizeof(atStr[0]), u"%s", zBackground[ ubNumber ].szName );
+	wcscat( apStr, atStr );
+	wcscat( apStr, u"\n" );
+
+	swprintf(atStr, sizeof(atStr) / sizeof(atStr[0]), u"%s", zBackground[ ubNumber ].szDescription );
+	wcscat( apStr, atStr );
+	wcscat( apStr, u"\n" );
+
+	// ability description
+	for ( UINT8 i = 0; i < BACKGROUND_FLAG_MAX; ++i)
+	{
+		// some properties are hidden
+		if ( ((UINT64)1 << i) & BACKGROUND_HIDDEN_FLAGS )
+			continue;
+
+		if ( zBackground[ ubNumber ].uiFlags & ((UINT64)1 << i) )
 		{
-			// some properties are hidden
-			if ( ((UINT64)1 << i) & BACKGROUND_HIDDEN_FLAGS )
-				continue;
-
-			if ( zBackground[ ubNumber ].uiFlags & ((UINT64)1 << i) )
-			{
-				swprintf(atStr, szBackgroundText_Flags[ i ] );
-				wcscat( apStr, atStr );
-			}
-		}
-
-		for ( UINT8 i = 0; i < BG_MAX; ++i)
-		{
-			if ( BG_DISLIKEBG == i && zBackground[ubNumber].value[i] )
-			{
-				swprintf( atStr, szBackgroundText_Value[i] );
-				wcscat( apStr, atStr );
-			}
-			else if ( zBackground[ ubNumber ].value[i] )
-			{
-				swprintf(atStr, szBackgroundText_Value[ i ], zBackground[ ubNumber ].value[i] > 0 ? u"+" : u"", zBackground[ ubNumber ].value[i] );
-				wcscat( apStr, atStr );
-			}
+			swprintf(atStr, u"%s", szBackgroundText_Flags[ i ] );
+			wcscat( apStr, atStr );
 		}
 	}
-	else
-		return;
+
+	for ( UINT8 i = 0; i < BG_MAX; ++i)
+	{
+		if ( BG_DISLIKEBG == i && zBackground[ubNumber].value[i] )
+		{
+			swprintf( atStr, u"%s", szBackgroundText_Value[i] );
+			wcscat( apStr, atStr );
+		}
+		else if ( zBackground[ ubNumber ].value[i] )
+		{
+			swprintf(atStr, szBackgroundText_Value[ i ], zBackground[ ubNumber ].value[i] > 0 ? u"+" : u"", zBackground[ ubNumber ].value[i] );
+			wcscat( apStr, atStr );
+		}
+	}
 
 	// Set region help text
 	SetRegionFastHelpText( pMouseregion, apStr );
@@ -529,7 +530,7 @@ void UpdateDisplaySkills( BOOLEAN fIncrease )
 	UINT16 tmparray[NUM_BACKGROUND];
 	UINT16 arraycounter = 0;
 	UINT16 found = 0;
-	for (UINT16 ubCnt = 0; ubCnt<num_found_background + 1; ++ubCnt )
+	for (UINT16 ubCnt = 0; ubCnt < NUM_BACKGROUND && ubCnt <= num_found_background; ++ubCnt)
 	{
 		if ( IsBackGroundAllowed(ubCnt) )
 		{
@@ -587,7 +588,8 @@ extern INT32 SkillsList[ ATTITUDE_LIST_SIZE ];
 
 BOOLEAN IsBackGroundAllowed( UINT16 ubNumber )
 {
-	if ( !ubNumber  )
+	if ( ubNumber == 0 || ubNumber >= NUM_BACKGROUND ||
+		 (zBackground[ubNumber].szShortName[0] == 0 && zBackground[ubNumber].szName[0] == 0) )
 		return FALSE;
 
 	// some backgrounds are only allowed to specific genders. Set both to forbid a background from ever showing up in IMP creation (for merc-specific backgrounds)
@@ -596,64 +598,67 @@ BOOLEAN IsBackGroundAllowed( UINT16 ubNumber )
 	else if ( !fCharacterIsMale && zBackground[ ubNumber ].uiFlags & BACKGROUND_NO_FEMALE )
 		return FALSE;
 
-	if ( SkillsList[0] == HEAVY_WEAPONS_NT || SkillsList[1] == HEAVY_WEAPONS_NT || SkillsList[2] == HEAVY_WEAPONS_NT )
+	if ( gGameOptions.fNewTraitSystem )
 	{
-		if ( zBackground[ ubNumber ].value[BG_ARTILLERY] > 0 )
-			return FALSE;
-	}
+		if ( SkillsList[0] == HEAVY_WEAPONS_NT || SkillsList[1] == HEAVY_WEAPONS_NT || SkillsList[2] == HEAVY_WEAPONS_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_ARTILLERY] > 0 )
+				return FALSE;
+		}
 
-	if ( SkillsList[0] == SNIPER_NT || SkillsList[1] == SNIPER_NT || SkillsList[2] == SNIPER_NT )
-	{
-		if ( zBackground[ ubNumber ].value[BG_PERC_CTH_MAX] < 0 )
-			return FALSE;
-	}
+		if ( SkillsList[0] == SNIPER_NT || SkillsList[1] == SNIPER_NT || SkillsList[2] == SNIPER_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_PERC_CTH_MAX] < 0 )
+				return FALSE;
+		}
 
-	if ( SkillsList[0] == RANGER_NT || SkillsList[1] == RANGER_NT || SkillsList[2] == RANGER_NT )
-	{
-		if ( zBackground[ ubNumber ].value[BG_PERC_CAMO] < 0 )
-			return FALSE;
-	}
-	
-	if ( SkillsList[0] == MARTIAL_ARTS_NT || SkillsList[1] == MARTIAL_ARTS_NT || SkillsList[2] == MARTIAL_ARTS_NT )
-	{
-		if ( zBackground[ ubNumber ].value[BG_PERC_DAMAGE_MELEE] < 0 )
-			return FALSE;
-	}
+		if ( SkillsList[0] == RANGER_NT || SkillsList[1] == RANGER_NT || SkillsList[2] == RANGER_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_PERC_CAMO] < 0 )
+				return FALSE;
+		}
 
-	if ( SkillsList[0] == TECHNICIAN_NT || SkillsList[1] == TECHNICIAN_NT || SkillsList[2] == TECHNICIAN_NT )
-	{
-		if ( zBackground[ ubNumber ].value[MECHANICAL] < 0 )
-			return FALSE;
-	}
+		if ( SkillsList[0] == MARTIAL_ARTS_NT || SkillsList[1] == MARTIAL_ARTS_NT || SkillsList[2] == MARTIAL_ARTS_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_PERC_DAMAGE_MELEE] < 0 )
+				return FALSE;
+		}
 
-	if ( SkillsList[0] == DOCTOR_NT || SkillsList[1] == DOCTOR_NT || SkillsList[2] == DOCTOR_NT )
-	{
-		if ( zBackground[ ubNumber ].value[MEDICAL] < 0 )
-			return FALSE;
-	}
+		if ( SkillsList[0] == TECHNICIAN_NT || SkillsList[1] == TECHNICIAN_NT || SkillsList[2] == TECHNICIAN_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_MECHANICAL] < 0 )
+				return FALSE;
+		}
 
-	if ( SkillsList[0] == MELEE_NT || SkillsList[1] == MELEE_NT || SkillsList[2] == MELEE_NT )
-	{
-		if ( zBackground[ ubNumber ].value[BG_PERC_CTH_BLADE] < 0 )
-			return FALSE;
-	}
+		if ( SkillsList[0] == DOCTOR_NT || SkillsList[1] == DOCTOR_NT || SkillsList[2] == DOCTOR_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_MEDICAL] < 0 )
+				return FALSE;
+		}
 
-	if ( SkillsList[0] == STEALTHY_NT || SkillsList[1] == STEALTHY_NT || SkillsList[2] == STEALTHY_NT )
-	{
-		if ( zBackground[ ubNumber ].value[BG_PERC_STEALTH] < 0 )
-			return FALSE;
-	}
+		if ( SkillsList[0] == MELEE_NT || SkillsList[1] == MELEE_NT || SkillsList[2] == MELEE_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_PERC_CTH_BLADE] < 0 )
+				return FALSE;
+		}
 
-	if ( SkillsList[0] == ATHLETICS_NT || SkillsList[1] == ATHLETICS_NT || SkillsList[2] == ATHLETICS_NT )
-	{
-		if ( zBackground[ ubNumber ].value[BG_PERC_SPEED_RUNNING] < 0 )
-			return FALSE;
-	}
-		
-	if ( SkillsList[0] == DEMOLITIONS_NT || SkillsList[1] == DEMOLITIONS_NT || SkillsList[2] == DEMOLITIONS_NT )
-	{
-		if ( zBackground[ ubNumber ].value[EXPLOSIVE_ASSIGN] < 0 )
-			return FALSE;
+		if ( SkillsList[0] == STEALTHY_NT || SkillsList[1] == STEALTHY_NT || SkillsList[2] == STEALTHY_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_PERC_STEALTH] < 0 )
+				return FALSE;
+		}
+
+		if ( SkillsList[0] == ATHLETICS_NT || SkillsList[1] == ATHLETICS_NT || SkillsList[2] == ATHLETICS_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_PERC_SPEED_RUNNING] < 0 )
+				return FALSE;
+		}
+
+		if ( SkillsList[0] == DEMOLITIONS_NT || SkillsList[1] == DEMOLITIONS_NT || SkillsList[2] == DEMOLITIONS_NT )
+		{
+			if ( zBackground[ ubNumber ].value[BG_EXPLOSIVE_ASSIGN] < 0 )
+				return FALSE;
+		}
 	}
 
 	switch ( iPersonality )
@@ -677,11 +682,11 @@ BOOLEAN IsBackGroundAllowed( UINT16 ubNumber )
 			return FALSE;
 		break;
 	case FORGETFUL:
-		if ( zBackground[ ubNumber ].value[LEADERSHIP] > 0 )
+		if ( zBackground[ ubNumber ].value[BG_LEADERSHIP] > 0 )
 			return FALSE;
 		break;
 	case PSYCHO:
-		if ( zBackground[ ubNumber ].value[LEADERSHIP] > 0 )
+		if ( zBackground[ ubNumber ].value[BG_LEADERSHIP] > 0 )
 			return FALSE;
 		break;
 	default:
@@ -696,7 +701,7 @@ BOOLEAN IsBackGroundAllowed( UINT16 ubNumber )
 			return FALSE;
 		break;
 	case CHAR_TRAIT_LONER:
-		if ( zBackground[ ubNumber ].value[LEADERSHIP] > 0 )
+		if ( zBackground[ ubNumber ].value[BG_LEADERSHIP] > 0 )
 			return FALSE;
 		break;
 	case CHAR_TRAIT_OPTIMIST:

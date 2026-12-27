@@ -64,6 +64,7 @@
    "TableData/Items/Armours.xml",
    "TableData/Items/Explosives.xml",
    "TableData/MercProfiles.xml",
+   "TableData/Backgrounds.xml",
    "TableData/AIMAvailability.xml",
    "TableData/MercAvailability.xml",
    "TableData/MercOpinions.xml",
@@ -84,6 +85,7 @@
   "USE_ENEMY_ARMY_XMLS": "Campaign Settings",
   "MAKE_STRATEGIC_MOVEMENT_COSTS": "Campaign Settings",
   "LINK_BOBBY": "Laptop Settings",
+  "BOBBY_SITE_ACCESSED": "Laptop Settings",
   "LINK_INSURANCE": "Laptop Settings",
   "LINK_FUNERAL": "Laptop Settings"
  },
@@ -168,6 +170,7 @@
     "USE_ENEMY_ARMY_XMLS": "TRUE",
     "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
     "LINK_BOBBY": "TRUE",
+    "BOBBY_SITE_ACCESSED": "TRUE",
     "LINK_INSURANCE": "TRUE",
     "LINK_FUNERAL": "TRUE"
    },
@@ -202,6 +205,7 @@
     "USE_ENEMY_ARMY_XMLS": "TRUE",
     "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
     "LINK_BOBBY": "TRUE",
+    "BOBBY_SITE_ACCESSED": "TRUE",
     "LINK_INSURANCE": "TRUE",
     "LINK_FUNERAL": "TRUE"
    },
@@ -238,6 +242,7 @@
     "USE_ENEMY_ARMY_XMLS": "TRUE",
     "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
     "LINK_BOBBY": "TRUE",
+    "BOBBY_SITE_ACCESSED": "TRUE",
     "LINK_INSURANCE": "TRUE",
     "LINK_FUNERAL": "TRUE"
    },
@@ -273,6 +278,7 @@
     "USE_ENEMY_ARMY_XMLS": "TRUE",
     "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
     "LINK_BOBBY": "TRUE",
+    "BOBBY_SITE_ACCESSED": "TRUE",
     "LINK_INSURANCE": "TRUE",
     "LINK_FUNERAL": "TRUE"
    },
@@ -308,6 +314,7 @@
     "USE_ENEMY_ARMY_XMLS": "TRUE",
     "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
     "LINK_BOBBY": "TRUE",
+    "BOBBY_SITE_ACCESSED": "TRUE",
     "LINK_INSURANCE": "TRUE",
     "LINK_FUNERAL": "TRUE"
    },
@@ -343,6 +350,7 @@
     "USE_ENEMY_ARMY_XMLS": "TRUE",
     "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
     "LINK_BOBBY": "TRUE",
+    "BOBBY_SITE_ACCESSED": "TRUE",
     "LINK_INSURANCE": "TRUE",
     "LINK_FUNERAL": "TRUE"
    },
@@ -804,6 +812,7 @@
     "USE_ENEMY_ARMY_XMLS": "TRUE",
     "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
     "LINK_BOBBY": "TRUE",
+    "BOBBY_SITE_ACCESSED": "TRUE",
     "LINK_INSURANCE": "TRUE",
     "LINK_FUNERAL": "TRUE"
    },
@@ -841,6 +850,7 @@
     "USE_ENEMY_ARMY_XMLS": "TRUE",
     "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
     "LINK_BOBBY": "TRUE",
+    "BOBBY_SITE_ACCESSED": "TRUE",
     "LINK_INSURANCE": "TRUE",
     "LINK_FUNERAL": "TRUE"
    },
@@ -878,6 +888,7 @@
     "USE_ENEMY_ARMY_XMLS": "TRUE",
     "MAKE_STRATEGIC_MOVEMENT_COSTS": "TRUE",
     "LINK_BOBBY": "TRUE",
+    "BOBBY_SITE_ACCESSED": "TRUE",
     "LINK_INSURANCE": "TRUE",
     "LINK_FUNERAL": "TRUE"
    },

@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: enable fallback dealer food staples in inventory checks.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -2143,6 +2144,11 @@ BOOLEAN DoesItemAppearInDealerInventoryList( UINT8 ubArmsDealer, UINT16 usItemIn
 		}
 
 		usCnt++;
+	}
+
+	if ( !fPurchaseFromPlayer && GetFallbackDealerFoodMaxAmount( ubArmsDealer, usItemIndex ) > 0 )
+	{
+		return TRUE;
 	}
 
 	return( FALSE );

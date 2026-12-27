@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: prevent localized XML from creating nonexistent backgrounds.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
 #else
@@ -22,7 +23,7 @@ struct
 	UINT32			maxReadDepth;
 	CHAR16 gzBackground[MAX_ENEMY_NAMES_CHARS];
 }
-typedef enemyRankParseData;
+typedef backgroundParseData;
 
 BOOLEAN localizedTextOnly_BG;
 
@@ -37,7 +38,7 @@ UINT16 num_found_background = 0;	// the correct number is set on reading the xml
 static void XMLCALL
 backgroundStartElementHandle(void *userData, const XML_Char *name, const XML_Char **atts)
 {
-	enemyRankParseData * pData = (enemyRankParseData *)userData;
+	backgroundParseData * pData = (backgroundParseData *)userData;
 
 	if(pData->currentDepth <= pData->maxReadDepth) //are we reading this element?
 	{
@@ -46,7 +47,10 @@ backgroundStartElementHandle(void *userData, const XML_Char *name, const XML_Cha
 			pData->curElement = ELEMENT_LIST;
 
 			if ( !localizedTextOnly_BG )
+			{
 				memset(pData->curArray,0,sizeof(BACKGROUND_VALUES)*pData->maxArraySize);
+				num_found_background = 0;
+			}
 
 			pData->maxReadDepth++; //we are not skipping this element
 		}
@@ -54,8 +58,7 @@ backgroundStartElementHandle(void *userData, const XML_Char *name, const XML_Cha
 		{
 			pData->curElement = ELEMENT;
 
-			if ( !localizedTextOnly_BG )
-				memset(&pData->curBackground,0,sizeof(BACKGROUND_VALUES));
+			memset(&pData->curBackground, 0, sizeof(BACKGROUND_VALUES));
 
 			pData->maxReadDepth++; //we are not skipping this element
 		}
@@ -154,7 +157,7 @@ backgroundStartElementHandle(void *userData, const XML_Char *name, const XML_Cha
 static void XMLCALL
 backgroundCharacterDataHandle(void *userData, const XML_Char *str, int len)
 {
-	enemyRankParseData * pData = (enemyRankParseData *)userData;
+	backgroundParseData * pData = (backgroundParseData *)userData;
 
 	if( (pData->currentDepth <= pData->maxReadDepth) &&
 		(strlen(pData->szCharData) < MAX_CHAR_DATA_LENGTH)
@@ -166,7 +169,7 @@ backgroundCharacterDataHandle(void *userData, const XML_Char *str, int len)
 static void XMLCALL
 backgroundEndElementHandle(void *userData, const XML_Char *name)
 {
-	enemyRankParseData * pData = (enemyRankParseData *)userData;
+	backgroundParseData * pData = (backgroundParseData *)userData;
 
 	if(pData->currentDepth <= pData->maxReadDepth) 
 	{
@@ -182,15 +185,23 @@ backgroundEndElementHandle(void *userData, const XML_Char *name)
 			{
 				if ( localizedTextOnly_BG )
 				{
-					wcscpy(pData->curArray[pData->curBackground.uiIndex].szName,pData->curBackground.szName);
-					wcscpy(pData->curArray[pData->curBackground.uiIndex].szShortName,pData->curBackground.szShortName);
-					wcscpy(pData->curArray[pData->curBackground.uiIndex].szDescription,pData->curBackground.szDescription);
+					if (pData->curArray[pData->curBackground.uiIndex].szName[0] != 0 || pData->curArray[pData->curBackground.uiIndex].szShortName[0] != 0)
+					{
+						if (pData->curBackground.szName[0] != 0)
+							wcscpy(pData->curArray[pData->curBackground.uiIndex].szName,pData->curBackground.szName);
+						if (pData->curBackground.szShortName[0] != 0)
+							wcscpy(pData->curArray[pData->curBackground.uiIndex].szShortName,pData->curBackground.szShortName);
+						if (pData->curBackground.szDescription[0] != 0)
+							wcscpy(pData->curArray[pData->curBackground.uiIndex].szDescription,pData->curBackground.szDescription);
+					}
 				}
 				else
+				{
 					pData->curArray[pData->curBackground.uiIndex] = pData->curBackground;
+					if (pData->curBackground.uiIndex > num_found_background)
+						num_found_background = pData->curBackground.uiIndex;
+				}
 			}
-		
-			num_found_background = pData->curBackground.uiIndex;	
 		}
 		else if(strcmp(name, "uiIndex") == 0)
 		{
@@ -602,7 +613,7 @@ BOOLEAN ReadInBackgrounds(STR fileName, BOOLEAN localizedVersion)
 	CHAR8 *		lpcBuffer;
 	XML_Parser	parser = XML_ParserCreate(NULL);
 
-	enemyRankParseData pData;
+	backgroundParseData pData;
 
 	DebugMsg(TOPIC_JA2, DBG_LEVEL_3, "Loading Backgrounds.xml" );
 

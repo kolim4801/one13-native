@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: provide campaign-wide cantinas for the food system.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifndef _FACILITIES_H
 #define _FACILITIES_H
@@ -79,6 +80,9 @@ void HandleRisksForSoldierFacilityAssignment( SOLDIERTYPE *pSoldier, UINT8 ubFac
 INT16 FacilityRiskResult( SOLDIERTYPE *pSoldier, UINT8 ubRiskType, UINT8 ubFacilityType, UINT8 ubAssignmentType );
 INT32 GetTotalFacilityHourlyCosts( BOOLEAN fPositive );
 
+void SnapshotXmlFacilities( void );
+BOOLEAN SectorHasXmlFacility(UINT8 ubSector);
+void EnsureCampaignCantinas( void );
 void InitFacilities();
 
 #endif

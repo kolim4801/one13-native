@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: check background and value indices in profile lookups.
 // Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists.
 // Modified 2026-12-16 by the JA2 Native Port contributors: clear native tactical overlays and guard vehicle lookups, vehicle seats, and NCTH cursor calculations.
 // Modified 2026-12-12 by the JA2 Native Port contributors: draw turn messages as tactical overlays.
@@ -72,6 +73,8 @@
 	#include "english.h"
 	#include "DisplayCover.h"
 #endif
+
+void RetryPendingPostalWorldItemsIfDue(void);
 
 #include "InterfaceItemImages.h"
 #ifdef JA2UB
@@ -5176,6 +5179,7 @@ static void RenderTopMessageOverlay(VIDEO_OVERLAY *overlay)
 
 void HandleTopMessages( )
 {
+	RetryPendingPostalWorldItemsIfDue();
 
 	// OK, is out current count > 0 ?
 	if ( gTacticalStatus.fInTopMessage )
@@ -7005,7 +7009,8 @@ BOOLEAN	HasBackgroundFlag( UINT8 usProfile, UINT64 aFlag )
 {
 	if ( gGameOptions.fBackGround && usProfile != NO_PROFILE )
 	{
-		if ( zBackground[gMercProfiles[usProfile].usBackground].uiFlags & aFlag )
+		const UINT16 usBg = gMercProfiles[usProfile].usBackground;
+		if ( usBg < NUM_BACKGROUND && (zBackground[usBg].uiFlags & aFlag) )
 			return TRUE;
 	}
 
@@ -7016,7 +7021,9 @@ INT16 GetBackgroundValue( UINT8 usProfile, UINT16 aNr )
 {
 	if ( gGameOptions.fBackGround && usProfile != NO_PROFILE )
 	{
-		return zBackground[gMercProfiles[usProfile].usBackground].value[aNr];
+		const UINT16 usBg = gMercProfiles[usProfile].usBackground;
+		if ( usBg < NUM_BACKGROUND && aNr < BG_MAX )
+			return zBackground[usBg].value[aNr];
 	}
 
 	return 0;

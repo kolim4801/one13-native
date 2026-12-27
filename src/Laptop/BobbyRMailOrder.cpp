@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: preserve Bobby Ray shipping selection by destination ID.
 // Modified 2026-12-16 by the JA2 Native Port contributors: Clean up scroll column mouse regions.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
@@ -273,8 +274,9 @@ BOOLEAN		gfDestroyConfirmGrphiArea;
 BOOLEAN		gfCanAcceptOrder;
 
 UINT8			gubDropDownAction;
-INT8			gbSelectedCity=-1;				//keeps track of the currently selected city
-UINT8			gubCityAtTopOfList;
+INT32			gbSelectedCity=-1;				//keeps track of the currently selected city
+static UINT16 gusSelectedCityDestID = 0;
+UINT32			gubCityAtTopOfList;
 
 UINT8			gubPurchaseAtTopOfList;
 UINT8			guidivisor;
@@ -385,12 +387,12 @@ void BobbyRDeliveryCallback(RefToCShipmentManipulator ShipmentManipulator)
 
 BOOLEAN DrawShippingSpeedLights(UINT8 ubSelectedLight);
 BOOLEAN CreateDestroyBobbyRDropDown( UINT8 ubDropDownAction );
-void DrawSelectedCity( UINT8 ubNumber );
+void DrawSelectedCity( INT32 ubNumber );
 void DisplayShippingLocationCity();
 void DisplayShippingCosts( BOOLEAN fCalledFromOrderPage, INT32 iSubTotal, UINT16 usGridX, UINT16 usGridY, INT32 iOrderNum );
 void RemovePurchasedItemsFromBobbyRayInventory();
 BOOLEAN IsAnythingPurchasedFromBobbyRayPage();
-void DrawGoldRectangle( INT8 bCityNum );
+void DrawGoldRectangle( INT32 bCityNum );
 UINT32	CalcCostFromWeightOfPackage( UINT8	ubTypeOfService );
 void ConfirmBobbyRPurchaseMessageBoxCallBack( UINT8 bExitValue );
 void PurchaseBobbyOrder();
@@ -406,6 +408,8 @@ void HandleBobbyRMailOrderKeyBoardInput();
 
 void GameInitBobbyRMailOrder()
 {
+	gusSelectedCityDestID = 0;
+	gbSelectedCity = -1;
 	if (is_networked)
 		gubSelectedLight = 2; //hayden
 	else
@@ -415,10 +419,65 @@ void GameInitBobbyRMailOrder()
 	giNumberOfNewBobbyRShipment = 0;
 }
 
+// gbSelectedCity is signed and reserves -1 for no selection.
+static size_t SelectableCityCount()
+{
+	return gDestinationTable.size();
+}
+
+static bool IsDeliverableCity(int city)
+{
+	if (city < 0 || static_cast<size_t>(city) >= gDestinationTable.size())
+		return false;
+
+	const DestinationStruct &dest = *gDestinationTable[city];
+	return dest.ubMapX > 0 && dest.ubMapX <= 16 && dest.ubMapY > 0 && dest.ubMapY <= 16;
+}
+
 BOOLEAN EnterBobbyRMailOrder()
 {
 	VOBJECT_DESC	VObjectDesc;
 	UINT16					i;
+
+	EnsureBobbyRayDestinationsReady();
+	const INT32 prevSelectedCity = gbSelectedCity;
+	gbSelectedCity = -1;
+	if (gusSelectedCityDestID != 0)
+	{
+		bool found = false;
+		for (int c = 0; c < static_cast<int>(SelectableCityCount()); ++c)
+		{
+			if (gDestinationTable[c]->usID == gusSelectedCityDestID && IsDeliverableCity(c))
+			{
+				gbSelectedCity = c;
+				found = true;
+				break;
+			}
+		}
+		if (!found)
+			gusSelectedCityDestID = 0;
+	}
+	else if (is_networked && prevSelectedCity >= 0)
+	{
+		const auto &allDests = gPostalService.LookupDestinationList();
+		if (static_cast<size_t>(prevSelectedCity) < allDests.size())
+		{
+			auto it = allDests.begin();
+			for (INT32 idx = 0; idx < prevSelectedCity; ++idx)
+				++it;
+			for (int c = 0; c < static_cast<int>(SelectableCityCount()); ++c)
+			{
+				if (gDestinationTable[c]->usID == it->usID && IsDeliverableCity(c))
+				{
+					gbSelectedCity = c;
+					gusSelectedCityDestID = it->usID;
+					break;
+				}
+			}
+		}
+	}
+	gubCityAtTopOfList = (gbSelectedCity >= 0 && gbSelectedCity >= guiNumOfDisplayedCities)
+		? static_cast<UINT32>(gbSelectedCity - guiNumOfDisplayedCities + 1) : 0;
 
 	gfReDrawBobbyOrder = FALSE;
 	gfDrawConfirmOrderGrpahic = FALSE;
@@ -618,6 +677,9 @@ static void RemoveGridScrollColumnRegions()
 void ExitBobbyRMailOrder()
 {
 	UINT16 i;
+	gusSelectedCityDestID = IsDeliverableCity(gbSelectedCity) ? gDestinationTable[gbSelectedCity]->usID : 0;
+
+	CreateDestroyBobbyRDropDown( BR_DROP_DOWN_DESTROY );
 
 	//if we are to remove the items from stock
 	if( gfRemoveItemsFromStock )
@@ -673,9 +735,6 @@ void ExitBobbyRMailOrder()
 	}
 	RemoveGridScrollColumnRegions();
 
-	//if the drop down box is active, destroy it
-	gubDropDownAction = BR_DROP_DOWN_DESTROY;
-	CreateDestroyBobbyRDropDown( BR_DROP_DOWN_DESTROY );
 }
 
 void HandleBobbyRMailOrder()
@@ -843,6 +902,7 @@ void BtnBobbyRClearOrderCallback(GUI_BUTTON *btn,INT32 reason)
 		gubSelectedLight = 0;
 		gfReDrawBobbyOrder = TRUE;
 		gbSelectedCity = -1;
+		gusSelectedCityDestID = 0;
 		gubCityAtTopOfList = 0;
 		gubPurchaseAtTopOfList = 0;
 
@@ -875,6 +935,12 @@ void BtnBobbyRAcceptOrderCallback(GUI_BUTTON *btn,INT32 reason)
 
 		if( guiSubTotal && gfCanAcceptOrder )
 		{
+			if (!IsDeliverableCity(gbSelectedCity))
+			{
+				DoLapTopMessageBox(MSG_BOX_LAPTOP_DEFAULT, BobbyROrderFormText[BOBBYR_SELECT_DEST], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
+				return;
+			}
+
 			//if the player doesnt have enough money
 			if( LaptopSaveInfo.iCurrentBalance < giGrandTotal )
 			{
@@ -884,17 +950,8 @@ void BtnBobbyRAcceptOrderCallback(GUI_BUTTON *btn,INT32 reason)
 			{
 				CHAR16	zTemp[ 128 ];
 
-				//Dealtar's Airport Externalization.
-				/*Old Code:
-				//if the city is Drassen, and the airport sector is player controlled
-				if( gbSelectedCity == BR_DRASSEN && !StrategicMap[ SECTOR_INFO_TO_STRATEGIC_INDEX( SEC_B13 ) ].fEnemyControlled || is_client )
-				* Dealtar's New Code: */
-				//if the selected destination's sector is player controlled
-				if( (gDestinationTable[gbSelectedCity]->ubMapX >= 0 ||
-					 gDestinationTable[gbSelectedCity]->ubMapY >= 0 ||
-					 gDestinationTable[gbSelectedCity]->sGridNo >= 0) &&				
-					 !StrategicMap[ CALCULATE_STRATEGIC_INDEX(gDestinationTable[gbSelectedCity]->ubMapX, gDestinationTable[gbSelectedCity]->ubMapY) ].fEnemyControlled || is_client)
-				//End Dealtar's Code.
+				const DestinationStruct &dest = *gDestinationTable[gbSelectedCity];
+				if (is_client || !StrategicMap[CALCULATE_STRATEGIC_INDEX(dest.ubMapX, dest.ubMapY)].fEnemyControlled)
 				{
 					//Quick hack to bypass the confirmation box
 					ConfirmBobbyRPurchaseMessageBoxCallBack( MSG_BOX_RETURN_YES );
@@ -1485,6 +1542,14 @@ BOOLEAN CreateDestroyBobbyRDropDown( UINT8 ubDropDownAction )
 {
 	static UINT16 usHeight;
 	static BOOLEAN fMouseRegionsCreated=FALSE;
+	static size_t gScrollRegionCount = 0;
+	const size_t cityCount = SelectableCityCount();
+
+	if (gDestinationTable.empty() || !gSelectedDropDownRegion || !gSelectedScrollAreaDropDownRegion)
+	{
+		gubDropDownAction = BR_DROP_DOWN_NO_ACTION;
+		return FALSE;
+	}
 
 	switch( ubDropDownAction )
 	{
@@ -1496,7 +1561,7 @@ BOOLEAN CreateDestroyBobbyRDropDown( UINT8 ubDropDownAction )
 
 		case 	BR_DROP_DOWN_CREATE:
 		{
-			UINT8 i;
+			size_t i;
 			UINT16 usPosX, usPosY, usHeight;
 			UINT16 usTemp;
 			UINT16 usFontHeight = GetFontHeight( BOBBYR_DROPDOWN_FONT );
@@ -1547,21 +1612,19 @@ BOOLEAN CreateDestroyBobbyRDropDown( UINT8 ubDropDownAction )
 			usHeight = BOBBYR_SCROLL_AREA_HEIGHT_MINUS_ARROWS / BOBBYR_ORDER_NUM_SHIPPING_CITIES;
 			for(i=0; i<BOBBYR_ORDER_NUM_SHIPPING_CITIES-1; i++)
 			*/
-			usHeight = BOBBYR_SCROLL_AREA_HEIGHT_MINUS_ARROWS / gPostalService.LookupDestinationList().size();
-			for(i=0; i<gPostalService.LookupDestinationList().size()-1; i++)
+			const UINT16 baseY = usPosY;
+			const UINT16 totalH = BOBBYR_SCROLL_AREA_HEIGHT_MINUS_ARROWS;
+			const size_t scrollCount = cityCount < totalH ? cityCount : totalH;
+			for (i = 0; i < scrollCount; ++i)
 			{
-				MSYS_DefineRegion( &gSelectedScrollAreaDropDownRegion[i], usPosX, usPosY, (UINT16)(usPosX+BOBBYR_SCROLL_ARROW_WIDTH), (UINT16)(usPosY+usHeight), MSYS_PRIORITY_HIGH+1,
+				UINT16 y0 = baseY + (i * totalH) / scrollCount;
+				UINT16 y1 = baseY + ((i + 1) * totalH) / scrollCount;
+				MSYS_DefineRegion( &gSelectedScrollAreaDropDownRegion[i], usPosX, y0, (UINT16)(usPosX+BOBBYR_SCROLL_ARROW_WIDTH), y1, MSYS_PRIORITY_HIGH+1,
 										CURSOR_LAPTOP_SCREEN, SelectScrollAreaDropDownMovementCallBack, SelectScrollAreaDropDownRegionCallBack);
 				MSYS_AddRegion(&gSelectedScrollAreaDropDownRegion[i]);
-				MSYS_SetRegionUserData( &gSelectedScrollAreaDropDownRegion[ i ], 0, i);
-				usPosY += usHeight;
+				MSYS_SetRegionUserData( &gSelectedScrollAreaDropDownRegion[i], 0, scrollCount > 1 ? (i * (cityCount - 1)) / (scrollCount - 1) : 0);
 			}
-			//put the last one down to cover the remaining area
-			MSYS_DefineRegion( &gSelectedScrollAreaDropDownRegion[i], usPosX, usPosY, (UINT16)(usPosX+BOBBYR_SCROLL_ARROW_WIDTH), BOBBYR_SCROLL_DOWN_ARROW_Y, MSYS_PRIORITY_HIGH+1,
-									CURSOR_LAPTOP_SCREEN, SelectScrollAreaDropDownMovementCallBack, SelectScrollAreaDropDownRegionCallBack);
-			MSYS_AddRegion(&gSelectedScrollAreaDropDownRegion[i]);
-			MSYS_SetRegionUserData( &gSelectedScrollAreaDropDownRegion[ i ], 0, i);
-
+			gScrollRegionCount = scrollCount;
 
 		MSYS_EnableRegion(&gSelectedCloseDropDownRegion);
 
@@ -1579,7 +1642,7 @@ BOOLEAN CreateDestroyBobbyRDropDown( UINT8 ubDropDownAction )
 
 		case 	BR_DROP_DOWN_DESTROY:
 		{
-			UINT8 i;
+			size_t i;
 
 			if( !fMouseRegionsCreated )
 				break;
@@ -1596,8 +1659,9 @@ BOOLEAN CreateDestroyBobbyRDropDown( UINT8 ubDropDownAction )
 
 			//destroy the scroll bars regions
 			//for( i=0; i<BOBBYR_ORDER_NUM_SHIPPING_CITIES; i++)
-			for( i=0; i<gPostalService.LookupDestinationList().size(); i++)
+			for (i = 0; i < gScrollRegionCount; ++i)
 			MSYS_RemoveRegion( &gSelectedScrollAreaDropDownRegion[i]);
+			gScrollRegionCount = 0;
 
 			//display the name on the title bar
 			ColorFillVideoSurfaceArea( FRAME_BUFFER, BOBBYR_SHIPPING_LOC_AREA_L_X, BOBBYR_SHIPPING_LOC_AREA_T_Y, BOBBYR_SHIPPING_LOC_AREA_L_X+175,	BOBBYR_SHIPPING_LOC_AREA_T_Y+BOBBYR_DROP_DOWN_HEIGHT, Get16BPPColor( FROMRGB( 0, 0, 0 ) ) );
@@ -1732,7 +1796,7 @@ void SelectDropDownRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason )
 	}
 	else if (iReason & MSYS_CALLBACK_REASON_LBUTTON_UP)
 	{
-		UINT8 ubSelected = (UINT8)MSYS_GetRegionUserData( pRegion, 0 );
+		INT32 ubSelected = (INT32)MSYS_GetRegionUserData( pRegion, 0 );
 		gbSelectedCity = ubSelected + gubCityAtTopOfList ;
 
 		DrawSelectedCity( gbSelectedCity );
@@ -1764,7 +1828,7 @@ void SelectDropDownMovementCallBack(MOUSE_REGION * pRegion, INT32 reason )
 	{
 		pRegion->uiFlags |= BUTTON_CLICKED_ON ;
 
-		gbSelectedCity = (UINT8)MSYS_GetRegionUserData( pRegion, 0 ) + gubCityAtTopOfList;
+		gbSelectedCity = (INT32)MSYS_GetRegionUserData( pRegion, 0 ) + gubCityAtTopOfList;
 
 		gubDropDownAction = BR_DROP_DOWN_DISPLAY;
 
@@ -1774,19 +1838,20 @@ void SelectDropDownMovementCallBack(MOUSE_REGION * pRegion, INT32 reason )
 
 
 
-void DrawSelectedCity( UINT8 ubCityNumber )
+void DrawSelectedCity( INT32 ubCityNumber )
 {
 	UINT16 usPosY=0;
 	UINT16 usFontHeight = GetFontHeight( BOBBYR_DROPDOWN_FONT );
-	UINT8 i=0;
+	size_t i=0;
 
 	//DEBUG: make sure it wont go over array bounds
 	/*
 	if( gubCityAtTopOfList+BOBBYR_NUM_DISPLAYED_CITIES > BOBBYR_ORDER_NUM_SHIPPING_CITIES )
 		gubCityAtTopOfList = BOBBYR_ORDER_NUM_SHIPPING_CITIES - BOBBYR_NUM_DISPLAYED_CITIES - 1;
 	*/
-	if( gubCityAtTopOfList+guiNumOfDisplayedCities > (UINT8)gPostalService.LookupDestinationList().size() )
-		gubCityAtTopOfList = gPostalService.LookupDestinationList().size() - guiNumOfDisplayedCities - 1;
+	if (SelectableCityCount() > guiNumOfDisplayedCities &&
+		gubCityAtTopOfList + guiNumOfDisplayedCities > SelectableCityCount())
+		gubCityAtTopOfList = static_cast<UINT32>(SelectableCityCount() - guiNumOfDisplayedCities);
 
 
 	//Display the list of cities
@@ -1804,28 +1869,25 @@ void DrawSelectedCity( UINT8 ubCityNumber )
 		usPosY += usFontHeight + 2;
 	}
 
-	if( ubCityNumber != 255 )
+	if (ubCityNumber >= 0 && static_cast<size_t>(ubCityNumber) < SelectableCityCount() &&
+		static_cast<UINT32>(ubCityNumber) >= gubCityAtTopOfList &&
+		static_cast<UINT32>(ubCityNumber) < gubCityAtTopOfList + guiNumOfDisplayedCities)
+	{
 		usPosY = (usFontHeight + 2) * (ubCityNumber - gubCityAtTopOfList) + BOBBYR_CITY_START_LOCATION_Y;
-	else
-		usPosY = (usFontHeight + 2) * (gubCityAtTopOfList) + BOBBYR_CITY_START_LOCATION_Y;
 
+		//display the name in the list
+		ColorFillVideoSurfaceArea( FRAME_BUFFER, BOBBYR_CITY_START_LOCATION_X+4, usPosY+4, BOBBYR_CITY_START_LOCATION_X+BOBBYR_DROP_DOWN_WIDTH-4,	usPosY+usFontHeight+6, Get16BPPColor( FROMRGB( 200, 169, 87 ) ) );
 
-	//display the name in the list
-	ColorFillVideoSurfaceArea( FRAME_BUFFER, BOBBYR_CITY_START_LOCATION_X+4, usPosY+4, BOBBYR_CITY_START_LOCATION_X+BOBBYR_DROP_DOWN_WIDTH-4,	usPosY+usFontHeight+6, Get16BPPColor( FROMRGB( 200, 169, 87 ) ) );
-
-	SetFontShadow(NO_SHADOW);
+		SetFontShadow(NO_SHADOW);
 	/*
-	if( ubCityNumber == 255 )
+	if( ubCityNumber < 0 )
 		DrawTextToScreen( *(BobbyROrderLocations[ 0 ].psCityLoc), BOBBYR_CITY_START_LOCATION_X+BOBBYR_CITY_NAME_OFFSET, (UINT16)(usPosY+5), 0, BOBBYR_DROPDOWN_FONT, BOBBYR_FONT_BLACK, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
 	else
 		DrawTextToScreen( *(BobbyROrderLocations[ubCityNumber].psCityLoc), BOBBYR_CITY_START_LOCATION_X+BOBBYR_CITY_NAME_OFFSET, (UINT16)(usPosY+5), 0, BOBBYR_DROPDOWN_FONT, BOBBYR_FONT_BLACK, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
 	*/
-	if( ubCityNumber == 255 )
-		DrawTextToScreen( (STR16)gDestinationTable[0]->wstrName.c_str(), BOBBYR_CITY_START_LOCATION_X+BOBBYR_CITY_NAME_OFFSET, (UINT16)(usPosY+5), 0, BOBBYR_DROPDOWN_FONT, BOBBYR_FONT_BLACK, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
-	else
 		DrawTextToScreen( (STR16)gDestinationTable[ubCityNumber]->wstrName.c_str(), BOBBYR_CITY_START_LOCATION_X+BOBBYR_CITY_NAME_OFFSET, (UINT16)(usPosY+5), 0, BOBBYR_DROPDOWN_FONT, BOBBYR_FONT_BLACK, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
-
-	SetFontShadow(DEFAULT_SHADOW);
+		SetFontShadow(DEFAULT_SHADOW);
+	}
 
 	DisplayShippingLocationCity();
 
@@ -1978,7 +2040,7 @@ void SelectScrollAreaDropDownRegionCallBack(MOUSE_REGION * pRegion, INT32 iReaso
 	}
 	else if (iReason & MSYS_CALLBACK_REASON_LBUTTON_UP)
 	{
-		UINT8	ubCityNum = (UINT8)MSYS_GetRegionUserData( pRegion, 0 );
+		INT32	ubCityNum = (INT32)MSYS_GetRegionUserData( pRegion, 0 );
 
 		if( ubCityNum < gbSelectedCity )
 		{
@@ -1998,7 +2060,7 @@ void SelectScrollAreaDropDownRegionCallBack(MOUSE_REGION * pRegion, INT32 iReaso
 	}
 	else if (iReason & MSYS_CALLBACK_REASON_LBUTTON_REPEAT)
 	{
-		UINT8	ubCityNum = (UINT8)MSYS_GetRegionUserData( pRegion, 0 );
+		INT32	ubCityNum = (INT32)MSYS_GetRegionUserData( pRegion, 0 );
 
 		pRegion->uiFlags |= BUTTON_CLICKED_ON ;
 
@@ -2034,7 +2096,7 @@ void SelectScrollAreaDropDownMovementCallBack(MOUSE_REGION * pRegion, INT32 reas
 	{
 		if( gfLeftButtonState )
 		{
-			UINT8	ubCityNum = (UINT8)MSYS_GetRegionUserData( pRegion, 0 );
+			INT32	ubCityNum = (INT32)MSYS_GetRegionUserData( pRegion, 0 );
 
 			pRegion->uiFlags |= BUTTON_CLICKED_ON ;
 
@@ -2072,7 +2134,7 @@ void SelectUpDownArrowOnScrollAreaRegionCallBack(MOUSE_REGION * pRegion, INT32 i
 		if( ubUpArrow )
 		{
 			//if( gbSelectedCity < BOBBYR_ORDER_NUM_SHIPPING_CITIES-1 )
-			if( gbSelectedCity < (INT8)gPostalService.LookupDestinationList().size()-1 )
+			if (gbSelectedCity + 1 < static_cast<INT32>(SelectableCityCount()))
 			{
 				gbSelectedCity++;
 			}
@@ -2099,7 +2161,7 @@ void SelectUpDownArrowOnScrollAreaRegionCallBack(MOUSE_REGION * pRegion, INT32 i
 }
 
 
-void DrawGoldRectangle( INT8 bCityNum )
+void DrawGoldRectangle( INT32 bCityNum )
 {
 	UINT32 uiDestPitchBYTES;
 	UINT8	*pDestBuf;
@@ -2118,15 +2180,18 @@ void DrawGoldRectangle( INT8 bCityNum )
 	usTempHeight = ( BOBBYR_SCROLL_AREA_HEIGHT - 2 * BOBBYR_SCROLL_ARROW_HEIGHT ) - 8;
 
 	//usHeight = usTempHeight / (BOBBYR_ORDER_NUM_SHIPPING_CITIES+1);
-	usHeight = usTempHeight / (gPostalService.LookupDestinationList().size()+1);
+	usHeight = usTempHeight / (SelectableCityCount()+1);
+	if (usHeight < 4) usHeight = 4;
 
 	//usPosY = usTempPosY + (UINT16)( ( ( BOBBYR_SCROLL_AREA_HEIGHT - 2 * BOBBYR_SCROLL_ARROW_HEIGHT ) / (FLOAT)(BOBBYR_ORDER_NUM_SHIPPING_CITIES +1) ) * bCityNum );
-	usPosY = usTempPosY + (UINT16)( ( ( BOBBYR_SCROLL_AREA_HEIGHT - 2 * BOBBYR_SCROLL_ARROW_HEIGHT ) / (FLOAT)(gPostalService.LookupDestinationList().size()+1) ) * bCityNum );
+	usPosY = usTempPosY + (UINT16)( ( ( BOBBYR_SCROLL_AREA_HEIGHT - 2 * BOBBYR_SCROLL_ARROW_HEIGHT ) / (FLOAT)(SelectableCityCount()+1) ) * bCityNum );
 
 	temp = BOBBYR_SCROLL_AREA_Y + BOBBYR_SCROLL_AREA_HEIGHT - BOBBYR_SCROLL_ARROW_HEIGHT - usHeight - 1;
 
-	if( usPosY >= temp )
-		usPosY = BOBBYR_SCROLL_AREA_Y + BOBBYR_SCROLL_AREA_HEIGHT - BOBBYR_SCROLL_ARROW_HEIGHT - usHeight - 5;
+	if (usPosY > temp)
+		usPosY = temp;
+	if (usPosY + usHeight > usTempPosY + BOBBYR_SCROLL_AREA_HEIGHT_MINUS_ARROWS)
+		usPosY = usTempPosY + BOBBYR_SCROLL_AREA_HEIGHT_MINUS_ARROWS - usHeight;
 
 	ColorFillVideoSurfaceArea( FRAME_BUFFER, BOBBYR_SCROLL_AREA_X, usPosY, BOBBYR_SCROLL_AREA_X+usWidth,	usPosY+usHeight, Get16BPPColor( FROMRGB( 186, 165, 68 ) ) );
 
@@ -2494,6 +2559,7 @@ void PurchaseBobbyOrder()
 	gfRemoveItemsFromStock = TRUE;
 
 	gbSelectedCity = -1;
+	gusSelectedCityDestID = 0;
 }
 
 void AddJohnsGunShipment()
@@ -2576,8 +2642,7 @@ void AddJohnsGunShipment()
 
 void ConfirmBobbyRPurchaseMessageBoxCallBack( UINT8 bExitValue )
 {
-	// yes, load the game
-	if( bExitValue == MSG_BOX_RETURN_YES )
+	if (bExitValue == MSG_BOX_RETURN_YES && IsDeliverableCity(gbSelectedCity))
 	{
 		PurchaseBobbyOrder();
 	}
@@ -2594,10 +2659,13 @@ void EnterInitBobbyRayOrder()
 
 	gfReDrawBobbyOrder = TRUE;
 
+	gusSelectedCityDestID = 0;
 	if (is_networked)
 		gbSelectedCity = 2; //hayden , was -1
 	else
+	{
 		gbSelectedCity = -1;
+	}
 
 	gubCityAtTopOfList = 0;
 

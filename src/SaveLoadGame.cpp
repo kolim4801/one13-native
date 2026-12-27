@@ -1,4 +1,5 @@
 // Modified 2026-12-26 by the JA2 Native Port contributors: fix legacy 32-bit save/load layouts and WORLDITEM/file-handle defects.
+// Modified 2026-12-26 by the JA2 Native Port contributors: provide campaign-wide cantinas for the food system.
 // Modified 2026-12-21 by the JA2 Native Port contributors: report save companion write failures.
 // Modified 2026-12-16 by the JA2 Native Port contributors: exclude special save IDs from last-slot selection.
 // Modified 2026-12-13 by the JA2 Native Port contributors: normalize native map recipe object padding.
@@ -139,11 +140,9 @@ void RepairShadyJobPilotNameOnLoad();
 	#include "Assignments.h"
 	#include "Interface Items.h"
 	#include "ShopKeeper Interface.h"
-	#include "PostalService.h"
 	// HEADROCK HAM B1: Additional Include for HAM
 	#include "MilitiaSquads.h"
 	// HEADROCK HAM 3.5: Another include for HAM
-	#include "Facilities.h"
 	// HEADROCK HAM 3.6: Yet another include, goddammit
 	#include "Town Militia.h"
 	#include "Items.h"
@@ -153,6 +152,9 @@ void RepairShadyJobPilotNameOnLoad();
 	#include "PMC.h"				// added by Flugente
 #endif
 
+#include "Facilities.h"
+#include "Food.h"
+#include "PostalService.h"
 #include		"BobbyR.h"
 #include		"IMP Portraits.h"
 #include		"Loading Screen.h"
@@ -208,6 +210,7 @@ void GetBestPossibleSectorXYZValues( INT16 *psSectorX, INT16 *psSectorY, INT8 *p
 extern void NextLoopCheckForEnoughFreeHardDriveSpace();
 extern void UpdatePersistantGroupsFromOldSave( UINT32 uiSavedGameVersion );
 extern void TrashAllSoldiers( );
+void RelocatePendingPostalWorldItems(void);
 extern void ResetJA2ClockGlobalTimers( void );
 
 extern void BeginLoadScreen( void );
@@ -1881,11 +1884,14 @@ BOOLEAN MERCPROFILESTRUCT::Load(HWFILE hFile, bool forceLoadOldVersion, bool for
 				}
 				else
 				{
+					this->usBackground = 0;
 					if ( !FileRead( hFile, &this->usBackground, sizeof(UINT8), &uiNumBytesRead ) )
 					{
 						return(FALSE);
 					}
 				}
+				if (this->usBackground >= NUM_BACKGROUND)
+					this->usBackground = 0;
 			}
 
 			if(guiCurrentSaveGameVersion >= SNITCH_TRAIT_EXTENDED)
@@ -5210,6 +5216,7 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 	// Lesh: To kill memory leaks during re-loading a saved game
 	//		release strategic layer resources
 	ShutdownStrategicLayer();
+	gPostalService.Clear(true);
 	FreeGlobalMessageList();
 
 	//Deletes all the Temp files in the Maps\Temp directory
@@ -5913,6 +5920,9 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 		FileClose( hFile );
 		return(FALSE);
 	}
+	EnsureCampaignCantinas();
+	ResetSectorWaterCache();
+	gPostalService.ValidateAndRepairDestinations();
 	#ifdef JA2BETAVERSION
 		LoadGameFilePosition( FileGetPos( hFile ), "Misc info" );
 	#endif
@@ -6846,6 +6856,13 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 
 	//Update the mercs in the sector with the new soldier info
 	UpdateMercsInSector( gWorldSectorX, gWorldSectorY, gbWorldSectorZ );
+	if( SaveGameHeader.fWorldLoaded || guiCurrentSaveGameVersion < 50 )
+	{
+#ifndef JA2UB
+		if (!AreInMeanwhile())
+#endif
+			RelocatePendingPostalWorldItems();
+	}
 
 	//ReconnectSchedules();
 	PostSchedules();

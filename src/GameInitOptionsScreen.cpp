@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: read background and food settings for Unfinished Business.
 // Modified 2026-12-15 by the JA2 Native Port contributors: add localized New Game Plus options to Unfinished Business.
 // Modified 2026-10-30 by the JA2 Native Port contributors: NG-2 New Game Plus On/Off entry (JA2_NATIVE)
 // Modified 2026-12-11 by the JA2 Native Port contributors: start options use the player-based I.M.P. quota.
@@ -337,6 +338,8 @@ static void DrawGameOptionValue(UINT16 x, UINT16 singleLineY, UINT16 width,
 #define		JA2SP_NUMBER_OF_TERRORISTS				"NUMBER_OF_TERRORISTS"
 #define		JA2SP_SECRET_WEAPON_CACHES				"SECRET_WEAPON_CACHES"
 #define		JA2SP_SQUAD_SIZE						"SQUAD_SIZE"
+#define		JA2SP_BACKGROUNDS						"BACKGROUNDS"
+#define		JA2SP_FOODSYSTEM						"FOOD_SYSTEM"
 
 // Exclusive UB
 #define		JA2SP_UB_RPC_TEX_AND_JOHN				"RPC_TEX_AND_JOHN"
@@ -765,8 +768,8 @@ UINT32	GameInitOptionsScreenInit( void )
 
 	gGameOptions.fUseNCTH = FALSE;
 	gGameOptions.fImprovedInterruptSystem = FALSE;
-	gGameOptions.fBackGround = FALSE;
-	gGameOptions.fFoodSystem = FALSE;
+	gGameOptions.fBackGround = (BOOLEAN)props.getIntProperty(JA2SP_INI_INITIAL_SECTION, JA2SP_BACKGROUNDS, 0);
+	gGameOptions.fFoodSystem = (BOOLEAN)props.getIntProperty(JA2SP_INI_INITIAL_SECTION, JA2SP_FOODSYSTEM, 0);
 
 	gGameOptions.fAirStrikes =  FALSE;
 	gGameOptions.fTurnTimeLimit	= FALSE;

@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: add food rations to enemy placements.
 // Modified 2026-10-30 by the JA2 Native Port contributors: palette copies use sizeof(*p8BPPPalette), not sizeof(pointer) (64-bit heap overrun, B-D17).
 #ifdef JA2_PLUS_AI
 #include "ja2_plus_ai.h"
@@ -50,6 +51,7 @@
 	#include "Game Clock.h" // added this one - SANDRO
 	#include "Interface.h"	// added by Flugente
 #endif
+#include "Food.h"
 
 #include "connect.h"
 #include "message.h"
@@ -2606,6 +2608,11 @@ void CreateDetailedPlacementGivenBasicPlacementInfo( SOLDIERCREATE_STRUCT *pp, B
 
 				TakeMilitiaEquipmentfromSector(sX, sY, sZ, pp, ubSoldierClass);
 			}
+	}
+
+	if ( pp->bTeam == ENEMY_TEAM )
+	{
+		MaybeAddEnemyFoodRation( pp );
 	}
 
 	DecideToAssignSniperOrders(pp);

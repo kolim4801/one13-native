@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: fix food/canteen bugs, smart sector water fallback, kitchen food placement, and starter/enemy rations.
 // Modified 2026-12-13 by the JA2 Native Port contributors: expose the shared spoiled-food threshold to tactical touch actions.
 #ifndef __FOOD_H
 #define __FOOD_H
@@ -108,5 +109,21 @@ OBJECTTYPE* GetUsableWaterDrumInSector( void );
 void SoldierAutoFillCanteens(SOLDIERTYPE *pSoldier);
 
 BOOLEAN HasFoodInInventory( SOLDIERTYPE *pSoldier, BOOLEAN fCheckFood, BOOLEAN fCheckDrink );
+
+typedef enum
+{
+	KITCHEN_FIXTURE_NONE = 0, KITCHEN_FIXTURE_FRIDGE, KITCHEN_FIXTURE_CUPBOARD,
+	KITCHEN_FIXTURE_STOVE, KITCHEN_FIXTURE_TABLE, KITCHEN_FIXTURE_MESS_HALL,
+	KITCHEN_FIXTURE_BAR, KITCHEN_FIXTURE_SHOP_COOLER, KITCHEN_FIXTURE_SHOP_SHELF,
+	KITCHEN_FIXTURE_OUTPOST_CRATE
+} KitchenFixtureKind;
+
+class SOLDIERCREATE_STRUCT;
+KitchenFixtureKind ClassifyKitchenTile( const char* stiBasename, UINT16 usSubIndex );
+void ResetSectorWaterCache();
+INT32 FindNearestWalkableGroundGrid( INT32 startGrid );
+void PopulateSectorKitchenFood( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ );
+void EnsureMercStartingFood( SOLDIERTYPE *pSoldier );
+void MaybeAddEnemyFoodRation( SOLDIERCREATE_STRUCT *pCreateStruct );
 
 #endif

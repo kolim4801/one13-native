@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: open background selection after old-system skill traits.
 // Modified 2026-10-30 by the JA2 Native Port contributors: help-region array sized for both trait systems (JA2_NATIVE)
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -920,27 +921,29 @@ void BtnIMPSkillTraitFinishCallback(GUI_BUTTON *btn,INT32 reason)
 			iCurrentImpPage = IMP_MINOR_TRAITS_PAGE;
 			fButtonPendingFlag = TRUE;		
 		}
-		else
+		else if( iCurrentProfileMode == IMP__FINISH )
 		{
 			//if we are just reviewing the page
-			if( iCurrentProfileMode == IMP__FINISH )
+			//go back tot he done screen
+			iCurrentImpPage = IMP_FINISH;
+		}
+		else if( gGameOptions.fBackGround )
+		{
+			iCurrentImpPage = IMP_BACKGROUND;
+			fButtonPendingFlag = TRUE;
+		}
+		else
+		{
+			iCurrentImpPage = IMP_MAIN_PAGE;
+
+			if( CameBackToSpecialtiesPageButNotFinished() )
 			{
-				//go back tot he done screen
-				iCurrentImpPage = IMP_FINISH;
 			}
 			else
 			{
-				iCurrentImpPage = IMP_MAIN_PAGE;
-
-				if( CameBackToSpecialtiesPageButNotFinished() )
-				{
-				}
-				else
-				{
-					//We are finished on this page
-					iCurrentProfileMode = IMP__ATTRIBUTES;
-				}
-			}		
+				//We are finished on this page
+				iCurrentProfileMode = IMP__ATTRIBUTES;
+			}
 		}
 	}
 }

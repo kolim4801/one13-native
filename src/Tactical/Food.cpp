@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: select the fullest drum in stacked water drums when filling canteens.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -5,7 +6,6 @@
 	#include <math.h>
 	#include "sgp.h"
 	#include "Soldier Profile.h"
-	#include "Food.h"
 	#include "Items.h"
 	#include "Morale.h"
 	#include "Points.h"
@@ -22,12 +22,34 @@
 	#include "Campaign Types.h"
 	#include "Drugs And Alcohol.h"
 	#include "environment.h"
-	#include "WorldDat.h"
-	#include "Facilities.h"
 	#include "Soldier macros.h"
 	#include "strategicmap.h"
-	#include "DynamicDialogue.h"			// added by Flugente
 #endif
+
+#include "PATHAI.H"
+#include "Keys.h"
+#include "Isometric Utils.h"
+#include "PostalService.h"
+#include <cstdlib>
+#include <vector>
+#include "Food.h"
+#include "Facilities.h"
+#include "DynamicDialogue.h"			// added by Flugente
+#include "WorldDat.h"
+#include "Map Information.h"
+#include "Animation Data.h"
+#include "mapscreen.h"
+#include "Soldier Create.h"
+#include "Interface Items.h"
+#include "Handle Items.h"
+#include "World Items.h"
+#include "worlddef.h"
+#include "worldman.h"
+#include "Render Fun.h"
+#include "structure.h"
+#include "Structure Internals.h"
+#include "tiledef.h"
+#include "World Tileset Enums.h"
 
 //forward declarations of common classes to eliminate includes
 class OBJECTTYPE;
@@ -594,7 +616,7 @@ void HourlyFoodAutoDigestion( SOLDIERTYPE *pSoldier )
 			AddFoodpoints(pSoldier->bDrinkLevel, powwater);
 
 		if ( pSoldier->bFoodLevel < FoodMoraleMods[FOOD_VERY_LOW].bThreshold )
-			AddFoodpoints(pSoldier->bDrinkLevel, powfoodadd);
+			AddFoodpoints(pSoldier->bFoodLevel, powfoodadd);
 	}
 	else
 	{
@@ -772,22 +794,119 @@ void HourlyFoodUpdate( void )
 	}
 }
 
-UINT8	GetWaterQuality(INT16 asMapX, INT16 asMapY, INT8 asMapZ)
+static const char* KitchenTileName(UINT16 index, UINT16 &sub);
+static BOOLEAN SectorHasCantina(UINT8 sector);
+static BOOLEAN LoadedSectorHasWater();
+static int sCampaignWaterCache = -1;
+
+static BOOLEAN CampaignHasConfiguredWater()
 {
+	if (sCampaignWaterCache >= 0) return sCampaignWaterCache ? TRUE : FALSE;
+
+	BOOLEAN hasWater = FALSE;
+	const BOOLEAN alternate = gfUseAlternateMap;
+	for (INT16 y = 1; y <= 16 && !hasWater; ++y)
+		for (INT16 x = 1; x <= 16; ++x)
+		{
+			if (SectorExternalData[SECTOR(x, y)][0].usWaterType == WATER_NONE) continue;
+
+			CHAR8 bFile[256];
+			gfUseAlternateMap = (SectorInfo[SECTOR(x, y)].uiFlags & SF_USE_ALTERNATE_MAP) != 0;
+			GetMapFileName(x, y, 0, bFile, FALSE, TRUE);
+			BOOLEAN exists = MapExists((UINT8*)bFile);
+			gfUseAlternateMap = alternate;
+			if (exists) { hasWater = TRUE; break; }
+		}
+	gfUseAlternateMap = alternate;
+	sCampaignWaterCache = hasWater ? 1 : 0;
+	return hasWater;
+}
+
+UINT8 GetWaterQuality(INT16 asMapX, INT16 asMapY, INT8 asMapZ)
+{
+	if (asMapX < 1 || asMapX > 16 || asMapY < 1 || asMapY > 16) return WATER_NONE;
+
 	UINT8 waterquality = WATER_NONE;
-
-	// for now, we assume that only sectors on the surface have access to water
 	UINT8 ubSectorId = SECTOR(asMapX, asMapY);
-	if (asMapZ == 0 && ubSectorId >= 0 && ubSectorId < 256  )
-	{
+	const BOOLEAN fCampaignWater = CampaignHasConfiguredWater();
+	if (asMapZ == 0)
 		waterquality = SectorExternalData[ubSectorId][asMapZ].usWaterType;
-	}
 
+	if (waterquality == WATER_NONE && !fCampaignWater)
+	{
+		if (asMapZ == 0 && (SectorHasCantina(ubSectorId) || GetTownIdForSector(asMapX, asMapY) != BLANK_SECTOR)) return WATER_DRINKABLE;
+		if (asMapX == gWorldSectorX && asMapY == gWorldSectorY && asMapZ == gbWorldSectorZ &&
+			gfWorldLoaded && gpWorldLevelData != NULL && WORLD_MAX > 0 && LoadedSectorHasWater())
+			return WATER_DRINKABLE;
+	}
 	return waterquality;
 }
 
+static BOOLEAN IsValidFoodItem(UINT16 id);
 
-// a function that tries to fill up all canteens in this sector
+static INT64 WaterDrumPoints(OBJECTTYPE* pDrum)
+{
+	INT64 maxPoints = 0;
+	if (pDrum && pDrum->exists() && HasItemFlag(pDrum->usItem, WATER_DRUM) && IsValidFoodItem(pDrum->usItem) &&
+		Food[Item[pDrum->usItem].foodtype].bDrinkPoints > 0)
+		for (INT16 slot = 0; slot < pDrum->ubNumberOfObjects; ++slot)
+		{
+			const INT64 points = ((*pDrum)[slot]->data.objectStatus - 1) * (INT64)Food[Item[pDrum->usItem].foodtype].bDrinkPoints;
+			if (points > maxPoints) maxPoints = points;
+		}
+	return maxPoints;
+}
+
+static INT16 FindFullestDrumSlot(OBJECTTYPE* pDrum)
+{
+	INT16 bestSlot = -1;
+	INT16 bestStatus = 1;
+	if (pDrum && pDrum->exists() && HasItemFlag(pDrum->usItem, WATER_DRUM) && IsValidFoodItem(pDrum->usItem))
+		for (INT16 slot = 0; slot < pDrum->ubNumberOfObjects; ++slot)
+			if ((*pDrum)[slot]->data.objectStatus > bestStatus)
+			{
+				bestStatus = (*pDrum)[slot]->data.objectStatus;
+				bestSlot = slot;
+			}
+	return bestSlot;
+}
+
+static BOOLEAN FillCanteenSlotFromDrums(OBJECTTYPE* pObj, INT16 slot, INT32 canteensize,
+                                        OBJECTTYPE*& pWaterDrum, INT16& drumSlot, INT32& drumsize)
+{
+    while ((*pObj)[slot]->data.objectStatus < 100)
+    {
+        const INT64 ptsneeded = (INT64)(100 - (*pObj)[slot]->data.objectStatus) * canteensize;
+        const INT64 ptsinwaterdrum = (INT64)((*pWaterDrum)[drumSlot]->data.objectStatus - 1) * drumsize;
+
+        // OBJECTDATA::objectStatus is a persisted 1..100 integer with no sub-percent storage;
+        // rounding remaining drum status down matches upstream JA2 1.13 and prevents free-water exploits.
+        if (ptsneeded < ptsinwaterdrum)
+        {
+            (*pObj)[slot]->data.objectStatus = 100;
+            (*pWaterDrum)[drumSlot]->data.objectStatus = max((INT16)1, min((INT16)100, (INT16)(1 + (ptsinwaterdrum - ptsneeded) / drumsize)));
+        }
+        else if (ptsinwaterdrum >= canteensize)
+        {
+            const INT64 addedStatus = min((INT64)(100 - (*pObj)[slot]->data.objectStatus), ptsinwaterdrum / canteensize);
+            const INT64 transferredPts = addedStatus * canteensize;
+            (*pObj)[slot]->data.objectStatus = (INT16)((*pObj)[slot]->data.objectStatus + addedStatus);
+            (*pWaterDrum)[drumSlot]->data.objectStatus = max((INT16)1, (INT16)((ptsinwaterdrum - transferredPts) / drumsize + 1));
+        }
+        else
+            break;
+
+        (*pObj)[slot]->data.bTemperature = ((*pObj)[slot]->data.bTemperature + (*pWaterDrum)[drumSlot]->data.bTemperature) / 2;
+
+        pWaterDrum = GetUsableWaterDrumInSector();
+        drumSlot = FindFullestDrumSlot(pWaterDrum);
+        if (drumSlot < 0) return FALSE;
+        drumsize = Food[Item[pWaterDrum->usItem].foodtype].bDrinkPoints;
+        if (drumsize <= 0) return FALSE;
+    }
+    return TRUE;
+}
+
 void SectorFillCanteens( void )
 {
 	// no functionality if not in tactical or in combat, or nobody is here
@@ -834,7 +953,7 @@ void SectorFillCanteens( void )
 				for ( INT8 bLoop = 0; bLoop < invsize; ++bLoop)								// ... for all items in our inventory ...
 				{
 					// ... if Item exists and is canteen (that can have drink points) ...
-					if (pSoldier->inv[bLoop].exists() == true && Item[pSoldier->inv[bLoop].usItem].canteen && Food[Item[pSoldier->inv[bLoop].usItem].foodtype].bDrinkPoints > 0)
+					if (pSoldier->inv[bLoop].exists() == true && IsValidFoodItem(pSoldier->inv[bLoop].usItem) && Item[pSoldier->inv[bLoop].usItem].canteen && Food[Item[pSoldier->inv[bLoop].usItem].foodtype].bDrinkPoints > 0)
 					{
 						OBJECTTYPE* pObj = &(pSoldier->inv[bLoop]);							// ... get pointer for this item ...
 
@@ -866,7 +985,7 @@ void SectorFillCanteens( void )
 			if( gWorldItems[ uiCount ].fExists )										// ... if item exists ...
 			{
 				// ... if Item exists and is a canteen (only those are refillable) ...
-				if ( Item[gWorldItems[ uiCount ].object.usItem].canteen && Food[Item[gWorldItems[ uiCount ].object.usItem].foodtype].bDrinkPoints > 0)
+				if ( IsValidFoodItem(gWorldItems[ uiCount ].object.usItem) && Item[gWorldItems[ uiCount ].object.usItem].canteen && Food[Item[gWorldItems[ uiCount ].object.usItem].foodtype].bDrinkPoints > 0)
 				{
 					OBJECTTYPE* pObj = &(gWorldItems[ uiCount ].object);				// ... get pointer for this item ...
 
@@ -888,6 +1007,9 @@ void SectorFillCanteens( void )
 	}
 	else if ( waterdrumfound )
 	{
+		INT16 drumSlot = FindFullestDrumSlot(pWaterDrum);
+		if (drumSlot < 0) return;
+		if (!IsValidFoodItem(pWaterDrum->usItem) || Food[Item[pWaterDrum->usItem].foodtype].bDrinkPoints <= 0) return;
 		INT32 drumsize = Food[Item[pWaterDrum->usItem].foodtype].bDrinkPoints;
 
 		// first step: fill all canteens in inventories
@@ -908,7 +1030,7 @@ void SectorFillCanteens( void )
 				for ( INT8 bLoop = 0; bLoop < invsize; ++bLoop)							// ... for all items in our inventory ...
 				{
 					// ... if Item exists and is canteen and is NOT a water drum...
-					if (pSoldier->inv[bLoop].exists() == true && Item[pSoldier->inv[bLoop].usItem].canteen && (Food[Item[pSoldier->inv[bLoop].usItem].foodtype].bDrinkPoints > 0) && !HasItemFlag(pSoldier->inv[bLoop].usItem, (WATER_DRUM)))
+					if (pSoldier->inv[bLoop].exists() == true && IsValidFoodItem(pSoldier->inv[bLoop].usItem) && Item[pSoldier->inv[bLoop].usItem].canteen && (Food[Item[pSoldier->inv[bLoop].usItem].foodtype].bDrinkPoints > 0) && !HasItemFlag(pSoldier->inv[bLoop].usItem, (WATER_DRUM)))
 					{
 						OBJECTTYPE* pObj = &(pSoldier->inv[bLoop]);							// ... get pointer for this item ...
 
@@ -918,36 +1040,7 @@ void SectorFillCanteens( void )
 
 							for(INT16 i = 0; i < pObj->ubNumberOfObjects; ++i)			// ... there might be multiple items here (item stack), so for each one ...
 							{
-								if ( (*pObj)[i]->data.objectStatus < 100 )				// ... and status is > 1 (1 means that it is empty, but still usable)
-								{
-									INT32 ptsneeded		 = (INT32)((100 - (*pObj)[i]->data.objectStatus)		   * canteensize / 100);
-									INT32 ptsinwaterdrum = (INT32)(((*pWaterDrum)[i]->data.objectStatus - 1) * drumsize    / 100);	// -1 because 1% is the status of an empty water drum
-
-									if ( ptsneeded < ptsinwaterdrum )
-									{
-										(*pObj)[i]->data.objectStatus = 100;
-										
-										(*pWaterDrum)[i]->data.objectStatus = max(1, (INT16)((100 * ( ptsinwaterdrum - ptsneeded )) / drumsize) );
-									}
-									else
-									{
-										(*pObj)[i]->data.objectStatus += (INT16)((100 * ptsinwaterdrum) / canteensize);
-
-										(*pWaterDrum)[i]->data.objectStatus = 1;																				
-									}
-
-									(*pObj)[i]->data.bTemperature = ((*pObj)[i]->data.bTemperature + (*pWaterDrum)[0]->data.bTemperature) / 2;	// water now has mixed freshness
-
-									if ( (*pWaterDrum)[0]->data.objectStatus == 1 )
-									{
-										// get a new water drum!
-										pWaterDrum = GetUsableWaterDrumInSector();
-										if ( !pWaterDrum || !(pWaterDrum->exists()) )
-											return;
-
-										drumsize = Food[Item[pWaterDrum->usItem].foodtype].bDrinkPoints;
-									}
-								}
+								if (!FillCanteenSlotFromDrums(pObj, i, canteensize, pWaterDrum, drumSlot, drumsize)) return;
 							}
 						}
 					}
@@ -961,48 +1054,19 @@ void SectorFillCanteens( void )
 			if( gWorldItems[ uiCount ].fExists )										// ... if item exists ...
 			{
 				// ... if Item exists and is a canteen (only those are refillable) ...
-				if ( Item[gWorldItems[ uiCount ].object.usItem].canteen )
+				if ( IsValidFoodItem(gWorldItems[ uiCount ].object.usItem) && Item[gWorldItems[ uiCount ].object.usItem].canteen )
 				{
 					OBJECTTYPE* pObj = &(gWorldItems[ uiCount ].object);				// ... get pointer for this item ...
 
 					if ( pObj != NULL && pObj->exists() )								// ... if pointer is not obviously useless ...
 					{
-						if ( (Food[pObj->usItem].bDrinkPoints > 0) && !HasItemFlag(pObj->usItem, (WATER_DRUM)) )					// ... if item is NOT a water drum...
+						if ( (Food[Item[pObj->usItem].foodtype].bDrinkPoints > 0) && !HasItemFlag(pObj->usItem, (WATER_DRUM)) )					// ... if item is NOT a water drum...
 						{
 							INT32 canteensize = Food[Item[pObj->usItem].foodtype].bDrinkPoints;
 
 							for(INT16 i = 0; i < pObj->ubNumberOfObjects; ++i)			// ... there might be multiple items here (item stack), so for each one ...
 							{
-								if ( (*pObj)[i]->data.objectStatus < 100 )				// ... and status is > 1 (1 means that it is empty, but still usable)
-								{
-									INT32 ptsneeded		 = (INT32)((100 - (*pObj)[i]->data.objectStatus)		   * canteensize / 100);
-									INT32 ptsinwaterdrum = (INT32)(((*pWaterDrum)[i]->data.objectStatus - 1) * drumsize    / 100);	// -1 because 1% is the status of an empty water drum
-
-									if ( ptsneeded < ptsinwaterdrum )
-									{
-										(*pObj)[i]->data.objectStatus = 100;
-										
-										(*pWaterDrum)[i]->data.objectStatus = max(1, (INT16)((100 * ( ptsinwaterdrum - ptsneeded )) / drumsize) );
-									}
-									else
-									{
-										(*pObj)[i]->data.objectStatus += (INT16)((100 * ptsinwaterdrum) / canteensize);
-
-										(*pWaterDrum)[i]->data.objectStatus = 1;																				
-									}
-
-									(*pObj)[0]->data.bTemperature = ((*pObj)[0]->data.bTemperature + (*pWaterDrum)[0]->data.bTemperature) / 2;	// water now has mixed freshness
-
-									if ( (*pWaterDrum)[i]->data.objectStatus == 1 )
-									{
-										// get a new water drum!
-										pWaterDrum = GetUsableWaterDrumInSector();
-										if ( !pWaterDrum || !(pWaterDrum->exists()) )
-											return;
-
-										drumsize = Food[Item[pWaterDrum->usItem].foodtype].bDrinkPoints;
-									}
-								}
+								if (!FillCanteenSlotFromDrums(pObj, i, canteensize, pWaterDrum, drumSlot, drumsize)) return;
 							}
 						}
 					}
@@ -1014,6 +1078,8 @@ void SectorFillCanteens( void )
 
 OBJECTTYPE* GetUsableWaterDrumInSector( void )
 {
+	OBJECTTYPE* pFullestDrum = NULL;
+	INT64 maxPoints = 0;
 	for( UINT32 uiCount = 0; uiCount < guiNumWorldItems; ++uiCount )				// ... for all items in the world ...
 	{
 		if( gWorldItems[ uiCount ].fExists )										// ... if item exists ...
@@ -1031,7 +1097,12 @@ OBJECTTYPE* GetUsableWaterDrumInSector( void )
 						{
 							if ( (*pObj)[i]->data.objectStatus > 1 )				// ... and status is > 1 (1 means that it is empty, but still usable)
 							{
-								return( pObj );
+								const INT64 points = WaterDrumPoints(pObj);
+								if (points > maxPoints)
+								{
+									maxPoints = points;
+									pFullestDrum = pObj;
+								}
 							}
 						}
 					}
@@ -1040,7 +1111,7 @@ OBJECTTYPE* GetUsableWaterDrumInSector( void )
 		}
 	}
 
-	return( NULL );
+	return( pFullestDrum );
 }
 
 // soldier refills canteen while auto-consuming. Only clean sector water souces are consumed, and sector inventory is not touched (sector is likely not loaded)
@@ -1065,7 +1136,7 @@ void SoldierAutoFillCanteens(SOLDIERTYPE *pSoldier)
 		for ( INT8 bLoop = 0; bLoop < invsize; ++bLoop)								// ... for all items in our inventory ...
 		{
 			// ... if Item exists and is canteen (that can have drink points) ...
-			if (pSoldier->inv[bLoop].exists() == true && Item[pSoldier->inv[bLoop].usItem].canteen && Food[Item[pSoldier->inv[bLoop].usItem].foodtype].bDrinkPoints > 0)
+			if (pSoldier->inv[bLoop].exists() == true && IsValidFoodItem(pSoldier->inv[bLoop].usItem) && Item[pSoldier->inv[bLoop].usItem].canteen && Food[Item[pSoldier->inv[bLoop].usItem].foodtype].bDrinkPoints > 0)
 			{
 				OBJECTTYPE* pObj = &(pSoldier->inv[bLoop]);							// ... get pointer for this item ...
 
@@ -1119,4 +1190,467 @@ BOOLEAN HasFoodInInventory( SOLDIERTYPE *pSoldier, BOOLEAN fCheckFood, BOOLEAN f
 	}
 
 	return FALSE;
+}
+static BOOLEAN IsValidFoodItem(UINT16 id)
+{
+	return id > 0 && id < MAXITEMS && Item[id].foodtype > 0 && Item[id].foodtype < FOOD_TYPE_MAX;
+}
+
+static bool AsciiCaseEq(const char* a, const char* b)
+{
+	while (*a && *b)
+	{
+		unsigned char x = (unsigned char)*a++, y = (unsigned char)*b++;
+		if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
+		if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+		if (x != y) return false;
+	}
+	return *a == *b;
+}
+
+static const char* KitchenTileName(UINT16 index, UINT16 &sub)
+{
+	if (giCurrentTilesetID < 0 || giCurrentTilesetID >= MAX_TILESETS || giCurrentTilesetID >= gubNumSets) return NULL;
+	if (index >= NUMBEROFTILES || !GetSubIndexFromTileIndex(index, &sub)) return NULL;
+	UINT32 type = gTileDatabase[index].fType;
+	if (type >= NUMBEROFTILETYPES) return NULL;
+	const char* name = gTilesets[giCurrentTilesetID].TileSurfaceFilenames[type];
+	if (!*name) name = gTilesets[TLS_GENERIC_1].TileSurfaceFilenames[type];
+	const char* base = name;
+	for (const char* p = name; *p; ++p) if (*p == '/' || *p == '\\') base = p + 1;
+	return base;
+}
+
+KitchenFixtureKind ClassifyKitchenTile(const char* name, UINT16 n)
+{
+	if (!name) return KITCHEN_FIXTURE_NONE;
+	for (const char* p = name; *p; ++p) if (*p == '/' || *p == '\\') name = p + 1;
+#define NAME(s) AsciiCaseEq(name, s)
+#define RANGE(a,b) (n >= (a) && n <= (b))
+	if (NAME("furn_6.sti")) { if (RANGE(19,22)) return KITCHEN_FIXTURE_FRIDGE; if (RANGE(7,18)) return KITCHEN_FIXTURE_CUPBOARD; if (RANGE(23,24)) return KITCHEN_FIXTURE_STOVE; if (RANGE(1,2)) return KITCHEN_FIXTURE_TABLE; }
+	if (NAME("furn_4.sti") && RANGE(14,15)) return KITCHEN_FIXTURE_STOVE;
+	if (NAME("m-furn1.sti")) { if (RANGE(1,4) || RANGE(15,20)) return KITCHEN_FIXTURE_MESS_HALL; if (RANGE(5,12)) return KITCHEN_FIXTURE_OUTPOST_CRATE; }
+	if (NAME("h-cafe.sti") && (RANGE(1,2) || RANGE(5,10))) return KITCHEN_FIXTURE_MESS_HALL;
+	if (NAME("lawless.sti")) { if (n == 1) return KITCHEN_FIXTURE_STOVE; if (n == 8 || RANGE(13,24)) return KITCHEN_FIXTURE_BAR; }
+	if (NAME("lawless2.sti") && (RANGE(4,6) || RANGE(15,24))) return KITCHEN_FIXTURE_BAR;
+	if (NAME("lawless4.sti") && (RANGE(8,9) || RANGE(16,18))) return KITCHEN_FIXTURE_SHOP_SHELF;
+	if (NAME("shop.sti")) { if (RANGE(7,10)) return KITCHEN_FIXTURE_SHOP_COOLER; if (RANGE(1,2)) return KITCHEN_FIXTURE_SHOP_SHELF; }
+	if ((NAME("hilfurn1.sti") && (RANGE(1,2) || RANGE(19,20))) || (NAME("p-furn4.sti") && RANGE(9,10)) || (NAME("basefrn1.sti") && RANGE(7,8))) return KITCHEN_FIXTURE_TABLE;
+	if (NAME("basefrn1.sti") && RANGE(16,19)) return KITCHEN_FIXTURE_OUTPOST_CRATE;
+#undef NAME
+#undef RANGE
+	return KITCHEN_FIXTURE_NONE;
+}
+
+static BOOLEAN SectorHasCantina(UINT8 sector)
+{
+	for (UINT16 i = 0; i < NUM_FACILITY_TYPES && i < MAX_NUM_FACILITY_TYPES; ++i)
+		if (gFacilityLocations[sector][i].fFacilityHere && gFacilityTypes[i].AssignmentData[FAC_FOOD].sCantinaFoodModifier > 0) return TRUE;
+	return FALSE;
+}
+
+void ResetSectorWaterCache()
+{
+	sCampaignWaterCache = -1;
+}
+
+static STRUCTURE* FirstGroundBlockingStructure(INT32 gridNo)
+{
+	for (STRUCTURE* s = FindStructure(gridNo, STRUCTURE_BLOCKSMOVES); s; s = FindNextStructure(s, STRUCTURE_BLOCKSMOVES))
+	{
+		if (!(s->fFlags & (STRUCTURE_PERSON | STRUCTURE_CORPSE)) && s->sCubeOffset == STRUCTURE_ON_GROUND)
+			return s;
+	}
+	return NULL;
+}
+
+static BOOLEAN LoadedSectorHasWater()
+{
+	if (!gfWorldLoaded || !gpWorldLevelData || WORLD_MAX <= 0) return FALSE;
+	BOOLEAN result = FALSE;
+	for (INT32 g = 0; g < WORLD_MAX; ++g)
+	{
+		UINT8 terrain = GetTerrainType(g);
+		if (TERRAIN_IS_WATER(terrain) && GridNoOnVisibleWorldTile(g))
+		{
+			const INT32 neighbors[] = { g - 1, g + 1, g - WORLD_COLS, g + WORLD_COLS };
+			for (size_t i = 0; i < sizeof(neighbors) / sizeof(neighbors[0]); ++i)
+			{
+				const INT32 adj = neighbors[i];
+				if ((i < 2 && adj / WORLD_COLS != g / WORLD_COLS) || TileIsOutOfBounds(adj))
+					continue;
+				if (GridNoOnVisibleWorldTile(adj) && !TERRAIN_IS_WATER(GetTerrainType(adj)) && !FirstGroundBlockingStructure(adj))
+				{
+					result = TRUE;
+					break;
+				}
+			}
+			if (result) break;
+		}
+		for (LEVELNODE* node = gpWorldLevelData[g].pStructHead; node; node = node->pNext)
+		{
+			UINT16 n; const char* name = KitchenTileName(node->usIndex, n);
+			if (name && ((AsciiCaseEq(name, "furn_9.sti") && n >= 1 && n <= 16) || (AsciiCaseEq(name, "p-furn3.sti") && n >= 10 && n <= 14))) { result = TRUE; break; }
+		}
+		if (result) break;
+	}
+	return result;
+}
+
+extern INT32 FindNearestReachableWalkableGrid(INT32 startGrid);
+
+INT32 FindNearestWalkableGroundGrid(INT32 startGrid)
+{
+	if (!gpWorldLevelData || WORLD_MAX <= 0) return -1;
+	const INT32 grid = FindNearestReachableWalkableGrid(startGrid);
+	return TileIsOutOfBounds(grid) ? -1 : grid;
+}
+
+struct KitchenFixture
+{
+	INT32 base, sAdjFloor;
+	STRUCTURE* baseStruct;
+	KitchenFixtureKind kind;
+	UINT32 room;
+	BOOLEAN fOpenable, fOpen;
+	INT8 ubHeight;
+};
+
+static INT32 KitchenAdjacentFloor(INT32 base)
+{
+	if (base < 0 || base >= WORLD_MAX || !GridNoOnVisibleWorldTile(base) || Water(base)) return -1;
+	static const UINT8 directions[] = { NORTH, EAST, SOUTH, WEST };
+	for (UINT8 dir : directions)
+	{
+		INT32 adj = NewGridNo(base, DirectionInc(dir));
+		if (adj != base && adj >= 0 && adj < WORLD_MAX && GridNoOnVisibleWorldTile(adj) && !Water(adj) &&
+			!FirstGroundBlockingStructure(adj) &&
+			(!gusWorldRoomInfo[base] || gusWorldRoomInfo[adj] == gusWorldRoomInfo[base])) return adj;
+	}
+	return -1;
+}
+
+static UINT16 PickValidFood(const UINT16* ids, size_t count, BOOLEAN solidOnly = FALSE, BOOLEAN drinkOnly = FALSE)
+{
+	std::vector<UINT16> valid;
+	for (size_t i = 0; i < count; ++i)
+		if (IsValidFoodItem(ids[i]) && (!solidOnly || Food[Item[ids[i]].foodtype].bFoodPoints > 0) &&
+			(!drinkOnly || Food[Item[ids[i]].foodtype].bDrinkPoints > 0)) valid.push_back(ids[i]);
+	return valid.empty() ? 0 : valid[Random((UINT32)valid.size())];
+}
+
+static bool IsKitchenStructure(const STRUCTURE* p)
+{
+	return p->sCubeOffset == STRUCTURE_ON_GROUND &&
+		!(p->fFlags & (STRUCTURE_ANYDOOR | STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH));
+}
+
+static STRUCTURE* MatchKitchenStructure(INT32 gridNo, UINT16 index)
+{
+	const DB_STRUCTURE_REF* ref = index < NUMBEROFTILES ? gTileDatabase[index].pDBStructureRef : NULL;
+	const UINT32 flags = STRUCTURE_OPENABLE | STRUCTURE_GENERIC;
+	STRUCTURE* fallback = NULL;
+	for (STRUCTURE* p = FindStructure(gridNo, flags); p; p = FindNextStructure(p, flags))
+	{
+		if (!IsKitchenStructure(p)) continue;
+		if (ref && p->pDBStructureRef == ref) return p;
+		if (!fallback) fallback = p;
+	}
+	return fallback;
+}
+
+static bool GetKitchenFixture(STRUCTURE* p, KitchenFixtureKind kind, KitchenFixture& f)
+{
+	STRUCTURE* baseStruct = FindBaseStructure(p);
+	if (!baseStruct || !IsKitchenStructure(baseStruct)) return false;
+	const INT32 base = baseStruct->sGridNo;
+	const INT32 adj = KitchenAdjacentFloor(base);
+	if (adj < 0) return false;
+
+	f.base = base;
+	f.sAdjFloor = adj;
+	f.baseStruct = baseStruct;
+	f.kind = kind;
+	f.room = gusWorldRoomInfo[base];
+	f.fOpenable = (baseStruct->fFlags & STRUCTURE_OPENABLE) != 0;
+	f.fOpen = (baseStruct->fFlags & STRUCTURE_OPEN) != 0;
+	f.ubHeight = StructureHeight(baseStruct);
+	return true;
+}
+
+static BOOLEAN PlaceInContainer(const KitchenFixture& f, UINT16 id, std::vector<UINT8>& gridHasItem)
+{
+	if (!id || !f.baseStruct || !(f.baseStruct->fFlags & STRUCTURE_OPENABLE) ||
+		FirstGroundBlockingStructure(f.base) != f.baseStruct) return FALSE;
+
+	OBJECTTYPE obj;
+	CreateItem(id, 100, &obj);
+	if (!AddItemToPool(f.base, &obj, f.fOpen ? INVISIBLE : -2, 0, 0, 0)) return FALSE;
+	gridHasItem[f.base] = 1;
+	return TRUE;
+}
+
+static BOOLEAN PlaceOnSurface(INT32 gridNo, STRUCTURE* expectedStruct, UINT16 id, std::vector<UINT8>& gridHasItem)
+{
+	if (!id || gridNo < 0 || (size_t)gridNo >= gridHasItem.size() || gridHasItem[gridNo]) return FALSE;
+	if (FirstGroundBlockingStructure(gridNo) != expectedStruct) return FALSE;
+	if (expectedStruct && (!(expectedStruct->fFlags & STRUCTURE_GENERIC) ||
+		(expectedStruct->fFlags & STRUCTURE_OPENABLE))) return FALSE;
+	OBJECTTYPE obj;
+	CreateItem(id, 100, &obj);
+	if (!AddItemToPool(gridNo, &obj, INVISIBLE, 0, 0, 0)) return FALSE;
+	gridHasItem[gridNo] = 1;
+	return TRUE;
+}
+
+void PopulateSectorKitchenFood(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ)
+{
+	ResetSectorWaterCache();
+	if (!gGameOptions.fFoodSystem || !gpWorldLevelData || !gusWorldRoomInfo || WORLD_MAX <= 0) return;
+	std::vector<UINT8> roomHasFood(65536, 0), gridHasItem(WORLD_MAX, 0), seenFixture(WORLD_MAX, 0), seenContainer(WORLD_MAX, 0);
+	UINT32 sectorFoodCount = 0;
+	for (UINT32 i = 0; i < guiNumWorldItems; ++i)
+	{
+		if (!gWorldItems[i].fExists) continue;
+		INT32 grid = gWorldItems[i].sGridNo;
+		if (gWorldItems[i].ubLevel == 0 && grid >= 0 && grid < WORLD_MAX) gridHasItem[grid] = 1;
+		UINT16 id = gWorldItems[i].object.usItem;
+		if (gWorldItems[i].ubLevel == 0 && IsValidFoodItem(id) && Food[Item[id].foodtype].bFoodPoints > 0)
+		{
+			++sectorFoodCount;
+			if (grid >= 0 && grid < WORLD_MAX)
+			{
+				UINT32 room = gusWorldRoomInfo[grid];
+				if (room < roomHasFood.size()) roomHasFood[room] = 1;
+			}
+		}
+	}
+	std::vector<KitchenFixture> fixtures, indoorContainers;
+	for (INT32 g = 0; g < WORLD_MAX; ++g)
+	{
+		for (STRUCTURE* p = FindStructure(g, STRUCTURE_OPENABLE); p; p = FindNextStructure(p, STRUCTURE_OPENABLE))
+		{
+			KitchenFixture f;
+			if (!IsKitchenStructure(p) || !GetKitchenFixture(p, KITCHEN_FIXTURE_NONE, f)) continue;
+			if (!f.fOpenable || !f.room || seenContainer[f.base] || FirstGroundBlockingStructure(f.base) != f.baseStruct) continue;
+			indoorContainers.push_back(f);
+			seenContainer[f.base] = 1;
+		}
+
+		for (LEVELNODE* node = gpWorldLevelData[g].pStructHead; node; node = node->pNext)
+		{
+			UINT16 sub = 0;
+			const char* name = KitchenTileName(node->usIndex, sub);
+			const KitchenFixtureKind kind = ClassifyKitchenTile(name, sub);
+			if (kind == KITCHEN_FIXTURE_NONE) continue;
+
+			STRUCTURE* p = MatchKitchenStructure(g, node->usIndex);
+			KitchenFixture f;
+			if (!p || !GetKitchenFixture(p, kind, f) || seenFixture[f.base]) continue;
+			if (kind != KITCHEN_FIXTURE_STOVE && FirstGroundBlockingStructure(f.base) != f.baseStruct) continue;
+			fixtures.push_back(f);
+			seenFixture[f.base] = 1;
+		}
+	}
+	std::vector<std::vector<KitchenFixture> > groups;
+	std::vector<KitchenFixture> outposts;
+	for (size_t i = 0; i < fixtures.size(); ++i)
+	{
+		const KitchenFixture& f = fixtures[i];
+		if (f.kind == KITCHEN_FIXTURE_OUTPOST_CRATE) { if (f.fOpenable) outposts.push_back(f); continue; }
+		if (f.room > 0 && f.room < roomHasFood.size() && roomHasFood[f.room]) continue;
+		size_t group = 0;
+		for (; group < groups.size(); ++group)
+		{
+			bool match = false;
+			for (size_t j = 0; j < groups[group].size(); ++j)
+			{
+				const KitchenFixture& other = groups[group][j];
+				if (f.room != other.room) continue;
+				if (f.room || (abs(f.base % WORLD_COLS - other.base % WORLD_COLS) <= 6 && abs(f.base / WORLD_COLS - other.base / WORLD_COLS) <= 6)) { match = true; break; }
+			}
+			if (match) break;
+		}
+		if (group == groups.size()) groups.push_back(std::vector<KitchenFixture>());
+		groups[group].push_back(f);
+	}
+	static const UINT16 pantry[] = {1553,1554,1555,1558,1583,1582,1544,1545};
+	static const UINT16 fridge[] = {1572,1571,1570,1559,1552,1550,1564,1568,1567,1553,1558};
+	static const UINT16 mess[] = {1545,1546,1560,1563,1544,1575,1570,214};
+	static const UINT16 bar[] = {1570,1549,1550,1551,1553,1575,1571};
+	static const UINT16 shop[] = {1553,1558,1555,1583,1567,1572,1571,1570,1573,214};
+	UINT32 spawned = 0, groupsStocked = 0;
+	for (size_t n = 0; n < groups.size() && spawned < 16; ++n)
+	{
+		if (!((sectorFoodCount == 0 && groupsStocked == 0) || Random(100) < 85)) continue;
+		std::vector<KitchenFixture>& group = groups[n];
+		const UINT16* theme = fridge; size_t themeSize = sizeof(fridge)/sizeof(fridge[0]);
+		for (size_t j = 0; j < group.size(); ++j)
+		{
+			if (group[j].kind == KITCHEN_FIXTURE_BAR) { theme = bar; themeSize = sizeof(bar)/sizeof(bar[0]); break; }
+			if (group[j].kind == KITCHEN_FIXTURE_SHOP_SHELF || group[j].kind == KITCHEN_FIXTURE_SHOP_COOLER) { theme = shop; themeSize = sizeof(shop)/sizeof(shop[0]); break; }
+			if (group[j].kind == KITCHEN_FIXTURE_MESS_HALL) { theme = mess; themeSize = sizeof(mess)/sizeof(mess[0]); }
+		}
+		UINT16 items[3] = { PickValidFood(pantry, sizeof(pantry)/sizeof(pantry[0]), TRUE), PickValidFood(theme, themeSize), PickValidFood(theme, themeSize) };
+		UINT32 count = 2 + Random(2), placed = 0;
+		UINT32 nextItem = 0;
+		const KitchenFixture* container = NULL;
+		int bestPriority = 6;
+		for (const KitchenFixture& f : group)
+		{
+			if (!f.fOpenable || FirstGroundBlockingStructure(f.base) != f.baseStruct) continue;
+			int priority = 2;
+			if (f.kind == KITCHEN_FIXTURE_FRIDGE) priority = 0;
+			else if (f.kind == KITCHEN_FIXTURE_CUPBOARD || f.kind == KITCHEN_FIXTURE_SHOP_COOLER) priority = 1;
+			if (gridHasItem[f.base]) priority += 3;
+			if (priority < bestPriority)
+			{
+				container = &f;
+				bestPriority = priority;
+			}
+		}
+		if (container)
+		{
+			UINT32 containerCount = count;
+			bool surface = Random(100) < 35;
+			if (surface && containerCount > 1) --containerCount;
+			for (; nextItem < containerCount && spawned < 16; ++nextItem)
+			{
+				if (PlaceInContainer(*container, items[nextItem], gridHasItem))
+				{
+					++spawned;
+					++placed;
+				}
+			}
+			if (!surface) count = containerCount;
+		}
+		UINT32 surfaceLimit = container ? 1 : 2, surfaces = 0;
+		bool hasTable = false;
+		for (size_t j = 0; j < group.size(); ++j)
+		{
+			const KitchenFixture& f = group[j];
+			if (f.fOpenable || f.ubHeight > 2 || gridHasItem[f.base] || !(f.baseStruct->fFlags & STRUCTURE_GENERIC) ||
+				FirstGroundBlockingStructure(f.base) != f.baseStruct) continue;
+			if (f.kind == KITCHEN_FIXTURE_TABLE || f.kind == KITCHEN_FIXTURE_MESS_HALL ||
+				f.kind == KITCHEN_FIXTURE_BAR || f.kind == KITCHEN_FIXTURE_SHOP_SHELF)
+			{
+				hasTable = true;
+				while (nextItem < count && items[nextItem] == 0) ++nextItem;
+				if (nextItem < count && surfaces < surfaceLimit && spawned < 16 &&
+					PlaceOnSurface(f.base, f.baseStruct, items[nextItem], gridHasItem))
+				{
+					++nextItem;
+					++placed;
+					++spawned;
+					++surfaces;
+				}
+			}
+		}
+		if (!container && !hasTable)
+			for (size_t j = 0; j < group.size() && placed < 2 && spawned < 16; ++j)
+			{
+				while (nextItem < count && items[nextItem] == 0) ++nextItem;
+				if (nextItem == count)
+					break;
+				if (group[j].kind == KITCHEN_FIXTURE_STOVE && PlaceOnSurface(group[j].sAdjFloor, NULL, items[nextItem], gridHasItem))
+				{
+					++nextItem;
+					++placed;
+					++spawned;
+				}
+			}
+		if (placed) ++groupsStocked;
+	}
+	const bool arrival = bSectorZ == 0 && sSectorX == gGameExternalOptions.ubDefaultArrivalSectorX && sSectorY == gGameExternalOptions.ubDefaultArrivalSectorY;
+	if (!groupsStocked && !sectorFoodCount)
+	{
+		const std::vector<KitchenFixture>& containers = outposts.empty() ? indoorContainers : outposts;
+		const bool surfaceSector = bSectorZ == 0 && sSectorX >= 1 && sSectorX <= 16 && sSectorY >= 1 && sSectorY <= 16;
+		if (Random(100) < 80 || arrival || (surfaceSector &&
+			(GetTownIdForSector(sSectorX, sSectorY) != BLANK_SECTOR || SectorHasCantina(SECTOR(sSectorX, sSectorY)))))
+		{
+			static const UINT16 ration[] = {1545,1546,1544,1553,1558}, drinks[] = {1570,214};
+			const KitchenFixture* selected[2];
+			size_t count = 0;
+			for (int occupied = 0; occupied <= 1 && count < 2; ++occupied)
+			{
+				for (const KitchenFixture& c : containers)
+				{
+					if (gridHasItem[c.base] != occupied || FirstGroundBlockingStructure(c.base) != c.baseStruct) continue;
+					selected[count++] = &c;
+					if (count == 2) break;
+				}
+			}
+			for (size_t i = 0; i < count && spawned < 16; ++i)
+			{
+				const KitchenFixture& c = *selected[i];
+				UINT16 id = PickValidFood(ration, sizeof(ration)/sizeof(ration[0]), TRUE, FALSE);
+				if (PlaceInContainer(c, id, gridHasItem)) ++spawned;
+				if (spawned < 16 && Random(2) &&
+					PlaceInContainer(c, PickValidFood(drinks, sizeof(drinks)/sizeof(drinks[0]), FALSE, TRUE), gridHasItem)) ++spawned;
+			}
+		}
+		if (arrival && !spawned)
+		{
+			INT32 grid = gGameExternalOptions.iInitialMercArrivalLocation;
+			INT32 walkableGrid = FindNearestWalkableGroundGrid(grid);
+			if (walkableGrid < 0) return;
+			static const UINT16 ration[] = {1545, 1553, 1546, 1544};
+			static const UINT16 drinks[] = {214, 1570};
+			UINT16 ids[] = { PickValidFood(ration, 4, TRUE, FALSE), PickValidFood(drinks, 2, FALSE, TRUE) };
+			for (size_t i = 0; i < 2; ++i) if (ids[i])
+			{
+				OBJECTTYPE obj; CreateItem(ids[i], 100, &obj);
+				AddItemToPool(walkableGrid, &obj, VISIBLE, 0, 0, 0);
+			}
+		}
+	}
+}
+
+void EnsureMercStartingFood(SOLDIERTYPE *pSoldier)
+{
+	if (!gGameOptions.fFoodSystem || !pSoldier || !pSoldier->bActive || pSoldier->bTeam != gbPlayerNum || AM_AN_EPC(pSoldier) || pSoldier->ubProfile == ROBOT || IsVehicle(pSoldier)) return;
+	OBJECTTYPE obj;
+	static const UINT16 drinks[] = {214, 1570};
+	static const UINT16 rations[] = {1545, 1553, 1546, 1544};
+	UINT16 drinkId = IsValidFoodItem(214) && Food[Item[214].foodtype].bDrinkPoints > 0 ? 214 : PickValidFood(drinks, 2, FALSE, TRUE);
+	UINT16 foodId = IsValidFoodItem(1545) && Food[Item[1545].foodtype].bFoodPoints > 0 ? 1545 : PickValidFood(rations, 4, TRUE, FALSE);
+	if (!HasFoodInInventory(pSoldier, FALSE, TRUE) && drinkId) { CreateItem(drinkId, 100, &obj); AutoPlaceObject(pSoldier, &obj, FALSE); }
+	if (!HasFoodInInventory(pSoldier, TRUE, FALSE) && foodId) { CreateItem(foodId, 100, &obj); AutoPlaceObject(pSoldier, &obj, FALSE); }
+}
+
+void MaybeAddEnemyFoodRation(SOLDIERCREATE_STRUCT *pCreateStruct)
+{
+	if (!gGameOptions.fFoodSystem || !pCreateStruct || pCreateStruct->bTeam != ENEMY_TEAM) return;
+	const bool humanEnemy = pCreateStruct->ubSoldierClass == SOLDIER_CLASS_ADMINISTRATOR ||
+		pCreateStruct->ubSoldierClass == SOLDIER_CLASS_ARMY || pCreateStruct->ubSoldierClass == SOLDIER_CLASS_ELITE;
+	if (!humanEnemy) return;
+
+	constexpr INT8 BODY_RANDOM = -1;
+	const INT8 body = pCreateStruct->bBodyType;
+	if (!(body == BODY_RANDOM || (body >= REGMALE && body <= REGFEMALE) ||
+		(body >= FATCIV && body <= CRIPPLECIV))) return;
+
+	bool hasSolidFood = false, hasDrink = false;
+	for (size_t s = 0; s < pCreateStruct->Inv.size(); ++s)
+	{
+		OBJECTTYPE& obj = pCreateStruct->Inv[s];
+		if (!obj.exists() || !IsValidFoodItem(obj.usItem)) continue;
+		hasSolidFood |= Food[Item[obj.usItem].foodtype].bFoodPoints > 0;
+		hasDrink |= Food[Item[obj.usItem].foodtype].bDrinkPoints > 0;
+	}
+	static const UINT16 ration[] = {1545,1546,1544,1553,1558}, drinks[] = {214,1570};
+	for (int type = 0; type < 2; ++type)
+	{
+		if ((type == 0 ? hasSolidFood : hasDrink) || Random(100) >= (type == 0 ? 20u : 12u)) continue;
+		UINT16 id = type == 0 ? PickValidFood(ration, sizeof(ration)/sizeof(ration[0]), TRUE, FALSE) : PickValidFood(drinks, sizeof(drinks)/sizeof(drinks[0]), FALSE, TRUE);
+		if (!id) continue;
+		for (size_t s = BIGPOCK1POS; s <= SMALLPOCK8POS && s < pCreateStruct->Inv.size(); ++s)
+		{
+			OBJECTTYPE& slot = pCreateStruct->Inv[s];
+			if ((slot.fFlags & OBJECT_NO_OVERWRITE) || slot.exists()) continue;
+			CreateItem(id, 100, &slot);
+			break;
+		}
+	}
 }

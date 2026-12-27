@@ -112,6 +112,11 @@ t zstrip_test gnu++14 -include src/platform/ja2_compat.h -I "src/Standard Gaming
 t path_disk_test gnu++14 -w -ffunction-sections -fdata-sections -Wl,--gc-sections \
   -include src/platform/ja2_compat.h -I "src/Standard Gaming Platform" $BLIT_FLAGS \
   tests/unit/path_disk_test.cpp src/SaveLoadGame.cpp src/platform/save_disk_mirrors.cpp "src/Strategic/Strategic Pathing.cpp"
+# Link the kitchen classifier directly, discarding the rest of the tactical engine.
+# shellcheck disable=SC2086
+t food_backgrounds_test gnu++14 -w -ffunction-sections -fdata-sections -Wl,--gc-sections \
+  -include src/platform/ja2_compat.h -I "src/Standard Gaming Platform" $BLIT_FLAGS \
+  tests/unit/food_backgrounds_test.cpp src/Tactical/Food.cpp
 t lang_test c++17 tests/unit/lang_test.cpp src/platform/ja2n_lang.cpp src/platform/ja2n_sha256.cpp src/platform/path_ci.cpp
 # H-2 follow-up: [Native] scale=/filter= -> JA2N_SCALE/JA2N_SCALE_QUALITY seeds (header-only, env wins)
 t scale_ini_test c++17 tests/unit/scale_ini_test.cpp

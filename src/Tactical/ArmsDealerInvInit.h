@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: declare dealer food fallback helpers.
 #ifndef _ARMS_DEALER_INV_INIT__H_
 #define	_ARMS_DEALER_INV_INIT__H_
 
@@ -38,6 +39,8 @@ typedef struct
 
 
 INT8	GetDealersMaxItemAmount( UINT8 ubDealerID, UINT16 usItemIndex );
+BOOLEAN DealerHasExplicitInventoryEntry( UINT8 ubDealerID, UINT16 usItemIndex );
+INT8 GetFallbackDealerFoodMaxAmount( UINT8 ubDealerID, UINT16 usItemIndex );
 
 DEALER_POSSIBLE_INV *GetPointerToDealersPossibleInventory( UINT8 ubArmsDealerID );
 

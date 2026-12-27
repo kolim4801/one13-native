@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: expose Bobby Ray destination readiness helper.
 #ifndef __BOBBYR_H
 #define __BOBBYR_H
 
@@ -11,6 +12,7 @@ class SOLDIERTYPE;
 
 
 void GameInitBobbyR();
+void EnsureBobbyRayDestinationsReady(void);
 BOOLEAN EnterBobbyR();
 void ExitBobbyR();
 void HandleBobbyR();

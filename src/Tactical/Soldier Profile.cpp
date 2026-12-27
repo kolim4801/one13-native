@@ -969,6 +969,8 @@ static void ApplyVacationsBetty(UINT8 id, const TEMPPROFILETYPE &profile)
 	tempProfiles[id] = profile;
 	gProfilesRPC[id].ProfilId = -1;
 	OverwriteMercProfileWithXMLData(id);
+	if (gMercProfiles[id].usBackground == 65 && 147 < NUM_BACKGROUND)
+		gMercProfiles[id].usBackground = 147;
 	tempProfiles[id] = inherited;
 }
 #endif
@@ -1504,6 +1506,31 @@ BOOLEAN LoadMercProfiles(void)
 		{
 			// HEADROCK PROFEX: Overwrite data read from PROF.DAT with data read from XML
 			OverwriteMercProfileWithXMLData( uiLoop );
+#ifdef JA2UB
+			if (gMercProfiles[uiLoop].usBackground == 0)
+			{
+				UINT16 background = 0;
+				switch (uiLoop)
+				{
+					case 58: background = 165; break; // Gaston
+					case 59: background = 166; break; // Stogie
+					case 60: background = 229; break; // Manuel
+					case 61: background = 168; break; // Biggins
+					case 62: background = 118; break; // John Kulba
+					case 64: background = 167; break; // Tex
+					case 65: background = 64; break;  // Terry/Slay
+					case 73: background = 147; break; // Betty
+					case 74: background = 91; break;  // Raul
+					case 76: background = 97; break;  // Jerry
+				}
+				if (background < NUM_BACKGROUND)
+					gMercProfiles[uiLoop].usBackground = background;
+			}
+#endif
+#ifndef JA2UB
+			if (uiLoop == 195 && gMercProfiles[uiLoop].usBackground == 0 && 118 < NUM_BACKGROUND)
+				gMercProfiles[uiLoop].usBackground = 118;
+#endif
 			OverwriteMercOpinionsWithXMLData( uiLoop );
 		}
 		
@@ -3288,6 +3315,8 @@ void OverwriteMercProfileWithXMLData( UINT32 uiLoop )
 		gMercProfiles[ uiLoop ].ubCivilianGroup = tempProfiles[uiLoop].ubCivilianGroup;
 		gMercProfiles[ uiLoop ].bTown = tempProfiles[uiLoop].bTown;
 		gMercProfiles[ uiLoop ].bTownAttachment = tempProfiles[uiLoop].bTownAttachment;
+		if (tempProfiles[uiLoop].usBackground >= NUM_BACKGROUND)
+			tempProfiles[uiLoop].usBackground = 0;
 		gMercProfiles[ uiLoop ].usBackground = tempProfiles[uiLoop].usBackground;
 		
 					//None

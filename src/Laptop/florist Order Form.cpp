@@ -1,4 +1,5 @@
 // Modified 2026-10-30 by the JA2 Native Port contributors: iterator references bound to temporaries, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
+// Modified 2026-12-27 by the JA2 Native Port contributors: filter valid shipping destinations and resize flower dropdown regions safely.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
 #else
@@ -24,6 +25,8 @@
 #endif
 
 #include "Meanwhile.h"
+#include <algorithm>
+#include <memory>
 
 
 #define		FLOWER_ORDER_TINY_FONT					FONT10ARIAL
@@ -251,14 +254,14 @@ void SelectFloristDisableDropDownRegionCallBack(MOUSE_REGION * pRegion, INT32 iR
 
 
 //mouse region for the drop down city location area
-//MOUSE_REGION	gSelectedFlowerDropDownRegion[ FLOWER_ORDER_NUMBER_OF_DROP_DOWN_LOCATIONS ];
-MOUSE_REGION	*gSelectedFlowerDropDownRegion;
+static std::unique_ptr<MOUSE_REGION[]> gSelectedFlowerDropDownRegion;
+static size_t gFlowerDropDownRegionCapacity = 0;
+static size_t gFlowerDropDownRegionCount = 0;
 void SelectFlowerDropDownRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason );
 void SelectFlowerDropDownMovementCallBack(MOUSE_REGION * pRegion, INT32 iReason );
 
 //Dealtar's Airport Externalization.
 BOOLEAN gfFlowerInitialized = 0;
-extern UINT8 guiNumOfDisplayedCities;
 extern vector < PDestinationStruct > gDestinationTable;
 extern CPostalService gPostalService;
 
@@ -462,6 +465,7 @@ void InitFloristOrderFormVariables()
 void ExitFloristOrderForm()
 {
 	UINT8	i;
+	CreateDestroyFlowerOrderDestDropDown( FLOWER_ORDER_DROP_DOWN_DESTROY );
 	RemoveFloristDefaults();
 
 	DeleteVideoObjectFromIndex( guiDeliveryLocation );
@@ -654,6 +658,9 @@ void BtnFlowerOrderSendButtonCallback(GUI_BUTTON *btn,INT32 reason)
 		if (btn->uiFlags & BUTTON_CLICKED_ON)
 		{
 			btn->uiFlags &= (~BUTTON_CLICKED_ON );
+
+			if (gubCurrentlySelectedFlowerLocation >= gDestinationTable.size())
+				return;
 
 			//add an entry in the finacial page for the medical deposit
 			AddTransactionToPlayersBook(	PURCHASED_FLOWERS, 0, GetWorldTotalMin(), -(INT32)(guiFlowerPrice) );
@@ -934,14 +941,12 @@ void DisplayFlowerDynamicItems()
 	LoadEncryptedDataFromFile(FLOR_GALLERY_TEXT_FILE, sTemp, uiStartLoc, FLOR_GALLERY_TEXT_PRICE_SIZE);
 	swscanf( sTemp, u"%hu", &usPrice);
 
-	//if its the next day delivery
-	if( gfFLoristCheckBox0Down )
-		//guiFlowerPrice += usPrice + FlowerOrderLocations[ gubCurrentlySelectedFlowerLocation ].ubNextDayDeliveryCost;
-		guiFlowerPrice += usPrice + gPostalService.GetDestinationFee(0, gDestinationTable[gubCurrentlySelectedFlowerLocation]->usID) / 2;
-	//else its the 'when it gets there' delivery
-	else
-		//guiFlowerPrice += usPrice + FlowerOrderLocations[ gubCurrentlySelectedFlowerLocation ].ubWhenItGetsThereCost;
-		guiFlowerPrice += usPrice + gPostalService.GetDestinationFee(1, gDestinationTable[gubCurrentlySelectedFlowerLocation]->usID) / 2;
+	guiFlowerPrice += usPrice;
+	if (gubCurrentlySelectedFlowerLocation < gDestinationTable.size())
+	{
+		const UINT8 deliveryMethod = gfFLoristCheckBox0Down ? 0 : 1;
+		guiFlowerPrice += gPostalService.GetDestinationFee(deliveryMethod, gDestinationTable[gubCurrentlySelectedFlowerLocation]->usID) / 2;
+	}
 
 	swprintf( sTemp, u"$%d.00 %s", guiFlowerPrice, pMessageStrings[ MSG_USDOLLAR_ABBREVIATION ] );
 	DrawTextToScreen( sTemp, usPosX, FLOWER_ORDER_BOUQUET_NAME_Y, 0, FLOWER_ORDER_SMALL_FONT, FLOWER_ORDER_SMALL_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED );
@@ -1023,7 +1028,6 @@ void SelectFlowerDropDownMovementCallBack(MOUSE_REGION * pRegion, INT32 reason )
 BOOLEAN CreateDestroyFlowerOrderDestDropDown( UINT8 ubDropDownMode )
 {
 	static UINT16 usHeight;
-	static BOOLEAN fMouseRegionsCreated=FALSE;
 
 	switch( ubDropDownMode )
 	{
@@ -1035,17 +1039,20 @@ BOOLEAN CreateDestroyFlowerOrderDestDropDown( UINT8 ubDropDownMode )
 
 		case 	FLOWER_ORDER_DROP_DOWN_CREATE:
 		{
-			UINT8 i;
 			UINT16 usPosX, usPosY;
 			UINT16 usTemp;
 			UINT16 usFontHeight = GetFontHeight( FLOWER_ORDER_DROP_DOWN_FONT );
 			UINT8 ubTextFieldID;
 
-			if( fMouseRegionsCreated )
+			if (gFlowerDropDownRegionCount != 0)
+				return FALSE;
+
+			if (gDestinationTable.empty() || !gSelectedFlowerDropDownRegion)
 			{
-				return(FALSE);
-				break;
+				gubFlowerDestDropDownMode = FLOWER_ORDER_DROP_DOWN_NO_ACTION;
+				return FALSE;
 			}
+			const size_t count = std::min<size_t>(gDestinationTable.size(), std::min<size_t>(gFlowerDropDownRegionCapacity, 255));
 
 //Get the current text from the text box
 			ubTextFieldID = (UINT8) GetActiveFieldID();
@@ -1065,20 +1072,18 @@ BOOLEAN CreateDestroyFlowerOrderDestDropDown( UINT8 ubDropDownMode )
 
 
 
-			fMouseRegionsCreated = TRUE;
-
 			usPosX = FLOWER_ORDER_DROP_DOWN_CITY_START_X;
 			usPosY = FLOWER_ORDER_DROP_DOWN_CITY_START_Y;
-			//for( i=0; i< FLOWER_ORDER_NUMBER_OF_DROP_DOWN_LOCATIONS; i++)
-			for( i=0; i< gPostalService.LookupDestinationList().size(); i++)
+			for (size_t i = 0; i < count; ++i)
 			{
 				MSYS_DefineRegion( &gSelectedFlowerDropDownRegion[i], usPosX, (UINT16)(usPosY+4), (UINT16)(usPosX+FLOWER_ORDER_DROP_DOWN_LOCATION_WIDTH), (UINT16)(usPosY+usFontHeight), MSYS_PRIORITY_HIGH+3,
 										CURSOR_WWW, SelectFlowerDropDownMovementCallBack, SelectFlowerDropDownRegionCallBack);
 				MSYS_AddRegion(&gSelectedFlowerDropDownRegion[i]);
-				MSYS_SetRegionUserData( &gSelectedFlowerDropDownRegion[ i ], 0, i);
+				MSYS_SetRegionUserData( &gSelectedFlowerDropDownRegion[ i ], 0, static_cast<INT32>(i));
 
 				usPosY += usFontHeight + 2;
 			}
+			gFlowerDropDownRegionCount = count;
 			usTemp = FLOWER_ORDER_DROP_DOWN_CITY_START_Y;
 			usHeight = usPosY - usTemp + 10;
 
@@ -1098,25 +1103,22 @@ BOOLEAN CreateDestroyFlowerOrderDestDropDown( UINT8 ubDropDownMode )
 
 		case 	FLOWER_ORDER_DROP_DOWN_DESTROY:
 		{
-			UINT8 i;
-
-			if( !fMouseRegionsCreated )
+			if (!gSelectedFlowerDropDownRegion || gFlowerDropDownRegionCount == 0)
 				break;
 
-			//for( i=0; i< FLOWER_ORDER_NUMBER_OF_DROP_DOWN_LOCATIONS; i++)
-			for( i=0; i< gPostalService.LookupDestinationList().size(); i++)
-			MSYS_RemoveRegion( &gSelectedFlowerDropDownRegion[i]);
+			for (size_t i = 0; i < gFlowerDropDownRegionCount; ++i)
+				MSYS_RemoveRegion( &gSelectedFlowerDropDownRegion[i]);
+			gFlowerDropDownRegionCount = 0;
 
 			//display the name on the title bar
 			ColorFillVideoSurfaceArea( FRAME_BUFFER, FLOWER_ORDER_DROP_DOWN_LOCATION_X+3, FLOWER_ORDER_DELIVERY_LOCATION_Y+3, FLOWER_ORDER_DROP_DOWN_LOCATION_X+FLOWER_ORDER_DROP_DOWN_LOCATION_WIDTH,	FLOWER_ORDER_DELIVERY_LOCATION_Y+FLOWER_ORDER_DELIVERY_LOCATION_HEIGHT-2, Get16BPPColor( FROMRGB( 0, 0, 0 ) ) );
-			//DrawTextToScreen( *(FlowerOrderLocations[ gubCurrentlySelectedFlowerLocation ].psCityLoc), FLOWER_ORDER_DROP_DOWN_CITY_START_X+6, FLOWER_ORDER_DROP_DOWN_CITY_START_Y+3, 0, FLOWER_ORDER_DROP_DOWN_FONT, FLOWER_ORDER_DROP_DOWN_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
-			DrawTextToScreen( (STR16)gDestinationTable[ gubCurrentlySelectedFlowerLocation ]->wstrName.c_str(), FLOWER_ORDER_DROP_DOWN_CITY_START_X+6, FLOWER_ORDER_DROP_DOWN_CITY_START_Y+3, 0, FLOWER_ORDER_DROP_DOWN_FONT, FLOWER_ORDER_DROP_DOWN_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
+			if (gubCurrentlySelectedFlowerLocation < gDestinationTable.size())
+				DrawTextToScreen( (STR16)gDestinationTable[ gubCurrentlySelectedFlowerLocation ]->wstrName.c_str(), FLOWER_ORDER_DROP_DOWN_CITY_START_X+6, FLOWER_ORDER_DROP_DOWN_CITY_START_Y+3, 0, FLOWER_ORDER_DROP_DOWN_FONT, FLOWER_ORDER_DROP_DOWN_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
 
 			//enable the drop down region
 		MSYS_DisableRegion(&gSelectedFloristDisableDropDownRegion);
 
 			fPausedReDrawScreenFlag = TRUE;
-			fMouseRegionsCreated	= FALSE;
 			gubFlowerDestDropDownMode = FLOWER_ORDER_DROP_DOWN_NO_ACTION;
 
 			//enable the text entry fields
@@ -1126,7 +1128,10 @@ BOOLEAN CreateDestroyFlowerOrderDestDropDown( UINT8 ubDropDownMode )
 
 		case 	FLOWER_ORDER_DROP_DOWN_DISPLAY:
 		{
-			UINT8 i;
+			if (gDestinationTable.empty() || !gSelectedFlowerDropDownRegion)
+				break;
+
+			UINT16 i;
 			UINT16 usPosY, usPosX;
 			UINT16 usFontHeight = GetFontHeight( FLOWER_ORDER_DROP_DOWN_FONT );
 			HVOBJECT	hImageHandle;
@@ -1172,11 +1177,10 @@ BOOLEAN CreateDestroyFlowerOrderDestDropDown( UINT8 ubDropDownMode )
 
 			//Display the list of cities
 			usPosY = FLOWER_ORDER_DROP_DOWN_CITY_START_Y + 3;
-			//for( i=0; i< FLOWER_ORDER_NUMBER_OF_DROP_DOWN_LOCATIONS; i++)
-			for( i=0; i< gPostalService.LookupDestinationList().size(); i++)
+			const size_t displayCount = std::min<size_t>(gDestinationTable.size(), 255);
+			for (size_t row = 0; row < displayCount; ++row)
 			{
-				//DrawTextToScreen( *(FlowerOrderLocations[i].psCityLoc), FLOWER_ORDER_DROP_DOWN_CITY_START_X+6, usPosY, 0, FLOWER_ORDER_DROP_DOWN_FONT, FLOWER_ORDER_DROP_DOWN_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
-				DrawTextToScreen( (STR16)gDestinationTable[i]->wstrName.c_str(), FLOWER_ORDER_DROP_DOWN_CITY_START_X+6, usPosY, 0, FLOWER_ORDER_DROP_DOWN_FONT, FLOWER_ORDER_DROP_DOWN_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
+				DrawTextToScreen( (STR16)gDestinationTable[row]->wstrName.c_str(), FLOWER_ORDER_DROP_DOWN_CITY_START_X+6, usPosY, 0, FLOWER_ORDER_DROP_DOWN_FONT, FLOWER_ORDER_DROP_DOWN_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
 				usPosY += usFontHeight + 2;
 			}
 
@@ -1192,6 +1196,9 @@ BOOLEAN CreateDestroyFlowerOrderDestDropDown( UINT8 ubDropDownMode )
 
 void FlowerOrderDrawSelectedCity( UINT8 ubNumber )
 {
+	if (ubNumber >= gDestinationTable.size() || !gSelectedFlowerDropDownRegion)
+		return;
+
 	UINT16 usPosY;
 	UINT16 usFontHeight = GetFontHeight( FLOWER_ORDER_DROP_DOWN_FONT );
 
@@ -1215,8 +1222,8 @@ void FlowerOrderDisplayShippingLocationCity()
 {
 	//display the name on the title bar
 	ColorFillVideoSurfaceArea( FRAME_BUFFER, FLOWER_ORDER_DROP_DOWN_LOCATION_X+3, FLOWER_ORDER_DELIVERY_LOCATION_Y+3, FLOWER_ORDER_DROP_DOWN_LOCATION_X+FLOWER_ORDER_DROP_DOWN_LOCATION_WIDTH,	FLOWER_ORDER_DELIVERY_LOCATION_Y+FLOWER_ORDER_DELIVERY_LOCATION_HEIGHT-2, Get16BPPColor( FROMRGB( 0, 0, 0 ) ) );
-	//DrawTextToScreen( *(FlowerOrderLocations[ gubCurrentlySelectedFlowerLocation ].psCityLoc), FLOWER_ORDER_DELIVERY_LOCATION_X+5, FLOWER_ORDER_DELIVERY_LOCATION_Y+5, 0, FLOWER_ORDER_SMALL_FONT, FLOWER_ORDER_SMALL_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
-	DrawTextToScreen( (STR16)gDestinationTable[ gubCurrentlySelectedFlowerLocation ]->wstrName.c_str(), FLOWER_ORDER_DELIVERY_LOCATION_X+5, FLOWER_ORDER_DELIVERY_LOCATION_Y+5, 0, FLOWER_ORDER_SMALL_FONT, FLOWER_ORDER_SMALL_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
+	if (gubCurrentlySelectedFlowerLocation < gDestinationTable.size())
+		DrawTextToScreen( (STR16)gDestinationTable[ gubCurrentlySelectedFlowerLocation ]->wstrName.c_str(), FLOWER_ORDER_DELIVERY_LOCATION_X+5, FLOWER_ORDER_DELIVERY_LOCATION_Y+5, 0, FLOWER_ORDER_SMALL_FONT, FLOWER_ORDER_SMALL_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED	);
 }
 
 
@@ -1328,6 +1335,7 @@ void FlowerOrderUserTextFieldCallBack( UINT8 ubID, BOOLEAN fEntering )
 //Initialize the Florsit Order Page (reset some variables)
 void InitFloristOrderForm()
 {
+	CreateDestroyFlowerOrderDestDropDown( FLOWER_ORDER_DROP_DOWN_DESTROY );
 	gsSentimentTextField[0] = 0;
 
 	gfFLoristCheckBox0Down = FALSE;			// next day delviery
@@ -1345,30 +1353,25 @@ void InitFloristOrderForm()
 	gsSentimentTextField[0] = 0;
 	gsNameTextField[0] = 0;
 
-	//Dealtar's Airport Externalization.
-	// Update the destination and shipment tables upon entering Bobby R
-	if (!gDestinationTable.empty())
+	// GameInitFloristOrderForm runs before the postal destinations are loaded from XML.
+	gDestinationTable.clear();
+	for (auto &destination : gPostalService.LookupDestinationList())
 	{
-		gDestinationTable.erase(gDestinationTable.begin(), gDestinationTable.end());
+		if (destination.ubMapX >= 1 && destination.ubMapX <= 16 &&
+		    destination.ubMapY >= 1 && destination.ubMapY <= 16)
+			gDestinationTable.push_back(&destination);
 	}
 
-	auto dli = gPostalService.LookupDestinationList().begin();
-
-	while (dli != gPostalService.LookupDestinationList().end())
+	const size_t destCount = std::min<size_t>(gDestinationTable.size(), 255);
+	if (destCount == 0)
 	{
-		gDestinationTable.push_back(&DESTINATION(dli));
-		dli++;
-
+		gSelectedFlowerDropDownRegion.reset();
+		gFlowerDropDownRegionCapacity = 0;
 	}
-	
-	// Dealtar/Buggler: The following code had to be put here, because GameInitFloristOrderForm() is called
-	// before XML data is read into gPostalService due to the screen order in screens.cpp -> GameScreens[]
-	if (!gfFlowerInitialized)
+	else if (destCount > gFlowerDropDownRegionCapacity)
 	{
-		gfFlowerInitialized = TRUE;
-		gSelectedFlowerDropDownRegion = new MOUSE_REGION[gPostalService.LookupDestinationList().size()];
-		int x = gPostalService.LookupDestinationList().size();
-		guiNumOfDisplayedCities = (x < 10) ? x : 10;
-		//gDestinationTable.resize(gPostalService.LookupDestinationList().size());
+		gSelectedFlowerDropDownRegion.reset(new MOUSE_REGION[destCount]);
+		gFlowerDropDownRegionCapacity = destCount;
 	}
+	gfFlowerInitialized = TRUE;
 }

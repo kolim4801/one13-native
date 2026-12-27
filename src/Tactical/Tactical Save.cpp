@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: fall back to visible ground drop when unloaded shipment target has no crate. Modified 2026-12-27: close verified delivery crates and retry blocked item drops.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log. Modified 2026-12-12: preserve NPC insertion positions on large maps.
 // Modified 2026-12-11 by the JA2 Native Port contributors: validate stored item grids against the map receiving them.
 // Modified 2026-12-12 by the JA2 Native Port contributors: include occupied underground routes in item reachability.
@@ -53,8 +54,14 @@
 #include "Profile Insertion.h"
 #include "Animation Control.h"
 #include "Exit Grids.h"
+#include "PostalService.h"
+#include <map>
+#include "Structure Wrap.h"
+#include "worldman.h"
 #include <vfs/Core/vfs.h>
 BOOLEAN gfWasInMeanwhile = FALSE;
+static BOOLEAN gfHasPendingPostalWorldItems = FALSE;
+static UINT32 guiLastPostalRelocCheckMs = 0;
 
 
 //forward declarations of common classes to eliminate includes
@@ -1604,6 +1611,27 @@ BOOLEAN LoadAndAddWorldItemsFromTempFile( INT16 sMapX, INT16 sMapY, INT8 bMapZ )
 				}
 			}
 
+			extern BOOLEAN HasPostalDeliveryCrateAtGrid(INT32 gridNo);
+			if (pWorldItems[cnt].usFlags & WORLD_ITEM_POSTAL_CRATE_FALLBACK)
+			{
+				auto &item = pWorldItems[cnt];
+				const bool validGrid = !TileIsOutOfBounds(item.sGridNo);
+				const bool hasCrate = validGrid && item.bVisible == -1 && HasPostalDeliveryCrateAtGrid(item.sGridNo);
+
+				if (hasCrate)
+				{
+					SetOpenableStructureToClosed(item.sGridNo, 0);
+					item.bVisible = -1;
+					item.usFlags &= ~WORLD_ITEM_POSTAL_CRATE_FALLBACK;
+				}
+				else
+				{
+					item.bVisible = VISIBLE;
+					item.usFlags = (item.usFlags | WORLD_ITEM_POSTAL_CRATE_FALLBACK) & ~WORLD_ITEM_REACHABLE;
+					gfHasPendingPostalWorldItems = TRUE;
+				}
+			}
+
 			//If the item has an invalid gridno, use the maps entry point
 			if( ( pWorldItems[cnt].usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT ) ||
 				TileIsOutOfBounds( pWorldItems[cnt].sGridNo ) )
@@ -1617,6 +1645,65 @@ BOOLEAN LoadAndAddWorldItemsFromTempFile( INT16 sMapX, INT16 sMapY, INT8 bMapZ )
 	}
 
 	return( TRUE );
+}
+
+void RelocatePendingPostalWorldItems(void)
+{
+	BOOLEAN fStillPending = FALSE;
+	std::vector<INT32> pendingItems;
+	for (INT32 idx = 0; idx < (INT32)guiNumWorldItems; ++idx)
+	{
+		if (gWorldItems[idx].fExists && (gWorldItems[idx].usFlags & WORLD_ITEM_POSTAL_CRATE_FALLBACK))
+			pendingItems.push_back(idx);
+	}
+	if (pendingItems.empty())
+	{
+		gfHasPendingPostalWorldItems = FALSE;
+		guiLastPostalRelocCheckMs = GetJA2Clock();
+		return;
+	}
+
+	std::map<INT32, INT32> relocCache;
+	for (INT32 idx : pendingItems)
+	{
+		const INT32 oldGrid = gWorldItems[idx].sGridNo;
+		auto cachedGrid = relocCache.find(oldGrid);
+		if (cachedGrid == relocCache.end())
+			cachedGrid = relocCache.emplace(oldGrid, FindDeliveryWalkableGrid(oldGrid)).first;
+		const INT32 newGrid = cachedGrid->second;
+		if (TileIsOutOfBounds(newGrid))
+		{
+			fStillPending = TRUE;
+			continue;
+		}
+
+		const UINT16 flags = (gWorldItems[idx].usFlags & ~WORLD_ITEM_POSTAL_CRATE_FALLBACK) | WORLD_ITEM_REACHABLE;
+		const UINT8 level = gWorldItems[idx].ubLevel;
+		if (newGrid == oldGrid)
+		{
+			gWorldItems[idx].usFlags = flags;
+			gWorldItems[idx].bVisible = VISIBLE;
+			continue;
+		}
+
+		OBJECTTYPE obj = gWorldItems[idx].object;
+		if (AddItemToPool(newGrid, &obj, VISIBLE, level, flags, 0))
+			RemoveItemFromPool(oldGrid, idx, level);
+		else
+			fStillPending = TRUE;
+	}
+	gfHasPendingPostalWorldItems = fStillPending;
+	guiLastPostalRelocCheckMs = GetJA2Clock();
+}
+
+void RetryPendingPostalWorldItemsIfDue(void)
+{
+	if (!gfHasPendingPostalWorldItems || !gfWorldLoaded) return;
+#ifndef JA2UB
+	if (AreInMeanwhile()) return;
+#endif
+	if ((GetJA2Clock() - guiLastPostalRelocCheckMs) < 500) return;
+	RelocatePendingPostalWorldItems();
 }
 
 
@@ -1656,6 +1743,9 @@ BOOLEAN RetrieveTempFileFromSavedGame( HWFILE hFile, UINT32 uiType, INT16 sMapX,
 //Deletes the Temp map Directory
 BOOLEAN InitTacticalSave( BOOLEAN fCreateTempDir )
 {
+	gfHasPendingPostalWorldItems = FALSE;
+	guiLastPostalRelocCheckMs = 0;
+
 #ifndef USE_VFS
 	UINT32	uiRetVal;
 

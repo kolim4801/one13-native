@@ -19,6 +19,12 @@ ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=$((fail + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
+${CC:-cc} -std=c11 -O2 -Wall -Wextra -ffunction-sections -Wl,--gc-sections -I"$repo/installer/c" \
+  "$here/food_manifest_test.c" "$repo/installer/c/ja2c_json.c" "$repo/installer/c/ja2c_fs.c" \
+  -o "$t/food_manifest_test" || exit 1
+check "campaign manifest pins backgrounds and enables Bobby Ray for every UB campaign" \
+  '"$t/food_manifest_test" "$repo/installer/manifests/campaigns.json"'
+
 # 0. Compile input_settings fixture + all 4 pure C11 installer/launcher binaries
 JA2N_TEST_INPUT_SETTINGS="$t/input-settings"
 export JA2N_TEST_INPUT_SETTINGS
@@ -1942,9 +1948,13 @@ printf '{}' > "$iov_arsenal_pool/.iov-arsenal-v1"
 printf 'iov-items' > "$iov_arsenal_pool/TableData/Items/Items.xml"
 printf 'iov-md' > "$iov_arsenal_pool/Interface/MDGUNS.sti"
 printf 'drop' > "$iov_drop/TableData/Inventory/EnemyGunChoices.xml"
+mkdir -p "$iov_vfs_game/Profiles/UserProfile_JA2AR_AI"
+printf '[JA2 Singleplayer Initial Settings]\nBACKGROUNDS = 1\nFOOD_SYSTEM = 1\n' > "$iov_vfs_game/Profiles/UserProfile_JA2AR_AI/Ja2_sp.ini"
 "$t/cbin/ja2n-campaign" --prepare arulco-revisited --engine plus-ai --manifests "$repo/installer/manifests" \
   --game-dir "$iov_vfs_game" --bin-dir "$t/pf2/bin" >"$t/l-iov-prepare" 2>&1
 iov_prepare_rc=$?
+check "campaign preparation preserves user backgrounds and food settings" \
+  '[ "$iov_prepare_rc" = 0 ] && grep -Eq "^BACKGROUNDS[[:space:]]*=[[:space:]]*1[[:space:]]*$" "$iov_vfs_game/Profiles/UserProfile_JA2AR_AI/Ja2_sp.ini" && grep -Eq "^FOOD_SYSTEM[[:space:]]*=[[:space:]]*1[[:space:]]*$" "$iov_vfs_game/Profiles/UserProfile_JA2AR_AI/Ja2_sp.ini"'
 check "IoV marker preserves arsenal files while filling missing stock files" \
   '[ "$iov_prepare_rc" = 0 ] && [ "$(cat "$iov_pool/TableData/MercProfiles.xml")" = stock-mercs ] &&
    [ "$(cat "$iov_arsenal_pool/TableData/Items/Items.xml")" = iov-items ] &&
@@ -2075,6 +2085,101 @@ if [ -n "$seven_zip" ]; then
         done
       done)'
 fi
+
+# Hop between Classic and UB campaigns using the shipped manifests and one game directory.
+hop_game="$t/campaign-hop/game"
+hop_stock="$hop_game/Data-1.13"
+hop_ub_maps="$hop_game/Data-UB/Campaigns/Unfinished Business"
+hop_pool="$hop_game/Profiles/Shared/UnifiedPool/TableData"
+hop_tracona="$hop_game/Profiles/UserProfile_UB_AI"
+mkdir -p "$hop_game/Data" "$hop_stock/TableData/Items" "$hop_ub_maps" \
+  "$hop_game/Data-AR" "$hop_game/Data-B2B" "$hop_game/Data-Tracona-Expanded" \
+  "$hop_game/Data-PlusAI" "$hop_pool/Items" "$hop_tracona"
+cp "$t/pf2/game/Data/"*.SLF "$hop_game/Data/"
+cp "$t/pf2/game/Data-UB-GOG/Campaigns/Unfinished Business/MAPS.SLF" "$hop_ub_maps/"
+cp "$t/pf2/game/Data-PlusAI/Skills_Settings.INI" "$hop_game/Data-PlusAI/"
+for hop_layer in Data-AR Data-B2B Data-Tracona-Expanded; do
+  printf '%s\n' "$hop_layer" > "$hop_game/$hop_layer/fixture.txt"
+done
+printf '[Strategic Gamestart Settings]\nDEFAULT_ARRIVAL_SECTOR_X = 9\nDEFAULT_ARRIVAL_SECTOR_Y = 1\n' > "$hop_stock/Ja2_Options.INI"
+printf '[Strategic Gamestart Settings]\nDEFAULT_ARRIVAL_SECTOR_X = 7\nDEFAULT_ARRIVAL_SECTOR_Y = 8\n' > "$hop_game/Data-UB/Ja2_Options.INI"
+printf '[Campaign Settings]\nMAKE_STRATEGIC_MOVEMENT_COSTS = FALSE\n' > "$hop_game/Data-UB/UB_Options.INI"
+cp "$hop_game/Data-UB/UB_Options.INI" "$hop_tracona/UB_Options.ini"
+printf '[JA2 Singleplayer Initial Settings]\nBACKGROUNDS = 1\nFOOD_SYSTEM = 1\n' > "$hop_tracona/Ja2_sp.ini"
+printf '[Ja2 Settings]\nPLAY_INTRO = 1\nSCREEN_MODE_WINDOWED = 1\n' > "$hop_game/Ja2.ini"
+printf '<BACKGROUNDS/>\n' > "$hop_stock/TableData/Backgrounds.xml"
+printf '<ITEMLIST/>\n' > "$hop_stock/TableData/Items/Items.xml"
+printf '<ITEMLIST><!-- existing pool --></ITEMLIST>\n' > "$hop_pool/Items/Items.xml"
+
+hop_vfs_layers_match() {
+  awk -v layers="Data Data-1.13 Data-PlusAI $hop_layers" -v profile="$hop_profile" '
+    BEGIN { split(layers, names); for (i in names) expected[names[i]] = 1 }
+    { sub(/\r$/, "") }
+    /^PATH = Data/ {
+      path = substr($0, 8)
+      split(path, parts, "/")
+      if (!(parts[1] in expected)) bleed = 1
+      mounted[path] = 1
+    }
+    $0 == "PROFILE_ROOT = " profile { profile_ok = 1 }
+    END {
+      for (layer in expected) if (!(layer in mounted)) missing = 1
+      exit (bleed || missing || !profile_ok)
+    }
+  ' "$hop_game/$hop_vfs"
+}
+
+hop_ub_laptop_enabled() {
+  awk '
+    { sub(/\r$/, "") }
+    /^\[/ { laptop = ($0 == "[Laptop Settings]") }
+    laptop && /^LINK_BOBBY = TRUE$/ { link = 1 }
+    laptop && /^BOBBY_SITE_ACCESSED = TRUE$/ { accessed = 1 }
+    END { exit !(link && accessed) }
+  ' "$hop_game/$hop_profile/UB_Options.ini"
+}
+
+for hop_id in tracona-ub arulco-revisited ub-b2b ja2-113 tracona-ub; do
+  case "$hop_id" in
+    tracona-ub)       hop_profile=UserProfile_UB;    hop_layers="Data-UB" ;;
+    arulco-revisited) hop_profile=UserProfile_JA2AR; hop_layers="Data-AR" ;;
+    ub-b2b)           hop_profile=UserProfile_B2B;   hop_layers="Data-UB Data-B2B" ;;
+    ja2-113)          hop_profile=UserProfile_113;   hop_layers="" ;;
+  esac
+  hop_profile="Profiles/${hop_profile}_AI"
+  case "$hop_id" in
+    tracona-ub|ub-b2b) hop_engine=ja2-ub-ai ;;
+    *)                 hop_engine=ja2-ai ;;
+  esac
+  hop_vfs="vfs_config.ja2n-$hop_id.ini"
+  "$t/cbin/ja2n-campaign" --prepare "$hop_id" --manifests "$repo/installer/manifests" \
+    --game-dir "$hop_game" --bin-dir "$t/pf2/bin" --engine plus-ai --lang en > "$t/l-hop-prepare-$hop_id" 2>&1
+  hop_prepare_rc=$?
+  hop_launch=$("$t/cbin/ja2n-campaign" --launch "$hop_id" --dry-run --manifests "$repo/installer/manifests" \
+    --game-dir "$hop_game" --bin-dir "$t/pf2/bin" --engine plus-ai --lang en 2>&1)
+  hop_launch_rc=$?
+
+  check "campaign hop $hop_id dry-run selects $hop_engine and passes the campaign ID" \
+    '[ "$hop_launch_rc" = 0 ] && [ "$hop_launch" = "JA2N_NGPLUS_DISABLE=1 $t/pf2/bin/$hop_engine --campaign-id $hop_id" ]'
+  check "campaign hop $hop_id updates VFS_CONFIG_INI and preserves intro and windowed settings" \
+    '[ "$hop_prepare_rc" = 0 ] &&
+     tr -d "\r" < "$hop_game/Ja2.ini" | grep -Fxq "VFS_CONFIG_INI = $hop_vfs" &&
+     grep -Eq "^PLAY_INTRO = 1[[:space:]]*$" "$hop_game/Ja2.ini" &&
+     grep -Eq "^SCREEN_MODE_WINDOWED = 1[[:space:]]*$" "$hop_game/Ja2.ini"'
+  check "campaign hop $hop_id mounts its own VFS layers and profile" 'hop_vfs_layers_match'
+  if [ "$hop_engine" = ja2-ub-ai ]; then
+    check "campaign hop $hop_id enables both Bobby Ray flags in Laptop Settings" 'hop_ub_laptop_enabled'
+  else
+    check "campaign hop $hop_id leaves the Classic profile without UB_Options.ini" \
+      '[ ! -e "$hop_game/$hop_profile/UB_Options.ini" ]'
+  fi
+  check "campaign hop $hop_id pins stock Backgrounds.xml alongside the existing Items.xml" \
+    'cmp -s "$hop_stock/TableData/Backgrounds.xml" "$hop_pool/Backgrounds.xml" &&
+     grep -Fxq "<ITEMLIST><!-- existing pool --></ITEMLIST>" "$hop_pool/Items/Items.xml"'
+  check "campaign hop $hop_id preserves Tracona BACKGROUNDS and FOOD_SYSTEM" \
+    'grep -Eq "^BACKGROUNDS = 1[[:space:]]*$" "$hop_tracona/Ja2_sp.ini" &&
+     grep -Eq "^FOOD_SYSTEM = 1[[:space:]]*$" "$hop_tracona/Ja2_sp.ini"'
+done
 
 echo "installer tests: $fail failed"
 [ "$fail" = 0 ]

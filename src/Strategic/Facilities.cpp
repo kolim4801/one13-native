@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: provide campaign-wide cantinas for the food system.
 // Modified 2026-12-16 by the JA2 Native Port contributors: check soldier pointers before calculating hourly facility costs.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 //////////////////////////////////////////////////////////////////
@@ -7,8 +8,6 @@
 // from XML) whenever necessary. See XML_Facilities.cpp and
 // XML_FacilityTypes.cpp for the reading XML functions.
 //////////////////////////////////////////////////////////////////
-
-#include "builddefines.h"
 
 #ifdef PRECOMPILEDHEADERS
 	#include "Strategic All.h"
@@ -41,6 +40,296 @@
 	#include "MilitiaSquads.h"
 	#include "Tactical Save.h"
 #endif
+#include "builddefines.h"
+#include <string.h>
+
+static BOOLEAN gfXmlFacilitiesSnapshotted = FALSE;
+static UINT16 gusXmlNumFacilityTypes = 0;
+static UINT16 gusXmlNumFacilities = 0;
+static FACILITYTYPE gXmlFacilityTypes[MAX_NUM_FACILITY_TYPES];
+static FACILITYLOCATIONS gXmlFacilityLocations[256][MAX_NUM_FACILITY_TYPES];
+
+#if defined(_WIN32) && !defined(JA2_NATIVE)
+#define CANTINA_TEXT(text) L##text
+#else
+#define CANTINA_TEXT(text) u##text
+#endif
+
+#ifdef GERMAN
+static const CHAR16 *const gsCantinaName = CANTINA_TEXT("Kantine"), *const gsCantinaTooltip = CANTINA_TEXT("Deine Söldner können hier essen und trinken.");
+#elif defined(FRENCH)
+static const CHAR16 *const gsCantinaName = CANTINA_TEXT("Cantine"), *const gsCantinaTooltip = CANTINA_TEXT("Vos mercenaires peuvent manger et boire ici.");
+#elif defined(POLISH)
+static const CHAR16 *const gsCantinaName = CANTINA_TEXT("Stołówka"), *const gsCantinaTooltip = CANTINA_TEXT("Twoi najemnicy mogą tu zjeść i się napić.");
+#elif defined(RUSSIAN)
+static const CHAR16 *const gsCantinaName = CANTINA_TEXT("Столовая"), *const gsCantinaTooltip = CANTINA_TEXT("Наёмники могут здесь поесть и попить.");
+#else
+static const CHAR16 *const gsCantinaName = CANTINA_TEXT("Cantina"), *const gsCantinaTooltip = CANTINA_TEXT("Your mercs can eat and drink here to stay fed and hydrated.");
+#endif
+#undef CANTINA_TEXT
+
+template <size_t N> static void CopyCantinaText(CHAR16 (&dest)[N], const CHAR16 *src)
+{
+	size_t i = 0;
+	for (; i + 1 < N && src[i]; ++i) dest[i] = src[i];
+	dest[i] = 0;
+}
+
+void SnapshotXmlFacilities(void)
+{
+	memcpy(gXmlFacilityTypes, gFacilityTypes, sizeof(gXmlFacilityTypes));
+	memcpy(gXmlFacilityLocations, gFacilityLocations, sizeof(gXmlFacilityLocations));
+	gusXmlNumFacilityTypes = NUM_FACILITY_TYPES;
+	gusXmlNumFacilities = NUM_FACILITIES;
+	gfXmlFacilitiesSnapshotted = TRUE;
+}
+
+BOOLEAN SectorHasXmlFacility(UINT8 ubSector)
+{
+	if (!gfXmlFacilitiesSnapshotted) SnapshotXmlFacilities();
+	for (UINT16 i = 0; i < MAX_NUM_FACILITY_TYPES; ++i)
+		if (gXmlFacilityLocations[ubSector][i].fFacilityHere) return TRUE;
+	return FALSE;
+}
+
+static void InitDefaultCantinaType(FACILITYTYPE& ft)
+{
+	memset(&ft, 0, sizeof(ft));
+	ft.usMilitiaTraining = ft.usMobileMilitiaTraining = 100;
+	for (UINT16 a = 0; a < NUM_FACILITY_ASSIGNMENTS; ++a)
+	{
+		FACILITYASSIGNMENTTYPE &data = ft.AssignmentData[a];
+		data.ubMaximumBreath = data.ubMaximumMorale = 100;
+		data.usKitDegrade = data.usFatigue = data.usPerformance = data.usSleep = data.usMineIncomeModifier = 100;
+		data.sCantinaFoodModifier = 0;
+	}
+	CopyCantinaText(ft.szFacilityName, gsCantinaName);
+	CopyCantinaText(ft.szFacilityShortName, gsCantinaName);
+	CopyCantinaText(ft.AssignmentData[FAC_FOOD].szTooltipText, gsCantinaTooltip);
+	ft.ubTotalStaffLimit = ft.AssignmentData[FAC_FOOD].ubStaffLimit = 10;
+	ft.AssignmentData[FAC_FOOD].sCostPerHour = 10;
+	ft.AssignmentData[FAC_FOOD].sCantinaFoodModifier = 500;
+	ft.AssignmentData[FAC_FOOD].Risk[RISK_MORALE].usChance = 500;
+	ft.AssignmentData[FAC_FOOD].Risk[RISK_MORALE].bBaseEffect = 1;
+	ft.AssignmentData[FAC_FOOD].Risk[RISK_MORALE].ubRange = 0;
+}
+
+static BOOLEAN SectorSurfaceMapExists(INT16 x, INT16 y)
+{
+	if (x < 1 || x > 16 || y < 1 || y > 16) return FALSE;
+	CHAR8 bFile[256];
+	BOOLEAN alternate = gfUseAlternateMap;
+	gfUseAlternateMap = (SectorInfo[SECTOR(x, y)].uiFlags & SF_USE_ALTERNATE_MAP) != 0;
+	GetMapFileName(x, y, 0, bFile, FALSE, TRUE);
+	BOOLEAN exists = MapExists((UINT8*)bFile);
+	gfUseAlternateMap = alternate;
+	return exists;
+}
+
+static BOOLEAN HasCantinaInSector(UINT8 sec)
+{
+	for (UINT16 i = 0; i < MAX_NUM_FACILITY_TYPES; ++i)
+		if (gFacilityLocations[sec][i].fFacilityHere && gFacilityTypes[i].AssignmentData[FAC_FOOD].sCantinaFoodModifier > 0) return TRUE;
+	return FALSE;
+}
+
+static BOOLEAN PlaceCantina(UINT8 sec, UINT16 cantinaIdx, UINT8 hidden)
+{
+	if (cantinaIdx == 0 || cantinaIdx >= MAX_NUM_FACILITY_TYPES || gFacilityLocations[sec][cantinaIdx].fFacilityHere)
+		return FALSE;
+
+	if (cantinaIdx >= NUM_FACILITY_TYPES)
+		NUM_FACILITY_TYPES = cantinaIdx + 1;
+	if (!gFacilityTypes[cantinaIdx].szFacilityName[0])
+		InitDefaultCantinaType(gFacilityTypes[cantinaIdx]);
+
+	gFacilityLocations[sec][cantinaIdx].fFacilityHere = TRUE;
+	gFacilityLocations[sec][cantinaIdx].ubHidden = hidden;
+	++NUM_FACILITIES;
+	return TRUE;
+}
+
+static bool IsAsciiAlphanumeric(CHAR16 c)
+{
+	return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+static BOOLEAN ContainsAsciiCI(const CHAR16* hay, const char* needle, bool wholeWord = false)
+{
+	if (!hay || !needle || !*needle) return FALSE;
+
+	for (const CHAR16 *start = hay; *start; ++start)
+	{
+		if (wholeWord && start != hay && IsAsciiAlphanumeric(start[-1]))
+			continue;
+		const CHAR16 *h = start;
+		const char *n = needle;
+		while (*n && *h)
+		{
+			unsigned int c = *h;
+			unsigned int d = (unsigned char)*n;
+			if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+			if (d >= 'A' && d <= 'Z') d += 'a' - 'A';
+			if (c != d) break;
+			++h; ++n;
+		}
+		if (!*n && (!wholeWord || !IsAsciiAlphanumeric(*h))) return TRUE;
+	}
+	return FALSE;
+}
+
+static BOOLEAN HasAsciiWordCI(const CHAR16* hay, const char* word)
+{
+	return ContainsAsciiCI(hay, word, true);
+}
+
+static BOOLEAN SectorHasNamedFacility(UINT8 sec, const char *const *names, size_t count)
+{
+	for (UINT16 i = 0; i < MAX_NUM_FACILITY_TYPES; ++i)
+		if (gFacilityLocations[sec][i].fFacilityHere)
+			for (size_t j = 0; j < count; ++j)
+				if (HasAsciiWordCI(gFacilityTypes[i].szFacilityName, names[j])) return TRUE;
+	return FALSE;
+}
+
+static BOOLEAN CantinaNearby(INT16 x, INT16 y)
+{
+	for (INT16 yy = y - 1; yy <= y + 1; ++yy)
+		for (INT16 xx = x - 1; xx <= x + 1; ++xx)
+			if (xx >= 1 && xx <= 16 && yy >= 1 && yy <= 16 && HasCantinaInSector(SECTOR(xx, yy))) return TRUE;
+	return FALSE;
+}
+
+static BOOLEAN IsPureCantinaType(const FACILITYTYPE &ft)
+{
+    if (ft.AssignmentData[FAC_FOOD].sCantinaFoodModifier <= 0 ||
+        ft.ubMilitiaTrainersAllowed != 0 ||
+        ft.ubMobileMilitiaTrainersAllowed != 0 ||
+        ft.usFacilityFlags != 0)
+        return FALSE;
+    for (UINT16 a = 0; a < NUM_FACILITY_ASSIGNMENTS; ++a)
+        if (a != FAC_FOOD && ft.AssignmentData[a].ubStaffLimit != 0)
+            return FALSE;
+    return TRUE;
+}
+
+void EnsureCampaignCantinas(void)
+{
+	if (!gfXmlFacilitiesSnapshotted) SnapshotXmlFacilities();
+	memcpy(gFacilityTypes, gXmlFacilityTypes, sizeof(gXmlFacilityTypes));
+	memcpy(gFacilityLocations, gXmlFacilityLocations, sizeof(gXmlFacilityLocations));
+	NUM_FACILITY_TYPES = gusXmlNumFacilityTypes;
+	NUM_FACILITIES = gusXmlNumFacilities;
+	if (!gGameOptions.fFoodSystem) return;
+
+	UINT16 maxOccupiedIdx = 0;
+	UINT16 firstFreeIdx = 0;
+	UINT16 existingCantinaIdx = 0;
+	BOOLEAN fHasXmlCantinaType = FALSE;
+	for (UINT16 i = 1; i < MAX_NUM_FACILITY_TYPES; ++i)
+	{
+		const FACILITYTYPE &ft = gXmlFacilityTypes[i];
+		bool occupied = ft.szFacilityName[0] != 0 || ft.ubTotalStaffLimit > 0 || ft.AssignmentData[FAC_FOOD].sCantinaFoodModifier > 0;
+		for (UINT16 a = 0; a < NUM_FACILITY_ASSIGNMENTS && !occupied; ++a)
+			occupied = ft.AssignmentData[a].ubStaffLimit > 0;
+		for (UINT16 sector = 0; sector < 256 && !occupied; ++sector)
+			occupied = gXmlFacilityLocations[sector][i].fFacilityHere == TRUE;
+		if (occupied)
+		{
+			maxOccupiedIdx = i;
+			if (ft.AssignmentData[FAC_FOOD].sCantinaFoodModifier > 0)
+			{
+				fHasXmlCantinaType = TRUE;
+				if (!existingCantinaIdx && IsPureCantinaType(ft)) existingCantinaIdx = i;
+			}
+		}
+		else if (firstFreeIdx == 0)
+			firstFreeIdx = i;
+	}
+	UINT16 cantinaIdx = (maxOccupiedIdx + 1 < MAX_NUM_FACILITY_TYPES) ? (UINT16)(maxOccupiedIdx + 1) : firstFreeIdx;
+	if (NUM_FACILITY_TYPES <= maxOccupiedIdx)
+		NUM_FACILITY_TYPES = maxOccupiedIdx + 1;
+
+	if (!fHasXmlCantinaType)
+	{
+		for (UINT16 i = 1; i <= maxOccupiedIdx; ++i)
+		{
+			FACILITYTYPE &ft = gFacilityTypes[i];
+			if (ContainsAsciiCI(ft.szFacilityName, "snack") || HasAsciiWordCI(ft.szFacilityName, "bar"))
+			{
+				UINT8 foodStaff = ft.ubTotalStaffLimit ? ft.ubTotalStaffLimit : 6;
+				if (foodStaff > 8) foodStaff = 8;
+				if (ft.ubTotalStaffLimit == 0) ft.ubTotalStaffLimit = foodStaff;
+				ft.AssignmentData[FAC_FOOD].ubStaffLimit = foodStaff;
+				ft.AssignmentData[FAC_FOOD].sCostPerHour = 10;
+				ft.AssignmentData[FAC_FOOD].sCantinaFoodModifier = 500;
+				CopyCantinaText(ft.AssignmentData[FAC_FOOD].szTooltipText, gsCantinaTooltip);
+				if (!existingCantinaIdx && IsPureCantinaType(ft)) existingCantinaIdx = i;
+			}
+		}
+	}
+	if (cantinaIdx == 0) cantinaIdx = existingCantinaIdx;
+	if (cantinaIdx == 0) return;
+
+	BOOLEAN mapped[17][17] = {};
+	BOOLEAN townMapped[256] = {}, townCantina[256] = {};
+	int mappedCantinas = 0, minX = 17, minY = 17, maxX = 0, maxY = 0;
+	for (INT16 y = 1; y <= 16; ++y) for (INT16 x = 1; x <= 16; ++x)
+	{
+		if (!(mapped[y][x] = SectorSurfaceMapExists(x, y))) continue;
+		if (x < minX) minX = x;
+		if (x > maxX) maxX = x;
+		if (y < minY) minY = y;
+		if (y > maxY) maxY = y;
+		UINT8 town = GetTownIdForSector(x, y);
+		townMapped[town] = TRUE;
+		if (HasCantinaInSector(SECTOR(x, y))) { ++mappedCantinas; townCantina[town] = TRUE; }
+	}
+	static const char *const townNames[] = { "bar", "barracks", "hospital", "airport", "motel" };
+	for (int town = FIRST_TOWN; town < NUM_TOWNS; ++town)
+	{
+		if (!townMapped[town] || townCantina[town]) continue;
+		INT16 bestX = 0, bestY = 0;
+		BOOLEAN preferred = FALSE;
+		for (INT16 y = 1; y <= 16; ++y) for (INT16 x = 1; x <= 16; ++x)
+		{
+			if (!mapped[y][x] || GetTownIdForSector(x, y) != town) continue;
+			BOOLEAN match = SectorHasNamedFacility(SECTOR(x, y), townNames, sizeof(townNames) / sizeof(townNames[0]));
+			if (!bestX || (match && !preferred)) { bestX = x; bestY = y; preferred = match; }
+		}
+		if (bestX && PlaceCantina(SECTOR(bestX, bestY), cantinaIdx, 1)) ++mappedCantinas;
+	}
+	if (mappedCantinas < 4)
+	{
+		static const char *const hubNames[] = { "barracks", "headquarters", "hospital", "airport", "resort", "bar", "store" };
+		for (INT16 y = 1; y <= 16 && mappedCantinas < 6; ++y) for (INT16 x = 1; x <= 16 && mappedCantinas < 6; ++x)
+			if (mapped[y][x] && !CantinaNearby(x, y) && SectorHasNamedFacility(SECTOR(x, y), hubNames, sizeof(hubNames) / sizeof(hubNames[0])) &&
+				PlaceCantina(SECTOR(x, y), cantinaIdx, 1)) ++mappedCantinas;
+	}
+	if (mappedCantinas < 3 && maxX)
+	{
+		INT16 x = gGameExternalOptions.ubDefaultArrivalSectorX, y = gGameExternalOptions.ubDefaultArrivalSectorY;
+		if (x >= 1 && x <= 16 && y >= 1 && y <= 16 && mapped[y][x] && !HasCantinaInSector(SECTOR(x, y)) &&
+			PlaceCantina(SECTOR(x, y), cantinaIdx, 0)) ++mappedCantinas;
+		const int midX = (minX + maxX) / 2, midY = (minY + maxY) / 2;
+		for (int q = 0; q < 4 && mappedCantinas < 4; ++q)
+		{
+			int bestDistance = 10000; INT16 bestX = 0, bestY = 0;
+			// Use doubled coordinates to retain half-sector quadrant centers.
+			int centerX = (q & 1) ? midX + 1 + maxX : minX + midX;
+			int centerY = (q & 2) ? midY + 1 + maxY : minY + midY;
+			for (INT16 yy = 1; yy <= 16; ++yy) for (INT16 xx = 1; xx <= 16; ++xx)
+			{
+				if (!mapped[yy][xx] || (xx > midX) != !!(q & 1) || (yy > midY) != !!(q & 2) || CantinaNearby(xx, yy)) continue;
+				int dx = 2 * xx - centerX, dy = 2 * yy - centerY;
+				int distance = dx * dx + dy * dy;
+				if (distance < bestDistance) { bestDistance = distance; bestX = xx; bestY = yy; }
+			}
+			if (bestX && PlaceCantina(SECTOR(bestX, bestY), cantinaIdx, 1)) ++mappedCantinas;
+		}
+	}
+}
+
 
 INT16 gsSkyriderCostModifier;
 // HEADROCK HAM 3.6: Strategic info variable, total of income/costs accumulated for the use of facilities today.
@@ -2051,4 +2340,5 @@ void InitFacilities()
 	giTotalEarnedForFacilityOperationsToday = 0;
 	giTotalOwedForFacilityOperationsToday = 0;
 	gfOutstandingFacilityDebt = FALSE;
+	EnsureCampaignCantinas();
 }

@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: recover missing Bobby Ray inventory on entry. Modified 2026-12-27: hide unavailable shipping destinations.
 // Modified 2026-10-30 by the JA2 Native Port contributors: iterator references bound to temporaries, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 // Modified 2026-11-09 by the JA2 Native Port contributors: implicit narrowing conversions made explicit (A-D1c); runtime values unchanged.
 #ifdef PRECOMPILEDHEADERS
@@ -25,6 +26,7 @@
 	#include "message.h"
 	#include "PostalService.h"
 #endif
+#include <memory>
 
 
 #ifdef JA2TESTVERSION
@@ -179,6 +181,7 @@ UINT8		gubBobbyRPages[]={
 
 //Dealtar's Airport Externalization.						
 BOOLEAN gfBobbyRInitialized = 0;
+static size_t gDropDownRegionCapacity = 0;
 extern CPostalService gPostalService;
 extern UINT8 guiNumOfDisplayedCities;
 extern vector < PDestinationStruct > gDestinationTable;
@@ -208,32 +211,49 @@ void GameInitBobbyR()
 }
 
 
+void EnsureBobbyRayDestinationsReady(void)
+{
+	gDestinationTable.clear();
+	for (auto &destination : gPostalService.LookupDestinationList())
+		if (destination.ubMapX > 0 && destination.ubMapX <= 16 && destination.ubMapY > 0 && destination.ubMapY <= 16)
+			gDestinationTable.push_back(&destination);
+
+	const size_t destCount = gDestinationTable.size();
+	if (!gSelectedDropDownRegion || !gSelectedScrollAreaDropDownRegion || gDropDownRegionCapacity != destCount)
+	{
+		std::unique_ptr<MOUSE_REGION[]> rows(destCount ? new MOUSE_REGION[destCount] : NULL);
+		std::unique_ptr<MOUSE_REGION[]> scrollArea(destCount ? new MOUSE_REGION[destCount] : NULL);
+		delete[] gSelectedDropDownRegion;
+		delete[] gSelectedScrollAreaDropDownRegion;
+		gSelectedDropDownRegion = rows.release();
+		gSelectedScrollAreaDropDownRegion = scrollArea.release();
+		gDropDownRegionCapacity = destCount;
+	}
+	gfBobbyRInitialized = destCount > 0 ? TRUE : FALSE;
+	guiNumOfDisplayedCities = destCount < 10 ? static_cast<UINT8>(destCount) : 10;
+}
+
 BOOLEAN EnterBobbyR()
 {
 	VOBJECT_DESC	VObjectDesc;
 	UINT8 i;
 
-	//Dealtar's Airport Externalization.
-	// Update the destination and shipment tables upon entering Bobby R
-	if (!gDestinationTable.empty())
+	if (LaptopSaveInfo.fBobbyRSiteCanBeAccessed)
 	{
-		gDestinationTable.erase(gDestinationTable.begin(), gDestinationTable.end());
+		if (LaptopSaveInfo.usInventoryListLength[BOBBY_RAY_NEW] == 0)
+		{
+			InitBobbyRayNewInventory();
+			SetupStoreInventory(LaptopSaveInfo.BobbyRayInventory, FALSE);
+		}
+		if (LaptopSaveInfo.usInventoryListLength[BOBBY_RAY_USED] == 0)
+		{
+			InitBobbyRayUsedInventory();
+			SetupStoreInventory(LaptopSaveInfo.BobbyRayUsedInventory, TRUE);
+		}
 	}
 
-	if (!gShipmentTable.empty())
-	{
-		gShipmentTable.erase(gShipmentTable.begin(), gShipmentTable.end());
-	}
-
-	auto dli = gPostalService.LookupDestinationList().begin();
-
-	while (dli != gPostalService.LookupDestinationList().end())
-	{
-		gDestinationTable.push_back(&DESTINATION(dli));
-		dli++;
-
-	}
-
+	EnsureBobbyRayDestinationsReady();
+	gShipmentTable.clear();
 	auto sli = gPostalService.LookupShipmentList().begin();
 
 	while (sli != gPostalService.LookupShipmentList().end())
@@ -242,19 +262,6 @@ BOOLEAN EnterBobbyR()
 		sli++;
 	}
 
-	// Dealtar: The following code had to be put here, because GameInitBobbyR() is called
-	// before XML data is read into gPostalService due to the screen order in
-	// screens.cpp -> GameScreens[]
-	if (!gfBobbyRInitialized)
-	{
-		gfBobbyRInitialized = TRUE;
-		gSelectedDropDownRegion = new MOUSE_REGION[gPostalService.LookupDestinationList().size()];
-		gSelectedScrollAreaDropDownRegion = new MOUSE_REGION[gPostalService.LookupDestinationList().size()];
-		int x = gPostalService.LookupDestinationList().size();
-		guiNumOfDisplayedCities = (x < 10) ? x : 10;
-		//gDestinationTable.resize(gPostalService.LookupDestinationList().size());
-	}
-	//End Dealtar's Airport Externalization.
 	// an array of mouse regions for the bobbies signs.	Top Left corner, bottom right corner
 	UINT16	usMouseRegionPosArray[] = {(UINT16)(BOBBIES_USED_SIGN_X), (UINT16)(BOBBIES_USED_SIGN_Y), (UINT16)(BOBBIES_USED_SIGN_X+BOBBIES_USED_SIGN_WIDTH), (UINT16)(BOBBIES_USED_SIGN_Y+BOBBIES_USED_SIGN_HEIGHT),
 																	(UINT16)(BOBBIES_MISC_SIGN_X), (UINT16)(BOBBIES_MISC_SIGN_Y), (UINT16)(BOBBIES_MISC_SIGN_X+BOBBIES_MISC_SIGN_WIDTH), (UINT16)(BOBBIES_MISC_SIGN_Y+BOBBIES_MISC_SIGN_HEIGHT),
@@ -694,6 +701,12 @@ void DailyUpdateOfBobbyRaysNewInventory()
 	UINT16 usItemIndex;
 	BOOLEAN fPrevElig;
 
+	if (LaptopSaveInfo.usInventoryListLength[BOBBY_RAY_NEW] == 0)
+	{
+		InitBobbyRayNewInventory();
+		SetupStoreInventory(LaptopSaveInfo.BobbyRayInventory, FALSE);
+	}
+
 	DebugMsg(TOPIC_JA2, DBG_LEVEL_3,String("DailyUpdateOfBobbyRaysNewInventory: list length = %d", LaptopSaveInfo.usInventoryListLength[BOBBY_RAY_NEW]));
 
 	//simulate other buyers by reducing the current quantity on hand
@@ -761,6 +774,12 @@ void DailyUpdateOfBobbyRaysUsedInventory()
 	UINT16 usItemIndex;
 	BOOLEAN fPrevElig;
 
+	if (LaptopSaveInfo.usInventoryListLength[BOBBY_RAY_USED] == 0)
+	{
+		InitBobbyRayUsedInventory();
+		SetupStoreInventory(LaptopSaveInfo.BobbyRayUsedInventory, TRUE);
+	}
+
 	//simulate other buyers by reducing the current quantity on hand
 	SimulateBobbyRayCustomer(LaptopSaveInfo.BobbyRayUsedInventory, BOBBY_RAY_USED);
 
@@ -796,7 +815,7 @@ void DailyUpdateOfBobbyRaysUsedInventory()
 					{
 						// eliminate the ordering delay and stock the items instantly!
 						// This is just a way to reward the player right away for making progress without the reordering lag...
-						AddFreshBobbyRayInventory( usItemIndex );
+						AddFreshBobbyRayInventory( usItemIndex + BOBBY_R_USED_PURCHASE_OFFSET );
 					}
 					else
 					{

@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: keep story NPCs, RPCs, and EPCs out of the extraction chopper.
 // Modified 2026-12-16 by the JA2 Native Port contributors: validate boarded helicopter seats before exporting profiles.
 // Modified 2026-12-09 by the JA2 Native Port contributors: scale tactical chopper extraction capacity to active ubSquadSize (6/8/10).
 // Modified 2026-12-02 by the JA2 Native Port contributors: animate tactical chopper extraction.
@@ -58,6 +59,7 @@
 #include "sgp.h"
 #include "Animation Data.h"
 #include "FileMan.h"
+#include "Soldier Profile.h"
 
 #ifdef JA2_SDL
 bool ja2n_ngplus_on_chopper_extract(const char *campaign_id, const UINT8 *boardedProfiles, size_t boardedCount);
@@ -522,7 +524,12 @@ static INT32 FindOpenAirDropGridNo( INT32 sPreferred )
 static BOOLEAN CanBoardExtractionChopper( const SOLDIERTYPE *p )
 {
 	return p && p->bActive && p->bInSector && p->stats.bLife >= OKLIFE &&
-		!(p->flags.uiStatusFlags & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER));
+		!(p->flags.uiStatusFlags & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) &&
+		p->ubProfile < NUM_PROFILES &&
+		(gProfilesAIM[p->ubProfile].ProfilId == p->ubProfile ||
+		 gProfilesMERC[p->ubProfile].ProfilId == p->ubProfile ||
+		 gProfilesIMP[p->ubProfile].ProfilId == p->ubProfile) &&
+		p->ubWhatKindOfMercAmI != MERC_TYPE__NPC && p->ubWhatKindOfMercAmI != MERC_TYPE__EPC;
 }
 
 BOOLEAN RequestChopperExtractRun( void )
@@ -531,15 +538,22 @@ BOOLEAN RequestChopperExtractRun( void )
 		(gTacticalStatus.uiFlags & INCOMBAT) )
 		return FALSE;
 
+	BOOLEAN fHasSoldierInSector = FALSE;
 	for ( INT32 id = gTacticalStatus.Team[ gbPlayerNum ].bFirstID; id <= gTacticalStatus.Team[ gbPlayerNum ].bLastID; ++id )
 	{
-		if ( CanBoardExtractionChopper( MercPtrs[ id ] ) )
+		const SOLDIERTYPE *p = MercPtrs[ id ];
+		if ( CanBoardExtractionChopper( p ) )
 		{
 			giPendingChopperExtractSquad = (iCurrentTacticalSquad >= 0 && iCurrentTacticalSquad < NUMBER_OF_SQUADS) ? iCurrentTacticalSquad : -1;
 			gfPendingChopperExtract = TRUE;
 			return TRUE;
 		}
+		if ( p && p->bActive && p->bInSector && p->stats.bLife >= OKLIFE &&
+			!(p->flags.uiStatusFlags & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) )
+			fHasSoldierInSector = TRUE;
 	}
+	if ( fHasSoldierInSector )
+		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, u"Only A.I.M., M.E.R.C., and I.M.P. mercs can board the extraction chopper." );
 	return FALSE;
 }
 

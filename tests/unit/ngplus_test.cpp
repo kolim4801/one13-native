@@ -95,6 +95,16 @@ int main(int argc, char **argv) {
     CHECK(bad(write(named), "full name exceeds profile size"));
   }
   {
+    Merc story; story.id = 1; story.name = "Story NPC"; story.full_name = "Story Character";
+    std::vector<RosterProfile> profiles(2);
+    profiles[story.id] = {false, story.name, story.full_name};
+    auto cross_campaign_profiles = profiles;
+    cross_campaign_profiles[story.id] = {};
+    CHECK(match_profiles({story}, profiles, false)[0] == story.id);
+    CHECK(match_profiles({story}, cross_campaign_profiles, false)[0] == -1);
+    CHECK(match_profiles({story}, profiles, true)[0] == story.id);
+  }
+  {
     CarryOver roster = c;
     roster.mercs[0].arrival_days = 4;
     roster.mercs[2].arrival_days = 2;

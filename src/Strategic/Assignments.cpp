@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: provide campaign-wide cantinas for the food system.
 // Modified 2026-12-12 by the JA2 Native Port contributors: record completed Folding Stock workshop orders.
 // Modified 2026-12-11 by the JA2 Native Port contributors: apply save-local agreements to town militia progress.
 // Modified 2026-12-10 by the JA2 Native Port contributors: share assignment and training commands with strategy shortcuts.
@@ -19335,6 +19336,11 @@ BOOLEAN CanCharacterFacility( SOLDIERTYPE *pSoldier, UINT8 ubFacilityType, UINT8
 		return( FALSE );
 	}
 
+	if ( ubAssignmentType == FAC_FOOD && !gGameOptions.fFoodSystem )
+	{
+		return( FALSE );
+	}
+
 	if( NumEnemiesInAnySector( pSoldier->sSectorX, pSoldier->sSectorY, pSoldier->bSectorZ ) )
 	{
 		return( FALSE );
@@ -19635,6 +19641,11 @@ BOOLEAN CanCharacterFacilityWithErrorReport( SOLDIERTYPE *pSoldier, UINT8 ubFaci
 	if( !BasicCanCharacterFacility( pSoldier ) )
 	{
 		// Soldier/Sector have somehow failed the basic test. Character automatically fails this test as well.
+		return( FALSE );
+	}
+
+	if ( ubAssignmentType == FAC_FOOD && !gGameOptions.fFoodSystem )
+	{
 		return( FALSE );
 	}
 

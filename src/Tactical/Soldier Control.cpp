@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: handle background IDs during profile assignment and bound soldier lookups.
 // Modified 2026-12-22 by the JA2 Native Port contributors: use fixed scope lists.
 // Modified 2026-12-16 by the JA2 Native Port contributors: bound interrupt collection, clean up palette loading failures, advance Plus AI turn state, and guard mounted weapon seats and listening counters.
 // Modified 2026-12-15 by the JA2 Native Port contributors: guard Classic Arulco JOE against the JA2UB Oskar slot collision.
@@ -1288,6 +1289,7 @@ MERCPROFILESTRUCT::MERCPROFILESTRUCT( const MERCPROFILESTRUCT& src )
 	inv = src.inv;
 	bInvStatus = src.bInvStatus;
 	bInvNumber = src.bInvNumber;
+	this->usBackground = src.usBackground;
 }
 
 // Conversion Constructor
@@ -1539,6 +1541,7 @@ MERCPROFILESTRUCT& MERCPROFILESTRUCT::operator=(const OLD_MERCPROFILESTRUCT_101&
 		this->iMercMercContractLength = src.iMercMercContractLength;//Used for MERC mercs, specifies how many days the merc has gone since last page
 
 		this->uiTotalCostToDate = src.uiTotalCostToDate;// The total amount of money that has been paid to the merc for their salary				
+		this->usBackground = 0;
 	}
 	return *this;
 }
@@ -1551,6 +1554,7 @@ MERCPROFILESTRUCT& MERCPROFILESTRUCT::operator=(const MERCPROFILESTRUCT& src)
 		inv = src.inv;
 		bInvStatus = src.bInvStatus;
 		bInvNumber = src.bInvNumber;
+		this->usBackground = src.usBackground;
 	}
 	return *this;
 }
@@ -17356,7 +17360,8 @@ BOOLEAN SOLDIERTYPE::HasBackgroundFlag( UINT64 aFlag )
 {
 	if ( gGameOptions.fBackGround && this->ubProfile != NO_PROFILE )
 	{
-		if ( zBackground[gMercProfiles[this->ubProfile].usBackground].uiFlags & aFlag )
+		const UINT16 usBg = gMercProfiles[this->ubProfile].usBackground;
+		if ( usBg < NUM_BACKGROUND && (zBackground[usBg].uiFlags & aFlag) )
 			return TRUE;
 	}
 
@@ -17367,7 +17372,9 @@ INT16 SOLDIERTYPE::GetBackgroundValue( UINT16 aNr )
 {
 	if ( gGameOptions.fBackGround && this->ubProfile != NO_PROFILE )
 	{
-		return zBackground[gMercProfiles[this->ubProfile].usBackground].value[aNr];
+		const UINT16 usBg = gMercProfiles[this->ubProfile].usBackground;
+		if ( usBg < NUM_BACKGROUND && aNr < BG_MAX )
+			return zBackground[usBg].value[aNr];
 	}
 
 	return 0;

@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: open background selection after the personality quiz.
 // Modified 2026-10-30, 2026-11-23 by the JA2 Native Port contributors: include paths in on-disk case; reset stale OK/exit flags on re-entry; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Laptop All.h"
@@ -15,6 +16,8 @@
 	#include "IMP Text System.h"
 	#include "IMP Compile Character.h"
 #endif
+
+#include "GameSettings.h"
 
 // this is the amount of time, the player waits until booted back to main profileing screen
 
@@ -378,16 +381,19 @@ void BtnIMPPersonalityFinishOkCallback(GUI_BUTTON *btn,INT32 reason)
 
 			// button pending, wait a frame
 			fButtonPendingFlag = TRUE;
-			iCurrentImpPage = IMP_MAIN_PAGE;
 
-
-			if( iCurrentProfileMode != IMP__FINISH )
+			if( iCurrentProfileMode == IMP__FINISH )
 			{
-				iCurrentProfileMode = IMP__ATTRIBUTES;
+				iCurrentImpPage = IMP_FINISH;//IMP__ATTRIBUTES;
+			}
+			else if( gGameOptions.fBackGround )
+			{
+				iCurrentImpPage = IMP_BACKGROUND;
 			}
 			else
 			{
-				iCurrentImpPage = IMP_FINISH;//IMP__ATTRIBUTES;
+				iCurrentImpPage = IMP_MAIN_PAGE;
+				iCurrentProfileMode = IMP__ATTRIBUTES;
 			}
 		}
 	}

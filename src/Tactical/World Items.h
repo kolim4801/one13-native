@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: add postal crate fallback world item flag.
 // Modified 2026-10-30 by the JA2 Native Port contributors: include paths in on-disk case; see git log.
 #ifndef __WORLD_ITEMS
 #define __WORLD_ITEMS
@@ -8,6 +9,7 @@
 
 #define	WORLD_ITEM_DONTRENDER												0x0001
 #define	WOLRD_ITEM_FIND_SWEETSPOT_FROM_GRIDNO								0x0002
+#define WORLD_ITEM_POSTAL_CRATE_FALLBACK 0x0004
 
 #define WORLD_ITEM_ARMED_BOMB												0x0040
 #define WORLD_ITEM_SCIFI_ONLY												0x0080

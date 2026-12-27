@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: populate food on first sector entry.
 // Modified 2026-12-16 by the JA2 Native Port contributors: fix XML loader resource cleanup, reject empty XML files, validate SAM orientation, and correct tactical sector exit checks.
 // Modified 2026-12-15 by the JA2 Native Port contributors: record surface exit-grid arrivals and retain their source for victories.
 // Modified 2026-12-07 by the JA2 Native Port contributors: sector-entry autosaves use shared AutoSaveToSlot[5], screen and state guards, and Ja2nResetSectorEntryAutosave. Modified 2026-12-12: preserve NPC insertion positions on large maps and record verified sector returns.
@@ -118,6 +119,8 @@
 	#include "Cursors.h"
 	#include "GameVersion.h"
 #endif
+#include "Food.h"
+void RelocatePendingPostalWorldItems(void);
 
 #include "FieldWeb.h"
 #include "LuaInitNPCs.h"
@@ -2527,9 +2530,16 @@ BOOLEAN	SetCurrentWorldSector( INT16 sMapX, INT16 sMapY, INT8 bMapZ )
 			// Update all the doors in the sector according to the temp file previously
 			// loaded, and any changes made by the schedules
 			UpdateDoorGraphicsFromStatus( TRUE, FALSE );
+#ifndef JA2UB
+			if ( !AreInMeanwhile() )
+#endif
+				RelocatePendingPostalWorldItems();
 
 			//Set the fact we have visited the  sector
-			SetSectorFlag( gWorldSectorX, gWorldSectorY, gbWorldSectorZ, SF_ALREADY_LOADED );
+#ifndef JA2UB
+			if ( !AreInMeanwhile() )
+#endif
+				SetSectorFlag( gWorldSectorX, gWorldSectorY, gbWorldSectorZ, SF_ALREADY_LOADED );
 
 			// Check for helicopter being on the ground in this sector...
 			HandleHelicopterOnGroundGraphic( );
@@ -2568,7 +2578,10 @@ BOOLEAN	SetCurrentWorldSector( INT16 sMapX, INT16 sMapY, INT8 bMapZ )
 			if ( !AreInMeanwhile() && !AreReloadingFromMeanwhile() )
 #endif
 				RecordFieldWebSectorReturn( sMapX, sMapY, bMapZ );
-			SetSectorFlag( sMapX, sMapY, bMapZ, SF_HAS_ENTERED_TACTICAL );
+#ifndef JA2UB
+			if ( !AreInMeanwhile() )
+#endif
+				SetSectorFlag( sMapX, sMapY, bMapZ, SF_HAS_ENTERED_TACTICAL );
 #ifdef JA2UB			
 			//ja2ub
 			// If any emails should be sent from this sector
@@ -3206,6 +3219,9 @@ BOOLEAN EnterSector( INT16 sSectorX, INT16 sSectorY , INT8 bSectorZ )
 		memset( &(gTacticalStatus.bNumFoughtInBattle), 0, MAXTEAMS ); 
 	}
 
+	BOOLEAN fFirstTacticalEntry = ( !GetSectorFlagStatus( sSectorX, sSectorY, bSectorZ, SF_ALREADY_LOADED ) &&
+	                               !GetSectorFlagStatus( sSectorX, sSectorY, bSectorZ, SF_HAS_ENTERED_TACTICAL ) );
+
 #ifdef JA2UB
 //Ja25 No meanwhiles
 #else
@@ -3245,6 +3261,7 @@ BOOLEAN EnterSector( INT16 sSectorX, INT16 sSectorY , INT8 bSectorZ )
 	{
 		return( FALSE );
 	}
+	ResetSectorWaterCache();
 
 	// underground?
 	if( bSectorZ )
@@ -3268,6 +3285,15 @@ BOOLEAN EnterSector( INT16 sSectorX, INT16 sSectorY , INT8 bSectorZ )
 		{ //The integrity of the temp files have been compromised.  Boot out of the game after warning message.
 			InitExitGameDialogBecauseFileHackDetected();
 			return TRUE;
+		}
+		if ( fFirstTacticalEntry
+#ifndef JA2UB
+		     && !AreInMeanwhile()
+#endif
+		   )
+		{
+			PopulateSectorKitchenFood( sSectorX, sSectorY, bSectorZ );
+			SetSectorFlag( sSectorX, sSectorY, bSectorZ, SF_ALREADY_LOADED );
 		}
 	}
 

@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: track the XML baseline for shipping destination repair.
 // Modified 2026-10-30 by the JA2 Native Port contributors: game text as char16_t, include paths in on-disk case; see git log.
 #ifndef __POSTAL_SERVICE_H
 #define __POSTAL_SERVICE_H
@@ -39,6 +40,7 @@ typedef struct
 	UINT8	ubMapZ;	
 	UINT32	sGridNo;
 	std::u16string wstrName;
+	BOOLEAN fUseSweetspot;
 } DestinationStruct;
 
 typedef DestinationStruct& RefToDestinationStruct;
@@ -111,8 +113,14 @@ typedef enum
 {
 	SHIPMENT_STATIONARY=0,
 	SHIPMENT_INTRANSIT,
-	SHIPMENT_CANCEL_DELIVERY
+	SHIPMENT_CANCEL_DELIVERY,
+	SHIPMENT_DELAYED_AFTER_CALLBACKS
 } SHIPMENT_STATUS;
+
+inline BOOLEAN IsShipmentInTransit(SHIPMENT_STATUS status)
+{
+	return (status == SHIPMENT_INTRANSIT || status == SHIPMENT_DELAYED_AFTER_CALLBACKS) ? TRUE : FALSE;
+}
 
 typedef struct
 {
@@ -219,6 +227,9 @@ public:
 
 	
 	// Destination management
+	// Capture the initial XML data after applying the localized destination names.
+	void SnapshotXmlDestinations(void);
+	void ValidateAndRepairDestinations(bool shipmentsLoaded = false);
 	UINT16 AddDestination(UINT32 uiIndex, UINT8 ubMapX, UINT8 ubMapY, UINT8 ubMapZ, UINT32 sGridNo, STR16 pszName );
 	UINT16 RemoveDestination(UINT16 usDestinationID);
 	RefToDestinationStruct GetDestination(UINT16 usDestinationID) const;
@@ -244,6 +255,8 @@ private:
 
 	// All instances share the same set of destinations...
 	static DestinationList _Destinations;
+	static DestinationList _XmlDestinations;
+	static BOOLEAN _fXmlDestinationsSnapshotted;
 	static vector<BOOLEAN> _UsedDestinationIDList;
 
 	RefToDestinationStruct _GetDestination(UINT16 usDestinationID);
@@ -254,5 +267,9 @@ private:
 	RefToDestinationDeliveryInfoStruct _GetDestinationDeliveryInfo(UINT8 ubDeliveryMethodIndex, UINT16 usDestinationID);
 protected:
 };
+
+extern CPostalService gPostalService;
+
+INT32 FindDeliveryWalkableGrid(INT32 startGrid);
 
 #endif

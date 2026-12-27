@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: provide starting food to hired mercs.
 // Modified 2026-10-30 by the JA2 Native Port contributors: New Game Plus hire hook (NG-2); merc ownership hooks (CO-8) Modified 2026-12-12: preserve NPC insertion positions on large maps.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -54,6 +55,7 @@
 	#include "GameSettings.h"
 	#include "DynamicDialogue.h"// added by Flugente
 #endif
+#include "Food.h"
 #ifdef JA2_NATIVE
 #include "campaign_profiles.h"
 #endif
@@ -434,6 +436,10 @@ INT8 HireMerc( MERC_HIRE_STRUCT *pHireMerc)
 	ja2n_ngplus_on_join( pSoldier ); // NG-2: carried NG+ record applied on hire
 	ja2n_coop_merc_joined( pSoldier->ubProfile ); // CO-8
 #endif
+	if ( MercCreateStruct.fCopyProfileItemsOver )
+	{
+		EnsureMercStartingFood( pSoldier );
+	}
 	gfAtLeastOneMercWasHired = TRUE;
 	return( MERC_HIRE_OK );
 }

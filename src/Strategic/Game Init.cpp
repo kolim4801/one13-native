@@ -1,4 +1,5 @@
 // Modified 2026-12-26 by the JA2 Native Port contributors: initialize UB heli crash gridnos before NG+ veteran import.
+// Modified 2026-12-26 by the JA2 Native Port contributors: repair postal destinations and initialize UB Bobby Ray inventory.
 // Modified 2026-12-11 by the JA2 Native Port contributors: start the forum feed after an actual new game.
 // Modified 2026-12-07 by the JA2 Native Port contributors: reset sector-entry autosave state in InitNewGame.
 // Modified 2026-11-08 by the JA2 Native Port contributors: New Game Plus import hook in InitNewGame (NG-2); co-op owner reset in InitNewGame (CO-8); reset before NG+ so carried I.M.P. owners survive (CO-13)
@@ -96,6 +97,7 @@
 
 #include "GameInitOptionsScreen.h"
 
+#include "Food.h"
 #include "PostalService.h"
 extern CPostalService gPostalService;
 
@@ -495,6 +497,8 @@ void InitStrategicLayer( void )
 
 	// HEADROCK HAM 3.6: Initialize facilities.
 	InitFacilities();
+	ResetSectorWaterCache();
+	gPostalService.ValidateAndRepairDestinations();
 
 	// HEADROCK HAM 4: Initialize Manual Mobile Militia Restrictions.
 	InitManualMobileRestrictions();
@@ -633,7 +637,7 @@ fFirstTimeInMapScreen = TRUE;
 		//Init all the arms dealers inventory
 		InitAllArmsDealers();
 #ifdef JA2UB		
-		if ( gGameUBOptions.fBobbyRSite == TRUE )
+		if ( gGameUBOptions.fBobbyRSite == TRUE || gGameUBOptions.LaptopLinkBobby == TRUE )
 		InitBobbyRayInventory();  //Ja25 UB
 #else
 		InitBobbyRayInventory();  
@@ -1232,6 +1236,7 @@ void ReStartingGame()
 
 	// Dealtar: Read in shipping destinations and delivery methods
 	gPostalService.Clear(true);
+	ResetSectorWaterCache();
 
 	//This function gets called when ur in a game a click the quit to main menu button, therefore no game is in progress
 	gTacticalStatus.fHasAGameBeenStarted = FALSE;

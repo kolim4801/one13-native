@@ -739,9 +739,14 @@ bool ja2c_prepare_campaign(const char* game_dir, const char* campaign_id, const 
                         (ja2c_strcasecmp(key, "SCREEN_RESOLUTION") == 0 ||
                          ja2c_strcasecmp(key, "CUSTOM_SCREEN_RESOLUTION_X") == 0 ||
                          ja2c_strcasecmp(key, "CUSTOM_SCREEN_RESOLUTION_Y") == 0)) continue;
-                    if ((f == 0 && ja2c_strcasecmp(section, "Native") == 0) ||
+                    if ((f == 0 && ja2c_strcasecmp(section, "Ja2 Settings") == 0 &&
+                         (ja2c_strcasecmp(key, "SCREEN_MODE_WINDOWED") == 0 ||
+                          ja2c_strcasecmp(key, "PLAY_INTRO") == 0)) ||
+                        (f == 0 && ja2c_strcasecmp(section, "Native") == 0) ||
                         (f == 1 && ja2c_strcasecmp(section, "JA2 Singleplayer Initial Settings") == 0 &&
-                         ja2c_strcasecmp(key, "SQUAD_SIZE") == 0)) {
+                         (ja2c_strcasecmp(key, "SQUAD_SIZE") == 0 ||
+                          ja2c_strcasecmp(key, "BACKGROUNDS") == 0 ||
+                          ja2c_strcasecmp(key, "FOOD_SYSTEM") == 0))) {
                         char cur[64];
                         if (ja2c_ini_get(tgt, section, key, cur, sizeof(cur))) continue;
                     }

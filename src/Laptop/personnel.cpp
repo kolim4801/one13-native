@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: validate and safely display personnel background names.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
@@ -1693,13 +1694,14 @@ void DisplayCharStats(INT32 iId, INT32 iSlot)
 
 				mprintf((INT16)(pPersonnelScreenPoints[loc].x+(iSlot*TEXT_BOX_WIDTH)),(pPersonnelScreenPoints[loc].y + 15), pPersonnelRecordsHelpTexts[47]); //L"Background:"
 							
-				if ( !gMercProfiles[pSoldier->ubProfile].usBackground )
-					swprintf(sString, pwMiscSectorStrings[3]); //L"unknown"
+				const UINT16 usBg = gMercProfiles[pSoldier->ubProfile].usBackground;
+				if ( usBg > 0 && usBg < NUM_BACKGROUND && zBackground[usBg].szShortName[0] != 0 )
+					swprintf(sString, u"%s", zBackground[usBg].szShortName);
 				else
-					swprintf(sString, zBackground[ gMercProfiles[pSoldier->ubProfile].usBackground ].szShortName);
+					swprintf(sString, u"%s", pwMiscSectorStrings[3]); // unknown
 
 				FindFontRightCoordinates((INT16)(pPersonnelScreenPoints[loc].x+(iSlot*TEXT_BOX_WIDTH)),0,TEXT_BOX_WIDTH-20,0,sString, PERS_FONT,	&sX, &sY);
-				mprintf(sX,(pPersonnelScreenPoints[loc].y + 15),sString);
+				mprintf(sX,(pPersonnelScreenPoints[loc].y + 15),u"%s",sString);
 
 				// Add specific region for fast help window
 				if( fAddedTraitRegion[regionnr] )
@@ -1714,7 +1716,7 @@ void DisplayCharStats(INT32 iId, INT32 iSlot)
 				fAddedTraitRegion[regionnr] = TRUE;
 
 				// Info about our background
-				AssignBackgroundHelpText( gMercProfiles[pSoldier->ubProfile].usBackground, &(gSkillTraitHelpTextRegion[12]) );
+				AssignBackgroundHelpText( usBg, &(gSkillTraitHelpTextRegion[12]) );
 			}
 			
 		break;

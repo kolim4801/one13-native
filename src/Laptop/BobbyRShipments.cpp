@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: treat callback-completed delayed shipments as in transit.
 // Modified 2026-12-21 by the JA2 Native Port contributors: rebuild and bound the shipment table.
 // Modified 2026-10-30 by the JA2 Native Port contributors: iterator references bound to temporaries, wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
@@ -150,7 +151,7 @@ static void RebuildShipmentTable()
 	for (auto sli = shipments.begin(); sli != shipments.end(); ++sli)
 	{
 		PShipmentStruct shipment = &SHIPMENT(sli);
-		if (giSelectedShipmentID >= 0 && shipment->usID == (UINT16)giSelectedShipmentID && shipment->ShipmentStatus == SHIPMENT_INTRANSIT)
+		if (giSelectedShipmentID >= 0 && shipment->usID == (UINT16)giSelectedShipmentID && IsShipmentInTransit(shipment->ShipmentStatus))
 			giBobbyRShipmentSelectedShipment = (INT32)gShipmentTable.size();
 		gShipmentTable.push_back(shipment);
 	}
@@ -230,7 +231,7 @@ BOOLEAN EnterBobbyRShipments()
 	BOOLEAN selectionVisible = FALSE;
 	for (size_t i = 0; i < gShipmentTable.size() && inTransitSeen < maxVisible; ++i)
 	{
-		if (gShipmentTable[i]->ShipmentStatus == SHIPMENT_INTRANSIT)
+		if (IsShipmentInTransit(gShipmentTable[i]->ShipmentStatus))
 		{
 			if ((INT32)i == giBobbyRShipmentSelectedShipment)
 				selectionVisible = TRUE;
@@ -247,7 +248,7 @@ BOOLEAN EnterBobbyRShipments()
 		inTransitSeen = 0;
 		for (size_t i = 0; i < gShipmentTable.size() && inTransitSeen < maxVisible; ++i)
 		{
-			if (gShipmentTable[i]->ShipmentStatus == SHIPMENT_INTRANSIT)
+			if (IsShipmentInTransit(gShipmentTable[i]->ShipmentStatus))
 			{
 				giBobbyRShipmentSelectedShipment = (INT32)i;
 				giSelectedShipmentID = (INT32)gShipmentTable[i]->usID;
@@ -404,7 +405,7 @@ void RenderBobbyRShipments()
 	*/
 
 	if( giBobbyRShipmentSelectedShipment != -1 &&
-		gShipmentTable[ giBobbyRShipmentSelectedShipment ]->ShipmentStatus == SHIPMENT_INTRANSIT) // &&
+		IsShipmentInTransit(gShipmentTable[ giBobbyRShipmentSelectedShipment ]->ShipmentStatus)) // &&
 	{
 		DisplayPurchasedItems( FALSE, BOBBYR_SHIPMENT_ORDER_GRID_X, BOBBYR_SHIPMENT_ORDER_GRID_Y,&brps[0], FALSE, giBobbyRShipmentSelectedShipment );
 	}
@@ -515,7 +516,7 @@ void DisplayPreviousShipments()
 				gpNewBobbyrShipments[ giBobbyRShipmentSelectedShipment ].fDisplayedInShipmentPage )
 		*/
 		// if it is a shipment that is active (= in transit)
-		if( gShipmentTable[ uiCnt ]->ShipmentStatus == SHIPMENT_INTRANSIT)
+		if( IsShipmentInTransit(gShipmentTable[ uiCnt ]->ShipmentStatus))
 		{
 			gDisplayedShipmentIDs[row++] = (INT32)gShipmentTable[uiCnt]->usID;
 			if( uiCnt == (UINT32)giBobbyRShipmentSelectedShipment )
@@ -615,7 +616,7 @@ void SelectPreviousShipmentsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason
 		giBobbyRShipmentSelectedShipment = -1;
 		for (size_t i = 0; i < gShipmentTable.size(); ++i)
 		{
-			if (gShipmentTable[i]->usID == (UINT16)targetID && gShipmentTable[i]->ShipmentStatus == SHIPMENT_INTRANSIT)
+			if (gShipmentTable[i]->usID == (UINT16)targetID && IsShipmentInTransit(gShipmentTable[i]->ShipmentStatus))
 			{
 				giSelectedShipmentID = targetID;
 				giBobbyRShipmentSelectedShipment = (INT32)i;

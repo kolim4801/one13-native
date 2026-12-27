@@ -1,3 +1,4 @@
+// Modified 2026-12-26 by the JA2 Native Port contributors: provide campaign-wide cantinas for the food system.
 // Modified 2026-12-13 by the JA2 Native Port contributors: load Legion 2 items and restore Urban Chaos's claim-ticket presentation.
 // Modified 2026-11-09 by the JA2 Native Port contributors: spaces around "*" between TAUNTSFILENAMEBEGINNING/ENDING macros (A-D1d -Wliteral-suffix).
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
@@ -76,6 +77,8 @@
 	#include "editscreen.h"
 	#include "Arms Dealer Init.h"
 #endif
+#include "Facilities.h"
+#include "PostalService.h"
 #include "MPXmlTeams.hpp"
 #include "Strategic Mines LUA.h"
 #include "UndergroundInit.h"
@@ -937,6 +940,7 @@ BOOLEAN LoadExternalGameplayData(STR directoryName)
 	strcat(fileName, DELIVERYMETHODSFILENAME);
 	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LoadExternalGameplayData, fileName = %s", fileName));
 	SGP_THROW_IFFALSE(ReadInDeliveryMethods(fileName),DELIVERYMETHODSFILENAME);
+	gPostalService.SnapshotXmlDestinations();
 
 	// HEADROCK HAM 3.5: Read in facility types
 	strcpy(fileName, directoryName);
@@ -958,6 +962,8 @@ BOOLEAN LoadExternalGameplayData(STR directoryName)
 	strcat(fileName, SECTORFACILITIESFILENAME);
 	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LoadExternalGameplayData, fileName = %s", fileName));
 	SGP_THROW_IFFALSE(ReadInSectorFacilities(fileName), SECTORFACILITIESFILENAME);
+	SnapshotXmlFacilities();
+	gPostalService.ValidateAndRepairDestinations();
 
 	// HEADROCK HAM 3.4: Read in dynamic roaming restrictions
 	strcpy(fileName, directoryName);
