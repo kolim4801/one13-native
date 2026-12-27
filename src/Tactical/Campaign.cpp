@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: protect recruited Iggy and guard his placement for JA2UB.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
 #ifndef JA2_NATIVE
 #define ja2_sprintf_ms sprintf
@@ -57,6 +58,7 @@
 #endif
 
 #include "GameInitOptionsScreen.h"
+#include "Soldier Add.h"
 
 #include "email.h"
 #include "mercs.h"
@@ -1703,16 +1705,19 @@ void HourlyProgressUpdate(void)
 			}
 		}
 
+#ifndef JA2UB
 		// at 70% add Iggy to the world
 		if ( ubCurrentProgress >= gGameExternalOptions.ubGameProgressIggyAvaliable && gStrategicStatus.ubHighestProgress < gGameExternalOptions.ubGameProgressIggyAvaliable )
 		{
-			if ( gubFact[ FACT_IGGY_AVAILABLE_TO_ARMY ] < 2 )
+			if ( gubFact[ FACT_IGGY_AVAILABLE_TO_ARMY ] < 2 && !(gMercProfiles[ IGGY ].ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED) && !IsMercOnTeam( IGGY ) )
 			{
 				gMercProfiles[ IGGY ].sSectorX = gModSettings.ubAddIggySectorX; //5
 				gMercProfiles[ IGGY ].sSectorY = gModSettings.ubAddIggySectorY; //MAP_ROW_C
 				gMercProfiles[ IGGY ].bSectorZ = gModSettings.ubAddIggySectorZ; //0
 			}
 		}
+
+#endif
 
 		// Flugente: on certain progress levels, the queen decides to initiate major attacks
 		if ( ubCurrentProgress >= gGameExternalOptions.ubGameProgressOffensiveStage1 && gStrategicStatus.ubHighestProgress < gGameExternalOptions.ubGameProgressOffensiveStage1 )

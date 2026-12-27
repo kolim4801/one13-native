@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: protect player mercs and guard classic hostile profiles for JA2UB.
 // Modified 2026-12-16 by the JA2 Native Port contributors: complete the AI action label table and guard vehicle squad selection.
 // Modified 2026-12-15 by the JA2 Native Port contributors: record surviving foot group arrivals after victory. Guard Classic Arulco JOE against the JA2UB Oskar slot collision.
 // Modified 2026-12-12 by the JA2 Native Port contributors: finish boarding only at the selected vehicle.
@@ -4238,7 +4239,8 @@ void MakeCivHostile( SOLDIERTYPE *pSoldier, INT8 bNewSide )
         return;
     }
 
-    if (pSoldier->ubProfile == CONRAD || pSoldier->ubProfile == GENERAL)
+#ifndef JA2UB
+    if ((pSoldier->ubProfile == CONRAD || pSoldier->ubProfile == GENERAL) && pSoldier->bTeam != gbPlayerNum)
     {
         // change to enemy team
         SetSoldierNonNeutral( pSoldier );
@@ -4246,6 +4248,7 @@ void MakeCivHostile( SOLDIERTYPE *pSoldier, INT8 bNewSide )
         pSoldier = ChangeSoldierTeam( pSoldier, ENEMY_TEAM );
     }
     else
+#endif
     {
         if ( pSoldier->ubCivilianGroup == KINGPIN_CIV_GROUP )
         {

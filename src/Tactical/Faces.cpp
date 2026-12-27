@@ -1,4 +1,4 @@
-// Modified 2026-12-27 by the JA2 Native Port contributors: fall back for missing portraits and bound face-gear frame access.
+// Modified 2026-12-27 by the JA2 Native Port contributors: register guest small faces, fall back for missing portraits, and bound face-gear frame access.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -70,6 +70,33 @@ extern BOOLEAN	gfInItemPickupMenu;
 
 RPC_SMALL_FACE_VALUES gRPCSmallFaceValues[200];
 UINT8	ubRPCNumSmallFaceValues = 200;
+
+void ja2n_register_guest_small_face( UINT8 ubSlot, UINT16 usEyesX, UINT16 usEyesY, UINT16 usMouthX, UINT16 usMouthY )
+{
+    for ( UINT8 cnt = 0; cnt < ubRPCNumSmallFaceValues && cnt < 200; ++cnt )
+    {
+        if ( gRPCSmallFaceValues[ cnt ].FaceIndex == ubSlot )
+        {
+            gRPCSmallFaceValues[ cnt ].uiIndex = ubSlot;
+            gRPCSmallFaceValues[ cnt ].bEyesX = (INT8)usEyesX;
+            gRPCSmallFaceValues[ cnt ].bEyesY = (INT8)usEyesY;
+            gRPCSmallFaceValues[ cnt ].bMouthX = (INT8)usMouthX;
+            gRPCSmallFaceValues[ cnt ].bMouthY = (INT8)usMouthY;
+            return;
+        }
+    }
+    if ( ubRPCNumSmallFaceValues < 200 )
+    {
+        RPC_SMALL_FACE_VALUES &entry = gRPCSmallFaceValues[ ubRPCNumSmallFaceValues ];
+        entry.uiIndex = ubSlot;
+        entry.FaceIndex = ubSlot;
+        entry.bEyesX = (INT8)usEyesX;
+        entry.bEyesY = (INT8)usEyesY;
+        entry.bMouthX = (INT8)usMouthX;
+        entry.bMouthY = (INT8)usMouthY;
+        ubRPCNumSmallFaceValues++;
+    }
+}
 
 CAMO_FACE gCamoFace[NUM_PROFILES];
 

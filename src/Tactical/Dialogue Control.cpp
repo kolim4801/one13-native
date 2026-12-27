@@ -1,4 +1,4 @@
-// Modified 2026-12-27 by the JA2 Native Port contributors: guard dialogue pause handling when the face is missing.
+// Modified 2026-12-27 by the JA2 Native Port contributors: guard dialogue soldiers and pause handling when the face is missing.
 // Modified 2026-12-16 by the JA2 Native Port contributors: Bound dialogue text replacement by the caller-provided capacity.
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 dialogue-queue event data is pointer-wide (GIVE_ITEM object); pre-battle interface carried by group id.
 // Modified 2026-12-15 by the JA2 Native Port contributors: Guard dialogue events, preserve NPC grid numbers, free skipped sleep events, refresh the talk panel on dialogue failure, and fix dialogue file and sound selection.
@@ -1578,7 +1578,7 @@ BOOLEAN TacticalCharacterDialogue( SOLDIERTYPE *pSoldier, UINT16 usQuoteNum )
 	{
 		return(FALSE); //somewhere amongst all this it causes a puase of merc movement while making the quote which throws out the movement sync between  clients... : hayden.
 	}
-	if ( pSoldier->ubProfile == NO_PROFILE )
+	if ( pSoldier == NULL || pSoldier->ubProfile == NO_PROFILE )
 	{
 		return( FALSE );
 	}

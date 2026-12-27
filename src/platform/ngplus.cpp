@@ -281,6 +281,7 @@ std::vector<int> match_profiles(const std::vector<Merc> &mercs, const std::vecto
                                 bool same_campaign) {
   std::vector<int> matches(mercs.size(), -1);
   std::vector<int> count(target.size(), 0);
+  std::vector<bool> imp_claimed(target.size(), false);
   std::vector<std::string> full_names;
   for (const RosterProfile &p : target) full_names.push_back(fold_profile_name(p.full_name));
 
@@ -289,7 +290,10 @@ std::vector<int> match_profiles(const std::vector<Merc> &mercs, const std::vecto
     const bool slot_valid = m.id >= 0 && static_cast<size_t>(m.id) < target.size() && target[m.id].imp == m.imp;
     int match = -1;
     if (m.imp) {
-      if (slot_valid) match = m.id;
+      if (slot_valid) {
+        match = m.id;
+        imp_claimed[match] = true;
+      }
     } else if (m.full_name.empty()) {
       // Old exports only identify the original slot and its nickname.
       const std::string nick = fold_profile_name(m.name);
@@ -316,6 +320,16 @@ std::vector<int> match_profiles(const std::vector<Merc> &mercs, const std::vecto
     if (match < 0) continue;
     matches[i] = match;
     ++count[match];
+  }
+  for (size_t i = 0; i < mercs.size(); ++i) {
+    if (!mercs[i].imp || matches[i] >= 0) continue;
+    for (size_t id = 0; id < target.size(); ++id) {
+      if (!target[id].imp || imp_claimed[id]) continue;
+      matches[i] = static_cast<int>(id);
+      ++count[id];
+      imp_claimed[id] = true;
+      break;
+    }
   }
   for (int &id : matches) {
     if (id >= 0 && count[id] > 1) id = -1;

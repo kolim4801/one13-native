@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: guard Classic recruitment and preserve Larry veteran profiles.
 // Modified 2026-12-26 by the JA2 Native Port contributors: restore Urban Chaos Elhi for NG+ identity matching.
 // Modified 2026-12-14 by the JA2 Native Port contributors: preserve wounded restored campaign NPCs and original Metavira profile data.
 // Modified 2026-12-13 by the JA2 Native Port contributors: restore campaign NPCs shadowed by the common roster, including missing Classic and UB story/companion profiles.
@@ -61,6 +62,8 @@
 #endif
 #ifdef JA2_NATIVE
 #include "campaign_profiles.h"
+#include "ngplus.h"
+#include <vector>
 #endif
 #include "Profile Insertion.h"
 
@@ -68,7 +71,7 @@
 #include "AimFacialIndex.h"
 #include "mercs.h"
 
-#if defined(JA2_NATIVE) && defined(JA2UB)
+#ifdef JA2_NATIVE
 #include <algorithm>
 #endif
 
@@ -1206,6 +1209,168 @@ void RepairRubiconStoryProfilesOnLoad()
 			AddPlacementToWorldByProfileID(id);
 	}
 	FileClose(file);
+}
+#endif
+
+#ifdef JA2_NATIVE
+static std::string PreviewUtf8(const CHAR16 *s, size_t max)
+{
+	std::string o;
+	for (size_t i = 0; i < max && s[i]; ++i)
+	{
+		unsigned c = static_cast<uint16_t>(s[i]);
+		if (c >= 0xD800 && c <= 0xDFFF)
+		{
+			const unsigned next = i + 1 < max ? static_cast<uint16_t>(s[i + 1]) : 0;
+			if (c <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF)
+			{
+				c = 0x10000 + ((c - 0xD800) << 10) + (next - 0xDC00);
+				++i;
+			}
+			else c = 0xFFFD;
+		}
+		if (c < 0x80) o += static_cast<char>(c);
+		else if (c < 0x800) { o += static_cast<char>(0xC0 | (c >> 6)); o += static_cast<char>(0x80 | (c & 0x3F)); }
+		else if (c < 0x10000) { o += static_cast<char>(0xE0 | (c >> 12)); o += static_cast<char>(0x80 | ((c >> 6) & 0x3F)); o += static_cast<char>(0x80 | (c & 0x3F)); }
+		else { o += static_cast<char>(0xF0 | (c >> 18)); o += static_cast<char>(0x80 | ((c >> 12) & 0x3F)); o += static_cast<char>(0x80 | ((c >> 6) & 0x3F)); o += static_cast<char>(0x80 | (c & 0x3F)); }
+	}
+	for (char &ch : o) if (ch == '\r' || ch == '\n') ch = ' ';
+	return o;
+}
+
+static std::string PreviewLower(std::string s)
+{
+	for (char &ch : s) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+	return s;
+}
+
+void ja2n_build_target_roster_preview(std::vector<ja2n::ngplus::RosterProfile> *profiles,
+	std::vector<uint8_t> *types, bool *skitz_aliases)
+{
+	profiles->assign(NUM_PROFILES, {});
+	types->assign(NUM_PROFILES, 0);
+	*skitz_aliases = false;
+	const char *campaign = getenv("JA2N_CAMPAIGN_ID");
+
+	if (gGameExternalOptions.fReadProfileDataFromXML)
+	{
+		for (int id = 0; id < NUM_PROFILES; ++id)
+		{
+			const TEMPPROFILETYPE &p = tempProfiles[id];
+			(*profiles)[id] = {p.Type == 6, PreviewUtf8(p.zNickname, NICKNAME_LENGTH), PreviewUtf8(p.zName, NAME_LENGTH)};
+			(*types)[id] = static_cast<uint8_t>(p.Type <= 6 ? p.Type : 0);
+		}
+	}
+	else
+	{
+#ifdef JA2UB
+		const STR8 binPath = "BINARYDATA\\JA25PROF.DAT";
+#else
+		const STR8 binPath = "BINARYDATA\\Prof.dat";
+#endif
+		HWFILE binFile = FileOpen(binPath, FILE_ACCESS_READ, FALSE);
+		if (binFile)
+		{
+			const int maxId = std::min<int>(NUM_PROFILES, static_cast<int>(FileGetSize(binFile) / SIZEOF_OLD_MERCPROFILESTRUCT_101_POD));
+			MERCPROFILESTRUCT tmp;
+			for (int id = 0; id < maxId; ++id)
+			{
+				if (!ReadLegacyMapProfile(binFile, static_cast<UINT8>(id), tmp)) continue;
+				const std::string nick = PreviewUtf8(tmp.zNickname, NICKNAME_LENGTH);
+				const std::string full = PreviewUtf8(tmp.zName, NAME_LENGTH);
+#ifdef JA2UB
+				const bool isImp = (id >= 51 && id <= 57);
+#else
+				const bool isImp = (id >= 51 && id <= 56);
+#endif
+				(*profiles)[id] = {isImp, nick, full};
+				if (nick.empty() && full.empty()) (*types)[id] = 0;
+				else if (isImp) (*types)[id] = 6;
+				else if (id < 40) (*types)[id] = 1;
+				else if (id <= 50) (*types)[id] = 2;
+#ifdef JA2UB
+				else if (id == 58 || id == 59) (*types)[id] = 2;
+				else if (id < FIRST_NPC) (*types)[id] = 3;
+#else
+				else if (id >= FIRST_RPC && id < FIRST_NPC) (*types)[id] = 3;
+#endif
+				else (*types)[id] = 4;
+			}
+			FileClose(binFile);
+		}
+	}
+
+	// Overlay read-only campaign story profiles (never mutates gMercProfiles or tempProfiles).
+	LoadedLegacyStoryProfile restored[legacyStoryProfileCount];
+	ReadLegacyStoryProfiles(restored, false);
+	for (const auto &entry : restored)
+	{
+		if (!entry.row) continue;
+		const UINT8 id = entry.row->id;
+#ifndef JA2UB
+		if (entry.row->vacationsXml)
+		{
+			(*profiles)[id] = {entry.xml.Type == 6, PreviewUtf8(entry.xml.zNickname, NICKNAME_LENGTH), PreviewUtf8(entry.xml.zName, NAME_LENGTH)};
+			(*types)[id] = static_cast<uint8_t>(entry.xml.Type <= 6 ? entry.xml.Type : 4);
+			continue;
+		}
+#endif
+		(*profiles)[id] = {false, PreviewUtf8(entry.profile.zNickname, NICKNAME_LENGTH), PreviewUtf8(entry.profile.zName, NAME_LENGTH)};
+		(*types)[id] = static_cast<uint8_t>(id < FIRST_NPC ? 3 : 4);
+	}
+
+#ifdef JA2UB
+	if (IsRubiconCampaign())
+	{
+		HWFILE rFile = FileOpen("BINARYDATA\\JA25PROF.DAT", FILE_ACCESS_READ, FALSE);
+		if (rFile)
+		{
+			if (IsRubiconProfileFile(rFile))
+			{
+				MERCPROFILESTRUCT orig;
+				for (const UINT8 id : rubiconMapProfiles)
+				{
+					if (!ReadLegacyMapProfile(rFile, id, orig)) continue;
+					(*profiles)[id] = {false, PreviewUtf8(orig.zNickname, NICKNAME_LENGTH), PreviewUtf8(orig.zName, NAME_LENGTH)};
+					(*types)[id] = static_cast<uint8_t>(id < FIRST_NPC ? 3 : 4);
+				}
+			}
+			FileClose(rFile);
+		}
+	}
+	if (campaign && strcmp(campaign, "ub-shady-job") == 0)
+	{
+		HWFILE sjFile = FileOpen("BINARYDATA\\JA25PROF.DAT", FILE_ACCESS_READ, FALSE);
+		if (sjFile)
+		{
+			MERCPROFILESTRUCT orig;
+			if (FileGetSize(sjFile) == 170 * SIZEOF_OLD_MERCPROFILESTRUCT_101_POD &&
+				ReadLegacyMapProfile(sjFile, shadyJobPilot, orig) &&
+				memcmp(orig.zName, u"Sergei Gromov", sizeof(u"Sergei Gromov")) == 0)
+			{
+				(*profiles)[shadyJobPilot] = {false, PreviewUtf8(orig.zNickname, NICKNAME_LENGTH), PreviewUtf8(orig.zName, NAME_LENGTH)};
+				(*types)[shadyJobPilot] = 4;
+			}
+			FileClose(sjFile);
+		}
+	}
+#else
+	OLD_MERCPROFILESTRUCT_101 meta[2];
+	if (ReadMetaviraStoryProfiles(meta))
+	{
+		const UINT8 metaIds[2] = {DEREK, OLIVER};
+		for (unsigned i = 0; i < 2; ++i)
+		{
+			(*profiles)[metaIds[i]] = {false, PreviewUtf8(meta[i].zNickname, NICKNAME_LENGTH), PreviewUtf8(meta[i].zName, NAME_LENGTH)};
+			(*types)[metaIds[i]] = 4;
+		}
+	}
+#endif
+
+	const std::string skitz = PreviewLower((*profiles)[urbanChaosSkitzProfile].full_name);
+	*skitz_aliases = campaign && strcmp(campaign, "tc-urban-chaos") == 0 &&
+		skitz == "bruce \"skitz\" bonner" &&
+		PreviewLower((*profiles)[agencySkitzProfile].full_name) == skitz;
 }
 #endif
 
@@ -2464,6 +2629,7 @@ BOOLEAN RecruitRPC( UINT8 ubCharNum )
 		return( FALSE );
 	}
 
+#ifndef JA2UB
 	if ( ubCharNum == SLAY )
 	{
 		if(gGameExternalOptions.fEnableSlayForever == TRUE)
@@ -2500,6 +2666,8 @@ BOOLEAN RecruitRPC( UINT8 ubCharNum )
 	{
 		pNewSoldier->usSoldierFlagMask |= (SOLDIER_COVERT_SOLDIER|SOLDIER_COVERT_NPC_SPECIAL);
 	}
+
+#endif
 
 	// handle town loyalty adjustment
 	HandleTownLoyaltyForNPCRecruitment( pNewSoldier );
@@ -2984,6 +3152,31 @@ SOLDIERTYPE * SwapLarrysProfiles( SOLDIERTYPE * pSoldier )
 
 	/////////////////////////////////////////////////////////////////////////////////////
 	pNewProfile->usTotalDaysServed = gMercProfiles[ ubSrcProfile ].usTotalDaysServed;
+	pNewProfile->bLife = gMercProfiles[ ubSrcProfile ].bLife;
+	pNewProfile->bLifeMax = gMercProfiles[ ubSrcProfile ].bLifeMax;
+	pNewProfile->bAgility = gMercProfiles[ ubSrcProfile ].bAgility;
+	pNewProfile->bDexterity = gMercProfiles[ ubSrcProfile ].bDexterity;
+	pNewProfile->bStrength = gMercProfiles[ ubSrcProfile ].bStrength;
+	pNewProfile->bLeadership = gMercProfiles[ ubSrcProfile ].bLeadership;
+	pNewProfile->bWisdom = gMercProfiles[ ubSrcProfile ].bWisdom;
+	pNewProfile->bMarksmanship = gMercProfiles[ ubSrcProfile ].bMarksmanship;
+	pNewProfile->bMechanical = gMercProfiles[ ubSrcProfile ].bMechanical;
+	pNewProfile->bExplosive = gMercProfiles[ ubSrcProfile ].bExplosive;
+	pNewProfile->bMedical = gMercProfiles[ ubSrcProfile ].bMedical;
+	pNewProfile->bExpLevel = gMercProfiles[ ubSrcProfile ].bExpLevel;
+	pNewProfile->sLifeGain = gMercProfiles[ ubSrcProfile ].sLifeGain;
+	pNewProfile->sAgilityGain = gMercProfiles[ ubSrcProfile ].sAgilityGain;
+	pNewProfile->sDexterityGain = gMercProfiles[ ubSrcProfile ].sDexterityGain;
+	pNewProfile->sStrengthGain = gMercProfiles[ ubSrcProfile ].sStrengthGain;
+	pNewProfile->sLeadershipGain = gMercProfiles[ ubSrcProfile ].sLeadershipGain;
+	pNewProfile->sWisdomGain = gMercProfiles[ ubSrcProfile ].sWisdomGain;
+	pNewProfile->sMarksmanshipGain = gMercProfiles[ ubSrcProfile ].sMarksmanshipGain;
+	pNewProfile->sMechanicGain = gMercProfiles[ ubSrcProfile ].sMechanicGain;
+	pNewProfile->sExplosivesGain = gMercProfiles[ ubSrcProfile ].sExplosivesGain;
+	pNewProfile->sMedicalGain = gMercProfiles[ ubSrcProfile ].sMedicalGain;
+	pNewProfile->sExpLevelGain = gMercProfiles[ ubSrcProfile ].sExpLevelGain;
+	pNewProfile->bCharacterTrait = gMercProfiles[ ubSrcProfile ].bCharacterTrait;
+	memcpy( pNewProfile->bSkillTraits, gMercProfiles[ ubSrcProfile ].bSkillTraits, sizeof( pNewProfile->bSkillTraits ) );
 	pNewProfile->bResigned = gMercProfiles[ ubSrcProfile ].bResigned;
 	pNewProfile->bActive = gMercProfiles[ ubSrcProfile ].bActive;
 	pNewProfile->fUseProfileInsertionInfo = gMercProfiles[ ubSrcProfile ].fUseProfileInsertionInfo;
@@ -3065,7 +3258,9 @@ SOLDIERTYPE * SwapLarrysProfiles( SOLDIERTYPE * pSoldier )
 		// anv: make speck whine about it immediately if on team
 		if( !IsSpeckComAvailable() )
 		{
-			TacticalCharacterDialogue( FindSoldierByProfileID( SPECK_PLAYABLE , TRUE ), SPECK_PLAYABLE_QUOTE_LARRY_RELAPSED );
+			SOLDIERTYPE *pSpeck = FindSoldierByProfileID( SPECK_PLAYABLE, TRUE );
+			if ( pSpeck != NULL )
+				TacticalCharacterDialogue( pSpeck, SPECK_PLAYABLE_QUOTE_LARRY_RELAPSED );
 			// don't bring this up again
 			LaptopSaveInfo.uiSpeckQuoteFlags |= SPECK_QUOTE__ALREADY_TOLD_PLAYER_THAT_LARRY_RELAPSED;
 		}

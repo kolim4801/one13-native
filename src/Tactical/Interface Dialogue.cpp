@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: guard Speck's marriage dialogue.
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 conversation approach data and the GIVE_ITEM object pointer are uintptr_t. Modified 2026-12-12: preserve NPC insertion positions on large maps.
 // Modified 2026-12-15 by the JA2 Native Port contributors: Drop undeliverable NPC gifts and clear the live inventory slot.
 // Modified 2026-12-13 by the JA2 Native Port contributors: check for a letter before the NPC transfers it and run Legion 2's photo dialogue.
@@ -2762,7 +2763,9 @@ void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum
 					// anv: make Speck whine about it immediately if on team
 					if( !IsMercDead(BIFF) && !IsSpeckComAvailable() )
 					{
-						TacticalCharacterDialogue( FindSoldierByProfileID( SPECK_PLAYABLE , TRUE ), SPECK_PLAYABLE_QUOTE_FLO_MARRIED_A_COUSIN_BIFF_IS_ALIVE );
+						SOLDIERTYPE *pSpeck = FindSoldierByProfileID( SPECK_PLAYABLE, TRUE );
+						if ( pSpeck != NULL )
+							TacticalCharacterDialogue( pSpeck, SPECK_PLAYABLE_QUOTE_FLO_MARRIED_A_COUSIN_BIFF_IS_ALIVE );
 						// don't bring this up again
 						LaptopSaveInfo.fSpeckSaidFloMarriedCousinQuote = TRUE;
 						MakeBiffAwayForCoupleOfDays();

@@ -24,18 +24,27 @@ int main(int argc, char **argv) {
   for (int slot : {202, 219, 254}) CHECK(ja2n_is_valid_guest_slot(slot));
   for (int slot : {200, 201, 220, 229, 255}) CHECK(!ja2n_is_valid_guest_slot(slot));
 
-  CHECK(ja2n_is_story_protected_slot(59, nullptr, false));
+  for (int slot : {59, 81, 96, 101, 106, 114, 136, 137, 139, 148, 149, 156, 157, 158})
+    CHECK(ja2n_is_story_protected_slot(slot, nullptr, false));
   for (int slot : {68, 70, 72, 229}) CHECK(!ja2n_is_story_protected_slot(slot, nullptr, false));
   CHECK(ja2n_is_story_protected_slot(72, "tc-bloody-grounds", false));
-  CHECK(ja2n_is_story_protected_slot(65, "tc-arulco-vacations", false));
-  CHECK(ja2n_is_story_protected_slot(81, "tc-urban-chaos", false));
+  for (int slot : {65, 210}) CHECK(ja2n_is_story_protected_slot(slot, "tc-arulco-vacations", false));
+  for (int slot : {68, 71, 81}) CHECK(ja2n_is_story_protected_slot(slot, "tc-urban-chaos", false));
+  for (int slot : {68, 70, 72, 191}) CHECK(ja2n_is_story_protected_slot(slot, "tc-legion2", false));
+  for (int slot : {68, 72, 215}) CHECK(ja2n_is_story_protected_slot(slot, "tc-vengeance", false));
+  for (int slot : {165, 168}) CHECK(ja2n_is_story_protected_slot(slot, "tc-san-amaro", false));
 
-  for (int slot : {60, 61, 62, 63, 64}) CHECK(ja2n_is_story_protected_slot(slot, nullptr, true));
+  for (int slot : {60, 61, 62, 63, 64, 73, 74, 75, 76, 77, 229})
+    CHECK(ja2n_is_story_protected_slot(slot, nullptr, true));
   for (int slot : {68, 70, 72}) CHECK(!ja2n_is_story_protected_slot(slot, nullptr, true));
   for (int slot : {68, 72}) CHECK(ja2n_is_story_protected_slot(slot, "ub-rubicon", true));
   CHECK(!ja2n_is_story_protected_slot(70, "ub-rubicon", true));
   CHECK(ja2n_is_story_protected_slot(76, "ub-shady-job", true));
-  CHECK(ja2n_is_story_protected_slot(66, "ub-b2b", true));
+  for (int slot : {66, 67, 70}) CHECK(ja2n_is_story_protected_slot(slot, "ub-b2b", true));
+  for (int slot : {68, 70, 72}) CHECK(ja2n_is_story_protected_slot(slot, "ub-hard-to-die", true));
+  for (int slot : {68, 70}) CHECK(ja2n_is_story_protected_slot(slot, "ub-sierra-gorda", true));
+  for (int slot : {68, 70}) CHECK(ja2n_is_story_protected_slot(slot, "ub-sog69", true));
+  CHECK(ja2n_is_story_protected_slot(76, "ub-critical-edge", true));
 
   CarryOver c; Fnv h; h.add("items", 5); c.items = h.hex();
   Merc imp; imp.id = 51; imp.imp = true; imp.level = 4; for (int i = 0; i < kStats; ++i) imp.stats[i] = 60 + i;
@@ -113,6 +122,17 @@ int main(int argc, char **argv) {
     CHECK(restored.mercs[1].full_name == named.mercs[1].full_name);
     named.mercs[1].full_name.assign(kMaxFullNameBytes + 1, 'a');
     CHECK(bad(write(named), "full name exceeds profile size"));
+  }
+  {
+    Merc ub_imp;
+    ub_imp.id = 57;
+    ub_imp.imp = true;
+    std::vector<RosterProfile> target(58);
+    target[51].imp = true;
+    target[57] = {false, "Miguel", "Miguel Cordona"};
+    CHECK(match_profiles({ub_imp}, target, false)[0] == 51);
+    target[52].imp = true;
+    CHECK((match_profiles({ub_imp, imp}, target, false) == std::vector<int>{52, 51}));
   }
   {
     Merc story; story.id = 1; story.name = "Story NPC"; story.full_name = "Story Character";

@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: guard Iggy enemy placement for JA2UB.
 // Modified 2026-12-26 by the JA2 Native Port contributors: add food rations to enemy placements.
 // Modified 2026-10-30 by the JA2 Native Port contributors: palette copies use sizeof(*p8BPPPalette), not sizeof(pointer) (64-bit heap overrun, B-D17).
 #ifdef JA2_PLUS_AI
@@ -3972,12 +3973,14 @@ void OkayToUpgradeEliteToSpecialProfiledEnemy( SOLDIERCREATE_STRUCT *pp )
 			pp->ubProfile = MIKE;
 			gfProfiledEnemyAdded = TRUE;
 		}
+#ifndef JA2UB
 		else if( gubFact[ FACT_IGGY_AVAILABLE_TO_ARMY ] == 1 && !pp->fOnRoof )
 		{
 			gubFact[ FACT_IGGY_AVAILABLE_TO_ARMY ] = 2; //so it fails all subsequent checks
 			pp->ubProfile = IGGY;
 			gfProfiledEnemyAdded = TRUE;
 		}
+#endif
 	}
 }
 

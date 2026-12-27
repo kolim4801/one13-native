@@ -1,4 +1,4 @@
-// Modified 2026-12-27 by the JA2 Native Port contributors: restore sound for active guest merc profiles on load.
+// Modified 2026-12-27 by the JA2 Native Port contributors: preserve guest profiles and restore their sound on load.
 // Modified 2026-12-26 by the JA2 Native Port contributors: fix legacy 32-bit save/load layouts and WORLDITEM/file-handle defects.
 // Modified 2026-12-26 by the JA2 Native Port contributors: provide campaign-wide cantinas for the food system.
 // Modified 2026-12-21 by the JA2 Native Port contributors: report save companion write failures.
@@ -13,6 +13,7 @@
 // Modified 2026-12-01 by the JA2 Native Port contributors: preserve 32-bit disk layouts for legacy soldier placements. Modified 2026-12-03: bound map record allocations and restore LBE ID allocation on inventory load failure; roll back partial LBE nodes on load failure; validate item and LBE headers and suppress item generation for discarded map records.
 // Modified 2026-11-16 by the JA2 Native Port contributors: save-header uiRandom rolled via JA2_RAND_MAX (Windows RNG parity).
 #include "FieldWeb.h"
+#include "campaign_profiles.h"
 #include <unordered_set>
 #include <limits.h>
 #ifndef JA2_NATIVE
@@ -7216,7 +7217,7 @@ BOOLEAN	LoadSavedMercProfiles( HWFILE hFile )
 		}
 		// now check if we loaded a valid merc profile
 		// if not then overwrite with the previously stored data
-		if ( gMercProfiles[cnt].bLifeMax <= 0 )
+		if ( gMercProfiles[cnt].bLifeMax <= 0 && !ja2n_is_valid_guest_slot( cnt ) )
 			gMercProfiles[cnt] = tempMercProfile;
 	}
 

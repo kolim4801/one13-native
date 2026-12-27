@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: guard Iggy contract event for JA2UB.
 // Modified 2026-10-30 by the JA2 Native Port contributors: merc ownership hooks (CO-8)
 #include "builddefines.h"
 
@@ -1615,6 +1616,7 @@ void HandleUniqueEventWhenPlayerLeavesTeam( SOLDIERTYPE *pSoldier )
 	{
 		switch( pSoldier->ubProfile )
 		{
+#ifndef JA2UB
 			//When iggy leaves the players team,
 			case IGGY:
 				//if he is owed money ( ie the player didnt pay him )
@@ -1624,6 +1626,7 @@ void HandleUniqueEventWhenPlayerLeavesTeam( SOLDIERTYPE *pSoldier )
 					gubFact[ FACT_IGGY_AVAILABLE_TO_ARMY ] = TRUE;
 				}
 			break;
+#endif
 		}
 	}
 }

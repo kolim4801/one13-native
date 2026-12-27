@@ -1,7 +1,9 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: check for an existing I.M.P. before blocking creation in New Game Plus.
 // Modified 2026-12-15 by the JA2 Native Port contributors: accept Unicode import nicknames, localize the New Game Plus prompt, and clamp the activation string length.
 #include "FieldWebLocale.h"
 #ifdef JA2_NATIVE
 #include "ja2n_unichar.h"
+#include "campaign_profiles.h"
 #endif
 #ifdef USE_VFS
 #include <vfs/Core/vfs.h>
@@ -394,6 +396,12 @@ void HandleTextEvent( UINT32 uiKey, BOOLEAN fUnicode )
 
 #ifdef JA2_NATIVE
 bool ja2n_ngplus_active(); // src/platform/ngplus_game.cpp (NG-2b)
+
+bool ja2n_ngplus_has_imp()
+{
+	return ja2n_ngplus_active() && CountFilledIMPSlots( -1 ) > 0;
+}
+
 int ja2n_coop_imp_allowed(int filled, int base, int slots, const int *profiles, int n); // src/platform/pad.cpp (CO-11)
 INT32 GetFirstSlot(INT8 iSex); // IMP MainPage.cpp
 INT32 GetLastSlot(INT8 iSex);
@@ -433,7 +441,7 @@ void ProcessPlayerInputActivationString( void )
 #endif
 
 #ifdef JA2_NATIVE
-	if ( ja2n_ngplus_active() ) // NG-2b: the carried-over I.M.P. is the only custom merc of a New Game Plus run
+	if ( ja2n_ngplus_has_imp() )
 	{
 		static CHAR16 sNgPlus[] = FW_TEXT("New I.M.P. profiles are not available in New Game Plus.",
 			"Keine neuen I.M.P.-Profile in Neues Spiel Plus.",

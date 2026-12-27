@@ -1,4 +1,4 @@
-// Modified 2026-12-27 by the JA2 Native Port contributors: use shared merc eligibility for chopper extraction.
+// Modified 2026-12-27 by the JA2 Native Port contributors: use shared merc eligibility for chopper extraction and update the ineligible-sector message.
 // Modified 2026-12-16 by the JA2 Native Port contributors: validate boarded helicopter seats before exporting profiles.
 // Modified 2026-12-09 by the JA2 Native Port contributors: scale tactical chopper extraction capacity to active ubSquadSize (6/8/10).
 // Modified 2026-12-02 by the JA2 Native Port contributors: animate tactical chopper extraction.
@@ -550,7 +550,7 @@ BOOLEAN RequestChopperExtractRun( void )
 			fHasSoldierInSector = TRUE;
 	}
 	if ( fHasSoldierInSector )
-		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, u"Only A.I.M., M.E.R.C., and I.M.P. mercs can board the extraction chopper." );
+		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, u"No eligible mercs in this sector can board the extraction chopper." );
 	return FALSE;
 }
 
@@ -630,6 +630,8 @@ void CancelChopperExtractRequest( BOOLEAN worldReplaced )
 	if ( gfChopperExtractMode )
 		FinishChopperExtract( FALSE, worldReplaced );
 }
+
+BOOLEAN IsChopperExtractUnavailable( void ) { return gfHandleHeli || gfPendingChopperExtract || gbWorldSectorZ != 0 || (gTacticalStatus.uiFlags & INCOMBAT); }
 
 static BOOLEAN IsExtractionStagingGridNo( INT32 sGridNo )
 {
