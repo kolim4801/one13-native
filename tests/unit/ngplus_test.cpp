@@ -2,6 +2,7 @@
 // Build: c++ -std=c++17 -I src/platform tests/unit/ngplus_test.cpp src/platform/ngplus.cpp
 // `ngplus_test <file>` checks an exported file instead: strict parse + write/parse round trip.
 #include "ngplus.h"
+#include "campaign_profiles.h"
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -20,6 +21,22 @@ static int check_file(const char *path) {
 }
 int main(int argc, char **argv) {
   if (argc > 1) return check_file(argv[1]);
+  for (int slot : {202, 219, 254}) CHECK(ja2n_is_valid_guest_slot(slot));
+  for (int slot : {200, 201, 220, 229, 255}) CHECK(!ja2n_is_valid_guest_slot(slot));
+
+  CHECK(ja2n_is_story_protected_slot(59, nullptr, false));
+  for (int slot : {68, 70, 72, 229}) CHECK(!ja2n_is_story_protected_slot(slot, nullptr, false));
+  CHECK(ja2n_is_story_protected_slot(72, "tc-bloody-grounds", false));
+  CHECK(ja2n_is_story_protected_slot(65, "tc-arulco-vacations", false));
+  CHECK(ja2n_is_story_protected_slot(81, "tc-urban-chaos", false));
+
+  for (int slot : {60, 61, 62, 63, 64}) CHECK(ja2n_is_story_protected_slot(slot, nullptr, true));
+  for (int slot : {68, 70, 72}) CHECK(!ja2n_is_story_protected_slot(slot, nullptr, true));
+  for (int slot : {68, 72}) CHECK(ja2n_is_story_protected_slot(slot, "ub-rubicon", true));
+  CHECK(!ja2n_is_story_protected_slot(70, "ub-rubicon", true));
+  CHECK(ja2n_is_story_protected_slot(76, "ub-shady-job", true));
+  CHECK(ja2n_is_story_protected_slot(66, "ub-b2b", true));
+
   CarryOver c; Fnv h; h.add("items", 5); c.items = h.hex();
   Merc imp; imp.id = 51; imp.imp = true; imp.level = 4; for (int i = 0; i < kStats; ++i) imp.stats[i] = 60 + i;
   imp.traits = {1, 0, 7}; imp.character = 2; imp.name = "Gus Two Words";
@@ -27,9 +44,12 @@ int main(int argc, char **argv) {
   Obj kit; kit.slot = 9; kit.item = 201; kit.n = 3; kit.status = 100; imp.inv = {gun, kit};
   Merc dead; dead.id = 7; dead.dead = true; dead.level = 3; for (int &s : dead.stats) s = 50;
   Merc rpc; rpc.id = 60; rpc.rpc = true; for (int &s : rpc.stats) s = 70; rpc.name = "";
+  rpc.imp = false; rpc.blob = "deadbeef"; rpc.blob_ver = 101;
   c.mercs = {imp, dead, rpc};
   std::string t = write(c); CarryOver r; std::string err;
   CHECK(parse(t, &r, &err) && equal(c, r));
+  CHECK(r.mercs.size() == 3 && r.mercs[2].rpc && !r.mercs[2].imp &&
+        r.mercs[2].blob == "deadbeef" && r.mercs[2].blob_ver == 101);
   CHECK(r.mercs[0].name == "Gus Two Words" && r.mercs[0].inv[0].attach.size() == 2 && r.mercs[0].inv[1].n == 3 && r.mercs[1].dead);
   CHECK(r.mercs[0].arrival_days == 0);
   {

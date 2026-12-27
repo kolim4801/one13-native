@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: confirm the New Game Plus import preview before starting.
 // Modified 2026-12-26 by the JA2 Native Port contributors: read background and food settings for Unfinished Business.
 // Modified 2026-12-15 by the JA2 Native Port contributors: add localized New Game Plus options to Unfinished Business.
 // Modified 2026-10-30 by the JA2 Native Port contributors: NG-2 New Game Plus On/Off entry (JA2_NATIVE)
@@ -31,8 +32,15 @@
 #include "gameloop.h"
 #include "connect.h"
 #include "SaveLoadScreen.h"
+
+static void StartGioExit();
+
 #ifdef JA2_NATIVE
+	#include "campaign_profiles.h"
 	#include "Laptop/FieldWebLocale.h"
+
+static bool gfNGPlusPreviewConfirmed = false;
+static void ConfirmGioNGPlusMessageBoxCallBack( UINT8 bExitValue );
 
 static constexpr auto kNGPlusRunFormat = FW_TEXT("New Game Plus (run %d)",
     "Neues Spiel Plus (Runde %d)",
@@ -1066,6 +1074,7 @@ BOOLEAN		EnterGIOScreen()
 	// NG-2: New Game Plus On/Off (same toggle art as Inventory AP)
 	{
 		bool fPre = false;
+		gfNGPlusPreviewConfirmed = false;
 		giNGPlusRun = ja2n_ngplus_offer( &fPre );
 		if ( giNGPlusRun > 0 )
 		{
@@ -2744,19 +2753,8 @@ void HandleGIOScreen()
 				break;
 
 			case GIO_EXIT:
-			{
-				//if we are already fading out, get out of here
-				if( gFadeOutDoneCallback != DoneFadeOutForExitGameInitOptionScreen )
-				{
-					//Disable the ok button
-					DisableButton( guiGIODoneButton );
-
-					gFadeOutDoneCallback = DoneFadeOutForExitGameInitOptionScreen;
-
-					FadeOutNextFrame( );
-				}
+				StartGioExit();
 				break;
-			}
 
 			case GIO_IRON_MAN_MODE:
 				DisplayMessageToUserAboutGameDifficulty();
@@ -3254,7 +3252,9 @@ void DoneFadeOutForExitGameInitOptionScreen( void )
 	gGameOptions.fBackGround = GetCurrentBackGroundButtonSetting();
 	gGameOptions.fFoodSystem = GetCurrentFoodSystemButtonSetting();
 #ifdef JA2_NATIVE
-	ja2n_ngplus_choose( giNGPlusRun > 0 && ( ButtonList[ guiNGPlusToggles[ 1 ] ]->uiFlags & BUTTON_CLICKED_ON ) ); // NG-2
+	const bool fNGPlusOn = giNGPlusRun > 0 && ( ButtonList[ guiNGPlusToggles[ 1 ] ]->uiFlags & BUTTON_CLICKED_ON );
+	gfNGPlusPreviewConfirmed = false;
+	ja2n_ngplus_choose( fNGPlusOn );
 #endif
 
 	gubGIOExitScreen = INIT_SCREEN;
@@ -3350,6 +3350,15 @@ void ConfirmGioIronManMessageBoxCallBack( UINT8 bExitValue )
 		ButtonList[ guiGameSaveToggles[ GIO_CAN_SAVE ] ]->uiFlags |= BUTTON_CLICKED_ON;
 	}
 }
+
+#ifdef JA2_NATIVE
+static void ConfirmGioNGPlusMessageBoxCallBack( UINT8 bExitValue )
+{
+	gfNGPlusPreviewConfirmed = bExitValue == MSG_BOX_RETURN_YES;
+	if ( gfNGPlusPreviewConfirmed )
+		gubGameOptionScreenHandler = GIO_EXIT;
+}
+#endif
 
 void RenderGIOSmallSelectionFrame(INT16 sX, INT16 sY)
 {
@@ -4426,6 +4435,7 @@ BOOLEAN		EnterGIOScreen()
 	// NG-2: New Game Plus On/Off (same toggle art as Inventory AP)
 	{
 		bool fPre = false;
+		gfNGPlusPreviewConfirmed = false;
 		giNGPlusRun = ja2n_ngplus_offer( &fPre );
 		if ( giNGPlusRun > 0 )
 		{
@@ -5875,19 +5885,8 @@ void HandleGIOScreen()
 				break;
 
 			case GIO_EXIT:
-			{
-				//if we are already fading out, get out of here
-				if( gFadeOutDoneCallback != DoneFadeOutForExitGameInitOptionScreen )
-				{
-					//Disable the ok button
-					DisableButton( guiGIODoneButton );
-
-					gFadeOutDoneCallback = DoneFadeOutForExitGameInitOptionScreen;
-
-					FadeOutNextFrame( );
-				}
+				StartGioExit();
 				break;
-			}
 
 			case GIO_IRON_MAN_MODE:
 				DisplayMessageToUserAboutGameDifficulty();
@@ -6362,7 +6361,9 @@ void DoneFadeOutForExitGameInitOptionScreen( void )
 	gGameOptions.fBackGround = GetCurrentBackGroundButtonSetting();
 	gGameOptions.fFoodSystem = GetCurrentFoodSystemButtonSetting();
 #ifdef JA2_NATIVE
-	ja2n_ngplus_choose( giNGPlusRun > 0 && ( ButtonList[ guiNGPlusToggles[ 1 ] ]->uiFlags & BUTTON_CLICKED_ON ) ); // NG-2
+	const bool fNGPlusOn = giNGPlusRun > 0 && ( ButtonList[ guiNGPlusToggles[ 1 ] ]->uiFlags & BUTTON_CLICKED_ON );
+	gfNGPlusPreviewConfirmed = false;
+	ja2n_ngplus_choose( fNGPlusOn );
 #endif
 
 
@@ -6457,6 +6458,15 @@ void ConfirmGioIronManMessageBoxCallBack( UINT8 bExitValue )
 	}
 }
 
+#ifdef JA2_NATIVE
+static void ConfirmGioNGPlusMessageBoxCallBack( UINT8 bExitValue )
+{
+	gfNGPlusPreviewConfirmed = bExitValue == MSG_BOX_RETURN_YES;
+	if ( gfNGPlusPreviewConfirmed )
+		gubGameOptionScreenHandler = GIO_EXIT;
+}
+#endif
+
 void RenderGIOSmallSelectionFrame(INT16 sX, INT16 sY)
 {
 
@@ -6473,3 +6483,33 @@ void RenderGIOSmallSelectionFrame(INT16 sX, INT16 sY)
 
 #endif
 
+static void StartGioExit()
+{
+	if ( gFadeOutDoneCallback == DoneFadeOutForExitGameInitOptionScreen )
+		return;
+
+#ifdef JA2_NATIVE
+	const bool fNGPlusOn = giNGPlusRun > 0 && ( ButtonList[ guiNGPlusToggles[ 1 ] ]->uiFlags & BUTTON_CLICKED_ON );
+	if ( fNGPlusOn && !gfNGPlusPreviewConfirmed )
+	{
+		char szPreview[ 1024 ];
+		bool fPrompt = false;
+		if ( ja2n_ngplus_preview_import( szPreview, sizeof szPreview, &fPrompt ) && fPrompt )
+		{
+			CHAR16 zPreview[ 1024 ];
+			if ( MultiByteToWideChar( CP_UTF8, 0, szPreview, -1, zPreview, sizeof zPreview / sizeof *zPreview ) > 0 )
+			{
+				for ( CHAR16 *p = zPreview; *p; ++p )
+					if ( *p == u'\n' )
+						*p = NEWLINE_CHAR;
+				DoGioMessageBox( MSG_BOX_BASIC_STYLE, zPreview, GAME_INIT_OPTIONS_SCREEN, MSG_BOX_FLAG_YESNO, ConfirmGioNGPlusMessageBoxCallBack );
+				return;
+			}
+		}
+	}
+#endif
+
+	DisableButton( guiGIODoneButton );
+	gFadeOutDoneCallback = DoneFadeOutForExitGameInitOptionScreen;
+	FadeOutNextFrame();
+}

@@ -1,4 +1,5 @@
 // JA2 Native Port: New Game Plus game side (BACKLOG NG-1, NG-2, NG-2a/b/c). Own code; format in ngplus.h.
+// Modified 2026-12-27 by the JA2 Native Port contributors: Preserve guest profiles and assets across campaigns.
 // Export: JA2N_NGPLUS_EXPORT=<file> writes the carry-over file after every successful LoadSavedGame
 //   (`--ngplus-export <slot> <file>` in ja2_main_posix.cpp = JA2N_AUTOLOAD + this + exit).
 //   Exported: every profile on the team, that has served (usTotalDaysServed), was recruited (RPC) or is dead,
@@ -19,14 +20,23 @@
 #include "campaign_profiles.h"
 #include "Soldier Profile.h"
 #include "Soldier Control.h"
+#include "Soldier macros.h"
+#include "Dialogue Control.h"
+#include "faces.h"
 #include "Interface.h"
 #include "Item Types.h"
 #include "Overhead.h"
 #include "Items.h"
 #include "Merc Hiring.h"
 #include "merc entering.h"
+#include "GameSettings.h"
+#include "Squads.h"
 #include "strategic.h"
 #include "LaptopSave.h"
+#ifndef JA2UB
+#include "mercs.h"
+#include "random.h"
+#endif
 #include "finances.h"
 #include "Game Clock.h"
 #include "FileMan.h"
@@ -48,15 +58,16 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <functional>
 #include <map>
 #include <sstream>
+#include <sys/stat.h>
 #include <type_traits>
 #ifdef _WIN32
 #include <direct.h>
 #include <io.h>
 #include <process.h>
 #else
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 #include <cstdio>
@@ -72,7 +83,20 @@ void ja2n_ngplus_on_join(SOLDIERTYPE *soldier);
 extern "C" __declspec(dllimport) int __stdcall MoveFileExA(const char *, const char *, unsigned long);
 #endif
 
+bool ja2n_is_extractable_soldier(const SOLDIERTYPE *p) {
+  return p && p->bActive && p->bTeam == gbPlayerNum && p->stats.bLife > 0 &&
+      p->ubProfile != NO_PROFILE && p->ubProfile < NUM_PROFILES &&
+      !(p->flags.uiStatusFlags & SOLDIER_VEHICLE) && !AM_A_ROBOT(p) &&
+      p->ubWhatKindOfMercAmI != MERC_TYPE__EPC;
+}
+
 namespace {
+#ifdef JA2UB
+constexpr bool kIsUB = true;
+#else
+constexpr bool kIsUB = false;
+#endif
+
 bool ensure_parent_dirs(const std::string &path) {
   for (size_t pos = path.find_first_of("/\\"); pos != std::string::npos;
        pos = path.find_first_of("/\\", pos + 1)) {
@@ -246,6 +270,7 @@ int g_kit_replaced = -1; // profile whose bought/default kit the carried gear ju
 const char kDefaultImport[] = "ngplus.txt";
 CarryOver g_state;       // run counter + pending records (not yet joined) + dead records
 std::unordered_map<int, int> g_item_remap;
+std::unordered_map<int, std::pair<std::string, bool>> g_guest_cache_info;
 bool g_have_item_names = false;
 
 std::string ascii_lower(const std::string &s) {
@@ -267,7 +292,7 @@ void apply_ub_import_facts(const CarryOver &raw, bool revive_dead) {
       if (name == "fatima" || name == "pacos" || (arulco && (m.id == 101 || m.id == 114)))
         gubFact[FACT_PLAYER_IMPORTED_SAVE_FATIMA_OR_PACOS_DEAD] = TRUE;
       if (name == "carlos" || (arulco && m.id == 58)) gubFact[FACT_PLAYER_IMPORTED_SAVE_CARLOS_DEAD] = TRUE;
-      if (name == "ira" || (arulco && m.id == 66)) gubFact[FACT_PLAYER_IMPORTED_SAVE_IRA_DEAD] = TRUE;
+      if (name == "ira" || (arulco && m.id == 59)) gubFact[FACT_PLAYER_IMPORTED_SAVE_IRA_DEAD] = TRUE;
       if (name == "dimitri" || (arulco && m.id == 60)) gubFact[FACT_PLAYER_IMPORTED_SAVE_DIMITRI_DEAD] = TRUE;
       if (name == "mary" || (arulco && m.id == 119)) gubFact[FACT_IMPORTED_SAVE_AND_MARY_WAS_DEAD] = TRUE;
       if (!revive_dead && (name == "biff" || m.id == 40)) gJa25SaveStruct.fBiffWasKilledWhenImportingSave = TRUE;
@@ -341,12 +366,168 @@ bool load_blob(const Merc &m, MERCPROFILESTRUCT *dst) {
   return ok;
 }
 
+std::string guest_cache_dir(const std::string &campaign, int orig_id, const Merc &m) {
+  const std::string key = ascii_lower(campaign) + "\n" + std::to_string(orig_id) + "\n" +
+      ascii_lower(m.full_name) + "\n" + ascii_lower(m.name);
+  Fnv hash;
+  hash.add(key.data(), key.size());
+  return "Profiles/Shared/UnifiedPool/NGPGuests/" + hash.hex() + "/";
+}
+
+bool disk_file_exists(const std::string &path) {
+#ifdef _WIN32
+  struct _stat st;
+  return _stat(path.c_str(), &st) == 0;
+#else
+  struct stat st;
+  return stat(path.c_str(), &st) == 0;
+#endif
+}
+
+bool copy_vfs_to_file(const char *vfs_src, const std::string &disk_dst) {
+  std::string path = disk_dst;
+#ifdef USE_VFS
+  // Shared handoff assets are relative to the game directory across campaigns.
+  if (path.compare(0, sizeof("Profiles/Shared/") - 1, "Profiles/Shared/") != 0) {
+    const auto *profile = getVFS()->getProfileStack()->getWriteProfile();
+    const std::string root = profile ? profile->cRoot.to_string() : std::string();
+    if (root.empty()) return false;
+    path = root + "/" + path;
+  }
+#endif
+  if (!FileExists((STR)vfs_src)) return false;
+  HWFILE f = FileOpen((STR)vfs_src, FILE_ACCESS_READ, FALSE);
+  if (!f) return false;
+  const UINT32 size = FileGetSize(f);
+  std::string data(size, '\0');
+  UINT32 read = 0;
+  const bool ok = size && FileRead(f, &data[0], size, &read) && read == size;
+  FileClose(f);
+  return ok && ensure_parent_dirs(path) && write_atomic(path.c_str(), data);
+}
+
+bool copy_file_to_vfs(const std::string &disk_src, const char *vfs_dst) {
+  std::ifstream in(disk_src, std::ios::binary | std::ios::ate);
+  if (!in) return false;
+  const std::streamoff size = in.tellg();
+  if (size <= 0 || size > UINT32_MAX) return false;
+  std::string data(static_cast<size_t>(size), '\0');
+  if (!in.seekg(0) || !in.read(&data[0], size)) return false;
+  HWFILE f = open_new(vfs_dst);
+  if (!f) return false;
+  UINT32 written = 0;
+  const bool ok = FileWrite(f, &data[0], static_cast<UINT32>(size), &written) && written == size;
+  FileClose(f);
+  if (!ok) FileDelete((STR)vfs_dst);
+  return ok;
+}
+
+constexpr struct {
+  const char *cache_name;
+  const char *vfs_prefix;
+} kGuestPortraits[] = {
+  {"face.sti", "FACES\\"}, {"bface.sti", "FACES\\b"}, {"bigface.sti", "FACES\\BIGFACES\\"},
+  {"65face.sti", "FACES\\65Face\\"}, {"33face.sti", "FACES\\33Face\\"},
+};
+
+void cache_guest_assets(int id, const Merc &m, const std::string &campaign) {
+  const MERCPROFILESTRUCT &p = gMercProfiles[id];
+  const std::string dir = guest_cache_dir(campaign, id, m);
+  const auto cache = [&](const char *name, const char *prefix, unsigned index, const char *ext) {
+    const std::string disk_path = dir + name;
+    for (int width : {2, 3}) {
+      char path[64];
+      std::snprintf(path, sizeof path, "%s%0*u.%s", prefix, width, index, ext);
+      if (copy_vfs_to_file(path, disk_path)) break;
+    }
+  };
+  for (const auto &portrait : kGuestPortraits)
+    cache(portrait.cache_name, portrait.vfs_prefix, p.ubFaceIndex, "sti");
+  cache("mercedt.edt", "MERCEDT\\", id, "EDT");
+
+  UINT16 eyes_x = p.usEyesX, eyes_y = p.usEyesY, mouth_x = p.usMouthX, mouth_y = p.usMouthY;
+  for (const auto &face : gRPCSmallFaceValues) {
+    if (face.FaceIndex == id && face.uiIndex != 65535) {
+      eyes_x = face.bEyesX;
+      eyes_y = face.bEyesY;
+      mouth_x = face.bMouthX;
+      mouth_y = face.bMouthY;
+    }
+  }
+  std::ostringstream coords;
+  coords << eyes_x << ' ' << eyes_y << ' ' << mouth_x << ' ' << mouth_y << '\n';
+  const std::string path = dir + "smallface.txt";
+  if (ensure_parent_dirs(path)) write_atomic(path.c_str(), coords.str());
+}
+
+bool restore_guest_profile(int slot, const Merc &m) {
+  if (!ja2n_is_valid_guest_slot(slot)) return false;
+  MERCPROFILESTRUCT loaded;
+  if (!load_blob(m, &loaded)) return false;
+
+  MERCPROFILESTRUCT &p = gMercProfiles[slot];
+  p = loaded;
+  if (p.usBackground >= NUM_BACKGROUND ||
+      (zBackground[p.usBackground].szShortName[0] == 0 && zBackground[p.usBackground].szName[0] == 0))
+    p.usBackground = 0;
+  gProfilesAIM[slot].ProfilId = gProfilesMERC[slot].ProfilId = gProfilesIMP[slot].ProfilId =
+      gProfilesNPC[slot].ProfilId = gProfilesVehicle[slot].ProfilId = static_cast<UINT8>(-1);
+  gProfilesRPC[slot].ProfilId = static_cast<UINT8>(slot);
+  p.ubFaceIndex = static_cast<UINT8>(slot);
+  p.bMercStatus = MERC_OK;
+  p.uiDayBecomesAvailable = 0;
+  p.iBalance = 0;
+  p.bMedicalDeposit = 0;
+  p.sMedicalDepositAmount = 0;
+  p.ubMiscFlags = PROFILE_MISC_FLAG_RECRUITED;
+  memset(p.bBuddy, 255, sizeof p.bBuddy);
+  memset(p.bHated, 255, sizeof p.bHated);
+  p.bLearnToLike = p.bLearnToHate = 255;
+  memset(p.bMercOpinion, 0, sizeof p.bMercOpinion);
+  memset(p.bHatedTime, 0, sizeof p.bHatedTime);
+  memset(p.bHatedCount, 0, sizeof p.bHatedCount);
+  p.bLearnToLikeTime = p.bLearnToHateTime = 0;
+  gSoundProfileValue[slot].EnabledSound = TRUE;
+
+  const auto cached = g_guest_cache_info.find(slot);
+  const std::string dir = cached != g_guest_cache_info.end()
+      ? cached->second.first : guest_cache_dir(g_state.campaign, slot, m);
+  const bool same_source_slot = cached != g_guest_cache_info.end() && cached->second.second;
+  const auto restore_asset = [&](const char *name, const char *path) {
+    const std::string disk_src = dir + name;
+    if (disk_file_exists(disk_src)) {
+      copy_file_to_vfs(disk_src, path);
+    } else if ((errno == ENOENT || errno == ENOTDIR) && !same_source_slot && FileExistsNoDB((STR)path)) {
+      FileDelete((STR)path);
+    }
+  };
+  char path[64];
+  for (const auto &portrait : kGuestPortraits) {
+    std::snprintf(path, sizeof path, "%s%03d.sti", portrait.vfs_prefix, slot);
+    restore_asset(portrait.cache_name, path);
+  }
+  std::snprintf(path, sizeof path, "MERCEDT\\%03d.EDT", slot);
+  restore_asset("mercedt.edt", path);
+
+  std::ifstream coords(dir + "smallface.txt");
+  UINT16 eyes_x, eyes_y, mouth_x, mouth_y;
+  if (coords >> eyes_x >> eyes_y >> mouth_x >> mouth_y) {
+    p.usEyesX = eyes_x;
+    p.usEyesY = eyes_y;
+    p.usMouthX = mouth_x;
+    p.usMouthY = mouth_y;
+  } else if (p.usMouthY >= 40) {
+    p.usEyesX = p.usEyesY = p.usMouthX = p.usMouthY = 0;
+  }
+  return true;
+}
+
 bool hireable(int id) {
   return id >= 0 && id < NUM_PROFILES &&
       (gProfilesAIM[id].ProfilId == id || gProfilesMERC[id].ProfilId == id || gProfilesIMP[id].ProfilId == id);
 }
 
-Merc export_profile(int id, SOLDIERTYPE *s) {
+Merc export_profile(int id, SOLDIERTYPE *s, const std::string &campaign) {
   MERCPROFILESTRUCT &p = gMercProfiles[id];
   Merc m; m.id = id; m.dead = p.bMercStatus == MERC_IS_DEAD || (s && s->stats.bLife <= 0); m.imp = gProfilesIMP[id].ProfilId == id;
   m.rpc = !hireable(id);
@@ -363,11 +544,16 @@ Merc export_profile(int id, SOLDIERTYPE *s) {
   for (int i = 0; i <= last; ++i) m.traits.push_back(p.bSkillTraits[i]);
   m.character = p.bCharacterTrait; m.name = utf8(p.zNickname, NICKNAME_LENGTH);
   if (!m.imp) m.full_name = utf8(p.zName, NAME_LENGTH);
-  if (m.imp) { m.blob = profile_blob(p); m.blob_ver = SAVE_GAME_VERSION; }
-  if (hireable(id) && s && s->bActive && s->bTeam == gbPlayerNum && !m.dead) {
-    const int64_t minutesLeft = static_cast<int64_t>(s->iEndofContractTime) - GetWorldTotalMin();
-    const int64_t daysLeft = (minutesLeft + 1439) / 1440;
-    m.arrival_days = static_cast<int>(std::min<int64_t>(std::max<int64_t>(daysLeft, 1), kMaxArrivalContractDays));
+  if (m.imp || !m.dead) { m.blob = profile_blob(p); m.blob_ver = SAVE_GAME_VERSION; }
+  if (!m.imp && !m.dead) cache_guest_assets(id, m, campaign);
+  if (!m.dead && ja2n_is_extractable_soldier(s)) {
+    if (hireable(id)) {
+      const int64_t minutesLeft = static_cast<int64_t>(s->iEndofContractTime) - GetWorldTotalMin();
+      const int64_t daysLeft = (minutesLeft + 1439) / 1440;
+      m.arrival_days = static_cast<int>(std::min<int64_t>(std::max<int64_t>(daysLeft, 1), kMaxArrivalContractDays));
+    } else {
+      m.arrival_days = 1;
+    }
   }
   if (s) { for (unsigned i = 0; i < s->inv.size(); ++i) add_objects(s->inv[i], (int)i, &m.inv); }
   else for (size_t i = 0; i < p.inv.size(); ++i) if (p.inv[i] > 0 && (size_t)p.inv[i] < MAXITEMS) {
@@ -442,12 +628,13 @@ CarryOver build_export_carryover(const char *campaign_id_override = nullptr, boo
     c.waiting = g_state.waiting;
   }
   if (mark_completed) add_unique(&c.completed, c.campaign);
+  const std::string campaign = ascii_lower(c.campaign);
+  const bool arulco = campaign.compare(0, 7, "tracona") != 0 && campaign.compare(0, 3, "ub-") != 0;
   c.money = LaptopSaveInfo.iCurrentBalance > 0 ? std::min<int>(LaptopSaveInfo.iCurrentBalance, kMaxMoney) : 0;  // parse limit
   std::vector<bool> force(NUM_PROFILES, false);  // test only: JA2N_NGPLUS_EXPORT_IDS=51,52 adds those profiles as they are
   if (const char *ids = getenv("JA2N_NGPLUS_EXPORT_IDS")) { std::stringstream in(ids); std::string t;
     while (std::getline(in, t, ',')) { int v = atoi(t.c_str()); if (v >= 0 && v < NUM_PROFILES) force[v] = true; } }
   for (int id = 0; id < NUM_PROFILES; ++id) {
-    if (boarded_profiles && !hireable(id)) continue;
     const bool boarded = boarded_profiles &&
         std::find(boarded_profiles, boarded_profiles + boarded_count, id) != boarded_profiles + boarded_count;
     const Merc *pend = g_active ? pending(id) : nullptr;
@@ -455,18 +642,23 @@ CarryOver build_export_carryover(const char *campaign_id_override = nullptr, boo
     MERCPROFILESTRUCT &p = gMercProfiles[id];
     SOLDIERTYPE *s = FindSoldierByProfileID((UINT8)id, TRUE);
     const bool dead = p.bMercStatus == MERC_IS_DEAD || (s && s->stats.bLife <= 0);
-    if (!force[id] && !hireable(id) && !dead && !(pend && !pend->dead) && !(p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED)) continue;
+    if (!boarded_profiles && s && !dead && !force[id] && !ja2n_is_extractable_soldier(s)) continue;
+    if (!boarded && !force[id] && !hireable(id) && !dead && !(pend && !pend->dead) && !(p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED)) continue;
+    if (boarded_profiles && !boarded && dead && !hireable(id) && !force[id] &&
+        !(pend && pend->dead) && !(p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED) &&
+        !(arulco && (id == 40 || id == 57 || id == 58 || id == 59 || id == 60 ||
+                     id == 101 || id == 114 || id == 119))) continue;
     // Keep casualties and evacuees still awaiting placement from an earlier handoff.
     if (boarded_profiles && !boarded && !dead && !awaiting_arrival && !(pend && pend->dead)) continue;
     Merc m;
     if (boarded) {
-      if (!s) continue;
-      m = export_profile(id, s);
+      if (dead || !ja2n_is_extractable_soldier(s)) continue;
+      m = export_profile(id, s, c.campaign);
     } else if (pend && (pend->dead || !s)) {
       m = *pend;
       remap_inventory(m);
     } else if (force[id] || s || (p.ubMiscFlags & PROFILE_MISC_FLAG_RECRUITED) || p.usTotalDaysServed || dead)
-      m = export_profile(id, s);
+      m = export_profile(id, s, c.campaign);
     else continue;  // unused I.M.P. template slots and never-hired mercs stay out
     c.mercs.push_back(m);
   }
@@ -682,6 +874,15 @@ bool read_carry(const std::string &path, CarryOver *c, std::string *err) {
   std::stringstream ss; ss << f.rdbuf(); return parse(ss.str(), c, err);
 }
 bool is_chopper_export(const std::string &path);
+
+void apply_legacy_chopper_arrivals(CarryOver &carry, const std::string &path) {
+  // Old extraction files omit arrival flags but list only boarded mercs and casualty records.
+  if (std::none_of(carry.mercs.begin(), carry.mercs.end(), [](const Merc &m) { return m.arrival_days > 0; }) &&
+      is_chopper_export(path)) {
+    for (Merc &m : carry.mercs)
+      if (!m.dead) m.arrival_days = 1;
+  }
+}
 }  // namespace
 
 // New-game options screen: run number the file would start (0 = no usable file); *preselect = explicit file.
@@ -751,6 +952,146 @@ void rebuild_item_remap(const CampaignRoster &c, const std::string &target_hash)
   }
 }
 
+bool is_temp_hireable(int id) {
+  return id >= 0 && id < NUM_PROFILES &&
+      (tempProfiles[id].Type == 1 || tempProfiles[id].Type == 2 || tempProfiles[id].Type == 6);
+}
+
+struct RosterPlacement {
+  int id = -1;
+  const char *reserve_reason = nullptr;
+  int arrival_days = 0;
+  bool rpc = false;
+  std::string cache_dir;
+  bool same_source_slot = false;
+};
+
+std::vector<std::vector<RosterPlacement>> plan_roster(
+    const CarryOver &raw, const std::vector<RosterProfile> &target_profiles,
+    const std::function<bool(int)> &is_target_hireable, const std::string &target_campaign,
+    bool skitz_aliases) {
+  std::vector<RosterProfile> cross_campaign_profiles = target_profiles;
+  // A cross-campaign contract for Skitz keeps the shared agency identity.
+  if (skitz_aliases) cross_campaign_profiles[urbanChaosSkitzProfile] = {};
+  const bool allow_manuel_alias = !kIsUB && 229 < NUM_PROFILES &&
+      !ja2n_is_story_protected_slot(229, target_campaign.c_str(), false);
+  std::vector<const CampaignRoster *> sources{&raw};
+  for (const CampaignRoster &source : raw.waiting) sources.push_back(&source);
+  std::vector<std::vector<int>> source_matches;
+  source_matches.reserve(sources.size());
+  std::vector<bool> matched_slots(NUM_PROFILES, false);
+  std::vector<bool> global_reserved(NUM_PROFILES, false);
+  for (const CampaignRoster *source : sources) {
+    const bool same_campaign = source->campaign == target_campaign;
+    const auto &target = same_campaign ? target_profiles : cross_campaign_profiles;
+    source_matches.push_back(match_profiles(source->mercs, target, same_campaign));
+    for (int id : source_matches.back())
+      if (id >= 0) matched_slots[id] = global_reserved[id] = true;
+    if (same_campaign) {
+      for (const Merc &merc : source->mercs) {
+        if (merc.id < NUM_PROFILES && ja2n_is_valid_guest_slot(merc.id) &&
+            !merc.dead && !merc.imp && !merc.blob.empty())
+          global_reserved[merc.id] = true;
+      }
+    }
+  }
+
+  std::vector<bool> used(NUM_PROFILES, false);
+  std::vector<bool> reserved = global_reserved;
+  std::vector<std::vector<RosterPlacement>> plan(sources.size());
+
+  for (size_t j = 0; j < sources.size(); ++j) {
+    const CampaignRoster &source = *sources[j];
+    const bool same_campaign = source.campaign == target_campaign;
+    const auto &matches = source_matches[j];
+    auto &placements = plan[j];
+    placements.reserve(source.mercs.size());
+
+    for (size_t i = 0; i < source.mercs.size(); ++i) {
+      const Merc &merc = source.mercs[i];
+      placements.emplace_back();
+      auto &placement = placements.back();
+      placement.arrival_days = merc.arrival_days;
+      placement.rpc = merc.rpc;
+      int id = matches[i];
+      if (id < 0 && allow_manuel_alias && !reserved[229] && !merc.imp &&
+          (ascii_lower(merc.name) == "manuel" || ascii_lower(merc.full_name) == "manuel")) {
+        id = 229;
+      }
+
+      if (id >= 0) {
+        const bool target_hireable = is_target_hireable(id);
+        if (!same_campaign && !target_hireable &&
+            ja2n_is_story_protected_slot(id, target_campaign.c_str(), kIsUB)) {
+          placement.reserve_reason = "story role";
+          continue;
+        }
+        // The newest matching record, including a casualty, supersedes an older record.
+        if (used[id]) continue;
+        if (!target_hireable && same_campaign &&
+            ja2n_is_story_protected_slot(id, target_campaign.c_str(), kIsUB))
+          placement.arrival_days = 0;
+        if (!target_hireable && !same_campaign && !merc.dead) {
+          placement.rpc = true;
+          placement.arrival_days = std::max(1, placement.arrival_days);
+        }
+      } else {
+        const bool from_guest_slot = ja2n_is_valid_guest_slot(merc.id);
+        if (!merc.dead && !merc.imp && (!same_campaign || from_guest_slot)) {
+          if (!merc.blob.empty()) {
+            if (same_campaign && from_guest_slot && merc.id < NUM_PROFILES &&
+                !matched_slots[merc.id] && !used[merc.id] &&
+                target_profiles[merc.id].nickname.empty() && target_profiles[merc.id].full_name.empty()) {
+              id = merc.id;
+            } else {
+              for (int slot = 202; slot < NUM_PROFILES && slot <= 254; ++slot) {
+                if (ja2n_is_valid_guest_slot(slot) && !reserved[slot] &&
+                    target_profiles[slot].nickname.empty() && target_profiles[slot].full_name.empty()) {
+                  id = slot;
+                  break;
+                }
+              }
+            }
+          }
+          if (id < 0) {
+            placement.reserve_reason = merc.blob.empty() ? "no profile data" : "no guest slot";
+            continue;
+          }
+          placement.rpc = true;
+          placement.arrival_days = std::max(1, placement.arrival_days);
+        } else {
+          placement.reserve_reason = merc.dead ? "dead" : "unmatched";
+          continue;
+        }
+      }
+      used[id] = reserved[id] = true;
+      placement.id = id;
+      if (ja2n_is_valid_guest_slot(id)) {
+        placement.cache_dir = guest_cache_dir(source.campaign, merc.id, merc);
+        placement.same_source_slot = same_campaign && merc.id == id;
+      }
+    }
+  }
+  return plan;
+}
+
+void append_prompt_name(std::string &list, const std::string &name, const char *reason = nullptr) {
+  if (!list.empty()) list += ", ";
+  list += name;
+  if (reason) {
+    list += " (";
+    list += reason;
+    list += ')';
+  }
+}
+
+std::string cap_list(const std::string &s, size_t max_len) {
+  if (s.size() <= max_len) return s;
+  if (max_len < 4) return s.substr(0, max_len);
+  const size_t end = s.rfind(", ", max_len - 4);
+  return s.substr(0, end == std::string::npos ? max_len - 4 : end) + "...";
+}
+
 void resolve_roster(CarryOver &carry) {
   std::vector<RosterProfile> profiles;
   profiles.reserve(NUM_PROFILES);
@@ -759,49 +1100,39 @@ void resolve_roster(CarryOver &carry) {
     profiles.push_back({gProfilesIMP[id].ProfilId == id, utf8(p.zNickname, NICKNAME_LENGTH),
                         utf8(p.zName, NAME_LENGTH)});
   }
-  std::vector<RosterProfile> cross_campaign_profiles = profiles;
-  for (int id = 0; id < NUM_PROFILES; ++id)
-    if (!hireable(id)) cross_campaign_profiles[id] = {};
-  // A cross-campaign contract for Skitz keeps the shared agency identity.
-  if (UrbanChaosHasSkitzAliases()) cross_campaign_profiles[urbanChaosSkitzProfile] = {};
+  const std::string target_campaign = default_campaign_id();
+  const auto plan = plan_roster(carry, profiles, hireable, target_campaign, UrbanChaosHasSkitzAliases());
   auto waiting = std::move(carry.waiting);
   auto primary = std::move(static_cast<CampaignRoster &>(carry));
   static_cast<CampaignRoster &>(carry) = CampaignRoster();
   carry.waiting.clear();
-  carry.campaign = default_campaign_id();
+  carry.campaign = target_campaign;
   carry.items = item_table_hash();
-  std::vector<bool> used(NUM_PROFILES, false);
 
-  auto merge_roster = [&](CampaignRoster &source, bool was_waiting) {
+  auto merge_roster = [&](CampaignRoster &source, const std::vector<RosterPlacement> &placements,
+                          bool was_waiting) {
     if (source.mercs.empty()) return;
-    const bool same_campaign = source.campaign == carry.campaign;
-    const auto &target = same_campaign ? profiles : cross_campaign_profiles;
-    const auto matches = match_profiles(source.mercs, target, same_campaign);
     rebuild_item_remap(source, carry.items);
     std::vector<Merc> deferred;
     for (size_t i = 0; i < source.mercs.size(); ++i) {
       Merc &merc = source.mercs[i];
-      const int id = matches[i];
-      if (!same_campaign && (merc.rpc || (id >= 0 && !hireable(id)))) {
-        fprintf(stderr, "[ja2n] ngplus: keeping story character %s in reserve for %s\n", merc.name.c_str(), source.campaign.c_str());
-        merc.arrival_days = 0;
+      const auto &placement = placements[i];
+      if (placement.reserve_reason) {
+        fprintf(stderr, "[ja2n] ngplus: keeping %s (profile %d from %s) in reserve: %s\n",
+                merc.name.c_str(), merc.id, source.campaign.c_str(), placement.reserve_reason);
         deferred.push_back(std::move(merc));
         continue;
       }
-      if (same_campaign && id >= 0 && !hireable(id)) merc.arrival_days = 0;
-      if (id < 0) {
-        fprintf(stderr, "[ja2n] ngplus: keeping %s (profile %d from %s) for a compatible campaign\n",
-                merc.name.c_str(), merc.id, source.campaign.c_str());
-        deferred.push_back(std::move(merc));
-        continue;
-      }
-      // The newest matching record, including a casualty, supersedes an older record.
-      if (used[id]) continue;
-      used[id] = true;
+      const int id = placement.id;
+      if (id < 0) continue;
       if (was_waiting || id != merc.id)
         fprintf(stderr, "[ja2n] ngplus: matched %s from profile %d to %d%s\n",
                 merc.name.c_str(), merc.id, id, was_waiting ? " (returning from reserve)" : "");
+      if (!placement.cache_dir.empty())
+        g_guest_cache_info[id] = {placement.cache_dir, placement.same_source_slot};
       merc.id = id;
+      merc.arrival_days = placement.arrival_days;
+      merc.rpc = placement.rpc;
       remap_inventory(merc);
       carry.mercs.push_back(std::move(merc));
     }
@@ -813,16 +1144,152 @@ void resolve_roster(CarryOver &carry) {
     }), source.item_names.end());
     carry.waiting.push_back(std::move(source));
   };
-  merge_roster(primary, false);
-  for (CampaignRoster &source : waiting) merge_roster(source, true);
+  merge_roster(primary, plan.front(), false);
+  for (size_t i = 0; i < waiting.size(); ++i) merge_roster(waiting[i], plan[i + 1], true);
   rebuild_item_remap(carry, carry.items);
   record_item_names(carry);
 }
 }  // namespace
 
+bool ja2n_ngplus_format_extract_prompt(bool tactical, char *buf, size_t cap, bool *can_extract) {
+  *can_extract = false;
+  if (buf && cap) buf[0] = '\0';
+
+  std::string coming, staying;
+  INT32 max_extract = 0;
+  INT32 requested_squad = -1;
+  if (tactical) {
+    // Match the seat limits in BeginChopperExtractNow.
+    constexpr INT32 kMinHeliSeats = 6;
+    constexpr INT32 kMaxHeliSeats = CODE_MAXIMUM_NUMBER_OF_PLAYER_MERCS;
+    max_extract = gGameOptions.ubSquadSize;
+    if (max_extract < kMinHeliSeats) max_extract = kMinHeliSeats;
+    if (max_extract > kMaxHeliSeats) max_extract = kMaxHeliSeats;
+    if (gusSelectedSoldier != NOBODY && gusSelectedSoldier < TOTAL_SOLDIERS) {
+      const SOLDIERTYPE *selected = MercPtrs[gusSelectedSoldier];
+      if (selected && selected->bActive && selected->bTeam == gbPlayerNum &&
+          selected->bAssignment >= 0 && selected->bAssignment < NUMBER_OF_SQUADS)
+        requested_squad = selected->bAssignment;
+    }
+  }
+  std::vector<std::string> requested, others;
+  const auto &team = gTacticalStatus.Team[gbPlayerNum];
+  for (int i = team.bFirstID; i <= team.bLastID; ++i) {
+    if (i < 0 || i >= TOTAL_SOLDIERS) continue;
+    const SOLDIERTYPE *p = MercPtrs[i];
+    if (!p || !p->bActive || p->bTeam != gbPlayerNum || p->stats.bLife <= 0 ||
+        p->ubProfile == NO_PROFILE || p->ubProfile >= NUM_PROFILES) continue;
+    std::string name = utf8(p->name, sizeof p->name / sizeof p->name[0]);
+    if (name.empty()) name = utf8(gMercProfiles[p->ubProfile].zNickname, NICKNAME_LENGTH);
+    if (name.empty()) name = "Profile " + std::to_string(p->ubProfile);
+    const bool in_vehicle = p->flags.uiStatusFlags & (SOLDIER_DRIVER | SOLDIER_PASSENGER);
+    if (ja2n_is_extractable_soldier(p) &&
+        (!tactical || (p->bInSector && p->stats.bLife >= OKLIFE && !in_vehicle))) {
+      if (!tactical) append_prompt_name(coming, name);
+      else if (requested_squad >= 0 && p->bAssignment == requested_squad) requested.push_back(std::move(name));
+      else others.push_back(std::move(name));
+    } else {
+      const char *reason = "not in sector";
+      if (p->flags.uiStatusFlags & SOLDIER_VEHICLE) reason = "vehicle";
+      else if (AM_A_ROBOT(p)) reason = "robot";
+      else if (p->ubWhatKindOfMercAmI == MERC_TYPE__EPC) reason = "escort";
+      else if (in_vehicle) reason = "in vehicle";
+      else if (p->stats.bLife < OKLIFE) reason = "incapacitated";
+      append_prompt_name(staying, name, reason);
+    }
+  }
+
+  for (const auto *group : {&requested, &others}) {
+    for (const std::string &name : *group) {
+      if (max_extract > 0) {
+        append_prompt_name(coming, name);
+        --max_extract;
+      } else {
+        append_prompt_name(staying, name, "chopper full");
+      }
+    }
+  }
+
+  *can_extract = !coming.empty();
+  if (buf && cap) {
+    std::string summary = *can_extract
+        ? "Call Chopper Extraction? Current saves stay untouched."
+        : "No eligible mercs can board the extraction chopper right now.";
+    if (!staying.empty()) summary += "\nStaying behind: " + cap_list(staying, 350);
+    if (*can_extract) summary += "\nComing along: " + cap_list(coming, 350);
+    if (summary.size() >= cap && cap >= 4) summary = summary.substr(0, cap - 4) + "...";
+    std::snprintf(buf, cap, "%s", summary.c_str());
+  }
+  return true;
+}
+
+bool ja2n_ngplus_preview_import(char *buf, size_t cap, bool *should_prompt) {
+  *should_prompt = false;
+  if (buf && cap) buf[0] = '\0';
+  if (import_disabled()) return false;
+  bool ex = false;
+  const std::string path = import_path(&ex);
+  CarryOver raw;
+  std::string err;
+  if (!read_carry(path, &raw, &err)) return false;
+  apply_legacy_chopper_arrivals(raw, path);
+
+  std::vector<RosterProfile> profiles;
+  profiles.reserve(NUM_PROFILES);
+  for (int id = 0; id < NUM_PROFILES; ++id) {
+    const TEMPPROFILETYPE &p = tempProfiles[id];
+    profiles.push_back({p.Type == 6, utf8(p.zNickname, NICKNAME_LENGTH), utf8(p.zName, NAME_LENGTH)});
+  }
+  const std::string target_campaign = default_campaign_id();
+  // Detect the aliases in the target XML, since the live profiles may belong to another run.
+  const std::string skitz_name = ascii_lower(profiles[urbanChaosSkitzProfile].full_name);
+  const bool skitz_aliases = target_campaign == "tc-urban-chaos" &&
+      skitz_name == "bruce \"skitz\" bonner" &&
+      ascii_lower(profiles[agencySkitzProfile].full_name) == skitz_name;
+  const auto plan = plan_roster(raw, profiles, is_temp_hireable, target_campaign, skitz_aliases);
+
+  std::string joining, pending_hires, staying;
+  auto add_to_summary = [&](const CampaignRoster &source, const std::vector<RosterPlacement> &placements) {
+    for (size_t i = 0; i < source.mercs.size(); ++i) {
+      const Merc &merc = source.mercs[i];
+      if (merc.dead) continue;
+      const auto &placement = placements[i];
+      const std::string name = !merc.name.empty() ? merc.name :
+          (!merc.full_name.empty() ? merc.full_name : "Profile " + std::to_string(merc.id));
+      if (placement.reserve_reason) {
+        append_prompt_name(staying, name, placement.reserve_reason);
+      } else if (placement.id >= 0) {
+        const bool guest = ja2n_is_valid_guest_slot(placement.id);
+        const bool arrives = (merc.imp || guest || placement.arrival_days > 0) &&
+            (is_temp_hireable(placement.id) ||
+             !ja2n_is_story_protected_slot(placement.id, target_campaign.c_str(), kIsUB));
+        if (arrives) append_prompt_name(joining, name, guest ? "guest" : nullptr);
+        else if (!merc.imp && !guest && placement.arrival_days == 0) append_prompt_name(pending_hires, name);
+      }
+    }
+  };
+  add_to_summary(raw, plan.front());
+  for (size_t i = 0; i < raw.waiting.size(); ++i) add_to_summary(raw.waiting[i], plan[i + 1]);
+
+  const bool same_campaign = raw.campaign == target_campaign;
+  *should_prompt = !staying.empty() || (!same_campaign && !joining.empty());
+  std::string summary;
+  if (!staying.empty()) summary = "Staying behind (in reserve): " + cap_list(staying, 350) + "\n";
+  summary += "Joining this campaign: " + (joining.empty() ? std::string("None") : cap_list(joining, 350));
+  if (!pending_hires.empty()) summary += "\nPending (hire or recruit later): " + cap_list(pending_hires, 180);
+  if (staying.empty()) summary += "\nStaying behind (in reserve): None";
+  summary += "\nStart campaign with these settings?";
+  if (buf && cap) {
+    if (summary.size() >= cap && cap >= 4) summary = summary.substr(0, cap - 4) + "...";
+    std::snprintf(buf, cap, "%s", summary.c_str());
+  }
+  return true;
+}
+
 // InitNewGame (first screen): start an NG+ run if an import file is set; otherwise make sure no old state leaks in.
 void ja2n_ngplus_new_game() {
   CancelChopperExtractRequest(TRUE);
+  g_guest_cache_info.clear();
   g_item_remap.clear(); g_have_item_names = false;
   g_active = false; g_state = CarryOver(); g_kit_replaced = -1;
   int choice = g_choice; g_choice = -1;
@@ -831,12 +1298,7 @@ void ja2n_ngplus_new_game() {
   if (choice == 0 || (choice < 0 && !ex)) return;  // declined on the options screen / nothing explicit
   CarryOver c; std::string err;
   if (!read_carry(path, &c, &err)) { fprintf(stderr, "[ja2n] ngplus: import %s failed: %s\n", path.c_str(), err.c_str()); return; }
-  // Old extraction files omit arrival flags but list only boarded mercs and casualty records.
-  if (std::none_of(c.mercs.begin(), c.mercs.end(), [](const Merc &m) { return m.arrival_days > 0; }) &&
-      is_chopper_export(path)) {
-    for (Merc &m : c.mercs)
-      if (!m.dead && !m.rpc) m.arrival_days = 1;
-  }
+  apply_legacy_chopper_arrivals(c, path);
   Choices ch; std::string cerr;
   const char *em = getenv("JA2N_NGPLUS_MONEY"), *ed = getenv("JA2N_NGPLUS_DEAD");
   std::string im = em ? em : ja2n_native_ini("ngplus_money"), id = ed ? ed : ja2n_native_ini("ngplus_dead");
@@ -857,12 +1319,15 @@ void ja2n_ngplus_new_game() {
     if (m.id < 0 || m.id >= NUM_PROFILES) continue;  // parser allows 0..254; guard against a smaller NUM_PROFILES
     if (m.dead && !hireable(m.id)) { back.push_back(m.id); ++revived; continue; }  // story characters return (quest facts)
     if (m.dead) { gMercProfiles[m.id].bMercStatus = MERC_IS_DEAD; ++dead; continue; }
-    if (!hireable(m.id)) {
+    const bool is_guest = ja2n_is_valid_guest_slot(m.id);
+    const bool allow_rpc_arrival = !hireable(m.id) && (is_guest || m.arrival_days > 0) &&
+        !ja2n_is_story_protected_slot(m.id, g_state.campaign.c_str(), kIsUB);
+    if (!hireable(m.id) && !allow_rpc_arrival) {
       if (!m.rpc) { back.push_back(m.id); continue; }
       ++pend;
       continue;
     }
-    if (!m.imp && !m.arrival_days) { ++pend; continue; }
+    if (!m.imp && !m.arrival_days && !is_guest) { ++pend; continue; }
     if (SOLDIERTYPE *existing = FindSoldierByProfileID(static_cast<UINT8>(m.id), TRUE)) {
       ja2n_ngplus_on_join(existing);
       if (m.imp) ++imps;
@@ -872,6 +1337,20 @@ void ja2n_ngplus_new_game() {
     if (m.imp && !restore_imp_identity(m)) {
       fprintf(stderr, "[ja2n] ngplus: I.M.P. %d not restored (no I.M.P. slot or bad profile record)\n", m.id); ++pend; continue;
     }
+    if (is_guest && !restore_guest_profile(m.id, m)) {
+      fprintf(stderr, "[ja2n] ngplus: WARNING guest %s not restored in profile %d\n", m.name.c_str(), m.id);
+      ++pend;
+      continue;
+    }
+    if (m.id == 70 && gMercProfiles[70].sSalary > 3300) gMercProfiles[70].sSalary = 3300;
+#ifndef JA2UB
+    if (m.id == 195) LaptopSaveInfo.ubJohnPossibleMissedFlights = 0;
+    if (gProfilesMERC[m.id].ProfilId == m.id && LaptopSaveInfo.gubPlayersMercAccountStatus == MERC_NO_ACCOUNT) {
+      LaptopSaveInfo.gubPlayersMercAccountStatus = MERC_ACCOUNT_VALID;
+      if (LaptopSaveInfo.guiPlayersMercAccountNumber == 0)
+        LaptopSaveInfo.guiPlayersMercAccountNumber = 10000 + Random(89999);
+    }
+#endif
     MERCPROFILESTRUCT &p = gMercProfiles[m.id];
     const INT8 previous_status = p.bMercStatus;
     p.bMercStatus = MERC_OK;
@@ -879,11 +1358,14 @@ void ja2n_ngplus_new_game() {
     MERC_HIRE_STRUCT h; memset(&h, 0, sizeof h);
     h.ubProfileID = (UINT8)m.id; h.sSectorX = gsMercArriveSectorX; h.sSectorY = gsMercArriveSectorY;
     h.fUseLandingZoneForArrival = TRUE; h.fCopyProfileItemsOver = FALSE;
-    h.iTotalContractLength = m.imp || !hireable(m.id) ? -1 : m.arrival_days;
+    h.iTotalContractLength = m.imp ? -1 : (!hireable(m.id) ? 0 : std::max(1, m.arrival_days));
     h.ubInsertionCode = INSERTION_CODE_ARRIVING_GAME; h.uiTimeTillMercArrives = GetMercArrivalTimeOfDay();
     INT8 r = HireMerc(&h);  // -> ja2n_ngplus_on_join applies stats/level/gear
     if (r == MERC_HIRE_OK) {
-      if (m.rpc) p.ubMiscFlags |= PROFILE_MISC_FLAG_RECRUITED;
+      if (is_guest || (!hireable(m.id) && m.rpc)) {
+        p.bMercStatus = MERC_OK;
+        p.ubMiscFlags |= PROFILE_MISC_FLAG_RECRUITED;
+      }
       if (m.imp) {
         LaptopSaveInfo.iIMPIndex = m.id;
         LaptopSaveInfo.fIMPCompletedFlag = TRUE;
@@ -1005,6 +1487,7 @@ bool ja2n_ngplus_after_save(const char *save) {
 // LoadSavedGame success: restore (or clear) the NG+ state, then the optional export.
 void ja2n_ngplus_after_load(const char *save) {
   CancelChopperExtractRequest(TRUE);
+  g_guest_cache_info.clear();
   g_kit_replaced = -1;
   g_item_remap.clear(); g_have_item_names = false;
   g_active = false; g_state = CarryOver();

@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: fall back for missing soldier-update portraits.
 // Modified 2026-12-12 by the JA2 Native Port contributors: inset the merc selection arrow.
 // Modified 2026-10-30 by the JA2 Native Port contributors: co-op item rule between owners (CO-8)
 #ifdef PRECOMPILEDHEADERS
@@ -4892,7 +4893,7 @@ void ResetSoldierUpdateBox( void )
 	// delete any loaded faces
 	for( iCounter = 0; iCounter < SIZE_OF_UPDATE_BOX; iCounter++ )
 	{
-		if( pUpdateSoldierBox[ iCounter ] != NULL )
+		if( pUpdateSoldierBox[ iCounter ] != NULL && giUpdateSoldierFaces[ iCounter ] != 0 )
 		{
 			DeleteVideoObjectFromIndex( giUpdateSoldierFaces[ iCounter ] );
 		}
@@ -5057,7 +5058,13 @@ void AddSoldierToUpdateBox( SOLDIERTYPE *pSoldier )
 			}
 */
 			// load the face
-			AddVideoObject( &VObjectDesc, (UINT32 *)&giUpdateSoldierFaces[ iCounter ] );
+			UINT32 uiFace = 0;
+			if ( !AddVideoObject( &VObjectDesc, &uiFace ) )
+			{
+				sprintf( VObjectDesc.ImageFile, "Faces\\65Face\\speck.sti" );
+				AddVideoObject( &VObjectDesc, &uiFace );
+			}
+			giUpdateSoldierFaces[ iCounter ] = uiFace;
 
 			return;
 		}
@@ -5566,7 +5573,8 @@ void RenderSoldierSmallFaceForUpdatePanel( INT32 iIndex, INT32 iX, INT32 iY )
 	BltVideoObjectFromIndex( guiSAVEBUFFER, giMercPanelImage, 0, iX, iY, VO_BLT_SRCTRANSPARENCY, NULL );
 
 	// grab the face
-	BltVideoObjectFromIndex( guiSAVEBUFFER , giUpdateSoldierFaces[ iIndex ], 0, iX+2, iY+2, VO_BLT_SRCTRANSPARENCY, NULL );
+	if ( giUpdateSoldierFaces[ iIndex ] != 0 )
+		BltVideoObjectFromIndex( guiSAVEBUFFER , giUpdateSoldierFaces[ iIndex ], 0, iX+2, iY+2, VO_BLT_SRCTRANSPARENCY, NULL );
 
 	//HEALTH BAR
 	pSoldier = pUpdateSoldierBox[ iIndex ];

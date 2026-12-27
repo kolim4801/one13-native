@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: fall back for missing portraits and bound face-gear frame access.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
 #ifdef PRECOMPILEDHEADERS
 	#include "Tactical All.h"
@@ -479,19 +480,15 @@ INT32	InternalInitFace( UINT8 usMercProfileID, UINT8 ubSoldierID, UINT32 uiInitF
 	// Load
 	if( AddVideoObject( &VObjectDesc, &uiVideoObject ) == FALSE )
 	{
-		// If we are a big face, use placeholder...
-		if ( uiInitFlags & FACE_BIGFACE )
+		sprintf( VObjectDesc.ImageFile, "FACES\\placeholder.sti" );
+		if ( !AddVideoObject( &VObjectDesc, &uiVideoObject ) )
 		{
-			sprintf( VObjectDesc.ImageFile, "FACES\\placeholder.sti" );
-
-			if( AddVideoObject( &VObjectDesc, &uiVideoObject ) == FALSE )
-			{
+			if ( uiInitFlags & FACE_BIGFACE )
 				return( -1 );
-			}
-		}
-		else
-		{
-			return( -1 );
+
+			sprintf( VObjectDesc.ImageFile, "FACES\\00.sti" );
+			if ( !AddVideoObject( &VObjectDesc, &uiVideoObject ) )
+				return( -1 );
 		}
 	}
 
@@ -1540,46 +1537,20 @@ void DoRightIcon_legion_GAS_MASK( UINT32 uiRenderBuffer, FACETYPE *pFace, INT16 
 
 }
 */
-void GetXYForRightIconPlacement_FaceGera( FACETYPE *pFace, UINT16 ubIndex, INT16 sFaceX, INT16 sFaceY, INT16 *psX, INT16 *psY, INT8 bNumIcons ,  UINT32 uIDFaceGear, BOOLEAN isIMP)
-{
-	INT16 sX, sY;
-	UINT16 usWidth, usHeight;
-	ETRLEObject						*pTrav;
-	HVOBJECT							hVObject;
-	
-	// Get height, width of icon...
-	if (isIMP)
-		GetVideoObject( &hVObject, zNewFaceGearIMP[uIDFaceGear].uiIndex );
-	else
-		GetVideoObject( &hVObject, zNewFaceGear[uIDFaceGear].uiIndex );
-		
-	pTrav = &(hVObject->pETRLEObject[ ubIndex ] );
-	usHeight				= pTrav->usHeight;
-	usWidth					= pTrav->usWidth;
-
-	sX = sFaceX + ( usWidth * bNumIcons ) + 1;
-	sY = sFaceY + pFace->usFaceHeight - usHeight - 1;
-
-	*psX = sX;
-	*psY = sY;
-}
-
 void DoRightIcon_FaceGear( UINT32 uiRenderBuffer, FACETYPE *pFace, INT16 sFaceX, INT16 sFaceY, INT8 bNumIcons, UINT8 sIconIndex , UINT32 uIDFaceGear, BOOLEAN isIMP)
 {
-	INT16						sIconX, sIconY;
+	const UINT32 uiVideoObject = isIMP ? zNewFaceGearIMP[uIDFaceGear].uiIndex : zNewFaceGear[uIDFaceGear].uiIndex;
+	HVOBJECT hVObject = NULL;
+	if ( !GetVideoObject( &hVObject, uiVideoObject ) || hVObject == NULL ||
+		hVObject->pETRLEObject == NULL || sIconIndex >= hVObject->usNumberOfObjects )
+	{
+		return;
+	}
 
-	// Find X, y for placement	
-	
-	if (isIMP)
-	{
-		GetXYForRightIconPlacement_FaceGera( pFace, sIconIndex, sFaceX, sFaceY, &sIconX, &sIconY, bNumIcons , uIDFaceGear,isIMP);
-		BltVideoObjectFromIndex( uiRenderBuffer, zNewFaceGearIMP[uIDFaceGear].uiIndex, sIconIndex, sIconX, sIconY, VO_BLT_SRCTRANSPARENCY, NULL );
-	}
-	else
-	{
-		GetXYForRightIconPlacement_FaceGera( pFace, sIconIndex, sFaceX, sFaceY, &sIconX, &sIconY, bNumIcons , uIDFaceGear,isIMP);
-		BltVideoObjectFromIndex( uiRenderBuffer, zNewFaceGear[uIDFaceGear].uiIndex, sIconIndex, sIconX, sIconY, VO_BLT_SRCTRANSPARENCY, NULL );
-	}
+	const ETRLEObject &icon = hVObject->pETRLEObject[ sIconIndex ];
+	const INT16 sIconX = sFaceX + icon.usWidth * bNumIcons + 1;
+	const INT16 sIconY = sFaceY + pFace->usFaceHeight - icon.usHeight - 1;
+	BltVideoObject( uiRenderBuffer, hVObject, sIconIndex, sIconX, sIconY, VO_BLT_SRCTRANSPARENCY, NULL );
 }
 //----------------------------------------------------------------
 

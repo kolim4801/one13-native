@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: load portraits by face index and skip missing sprites.
 // Modified 2026-12-26 by the JA2 Native Port contributors: validate and safely display personnel background names.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-10-30 by the JA2 Native Port contributors: wide string literals as char16_t (u""), include paths in on-disk case; see git log.
@@ -843,74 +844,31 @@ void RenderPersonnelFace(INT32 iId, INT32 iSlot, BOOLEAN fDead, BOOLEAN fFired, 
 	VOBJECT_DESC	VObjectDesc;
 	// draw face to soldier iId in slot iSlot
 
-	// Currently active merc!
-	// special case?..player generated merc
-	if (fCurrentTeamMode) 
-	{
-		//if( ( 50 < 	profileId )&&( 57 > 	profileId ) ) 
-		if ( ( profileId >= 0 ) && ( profileId < 100 ) && ( gProfilesIMP[ profileId ].ProfilId == profileId ) )
-		{
-			sprintf( sTemp, "%s%02d.sti", IMP_FACES_DIR, gMercProfiles[profileId].ubFaceIndex );
-		} 
-		else if ( ( profileId > 99 ) && ( gProfilesIMP[ profileId ].ProfilId == profileId ) )
-		{			
-			sprintf(sTemp, "%s%03d.sti", IMP_FACES_DIR,	gMercProfiles[profileId].ubFaceIndex);			
-		}
-		else if ( ( profileId >= 0 ) && ( profileId < 100 ) )
-		{			
-			sprintf(sTemp, "%s%02d.sti", FACES_DIR,	gMercProfiles[profileId].ubFaceIndex);			
-		}
-		else 
-		{			
-			sprintf(sTemp, "%s%03d.sti", FACES_DIR,	gMercProfiles[profileId].ubFaceIndex);			
-		}
+	if ( profileId < 0 || profileId >= NUM_PROFILES )
+		return;
 
-		// TODO: Check if needed!
-		if( MercPtrs[iSlot]->flags.uiStatusFlags & SOLDIER_VEHICLE ) 
-		{
-			return;
-		}
-	} 
-	// departed mercs
-	else 
+	if ( fCurrentTeamMode )
 	{
-		//if this is not a valid merc
-		if( !fDead && !fFired && !fOther ) 
-		{
+		if ( MercPtrs[iSlot]->flags.uiStatusFlags & SOLDIER_VEHICLE )
 			return;
-		}
-/*
-		if( ( 50 < profileId )&&( 57 > profileId ) ) 
-		{
-			sprintf( sTemp, "%s%03d.sti", FACES_DIR, gMercProfiles[profileId].ubFaceIndex );
-		} 
-		else 
-		{
-			sprintf(sTemp, "%s%02d.sti", FACES_DIR,	gMercProfiles[profileId].ubFaceIndex );			
-		}
-*/		
-		if ( ( profileId >= 0 ) && ( profileId < 100 ) && ( gProfilesIMP[ profileId ].ProfilId == profileId ) )
-		{
-			sprintf( sTemp, "%s%02d.sti", IMP_FACES_DIR, gMercProfiles[profileId].ubFaceIndex );
-		} 
-		else if ( ( profileId > 99 ) && ( gProfilesIMP[ profileId ].ProfilId == profileId ) )
-		{			
-			sprintf(sTemp, "%s%03d.sti", IMP_FACES_DIR,	gMercProfiles[profileId].ubFaceIndex);			
-		}
-		else if ( ( profileId >= 0 ) && ( profileId < 100 ) )
-		{			
-			sprintf(sTemp, "%s%02d.sti", FACES_DIR,	gMercProfiles[profileId].ubFaceIndex);			
-		}
-		else 
-		{			
-			sprintf(sTemp, "%s%03d.sti", FACES_DIR,	gMercProfiles[profileId].ubFaceIndex);			
-		}
-
 	}
+	else if ( !fDead && !fFired && !fOther )
+	{
+		return;
+	}
+
+	const char *faceDir = gProfilesIMP[profileId].ProfilId == profileId ? IMP_FACES_DIR : FACES_DIR;
+	sprintf( sTemp, "%s%02u.sti", faceDir, (unsigned)gMercProfiles[profileId].ubFaceIndex );
 
 	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
 	FilenameForBPP(sTemp, VObjectDesc.ImageFile);
-	CHECKV(AddVideoObject(&VObjectDesc, &guiFACE));
+	if ( !AddVideoObject( &VObjectDesc, &guiFACE ) )
+	{
+		if ( gMercProfiles[profileId].ubFaceIndex >= 100 ) return;
+		sprintf( sTemp, "%s%03u.sti", faceDir, (unsigned)gMercProfiles[profileId].ubFaceIndex );
+		FilenameForBPP(sTemp, VObjectDesc.ImageFile);
+		if ( !AddVideoObject( &VObjectDesc, &guiFACE ) ) return;
+	}
 
 	//Blt face to screen to
 	GetVideoObject(&hFaceHandle, guiFACE);
@@ -2297,44 +2255,22 @@ void DisplayPicturesOfCurrentTeam( void )
 		} // if
 
 		SOLDIERTYPE *pSoldier = MercPtrs[currentTeamList[currentOnSreenIndex]];
-		
-		if ( ( pSoldier->ubProfile >= 0 ) && ( pSoldier->ubProfile < 100 ) && ( gProfilesIMP[ pSoldier->ubProfile ].ProfilId == pSoldier->ubProfile ) )
-		{
-			sprintf( sTemp, "%s%02d.sti", IMP_SMALL_FACES_DIR, gMercProfiles[pSoldier->ubProfile].ubFaceIndex );
-		} 
-		else if ( ( pSoldier->ubProfile > 99 ) && ( gProfilesIMP[ pSoldier->ubProfile ].ProfilId == pSoldier->ubProfile ) )
-		{			
-			sprintf(sTemp, "%s%03d.sti", IMP_SMALL_FACES_DIR,	gMercProfiles[pSoldier->ubProfile].ubFaceIndex);			
-		}
-		else if ( ( pSoldier->ubProfile >= 0 ) && ( pSoldier->ubProfile < 100 ))
-		{			
-			sprintf(sTemp, "%s%02d.sti", SMALL_FACES_DIR,	gMercProfiles[pSoldier->ubProfile].ubFaceIndex);			
-		}
-		else 
-		{			
-			sprintf(sTemp, "%s%03d.sti", SMALL_FACES_DIR,	gMercProfiles[pSoldier->ubProfile].ubFaceIndex);			
-		}
-		
-		/*
-		if ((50 < pSoldier->ubProfile) && (57 > pSoldier->ubProfile)) 
-		{
-			sprintf( sTemp, "%s%03d.sti", SMALL_FACES_DIR, 	gMercProfiles[ pSoldier->ubProfile	].ubFaceIndex );
-		} 
-		else 
-		{
-			if ( pSoldier->ubProfile < 100 ) 
-			{
-				sprintf(sTemp, "%s%02d.sti", SMALL_FACES_DIR, gMercProfiles[ pSoldier->ubProfile	].ubFaceIndex);				
-			} 
-			else 
-			{
-				sprintf(sTemp, "%s%03d.sti", SMALL_FACES_DIR, gMercProfiles[ pSoldier->ubProfile	].ubFaceIndex);				
-			} // else
-		} // else
-	*/
+		const UINT8 ubProfile = pSoldier->ubProfile;
+		if ( ubProfile >= NUM_PROFILES )
+			continue;
+
+		const char *faceDir = gProfilesIMP[ubProfile].ProfilId == ubProfile ? IMP_SMALL_FACES_DIR : SMALL_FACES_DIR;
+		sprintf( sTemp, "%s%02u.sti", faceDir, (unsigned)gMercProfiles[ubProfile].ubFaceIndex );
+
 		VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
 		FilenameForBPP(sTemp, VObjectDesc.ImageFile);
-		CHECKV(AddVideoObject(&VObjectDesc, &guiFACE));
+		if ( !AddVideoObject( &VObjectDesc, &guiFACE ) )
+		{
+			if ( gMercProfiles[ubProfile].ubFaceIndex >= 100 ) continue;
+			sprintf( sTemp, "%s%03u.sti", faceDir, (unsigned)gMercProfiles[ubProfile].ubFaceIndex );
+			FilenameForBPP(sTemp, VObjectDesc.ImageFile);
+			if ( !AddVideoObject( &VObjectDesc, &guiFACE ) ) continue;
+		}
 
 		//Blt face to screen to
 		GetVideoObject(&hFaceHandle, guiFACE);
@@ -4876,18 +4812,21 @@ void DisplayPortraitOfPastMerc( INT32 iId , INT32 iCounter, BOOLEAN fDead, BOOLE
 	VOBJECT_DESC	VObjectDesc;
 	
 	
-	if ( ( iId >= 0 ) && ( iId < 100 ) && ( gProfilesIMP[ iId ].ProfilId == iId ) )
-		sprintf( sTemp, "%s%02d.sti", IMP_SMALL_FACES_DIR, gMercProfiles[iId].ubFaceIndex );
-	else if ( ( iId > 99 ) && ( gProfilesIMP[ iId ].ProfilId == iId ) )		
-		sprintf(sTemp, "%s%03d.sti", IMP_SMALL_FACES_DIR, gMercProfiles[iId].ubFaceIndex);
-	else if ( ( iId >= 0 ) && ( iId < 100 ))			
-		sprintf(sTemp, "%s%02d.sti", SMALL_FACES_DIR, gMercProfiles[iId].ubFaceIndex);
-	else			
-		sprintf(sTemp, "%s%03d.sti", SMALL_FACES_DIR, gMercProfiles[iId].ubFaceIndex);
-	
+	if ( iId < 0 || iId >= NUM_PROFILES )
+		return;
+
+	const char *faceDir = gProfilesIMP[iId].ProfilId == iId ? IMP_SMALL_FACES_DIR : SMALL_FACES_DIR;
+	sprintf( sTemp, "%s%02u.sti", faceDir, (unsigned)gMercProfiles[iId].ubFaceIndex );
+
 	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
 	FilenameForBPP(sTemp, VObjectDesc.ImageFile);
-	CHECKV(AddVideoObject(&VObjectDesc, &guiFACE));
+	if ( !AddVideoObject( &VObjectDesc, &guiFACE ) )
+	{
+		if ( gMercProfiles[iId].ubFaceIndex >= 100 ) return;
+		sprintf( sTemp, "%s%03u.sti", faceDir, (unsigned)gMercProfiles[iId].ubFaceIndex );
+		FilenameForBPP(sTemp, VObjectDesc.ImageFile);
+		if ( !AddVideoObject( &VObjectDesc, &guiFACE ) ) return;
+	}
 
 	//Blt face to screen to
 	GetVideoObject(&hFaceHandle, guiFACE);

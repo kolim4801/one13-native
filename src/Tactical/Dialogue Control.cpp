@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: guard dialogue pause handling when the face is missing.
 // Modified 2026-12-16 by the JA2 Native Port contributors: Bound dialogue text replacement by the caller-provided capacity.
 // Modified 2026-10-30 by the JA2 Native Port contributors: B-D3 dialogue-queue event data is pointer-wide (GIVE_ITEM object); pre-battle interface carried by group id.
 // Modified 2026-12-15 by the JA2 Native Port contributors: Guard dialogue events, preserve NPC grid numbers, free skipped sleep events, refresh the talk panel on dialogue failure, and fix dialogue file and sound selection.
@@ -826,7 +827,7 @@ void HandleDialogue( )
 	// If we are in auto bandage, ignore any quotes!
 	if ( gTacticalStatus.fAutoBandageMode )
 	{
-		if( QItem->fPauseTime )
+		if( QItem->fPauseTime && QItem->iFaceIndex >= 0 )
 		{
 			UnLockPauseState();
 			UnPauseGame();
@@ -891,7 +892,7 @@ void HandleDialogue( )
 		QItem->fPauseTime = TRUE;
 	}
 
-	if( QItem->fPauseTime )
+	if( QItem->fPauseTime && QItem->iFaceIndex >= 0 )
 	{
 		if( GamePaused( ) == FALSE )
 		{
@@ -1469,7 +1470,7 @@ void HandleDialogue( )
 		CheckForStopTimeQuotes( QItem->usQuoteNum );
 	}
 
-	if( QItem->fPauseTime )
+	if( QItem->fPauseTime && QItem->iFaceIndex >= 0 )
 	{
 		fWasPausedDuringDialogue = TRUE;
 	}
@@ -3639,7 +3640,7 @@ BOOLEAN IsStopTimeQuote( UINT16 usQuoteNum )
 
 void CheckForStopTimeQuotes( UINT16 usQuoteNum )
 {
-	if ( IsStopTimeQuote( usQuoteNum ) )
+	if ( gpCurrentTalkingFace != NULL && IsStopTimeQuote( usQuoteNum ) )
 	{
 		// Stop Time, game
 		EnterModalTactical( TACTICAL_MODAL_NOMOUSE );

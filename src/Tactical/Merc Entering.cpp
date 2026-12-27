@@ -1,4 +1,4 @@
-// Modified 2026-12-27 by the JA2 Native Port contributors: keep story NPCs, RPCs, and EPCs out of the extraction chopper.
+// Modified 2026-12-27 by the JA2 Native Port contributors: use shared merc eligibility for chopper extraction.
 // Modified 2026-12-16 by the JA2 Native Port contributors: validate boarded helicopter seats before exporting profiles.
 // Modified 2026-12-09 by the JA2 Native Port contributors: scale tactical chopper extraction capacity to active ubSquadSize (6/8/10).
 // Modified 2026-12-02 by the JA2 Native Port contributors: animate tactical chopper extraction.
@@ -60,6 +60,7 @@
 #include "Animation Data.h"
 #include "FileMan.h"
 #include "Soldier Profile.h"
+#include "campaign_profiles.h"
 
 #ifdef JA2_SDL
 bool ja2n_ngplus_on_chopper_extract(const char *campaign_id, const UINT8 *boardedProfiles, size_t boardedCount);
@@ -523,13 +524,9 @@ static INT32 FindOpenAirDropGridNo( INT32 sPreferred )
 
 static BOOLEAN CanBoardExtractionChopper( const SOLDIERTYPE *p )
 {
-	return p && p->bActive && p->bInSector && p->stats.bLife >= OKLIFE &&
-		!(p->flags.uiStatusFlags & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) &&
-		p->ubProfile < NUM_PROFILES &&
-		(gProfilesAIM[p->ubProfile].ProfilId == p->ubProfile ||
-		 gProfilesMERC[p->ubProfile].ProfilId == p->ubProfile ||
-		 gProfilesIMP[p->ubProfile].ProfilId == p->ubProfile) &&
-		p->ubWhatKindOfMercAmI != MERC_TYPE__NPC && p->ubWhatKindOfMercAmI != MERC_TYPE__EPC;
+	return p && p->bInSector && p->stats.bLife >= OKLIFE &&
+		!(p->flags.uiStatusFlags & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) &&
+		ja2n_is_extractable_soldier( p );
 }
 
 BOOLEAN RequestChopperExtractRun( void )

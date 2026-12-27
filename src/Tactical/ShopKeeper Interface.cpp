@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: fall back for missing repair-owner portraits.
 // Modified 2026-12-16 by the JA2 Native Port contributors: validate the selected merc and shopkeeper before entering the shopkeeper interface.
 // Modified 2026-06-02 by the JA2 Native Port contributors: handle missing item sprites and invalid sprite frames.
 // Modified 2026-11-09 by the JA2 Native Port contributors: stray ";" after #endif removed (A-D1d -Wendif-labels).
@@ -1046,9 +1047,6 @@ ATM:
 		if( pSoldier->bActive && ( pSoldier->ubProfile != NO_PROFILE ) &&
 			!(pSoldier->flags.uiStatusFlags & SOLDIER_VEHICLE ) && !AM_A_ROBOT( pSoldier ) )
 		{
-			// remember whose face is in this slot
-			gubArrayOfEmployedMercs[ gubNumberMercsInArray ] = pSoldier->ubProfile;
-
 			//Create the string for the face file name
 			//sprintf( zTemp, "FACES\\33FACE\\%02d.sti", gMercProfiles[ pSoldier->ubProfile ].ubFaceIndex );
 			
@@ -1065,14 +1063,19 @@ ATM:
 			//While we are at it, add their small face
 			VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
 			FilenameForBPP( zTemp, VObjectDesc.ImageFile);
-			if(!AddVideoObject(&VObjectDesc, &guiSmallSoldiersFace[ gubNumberMercsInArray ] ))
+			UINT32 *pFaceIndex = &guiSmallSoldiersFace[ gubNumberMercsInArray ];
+			if ( !AddVideoObject( &VObjectDesc, pFaceIndex ) )
 			{
-				#ifdef JA2BETAVERSION
-						ScreenMsg( FONT_MCOLOR_WHITE, MSG_BETAVERSION, u"Failed to load %s", zTemp );
-				#endif
-				return( FALSE );
+				FilenameForBPP( "FACES\\33FACE\\00.sti", VObjectDesc.ImageFile );
+				if ( !AddVideoObject( &VObjectDesc, pFaceIndex ) )
+				{
+					FilenameForBPP( "FACES\\placeholder.sti", VObjectDesc.ImageFile );
+					if ( !AddVideoObject( &VObjectDesc, pFaceIndex ) )
+						continue;
+				}
 			}
 
+			gubArrayOfEmployedMercs[ gubNumberMercsInArray ] = pSoldier->ubProfile;
 			gubNumberMercsInArray++;
 		}
 	}

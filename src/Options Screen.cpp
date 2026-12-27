@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: preview chopper extraction eligibility.
 // Modified 2026-12-16 by the JA2 Native Port contributors: guard ja2n_coop_pairing_options with game loop CS and modal/overhead UI checks.
 // Modified 2026-12-12 by the JA2 Native Port contributors: confirm controller slots for identical pads.
 // Modified 2026-12-12 by the JA2 Native Port contributors: assign co-op mercs from the controller mapper.
@@ -59,6 +60,7 @@
 extern CPostalService gPostalService;
 
 #ifdef JA2_SDL
+#include "campaign_profiles.h"
 #include "pad_mapper.h"
 #include "pad_mapper_text.h"
 #include "tactical_actions_game.h"
@@ -88,8 +90,21 @@ static void ConfirmChopperExtractMessageBoxCallBack(UINT8 bExitValue);
 
 static void BtnChopperExtractCallback(GUI_BUTTON *, INT32 reason)
 {
-	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP)
-		DoOptionsMessageBox(MSG_BOX_BASIC_STYLE, u"Call Chopper Extraction? Your current squad, stats, and collected gear will fly to another campaign in the Campaign Selector. Current saves stay untouched.", OPTIONS_SCREEN, MSG_BOX_FLAG_YESNO, ConfirmChopperExtractMessageBoxCallBack);
+	if (!(reason & MSYS_CALLBACK_REASON_LBUTTON_UP))
+		return;
+
+	char promptUtf8[1024];
+	CHAR16 prompt16[1024];
+	bool canExtract = false;
+	ja2n_ngplus_format_extract_prompt(guiPreviousOptionScreen == GAME_SCREEN, promptUtf8, sizeof promptUtf8, &canExtract);
+	if (!MultiByteToWideChar(CP_UTF8, 0, promptUtf8, -1, prompt16, sizeof prompt16 / sizeof *prompt16))
+		return;
+	for (CHAR16 *p = prompt16; *p; ++p)
+		if (*p == u'\n')
+			*p = NEWLINE_CHAR;
+
+	DoOptionsMessageBox(MSG_BOX_BASIC_STYLE, prompt16, OPTIONS_SCREEN,
+		canExtract ? MSG_BOX_FLAG_YESNO : MSG_BOX_FLAG_OK, ConfirmChopperExtractMessageBoxCallBack);
 }
 
 static void OpenPadMapper()
@@ -2067,7 +2082,7 @@ static bool HasLivingPlayerMerc()
 	for (INT32 id = gTacticalStatus.Team[gbPlayerNum].bFirstID; id <= gTacticalStatus.Team[gbPlayerNum].bLastID; ++id)
 	{
 		const SOLDIERTYPE *merc = MercPtrs[id];
-		if (merc && merc->bActive && merc->stats.bLife > 0 && !(merc->flags.uiStatusFlags & SOLDIER_VEHICLE))
+		if (ja2n_is_extractable_soldier(merc))
 			return true;
 	}
 	return false;

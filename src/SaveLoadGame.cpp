@@ -1,3 +1,4 @@
+// Modified 2026-12-27 by the JA2 Native Port contributors: restore sound for active guest merc profiles on load.
 // Modified 2026-12-26 by the JA2 Native Port contributors: fix legacy 32-bit save/load layouts and WORLDITEM/file-handle defects.
 // Modified 2026-12-26 by the JA2 Native Port contributors: provide campaign-wide cantinas for the food system.
 // Modified 2026-12-21 by the JA2 Native Port contributors: report save companion write failures.
@@ -119,7 +120,6 @@ void RepairShadyJobPilotNameOnLoad();
 	#include "Map Screen Interface Map.h"
 
 	#include "Meanwhile.h"
-	#include "Dialogue Control.h"
 	#include "Text.h"
 	#include	"Map Screen Interface.h"
 	#include	"LightEffects.h"
@@ -167,6 +167,7 @@ void RepairShadyJobPilotNameOnLoad();
 #include "INIReader.h"
 #include "mercs.h"
 #include "Soldier Profile.h"
+#include "Dialogue Control.h"
 #ifdef JA2UB
 #include "Ja25 Strategic Ai.h"
 #include "Ja25_Tactical.h"
@@ -6523,6 +6524,15 @@ BOOLEAN LoadSavedGame( int ubSavedGameID )
 			DebugMsg( TOPIC_JA2, DBG_LEVEL_3, String("LoadNewSystemMercsToSaveGameFile failed" ) );
 			FileClose( hFile );
 			return( FALSE );
+		}
+
+		for ( UINT16 slot = 202; slot < NUM_PROFILES; ++slot )
+		{
+			if ( ( slot <= 219 || slot == 254 ) &&
+				gProfilesRPC[slot].ProfilId == slot && gMercProfiles[slot].bLifeMax > 0 )
+			{
+				gSoundProfileValue[slot].EnabledSound = TRUE;
+			}
 		}
 	}
 	#ifdef JA2BETAVERSION
