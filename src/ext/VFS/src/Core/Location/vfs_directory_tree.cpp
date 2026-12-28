@@ -1,3 +1,4 @@
+// Modified 2026-12-28 by the JA2 Native Port contributors: support in-memory file registration rollback.
 // Modified 2026-12-16 by the JA2 Native Port contributors: preserve mount points in subdirectory paths and return files through their shared base.
 /* 
  * bfVFS : vfs/Core/Location/vfs_directory_tree.cpp
@@ -105,7 +106,7 @@ namespace vfs
 
 		virtual bool			createSubDirectory(vfs::Path const& sSubDirPath);
 		virtual bool			deleteDirectory(vfs::Path const& sDirPath);
-		virtual bool			deleteFileFromDirectory(vfs::Path const& sFileName);
+		virtual bool			deleteFileFromDirectory(vfs::Path const& sFileName, bool bDeleteDiskFile);
 
 		virtual void			getSubDirList(std::list<vfs::Path>& rlSubDirs);
 
@@ -125,9 +126,9 @@ namespace vfs
 	bool vfs::TSubDir<vfs::IWritable>::deleteDirectory(vfs::Path const& sDirPath);
 
 	template<>
-	bool vfs::TSubDir<vfs::IWriteType>::deleteFileFromDirectory(vfs::Path const& rFileName);
+	bool vfs::TSubDir<vfs::IWriteType>::deleteFileFromDirectory(vfs::Path const& rFileName, bool bDeleteDiskFile);
 	template<>
-	bool vfs::TSubDir<vfs::IWritable>::deleteFileFromDirectory(vfs::Path const& rFileName);
+	bool vfs::TSubDir<vfs::IWritable>::deleteFileFromDirectory(vfs::Path const& rFileName, bool bDeleteDiskFile);
 }
 
 /********************************************************/
@@ -262,7 +263,7 @@ bool vfs::TSubDir<vfs::IWriteType>::deleteDirectory(vfs::Path const& sDirPath)
 }
 
 template<>
-bool vfs::TSubDir<vfs::IWritable>::deleteFileFromDirectory(vfs::Path const& rFileName)
+bool vfs::TSubDir<vfs::IWritable>::deleteFileFromDirectory(vfs::Path const& rFileName, bool bDeleteDiskFile)
 {
 	tFileCatalogue::iterator it = m_mapFiles.find(rFileName);
 	if( it != m_mapFiles.end() )
@@ -271,7 +272,10 @@ bool vfs::TSubDir<vfs::IWritable>::deleteFileFromDirectory(vfs::Path const& rFil
 		if(pFile)
 		{
 			pFile->close();
-			VFS_THROW_IFF(pFile->deleteFile(), ERROR_FILE(L"Could not delete file"));
+			if(bDeleteDiskFile)
+			{
+				VFS_THROW_IFF(pFile->deleteFile(), ERROR_FILE(L"Could not delete file"));
+			}
 			delete pFile;
 		}
 		m_mapFiles.erase(it);
@@ -281,7 +285,7 @@ bool vfs::TSubDir<vfs::IWritable>::deleteFileFromDirectory(vfs::Path const& rFil
 }
 
 template<>
-bool vfs::TSubDir<vfs::IWriteType>::deleteFileFromDirectory(vfs::Path const& rFileName)
+bool vfs::TSubDir<vfs::IWriteType>::deleteFileFromDirectory(vfs::Path const& rFileName, bool)
 {
 	return false;
 }
@@ -529,7 +533,7 @@ bool vfs::TDirectoryTree<WriteType>::deleteDirectory(vfs::Path const& sDirPath)
 }
 
 template<typename WriteType>
-bool vfs::TDirectoryTree<WriteType>::deleteFileFromDirectory(vfs::Path const& sFileName)
+bool vfs::TDirectoryTree<WriteType>::deleteFileFromDirectory(vfs::Path const& sFileName, bool bDeleteDiskFile)
 {
 	vfs::Path sDir,sFile;
 	sFileName.splitLast(sDir,sFile);
@@ -541,7 +545,7 @@ bool vfs::TDirectoryTree<WriteType>::deleteFileFromDirectory(vfs::Path const& sF
 	}
 	if(it->second)
 	{
-		return it->second->deleteFileFromDirectory(sFile);
+		return it->second->deleteFileFromDirectory(sFile, bDeleteDiskFile);
 	}
 	return false;
 }

@@ -21,7 +21,7 @@
 #endif
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.7.5"
+#define JA2N_VERSION "1.7.6"
 #endif
 
 static void cli_log(const char* msg, void* userdata) {

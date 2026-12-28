@@ -1,3 +1,4 @@
+// Modified 2026-12-28 by the JA2 Native Port contributors: support in-memory file registration rollback.
 /* 
  * bfVFS : vfs/Core/Location/vfs_lib_dir.h
  *  - class for readonly (sub)directories in archives/libraries
@@ -44,7 +45,7 @@ namespace vfs
 		 */
 		virtual tFileType*		addFile(vfs::Path const& filename, bool deleteOldFile=false);
 		virtual bool			addFile(tFileType* file, bool deleteOldFile=false);
-		virtual bool			deleteFileFromDirectory(vfs::Path const& filename);
+		virtual bool			deleteFileFromDirectory(vfs::Path const& filename, bool bDeleteDiskFile = true);
 		virtual bool			createSubDirectory(vfs::Path const& subDirPath);
 		virtual bool			deleteDirectory(vfs::Path const& dirPath);
 

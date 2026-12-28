@@ -1,3 +1,4 @@
+// Modified 2026-12-28 by the JA2 Native Port contributors: support in-memory file registration rollback.
 // Modified 2026-12-16 by the JA2 Native Port contributors: avoid inserting missing files during existence checks.
 /* 
  * bfVFS : vfs/Core/Location/vfs_lib_dir.cpp
@@ -144,7 +145,7 @@ bool vfs::CLibDirectory::deleteDirectory(vfs::Path const& dirPath)
 	return false;
 }
 
-bool vfs::CLibDirectory::deleteFileFromDirectory(vfs::Path const& filename)
+bool vfs::CLibDirectory::deleteFileFromDirectory(vfs::Path const& filename, bool)
 {
 	//if(implementsWritable())
 	//{

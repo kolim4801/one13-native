@@ -14,16 +14,19 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 
 **100% free and non-commercial**: no paid builds, no paywalls, no ads (SFI-SCLA, see `LICENSE` and `LEGAL.md`).
 
-## Official Links (`v1.7.5`)
+## Official Links (`v1.7.6`)
 
-- **Website, Guides & Downloads (`v1.7.5`)** for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`. [Good Old Games Dev](https://goodoldgames.dev/page/jagged-alliance-2)
+- **Website, Guides & Downloads (`v1.7.6`)** for Linux `x86_64`, Linux `ARM64`, macOS `arm64`, and Windows `x64`. [Good Old Games Dev](https://goodoldgames.dev/page/jagged-alliance-2)
 - **Good Old Games Dev Portal**: https://goodoldgames.dev
 - **`v1.5.2` Devlog**: https://goodoldgames.dev/post/devlog-ja2-v152-c11-launcher-display-modes-27-campaigns
-- **Video Showcase & Short**: [YouTube Release Showcase](https://youtu.be/_lCEqh4F81Q) · [9:16 YouTube Short](https://youtube.com/shorts/urdxbVgszVg)
+- **Video Showcase & Short**: [YouTube Release Showcase](https://www.youtube.com/watch?v=M64nwrCKsbY) · [9:16 YouTube Short](https://www.youtube.com/shorts/uIV_YXSpROU)
 - **Bug Reports & Community Forum**: [Bug Forum (`#bugreport`)](https://goodoldgames.dev/en/social/hashtag/bugreport?content_type=thread) · [Port Forum Hub](https://goodoldgames.dev/en/social)
 - **Public Source Repository**: [kolim4801/one13-native](https://github.com/kolim4801/one13-native)
 
-## Key Features (`v1.7.5`)
+## Key Features (`v1.7.6`)
+
+- **Popup wrapping and campaign portraits (v1.7.6)**
+  Multi-line confirmations render cleanly, and guest and Classic RPC portraits carry over reliably between campaigns.
 
 - **Campaign consistency and guest mercs (v1.7.5)**
   Food, cantinas, deliveries, and merc backgrounds work across campaigns; protected guest mercs, story isolation, transfer confirmations, and NG+ fixes improve campaign switches.
@@ -79,8 +82,8 @@ It ships all **5 languages (`EN / DE / FR / PL / RU`)**, defaults to **Arulco Re
 One-click Light or Full Offline `.run` on Linux (or `.zip` / `-setup.exe` on Windows, `.dmg` on macOS from https://goodoldgames.dev/page/jagged-alliance-2):
 
 ```sh
-chmod +x ja2-native-port-1.7.5-linux-x86_64-light.run
-./ja2-native-port-1.7.5-linux-x86_64-light.run
+chmod +x ja2-native-port-1.7.6-linux-x86_64-light.run
+./ja2-native-port-1.7.6-linux-x86_64-light.run
 # Or headless CLI:
 ./ja2n-install --original ~/GOG\ Games/Jagged\ Alliance\ 2\ Wildfire
 ./ja2n-install --credits    # list license disclaimer & all mod author credits

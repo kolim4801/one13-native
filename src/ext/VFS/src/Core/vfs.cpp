@@ -1,3 +1,4 @@
+// Modified 2026-12-28 by the JA2 Native Port contributors: support in-memory file registration rollback.
 // Modified 2026-12-02 by the JA2 Native Port contributors: retry read lookup misses with full-path CP1252 decoding.
 /* 
  * bfVFS : vfs/Core/vfs.cpp
@@ -607,7 +608,7 @@ bool vfs::CVirtualFileSystem::removeDirectoryFromFS(vfs::Path const& sDir)
 	return success;
 }
 
-bool vfs::CVirtualFileSystem::removeFileFromFS(vfs::Path const& sFilePath)
+bool vfs::CVirtualFileSystem::removeFileFromFS(vfs::Path const& sFilePath, bool bDeleteDiskFile)
 {
 	vfs::Path sPath,sFile;
 	sFilePath.splitLast(sPath,sFile);
@@ -633,8 +634,7 @@ bool vfs::CVirtualFileSystem::removeFileFromFS(vfs::Path const& sFilePath)
 						bSuccess = pVLoc->removeFile(file);
 					}
 				}
-				// delete actual file
-				return bSuccess && pDir->deleteFileFromDirectory(sFilePath);
+				return (bSuccess || !bDeleteDiskFile) && pDir->deleteFileFromDirectory(sFilePath, bDeleteDiskFile);
 			}
 		}
 	}
@@ -679,19 +679,28 @@ bool vfs::CVirtualFileSystem::createNewFile(vfs::Path const& sFilename)
 		{
 			// create file and add to location
 			vfs::TDirectory<vfs::IWritable> *pDir = dynamic_cast<vfs::TDirectory<vfs::IWritable>*>(pProfLoc);
+			CVirtualLocation* pLoc = this->getVirtualLocation(sPath,true);
 			vfs::IBaseFile* pFile = pDir->addFile(sFilename);
-			if(bNewLocation)
-			{
-				pProf->addLocation(pProfLoc);
-			}
 			if(pFile)
 			{
-				CVirtualLocation* pLoc = this->getVirtualLocation(sPath,true);
+				try
+				{
+					if(bNewLocation)
+					{
+						pProf->addLocation(pProfLoc);
+					}
+					pLoc->addFile(pFile,pProf->cName);
+				}
+				catch(...)
+				{
+					pLoc->removeFile(pFile);
+					pDir->deleteFileFromDirectory(sFilename, false);
+					throw;
+				}
 				if(bIsExclusive)
 				{
 					pLoc->setIsExclusive(bIsExclusive);
 				}
-				pLoc->addFile(pFile,pProf->cName);
 				return true;
 			}
 		}

@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.7.6 (2026-12-28)
+
+- **Multi-line popup word-wrap (`src/Utils/WordWrap.cpp`, `src/platform/ngplus_game.cpp`).** Fixes `NEWLINE_CHAR`/`\n` truncation in `LineWrap` and `LineWrapForSingleCharWords` (preserving explicit blank lines, freeing partial allocations on OOM, and guarding the fast-path) and tightens NG+ chopper extraction and campaign-import confirmation list lengths so every line renders cleanly without clipping.
+- **Cross-campaign guest & UB Classic-RPC portraits (`src/platform/ngplus_game.cpp`).** Writes guest portraits (`FACES\`, `b`, `BIGFACES\`, `65Face\`, `33Face\`) through `vfs::COpenWriteFile(..., SF_STOP_ON_WRITABLE_PROFILE)` with `%02d.sti` names (eliminating read-only VFS override failures on slots `202..219, 254`) and preserves source-campaign portrait cache paths for non-story Classic RPCs (`57..72`, e.g. Conrad) entering Unfinished Business so UB displays their real portraits instead of `"NOT DONE"` placeholders.
+
 ## v1.7.5 (2026-12-27)
 
 - **Food supply, cantinas, Bobby Ray delivery, and merc backgrounds across all 27 campaigns.** Ensures food availability, cantinas, Bobby Ray delivery destinations, and merc backgrounds work consistently across Classic and all 8 Unfinished Business campaigns.

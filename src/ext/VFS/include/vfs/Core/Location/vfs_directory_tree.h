@@ -1,3 +1,4 @@
+// Modified 2026-12-28 by the JA2 Native Port contributors: support in-memory file registration rollback.
 /* 
  * bfVFS : vfs/Core/Location/vfs_directory_tree.h
  *  - class for directories in a File System, implements Directory interface
@@ -62,7 +63,7 @@ namespace vfs
 
 		virtual bool			createSubDirectory(vfs::Path const& sSubDirPath);
 		virtual bool			deleteDirectory(vfs::Path const& sDirPath);
-		virtual bool			deleteFileFromDirectory(vfs::Path const& sFileName);
+		virtual bool			deleteFileFromDirectory(vfs::Path const& sFileName, bool bDeleteDiskFile = true);
 
 		/** 
 		 *  TLocation interface

@@ -46,6 +46,7 @@
 #include "ngplus.h"
 #include "coop.h"
 #include "ja2n_lang.h"
+#include "path_ci.h"
 #ifdef JA2UB
 #include "Ja25 Strategic Ai.h"
 #include "Quests.h"
@@ -482,13 +483,74 @@ bool copy_file_to_vfs(const std::string &disk_src, const char *vfs_dst) {
   if (size <= 0 || size > UINT32_MAX) return false;
   std::string data(static_cast<size_t>(size), '\0');
   if (!in.seekg(0) || !in.read(&data[0], size)) return false;
-  HWFILE f = open_new(vfs_dst);
-  if (!f) return false;
-  UINT32 written = 0;
-  const bool ok = FileWrite(f, &data[0], static_cast<UINT32>(size), &written) && written == size;
-  FileClose(f);
-  if (!ok) FileDelete((STR)vfs_dst);
-  return ok;
+#ifdef USE_VFS
+  try {
+    const vfs::Path dst(vfs_dst);
+    auto *fs = getVFS();
+    const auto *profile = fs->getProfileStack()->getWriteProfile();
+    if (!profile) return false;
+    auto *existing = profile->getFile(dst);
+    vfs::Path real_path;
+    {
+      vfs::String override_pname(profile->cName);
+      vfs::Path dir, name;
+      dst.splitLast(dir, name);
+      auto *loc = fs->getVirtualLocation(dir, true);
+      if (existing) {
+        if (!existing->_getRealPath(real_path)) return false;
+        const std::string disk_dst = ja2_ci_path(real_path.to_string());
+        if (!ensure_parent_dirs(disk_dst)) return false;
+        bool added_to_loc = false;
+        if (!loc->getVirtualFile(name)) {
+          loc->addFile(existing, profile->cName);
+          added_to_loc = true;
+        }
+        auto *vf = loc->getVirtualFile(name);
+        if (!vf) return false;
+        // The next open must resolve the replacement inode.
+        existing->close();
+        bool written = false;
+        try {
+          written = write_atomic(disk_dst.c_str(), data);
+        } catch (...) {
+        }
+        if (written) {
+          vf->replaceTop(existing, override_pname);
+          return true;
+        }
+        if (added_to_loc) loc->removeFile(existing);
+      } else {
+        if (fs->createNewFile(dst)) {
+          auto *created = profile->getFile(dst);
+          auto *vf = loc->getVirtualFile(name);
+          if (!created || !vf || !created->_getRealPath(real_path)) {
+            fs->removeFileFromFS(dst, /*bDeleteDiskFile=*/false);
+            return false;
+          }
+          bool written = false;
+          try {
+            const std::string created_disk_dst = ja2_ci_path(real_path.to_string());
+            written = ensure_parent_dirs(created_disk_dst) &&
+                      write_atomic(created_disk_dst.c_str(), data);
+          } catch (...) {
+          }
+          if (written) {
+            vf->replaceTop(created, override_pname);
+            return true;
+          }
+          fs->removeFileFromFS(dst, /*bDeleteDiskFile=*/false);
+        }
+      }
+    }
+  } catch (...) {
+  }
+  fprintf(stderr, "[ja2n] ngplus: cannot restore %s\n", vfs_dst);
+  return false;
+#else
+  const std::string disk_dst = ja2_ci_path(gCustomDataCat.FindFile(vfs_dst)
+      ? gCustomDataCat.GetRootDir() + "/" + vfs_dst : vfs_dst);
+  return ensure_parent_dirs(disk_dst) && write_atomic(disk_dst.c_str(), data);
+#endif
 }
 
 constexpr struct {
@@ -542,7 +604,7 @@ void sync_guest_assets_to_vfs(int slot, const std::string &dir, bool same_source
   };
   char path[64];
   for (const auto &portrait : kGuestPortraits) {
-    std::snprintf(path, sizeof path, "%s%03d.sti", portrait.vfs_prefix, slot);
+    std::snprintf(path, sizeof path, "%s%02d.sti", portrait.vfs_prefix, slot);
     restore_asset(portrait.cache_name, path);
   }
   std::snprintf(path, sizeof path, "MERCEDT\\%03d.EDT", slot);
@@ -552,6 +614,18 @@ void sync_guest_assets_to_vfs(int slot, const std::string &dir, bool same_source
   UINT16 eyes_x, eyes_y, mouth_x, mouth_y;
   if (coords >> eyes_x >> eyes_y >> mouth_x >> mouth_y)
     ja2n_register_guest_small_face(static_cast<UINT8>(slot), eyes_x, eyes_y, mouth_x, mouth_y);
+}
+
+void sync_cached_portraits_to_vfs(int slot, const std::string &dir) {
+  if (!disk_dir_exists(dir)) return;
+  char path[64];
+  for (const auto &portrait : kGuestPortraits) {
+    const std::string disk_src = dir + portrait.cache_name;
+    if (disk_file_exists(disk_src)) {
+      std::snprintf(path, sizeof path, "%s%02d.sti", portrait.vfs_prefix, slot);
+      copy_file_to_vfs(disk_src, path);
+    }
+  }
 }
 
 bool active_guest_slot(int slot) {
@@ -1142,6 +1216,7 @@ struct RosterPlacement {
   int arrival_days = 0;
   bool rpc = false;
   std::string cache_dir;
+  std::string portrait_cache_dir;
   bool same_source_slot = false;
 };
 
@@ -1261,8 +1336,11 @@ std::vector<std::vector<RosterPlacement>> plan_roster(
           continue;
         }
         if (!target_hireable && protected_slot) placement.arrival_days = 0;
-        if (!target_hireable && !same_campaign && !merc.dead)
+        if (!target_hireable && !same_campaign && !merc.dead) {
           placement.rpc = true;
+          if (kIsUB && id >= 57 && id <= 72)
+            placement.portrait_cache_dir = guest_cache_dir(source.campaign, merc.id, merc);
+        }
       } else {
         if (!merc.imp && merc.arrival_days == 0) {
           placement.reserve_reason = "pending";
@@ -1321,7 +1399,8 @@ std::string cap_list(const std::string &s, size_t max_len) {
   return s.substr(0, end == std::string::npos ? max_len - 4 : end) + "...";
 }
 
-void resolve_roster(CarryOver &carry, std::map<int, CampaignRoster> &guest_sources) {
+void resolve_roster(CarryOver &carry, std::map<int, CampaignRoster> &guest_sources,
+                    std::map<int, std::string> &portrait_cache_dirs) {
   std::vector<RosterProfile> profiles;
   std::vector<uint8_t> types;
   profiles.reserve(NUM_PROFILES);
@@ -1370,6 +1449,8 @@ void resolve_roster(CarryOver &carry, std::map<int, CampaignRoster> &guest_sourc
         for (const ItemName &item : source.item_names)
           if (item_ids.count(item.id)) guest_source.item_names.push_back(item);
       }
+      if (!placement.portrait_cache_dir.empty())
+        portrait_cache_dirs[id] = placement.portrait_cache_dir;
       merc.id = id;
       merc.arrival_days = placement.arrival_days;
       merc.rpc = placement.rpc;
@@ -1456,8 +1537,8 @@ bool ja2n_ngplus_format_extract_prompt(bool tactical, char *buf, size_t cap, boo
     std::string summary = *can_extract
         ? "Call Chopper Extraction? Current saves stay untouched."
         : "No eligible mercs can board the extraction chopper right now.";
-    if (!staying.empty()) summary += "\nStaying behind: " + cap_list(staying, 350);
-    if (*can_extract) summary += "\nComing along: " + cap_list(coming, 350);
+    if (!staying.empty()) summary += "\nStaying behind: " + cap_list(staying, 130);
+    if (*can_extract) summary += "\nComing along: " + cap_list(coming, 130);
     if (summary.size() >= cap && cap >= 4) summary = summary.substr(0, cap - 4) + "...";
     std::snprintf(buf, cap, "%s", summary.c_str());
   }
@@ -1516,9 +1597,9 @@ bool ja2n_ngplus_preview_import(char *buf, size_t cap, bool *should_prompt) {
   const bool same_campaign = raw.campaign == target_campaign;
   *should_prompt = !staying.empty() || (!same_campaign && !joining.empty());
   std::string summary;
-  if (!staying.empty()) summary = "Staying behind (in reserve): " + cap_list(staying, 350) + "\n";
-  summary += "Joining this campaign: " + (joining.empty() ? std::string("None") : cap_list(joining, 350));
-  if (!pending_hires.empty()) summary += "\nPending (hire or recruit later): " + cap_list(pending_hires, 180);
+  if (!staying.empty()) summary = "Staying behind (in reserve): " + cap_list(staying, 115) + "\n";
+  summary += "Joining this campaign: " + (joining.empty() ? std::string("None") : cap_list(joining, 115));
+  if (!pending_hires.empty()) summary += "\nPending (hire or recruit later): " + cap_list(pending_hires, 90);
   if (staying.empty()) summary += "\nStaying behind (in reserve): None";
   summary += "\nStart campaign with these settings?";
   if (buf && cap) {
@@ -1547,7 +1628,8 @@ void ja2n_ngplus_new_game() {
   apply_ub_import_facts(c, ch.revive_dead);
 #endif
   std::map<int, CampaignRoster> guest_sources;
-  resolve_roster(c, guest_sources);
+  std::map<int, std::string> portrait_cache_dirs;
+  resolve_roster(c, guest_sources, portrait_cache_dirs);
   const int cash_carried = carried_money(c, ch);
   g_active = true; g_state = std::move(c); g_state.run = std::min(g_state.run + 1, 1000000);
   int dead = 0, imps = 0, arriving = 0, pend = 0, revived = 0, risen = 0;
@@ -1636,6 +1718,12 @@ void ja2n_ngplus_new_game() {
             ? cached->second.first : guest_cache_dir(g_state.campaign, m.id, m);
         const bool same_source_slot = cached != g_guest_cache_info.end() && cached->second.second;
         sync_guest_assets_to_vfs(m.id, dir, same_source_slot);
+      } else if (kIsUB && !hireable(m.id) && m.id >= 57 && m.id <= 72) {
+        const auto pit = portrait_cache_dirs.find(m.id);
+        if (pit != portrait_cache_dirs.end()) {
+          sync_cached_portraits_to_vfs(p.ubFaceIndex, pit->second);
+          if (p.ubFaceIndex != m.id) sync_cached_portraits_to_vfs(m.id, pit->second);
+        }
       }
       if (!hireable(m.id)) p.ubMiscFlags |= PROFILE_MISC_FLAG_RECRUITED;
       if (m.imp) {

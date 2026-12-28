@@ -18,7 +18,7 @@
 #include <string.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.7.5"
+#define JA2N_VERSION "1.7.6"
 #endif
 
 #define SETUP_W 860

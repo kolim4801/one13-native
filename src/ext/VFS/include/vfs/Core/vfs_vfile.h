@@ -1,3 +1,4 @@
+// Modified 2026-12-28 by the JA2 Native Port contributors: add non-throwing top-file replacement.
 /* 
  * bfVFS : vfs/Core/vfs_vfile.h
  *  - Virtual File, handles access to files from different VFS profiles
@@ -49,6 +50,13 @@ namespace vfs
 
 		vfs::Path const&	path();
 		void				add(vfs::IBaseFile *pFile, vfs::String sProfileName, bool bReplace = false);
+		void replaceTop(vfs::IBaseFile *pFile, vfs::String &sProfileName) noexcept
+		{
+			if (pFile) {
+				_top_file = pFile;
+				_top_pname.swap(sProfileName);
+			}
+		}
 		bool				remove(vfs::IBaseFile *pFile);
 		//////////////////////////////////////////////////
 		vfs::IBaseFile*		file(ESearchFile eSearch);

@@ -1,3 +1,4 @@
+// Modified 2026-12-28 by the JA2 Native Port contributors: Handle explicit newlines in wrapped text.
 // Modified 2026-12-16 by the JA2 Native Port contributors: Guard against exhausted records in GetFirstStringOnThisPage.
 // Modified 2026-10-30 by the JA2 Native Port contributors: narrow printf with %S routed to ja2_*_ms (D-003).
 #ifndef JA2_NATIVE
@@ -29,26 +30,58 @@ void UseSingleCharWordsForWordWrap( BOOLEAN fUseSingleCharWords )
 	gfUseSingleCharWordsForWordWrap = fUseSingleCharWords;
 }
 
+static inline bool IsExplicitNewline( CHAR16 c )
+{
+	return c == NEWLINE_CHAR || c == u'\n';
+}
+
+static bool HasExplicitNewline( const CHAR16 *s )
+{
+	if ( !s )
+		return false;
+	for ( ; *s; ++s )
+	{
+		if ( IsExplicitNewline( *s ) )
+			return true;
+	}
+	return false;
+}
+
+static bool AppendWrappedLine( WRAPPED_STRING *pHead, const CHAR16 *pLine )
+{
+	WRAPPED_STRING *pNode = pHead;
+	while ( pNode->pNextWrappedString != NULL )
+		pNode = pNode->pNextWrappedString;
+
+	WRAPPED_STRING *pNew = (WRAPPED_STRING *) MemAlloc( sizeof(WRAPPED_STRING) );
+	if ( pNew != NULL )
+	{
+		pNew->sString = (STR16) MemAlloc( ( wcslen( pLine ) + 2 ) * sizeof(CHAR16) );
+		if ( pNew->sString != NULL )
+		{
+			wcscpy( pNew->sString, pLine );
+			pNew->pNextWrappedString = NULL;
+			pNode->pNextWrappedString = pNew;
+			return true;
+		}
+		MemFree( pNew );
+	}
+	DeleteWrappedString( pHead->pNextWrappedString );
+	pHead->pNextWrappedString = NULL;
+	return false;
+}
+
 
 WRAPPED_STRING *LineWrapForSingleCharWords(UINT32 ulFont, UINT16 usLineWidthPixels, UINT16 *pusLineWidthIfWordIsWiderThenWidth, STR16 pString, ...)
 {
 	WRAPPED_STRING FirstWrappedString;
-	WRAPPED_STRING *pWrappedString = NULL;
 	CHAR16					TempString[1024];
-//	CHAR16		 pNullString[2];
-	INT16						usCurIndex, usEndIndex, usDestIndex;
+	INT16					usCurIndex, usDestIndex;
 	CHAR16					DestString[1024];
 	va_list					argptr;
-	BOOLEAN					fDone = FALSE;
 	UINT16					usCurrentWidthPixels=0;
-//	UINT16					usCurrentLineWidthPixels=0;
 	CHAR16					OneChar[2];
-	BOOLEAN					fNewLine=FALSE;
-//	BOOLEAN					fTheStringIsToLong=FALSE;
-//	INT32 iCounter=0;
-//	INT32 iErrorCount = 0;
-//	pNullString[0]=L' ';
-//	pNullString[1]=0;
+	bool afterExplicitNewline = false;
 
 	memset(&FirstWrappedString, 0, sizeof(WRAPPED_STRING) );
 
@@ -57,24 +90,32 @@ WRAPPED_STRING *LineWrapForSingleCharWords(UINT32 ulFont, UINT16 usLineWidthPixe
 	if(pString == NULL)
 		return(FALSE);
 
+	TempString[0] = 0;
 	va_start(argptr, pString);			// Set up variable argument pointer
-	vswprintf(TempString, pString, argptr);	// process string (get output str)
+	int formatted = vswprintf(TempString, sizeof(TempString) / sizeof(TempString[0]), pString, argptr);
 	va_end(argptr);
+	TempString[(sizeof(TempString) / sizeof(TempString[0])) - 1] = 0;
+	if (formatted < 0)
+		return NULL;
 
-	usCurIndex = usEndIndex = usDestIndex = 0;
+	usCurIndex = usDestIndex = 0;
 	OneChar[1] = u'\0';
 
-	while(!fDone)
+	while ( true )
 	{
-	fNewLine=FALSE;
-
 		DestString[ usDestIndex ] = TempString[ usCurIndex ];
 
 		//If the new char is a newline character
-	if( DestString[usDestIndex] == NEWLINE_CHAR )
+		if( IsExplicitNewline( DestString[usDestIndex] ) )
 		{
-			DestString[usDestIndex]=TempString[usCurIndex]=0;
-			fNewLine=TRUE;
+			afterExplicitNewline = true;
+			DestString[usDestIndex] = 0;
+			if ( !AppendWrappedLine( &FirstWrappedString, DestString[0] ? DestString : u" " ) )
+				return (NULL);
+			usCurrentWidthPixels = 0;
+			usDestIndex = 0;
+			usCurIndex++;
+			continue;
 		}
 
 		//Get the next char
@@ -85,54 +126,25 @@ WRAPPED_STRING *LineWrapForSingleCharWords(UINT32 ulFont, UINT16 usLineWidthPixe
 		//If we are at the end of the string
 		if(TempString[ usCurIndex	] == 0)
 		{
-			//get to next WrappedString structure
-			pWrappedString = &FirstWrappedString;
-			while(pWrappedString->pNextWrappedString != NULL)
-				pWrappedString = pWrappedString->pNextWrappedString;
-
-			//allocate memory for the string
-			pWrappedString->pNextWrappedString = (WRAPPED_STRING *) MemAlloc( sizeof(WRAPPED_STRING) );
-			pWrappedString->pNextWrappedString->sString = (STR16) MemAlloc( (wcslen(DestString) +2 )* sizeof(CHAR16) );
-			if( pWrappedString->pNextWrappedString->sString == NULL)
+			const CHAR16 *pLine = DestString;
+			if ( !DestString[0] )
+				pLine = afterExplicitNewline ? u" " : (FirstWrappedString.pNextWrappedString ? NULL : DestString);
+			if ( pLine && !AppendWrappedLine( &FirstWrappedString, pLine ) )
 				return (NULL);
-
-			wcscpy(pWrappedString->pNextWrappedString->sString, DestString);
-			pWrappedString->pNextWrappedString->pNextWrappedString = NULL;
-
 			return(FirstWrappedString.pNextWrappedString);
 		}
+		afterExplicitNewline = false;
 
 		//if we are at the end of the line
-		if( usCurrentWidthPixels >= usLineWidthPixels )
+		if ( usCurrentWidthPixels >= usLineWidthPixels && TempString[usCurIndex + 1] &&
+			 !IsExplicitNewline( TempString[usCurIndex + 1] ) )
 		{
-			fNewLine = TRUE;
-		}
-
-
-		if( fNewLine )
-		{
-			//End the current line
-			DestString[ usDestIndex + 1 ] = '\0';
-
-			//get to next WrappedString structure
-			pWrappedString = &FirstWrappedString;
-			while(pWrappedString->pNextWrappedString != NULL)
-				pWrappedString = pWrappedString->pNextWrappedString;
-
-			//allocate memory for the string
-			pWrappedString->pNextWrappedString = (WRAPPED_STRING *) MemAlloc(sizeof(WRAPPED_STRING));
-			pWrappedString->pNextWrappedString->sString = (STR16) MemAlloc((wcslen(DestString) +2 )* sizeof(CHAR16) );
-
-			//Copy the string into the new struct
-			wcscpy(pWrappedString->pNextWrappedString->sString, DestString);
-			pWrappedString->pNextWrappedString->pNextWrappedString = NULL;
-
-			fNewLine = FALSE;
-
-			usCurrentWidthPixels =0;
+			DestString[usDestIndex + 1] = 0;
+			if ( !AppendWrappedLine( &FirstWrappedString, DestString ) )
+				return (NULL);
+			usCurrentWidthPixels = 0;
 			usDestIndex = 0;
 			usCurIndex++;
-			usEndIndex = usCurIndex;
 			continue;
 		}
 
@@ -140,7 +152,6 @@ WRAPPED_STRING *LineWrapForSingleCharWords(UINT32 ulFont, UINT16 usLineWidthPixe
 		usDestIndex++;
 	}
 
-	return(FirstWrappedString.pNextWrappedString);
 }
 
 
@@ -150,22 +161,17 @@ WRAPPED_STRING *LineWrapForSingleCharWords(UINT32 ulFont, UINT16 usLineWidthPixe
 WRAPPED_STRING *LineWrap(UINT32 ulFont, UINT16 usLineWidthPixels, UINT16 *pusLineWidthIfWordIsWiderThenWidth, STR16 pString, ...)
 {
 	WRAPPED_STRING FirstWrappedString;
-	WRAPPED_STRING *pWrappedString = NULL;
 	CHAR16					TempString[1024];
-	CHAR16		 pNullString[2];
 	INT16					usCurIndex, usEndIndex, usDestIndex, usLastMaxWidthIndex;
+	INT16 usLineStartIndex = 0;
 	STR16						pCurrentStringLoc;
 	CHAR16					DestString[1024];
 	va_list					argptr;
-	BOOLEAN					fDone = FALSE;
 	UINT16					usCurrentWidthPixels=0;
 	CHAR16					OneChar[2];
-	BOOLEAN					fNewLine=FALSE;
+	bool afterExplicitNewline = false;
 	BOOLEAN					fTheStringIsToLong=FALSE;
-	INT32 iCounter=0;
 	INT32 iErrorCount = 0;
-	pNullString[0]=u' ';
-	pNullString[1]=0;
 
 	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LineWrap: %s", pString));
 
@@ -178,14 +184,18 @@ WRAPPED_STRING *LineWrap(UINT32 ulFont, UINT16 usLineWidthPixels, UINT16 *pusLin
 		DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LineWrap: done"));
 		return(FALSE);
 	}
+	TempString[0] = 0;
 	va_start(argptr, pString);			// Set up variable argument pointer
-	vswprintf(TempString, pString, argptr);	// process string (get output str)
+	int formatted = vswprintf(TempString, sizeof(TempString) / sizeof(TempString[0]), pString, argptr);
 	va_end(argptr);
+	TempString[(sizeof(TempString) / sizeof(TempString[0])) - 1] = 0;
+	if (formatted < 0)
+		return NULL;
 
 	usCurIndex = usEndIndex = usDestIndex = usLastMaxWidthIndex = 0;
 	OneChar[1] = u'\0';
 
-	while(!fDone)
+	while ( true )
 	{
 		//Kris:
 		//This is TEMPORARY!!!	Dave, I've added this to get out of the infinite loop by slowing increasing the
@@ -197,13 +207,22 @@ WRAPPED_STRING *LineWrap(UINT32 ulFont, UINT16 usLineWidthPixels, UINT16 *pusLin
 			usLineWidthPixels++;
 		}
 
-	fNewLine=FALSE;
-
 		DestString[ usDestIndex ] = TempString[ usCurIndex ];
-	if(DestString[usDestIndex]==NEWLINE_CHAR)
+		if( IsExplicitNewline( DestString[usDestIndex] ) )
 		{
-			DestString[usDestIndex]=TempString[usCurIndex]=0;
-			fNewLine=TRUE;
+			afterExplicitNewline = true;
+			DestString[usDestIndex] = 0;
+			if ( (DestString[0] || usCurIndex == usLineStartIndex) &&
+				 !AppendWrappedLine( &FirstWrappedString, DestString[0] ? DestString : u" " ) )
+			{
+				DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LineWrap: done"));
+				return (NULL);
+			}
+			usCurrentWidthPixels = 0;
+			usDestIndex = 0;
+			usCurIndex++;
+			usLineStartIndex = usCurIndex;
+			continue;
 		}
 		OneChar[0] = TempString[ usCurIndex ];
 
@@ -212,28 +231,16 @@ WRAPPED_STRING *LineWrap(UINT32 ulFont, UINT16 usLineWidthPixels, UINT16 *pusLin
 		//If we are at the end of the string
 		if(TempString[ usCurIndex	] == 0)
 		{
-			//get to next WrappedString structure
-			pWrappedString = &FirstWrappedString;
-			while(pWrappedString->pNextWrappedString != NULL)
-				pWrappedString = pWrappedString->pNextWrappedString;
-
-			//allocate memory for the string
-			pWrappedString->pNextWrappedString = (WRAPPED_STRING *) MemAlloc( sizeof(WRAPPED_STRING) );
-			pWrappedString->pNextWrappedString->sString = (STR16) MemAlloc( (wcslen(DestString) +2 )* sizeof(CHAR16) );
-			if( pWrappedString->pNextWrappedString->sString == NULL)
-			{
-				DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LineWrap: done"));
-
+			const CHAR16 *pLine = DestString;
+			if ( !DestString[0] )
+				pLine = afterExplicitNewline ? u" " : (FirstWrappedString.pNextWrappedString ? NULL : DestString);
+			if ( pLine && !AppendWrappedLine( &FirstWrappedString, pLine ) )
 				return (NULL);
-			}
-			wcscpy(pWrappedString->pNextWrappedString->sString, DestString);
-			pWrappedString->pNextWrappedString->pNextWrappedString = NULL;
-
 			DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LineWrap: done"));
-
 			return(FirstWrappedString.pNextWrappedString);
 
 		}
+		afterExplicitNewline = false;
 
 
 		if((usCurrentWidthPixels > usLineWidthPixels)
@@ -250,7 +257,7 @@ WRAPPED_STRING *LineWrap(UINT32 ulFont, UINT16 usLineWidthPixels, UINT16 *pusLin
 		  && TempString[usCurIndex] != u')'
 		  && TempString[usCurIndex] != u'）'
 #endif
-			)//||(DestString[ usDestIndex ]==NEWLINE_CHAR )||(fNewLine))
+			)
 		{
 
 			//if an error has occured, and the string is too long
@@ -303,82 +310,31 @@ WRAPPED_STRING *LineWrap(UINT32 ulFont, UINT16 usLineWidthPixels, UINT16 *pusLin
 			{
 				usEndIndex = usLastMaxWidthIndex;
 				usDestIndex = usLastMaxWidthIndex;
-				usCurIndex += usLastMaxWidthIndex - 1;
+				if ( usLastMaxWidthIndex > 0 )
+					usCurIndex += usLastMaxWidthIndex - 1;
 			}
 
 			// put next line into temp buffer
 			DestString[usEndIndex] = 0;
 
-			//get to next WrappedString structure
-			pWrappedString = &FirstWrappedString;
-			while(pWrappedString->pNextWrappedString != NULL)
-				pWrappedString = pWrappedString->pNextWrappedString;
-
-			if( wcslen(DestString) != 0 )
+			if ( DestString[0] )
 			{
-				//allocate memory for the string
-				pWrappedString->pNextWrappedString = (WRAPPED_STRING *) MemAlloc( sizeof(WRAPPED_STRING) );
-				pWrappedString->pNextWrappedString->sString = (STR16) MemAlloc( (wcslen(DestString) +2 )* sizeof(CHAR16) );
-				if( pWrappedString->pNextWrappedString->sString == NULL)
-				{
-					DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LineWrap: done"));
-
+				if ( !AppendWrappedLine( &FirstWrappedString, DestString ) )
 					return (NULL);
-				}
-				wcscpy(pWrappedString->pNextWrappedString->sString, DestString);
-				pWrappedString->pNextWrappedString->pNextWrappedString = NULL;
 
-				usCurrentWidthPixels =0;
+				usCurrentWidthPixels = 0;
 				usDestIndex = 0;
 				usCurIndex++;
 				usEndIndex = usCurIndex;
 
 
 				pCurrentStringLoc = &TempString[ usEndIndex ];
-				//if last line, put line into string structure
-		if ( WFStringPixLength( pCurrentStringLoc, ulFont) < usLineWidthPixels )
-		{
-					// run until end of DestString
-					wcscpy(DestString, pCurrentStringLoc);
-					iCounter=0;
-					while(DestString[iCounter]!=0)
-					{
-						if(DestString[iCounter]==NEWLINE_CHAR)
-						{
-							DestString[iCounter]=0;
-							fNewLine=TRUE;
-							break;
-						}
-						iCounter++;
-					}
-
-					//get to next WrappedString structure
-					pWrappedString = &FirstWrappedString;
-					while(pWrappedString->pNextWrappedString != NULL)
-						pWrappedString = pWrappedString->pNextWrappedString;
-
-					//allocate memory for the string
-					pWrappedString->pNextWrappedString = (WRAPPED_STRING *) MemAlloc( sizeof(WRAPPED_STRING) );
-					pWrappedString->pNextWrappedString->sString = (STR16) MemAlloc( (wcslen(DestString) + 2) * sizeof(CHAR16) );
-					if( pWrappedString->pNextWrappedString->sString == NULL)
+				if ( !HasExplicitNewline( pCurrentStringLoc ) && WFStringPixLength( pCurrentStringLoc, ulFont) < usLineWidthPixels )
+				{
+					if ( *pCurrentStringLoc && !AppendWrappedLine( &FirstWrappedString, pCurrentStringLoc ) )
 						return (NULL);
-
-					wcscpy(pWrappedString->pNextWrappedString->sString, DestString);
-					pWrappedString->pNextWrappedString->pNextWrappedString = NULL;
-					if(fNewLine)
-					{
-					pWrappedString = &FirstWrappedString;
-					while(pWrappedString->pNextWrappedString != NULL)
-						pWrappedString = pWrappedString->pNextWrappedString;
-
-					//allocate memory for the string
-					pWrappedString->pNextWrappedString = (WRAPPED_STRING *) MemAlloc(sizeof(WRAPPED_STRING));
-					pWrappedString->pNextWrappedString->sString = (STR16) MemAlloc((wcslen(pNullString) +2 )* sizeof(CHAR16) );
-					wcscpy(pWrappedString->pNextWrappedString->sString, pNullString);
-					pWrappedString->pNextWrappedString->pNextWrappedString = NULL;
-					}
-
-					fDone = TRUE;
+					DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LineWrap: done"));
+					return(FirstWrappedString.pNextWrappedString);
 				}
 				usCurIndex--;
 				usDestIndex = -1;
@@ -387,7 +343,7 @@ WRAPPED_STRING *LineWrap(UINT32 ulFont, UINT16 usLineWidthPixels, UINT16 *pusLin
 			{
 				CHAR	zText[1024];
 
-				ja2_sprintf_ms( zText, "LineWrap() Error!	The string ( %S ) has a word ( %S ) that is too long to fit into the required width of %d!	Please fix!!", pString, &TempString[usCurIndex], usLineWidthPixels	);
+				ja2_snprintf_ms( zText, sizeof(zText), "LineWrap() Error!	The string ( %S ) has a word ( %S ) that is too long to fit into the required width of %d!	Please fix!!", pString, &TempString[usCurIndex], usLineWidthPixels	);
 
 				DebugMsg( TOPIC_JA2, DBG_LEVEL_3, zText );
 
@@ -405,8 +361,6 @@ WRAPPED_STRING *LineWrap(UINT32 ulFont, UINT16 usLineWidthPixels, UINT16 *pusLin
 		usCurIndex++;
 		usDestIndex++;
 	}
-	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("LineWrap: done"));
-	return(FirstWrappedString.pNextWrappedString);
 }
 
 

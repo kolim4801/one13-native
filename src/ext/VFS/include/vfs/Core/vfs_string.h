@@ -1,3 +1,4 @@
+// Modified 2026-12-28 by the JA2 Native Port contributors: add allocation-free string swap.
 // Modified 2026-11-23 by the JA2 Native Port contributors: enable char16_t constructors for JA2_NATIVE on MinGW/Windows.
 // Modified 2026-11-08 by the JA2 Native Port contributors: char16_t (STR16) inserters for wide streams and vice versa (A-D2) - without them `wstringstream << u"..."` binds to `operator<<(ostream&, const void*)` and formats pointers.
 // Modified 2026-10-30 by the JA2 Native Port contributors: portability fixes for GCC/Linux; see git log.
@@ -108,6 +109,8 @@ namespace vfs
 
 		// returns reference to modify string
 		inline std::wstring&		r_wcs()			{ return _str; }
+
+		void swap(vfs::String& other) noexcept { _str.swap(other._str); }
 
 
 		////////////////////////////////////////////////////////////////////

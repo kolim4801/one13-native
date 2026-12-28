@@ -1,3 +1,4 @@
+// Modified 2026-12-28 by the JA2 Native Port contributors: support in-memory file registration rollback.
 /* 
  * bfVFS : vfs/Core/vfs.h
  *  - primary interface for the using program, get files from the VFS internal storage
@@ -67,7 +68,7 @@ namespace vfs
 		vfs::tWritableFile*		getWriteFile(vfs::Path const& rLocalFilePath, vfs::CVirtualFile::ESearchFile eSF = vfs::CVirtualFile::SF_TOP );
 		vfs::tWritableFile*		getWriteFile(vfs::Path const& rLocalFilePath, vfs::String const& sProfileName);
 
-		bool					removeFileFromFS(vfs::Path const& sFilePath);
+		bool					removeFileFromFS(vfs::Path const& sFilePath, bool bDeleteDiskFile = true);
 		bool					removeDirectoryFromFS(vfs::Path const& sDir);
 		bool					createNewFile(vfs::Path const& sFileName);
 

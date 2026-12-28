@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 
 #ifndef JA2N_VERSION
-#define JA2N_VERSION "1.7.5"
+#define JA2N_VERSION "1.7.6"
 #endif
 
 static void join_str_or_arr(const Ja2Json* obj, const char* key, char* dst, size_t dst_sz) {
